@@ -50,7 +50,7 @@ AI agent が持ち込んだ要求で、次の 2 つのどちらも無いとき�
 
 ## 対象 repo の方針が課す手順
 
-実装へ引き継ぐ要求では、対象 repo の README と開発方針が今回の変更に課す手順を列挙する。Issue 本文への手順に加えて、実装が変更する文書・PR 本文・公開・撮影への確認や承認も数える。Issue の完了条件を確かめる検証方法も、同じ一覧に入れる。`launch.ts` は、検査のコマンドを走らせない。`launch.ts` の実行の中で走る検証は、`check`、撮影、公開するときの CI の 3 つだけである。`check` は、実装と修正の session が commit するときに、対象 repo の commit の前の hook が走らせる検査を指す。feedback-loop の hook は、`.feedback-loop.json` と `check:feedback` の script がある repo で `check:feedback` を走らせる。検証方法を判定するときは、その hook が何を走らせるか、CI の workflow が何を走らせるかを対象 repo で確かめる。撮影されるかは、`/implement` の `references/capture.md` の表で確かめる。対象 repo の文書が別の実行で行うと書いていても、その 3 つのどれも実行しなければ、`launch.ts` が実行できない手順である。`launch.ts` が起動する session は人に問えず、独立レビューは方針どおりに行われていない手順を必須の指摘にする。扱いが決まっていない手順があると、実装を終えた後に、修正とレビューが進まず `disagreement` か `not-converging` で止まる。
+実装へ引き継ぐ要求では、対象 repo の README と開発方針が今回の変更に課す手順を列挙する。Issue 本文への手順に加えて、実装が変更する文書・PR 本文・公開・撮影への確認や承認も数える。Issue の完了条件を確かめる検証方法も、同じ一覧に入れる。`launch.ts` は、検査のコマンドを走らせない。`launch.ts` の実行の中で走る検証は、`check`、撮影、公開するときの CI の 3 つだけである。`check` は、実装と修正の session が commit するときに、対象 repo の commit の前の hook が走らせる検査を指す。feedback-loop の hook は、`.feedback-loop.json` と `check:feedback` の script がある repo で `check:feedback` を走らせる。検証方法を判定するときは、その hook が何を走らせるか、CI の workflow が何を走らせるかを対象 repo で確かめる。撮影されるかは、[capture.md](../../implement/references/capture.md) の表で確かめる。対象 repo の文書が別の実行で行うと書いていても、その 3 つのどれも実行しなければ、`launch.ts` が実行できない手順である。`launch.ts` が起動する session は人に問えず、独立レビューは方針どおりに行われていない手順を必須の指摘にする。扱いが決まっていない手順があると、実装を終えた後に、修正とレビューが進まず `disagreement` か `not-converging` で止まる。
 
 列挙した手順とその判定は、質問と同じ回に一覧で人へ示し、Issue または下書きに書く。CLI が入っていることは、手順が実行できる根拠にならない。判定の記録が無いと、`/implement` は洗い出しが済んでいるかを見分けられない。
 

@@ -1,6 +1,6 @@
 {
   "runner": "bun",
-  "testGlobs": ["skills/**/*.test.ts"],
+  "testGlobs": ["skills/**/*.test.ts", "skills/**/*.test.js"],
   "testArgs": ["--timeout", "300000"],
   "mutation": false,
   "assurance": [
@@ -35,6 +35,18 @@
         "skills/implement/scripts/launch.ts"
       ],
       "tests": ["skills/implement/tests/skill-contract.test.ts"]
+    },
+    {
+      "inputs": [
+        "skills/implement/SKILL.md",
+        "skills/scoping/SKILL.md",
+        "skills/scoping/references/sufficiency.md",
+        "skills/scoping/references/verification.md",
+        "skills/scoping/references/issue.md",
+        "skills/scoping/scripts/find-prior-research.ts",
+        "skills/implement/scripts/launch.ts"
+      ],
+      "tests": ["skills/implement/tests/workflow-contract.test.js"]
     }
   ]
 }

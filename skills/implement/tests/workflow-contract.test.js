@@ -1,0 +1,132 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { TYPE_BY_PREFIX } from "../scripts/launch.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const skill = readFileSync(join(root, "skills", "implement", "SKILL.md"), "utf8");
+
+test("scoping names the three handlings of a step launch.ts cannot carry out, and the launch check sends back any other", () => {
+  const sufficiency = readFileSync(join(root, "skills", "scoping", "references", "sufficiency.md"), "utf8");
+  const heading = "### `launch.ts` が実行できない手順の扱い";
+  assert.ok(sufficiency.includes(heading), "sufficiency.md lost the section");
+  const section = sufficiency.slice(sufficiency.indexOf(heading), sufficiency.indexOf("## 質問と再評価"));
+  const rows = section.split("\n").filter((line) => line.startsWith("| ") && !/^\| (扱い|-)/.test(line));
+  assert.equal(rows.length, 3, "the handlings an Issue may agree on");
+  assert.match(sufficiency, /`launch\.ts` の実行の中で走る検証は、`check`、撮影、公開するときの CI の 3 つだけ/);
+  const phase1 = skill.slice(skill.indexOf("## Phase 1"), skill.indexOf("## Phase 2"));
+  assert.ok(phase1.includes("§ `launch.ts` が実行できない手順の扱い"), "Phase 1 does not name the section");
+  for (const row of rows) {
+    const name = row.split("|")[1].trim();
+    assert.ok(phase1.toLowerCase().includes(name.toLowerCase()), `Phase 1 does not name the handling "${name}"`);
+  }
+  const actors = /実行の中の誰かとは、(.+?) を指す/.exec(section)?.[1];
+  assert.ok(actors, "the section no longer says who is inside the run");
+  assert.ok(phase1.includes(`${actors} のどれかへ作業を割り当てている`), `Phase 1 does not return a cell that assigns work to ${actors}`);
+  assert.match(section, /人に示す選択肢にも/);
+});
+
+test("scoping confirms a bug's root cause in the code before agreeing on a fix", () => {
+  const path = ["skills", "scoping", "references", "sufficiency.md"];
+  const from = "## 根拠と方針の整理";
+  const to = "## UI の要求がある場合";
+  const marker = "合意の前に根本原因をコードで確かめる";
+  const points = {
+    trigger: /既存のコードが要求と違う結果を返すことを直す要求/,
+    form: /どのファイルのどの行が、どの入力でなぜ違う結果を返すか/,
+    place: /症状が出る場所と原因の場所が違うときは、原因の場所を書く/,
+    unidentified: /根本原因を特定できないときは、修正を合意しない/,
+    scope: /原因の調査をその Issue の範囲にする/,
+    report: /調査の結果を対象 repo の `docs\/research\/` に書くことを、その Issue の範囲に書く/,
+    done: /結果が根本原因を[^。]*として述べているかは、`check` が確かめないので完了条件に入れない/,
+    handover: /「担当を決めて引き継ぐ」で、PR をレビューする人への引き継ぎとして書く/,
+  };
+  const text = readFileSync(join(root, ...path), "utf8");
+  const start = text.indexOf(from);
+  const end = text.indexOf("\n## ", start + from.length) + 1;
+  assert.ok(start >= 0 && text.startsWith(to, end), `${path.join("/")} lost the section`);
+  const section = text.slice(start, end);
+  const item = section.split("\n").find((line) => /^\d+\. /.test(line) && line.includes(marker));
+  assert.ok(item, `${path.join("/")} has no numbered item that confirms the root cause`);
+  for (const [name, pattern] of Object.entries(points))
+    assert.match(item, pattern, `${path.join("/")} lost the ${name} point of the root-cause item`);
+});
+
+test("the Phase 2 guide names the runtime search script and its verification rules", () => {
+  const sweepTrigger = /既存のコードが要求と違う結果を返すことを直す要求で根本原因を確かめたとき/;
+  const sections = ["## Cross-method 検証", "## 一次ソース検証", "## 0 件の解釈", "## Same-origin sweep"];
+  assert.ok(existsSync(join(root, "skills/scoping/scripts/find-prior-research.ts")));
+  const skillDir = join(root, "skills", "scoping");
+  const doc = readFileSync(join(skillDir, "SKILL.md"), "utf8");
+  const phase2 = /^## Phase 2[^\n]*\n([\s\S]*?)(?=^## )/m.exec(doc)?.[1];
+  assert.ok(phase2, "scoping lost Phase 2");
+  for (const ref of ["`scripts/find-prior-research.ts", "](references/verification.md)"]) {
+    assert.ok(phase2.includes(ref), `Phase 2 does not name ${ref}`);
+  }
+  const sweepStep = phase2.split("\n").find((line) => /^\d+\. /.test(line) && line.includes("](references/verification.md) § Same-origin sweep"));
+  assert.ok(sweepStep, "no Phase 2 step sends work to § Same-origin sweep");
+  assert.match(sweepStep, sweepTrigger, "the Same-origin sweep step lost its root-cause trigger");
+  const verification = readFileSync(join(skillDir, "references", "verification.md"), "utf8");
+  for (const heading of sections)
+    assert.match(verification, new RegExp(`^${heading}$`, "m"), `verification.md lost "${heading}"`);
+});
+
+test("scoping keeps its SKILL.md body and sufficiency.md within 100 lines", () => {
+  const body = (doc) => {
+    assert.ok(doc.startsWith("---\n"), "SKILL.md opens with frontmatter");
+    return doc.slice(doc.indexOf("\n---\n", 4) + "\n---\n".length);
+  };
+  const skillDir = join(root, "skills", "scoping");
+  for (const [rel, text] of [
+    ["SKILL.md", body(readFileSync(join(skillDir, "SKILL.md"), "utf8"))],
+    ["references/sufficiency.md", readFileSync(join(skillDir, "references", "sufficiency.md"), "utf8")],
+  ]) {
+    const lines = text.trimEnd().split("\n").length;
+    assert.ok(lines <= 100, `skills/scoping/${rel} is ${lines} lines`);
+  }
+});
+
+test("the type prefixes scoping puts on a title are the keys launch.ts maps to a branch type", () => {
+  const path = ["skills", "scoping", "references", "issue.md"];
+  const text = readFileSync(join(root, ...path), "utf8");
+  const prefixes = [...text.matchAll(/^\| `\[(\w+)\]` +\|/gm)].map((m) => m[1].toLowerCase()).sort();
+  const keys = Object.keys(TYPE_BY_PREFIX).sort();
+  assert.ok(keys.length > 0);
+  assert.deepEqual(prefixes, keys, path.join("/"));
+});
+
+test("scoping asks a seventh question on the need and names three kinds of evidence of need", () => {
+  const need = "必要";
+  const heading = "## 必要の根拠";
+  const next = "## 対象 repo の方針が課す手順";
+  const kinds = ["観測", "決定", "上位の要求"];
+  const otherKinds = ["observed", "decision", "parent issue"];
+  const count = "7 つの問い";
+  const staleCount = "6 つの問い";
+  const tableRows = (text, header) =>
+    text.split("\n").filter((line) => line.startsWith("| ") && !header.test(line));
+  const firstColumn = (row) => row.split("|")[1].trim().replaceAll("`", "");
+  const skillDir = join(root, "skills", "scoping");
+  const label = "skills/scoping";
+  const sufficiency = readFileSync(join(skillDir, "references", "sufficiency.md"), "utf8");
+  const doc = readFileSync(join(skillDir, "SKILL.md"), "utf8");
+
+  const questions = tableRows(sufficiency.slice(0, sufficiency.indexOf("\n## ")), /^\| (観点|-)/);
+  assert.equal(questions.length, 7, `${label}: the question table`);
+  assert.equal(firstColumn(questions.at(-1)), need, `${label}: the last question`);
+
+  assert.match(sufficiency, new RegExp(`^${heading}$`, "m"), `${label}: sufficiency.md lost "${heading}"`);
+  const start = sufficiency.indexOf(heading);
+  const end = sufficiency.indexOf("\n## ", start + heading.length) + 1;
+  assert.ok(end > 0 && sufficiency.startsWith(next, end), `${label}: "${heading}" is not followed by "${next}"`);
+  const section = sufficiency.slice(start, end);
+  assert.deepEqual(tableRows(section, /^\| (種類|-)/).map(firstColumn), kinds, `${label}: the kinds of evidence`);
+  for (const kind of otherKinds) assert.ok(section.includes(kind), `${label}: the section does not name "${kind}"`);
+
+  for (const [name, text] of [["sufficiency.md", sufficiency], ["SKILL.md", doc]]) {
+    assert.ok(text.includes(count), `${label}/${name} does not say "${count}"`);
+    assert.ok(!text.includes(staleCount), `${label}/${name} still says "${staleCount}"`);
+  }
+});

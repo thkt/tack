@@ -1,0 +1,7 @@
+{
+  "runner": "bun",
+  "testGlobs": ["skills/**/*.test.ts"],
+  "testArgs": ["--timeout", "300000"],
+  "mutation": false,
+  "ignoredChanges": ["**/*.md"]
+}

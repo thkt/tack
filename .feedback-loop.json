@@ -21,6 +21,20 @@
         "skills/implement/tests/capture-adapter.test.ts",
         "skills/implement/tests/launch-capture.test.ts"
       ]
+    },
+    {
+      "inputs": ["skills/implement/references/launch-stops.md"],
+      "tests": ["skills/implement/tests/launch-stops-contract.test.ts"]
+    },
+    {
+      "inputs": [
+        "skills/implement/SKILL.md",
+        "skills/implement/references/launch-stops.md",
+        "skills/implement/references/publish.md",
+        "skills/implement/references/capture.md",
+        "skills/implement/scripts/launch.ts"
+      ],
+      "tests": ["skills/implement/tests/skill-contract.test.ts"]
     }
   ]
 }

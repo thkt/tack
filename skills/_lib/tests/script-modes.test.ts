@@ -11,6 +11,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".."
 const CLI_SCRIPTS = [
   "skills/scoping/scripts/find-prior-research.ts",
   "skills/scoping/scripts/verify-issue.ts",
+  "skills/implement/scripts/launch.ts",
 ];
 
 const CLI_SHEBANG = "#!/usr/bin/env bun";

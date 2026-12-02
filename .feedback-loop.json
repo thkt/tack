@@ -14,6 +14,13 @@
     {
       "inputs": ["skills/**/*.md", "rules/**/*.md"],
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
+    },
+    {
+      "inputs": ["skills/implement/harness/scripts/**"],
+      "tests": [
+        "skills/implement/tests/capture-adapter.test.ts",
+        "skills/implement/tests/launch-capture.test.ts"
+      ]
     }
   ]
 }

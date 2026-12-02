@@ -3,5 +3,11 @@
   "testGlobs": ["skills/**/*.test.ts"],
   "testArgs": ["--timeout", "300000"],
   "mutation": false,
-  "ignoredChanges": ["**/*.md"]
+  "ignoredChanges": ["**/*.md"],
+  "dependencies": [
+    {
+      "inputs": ["skills/**/*.md", "rules/**/*.md"],
+      "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
+    }
+  ]
 }

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
+  "ignorePatterns": ["node_modules/**", "scripts/feedback-loop/**"],
+  "rules": {
+    "no-unused-vars": "error"
+  },
+  "overrides": [
+    {
+      "files": ["**/*.ts"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "Bun",
+            "message": "Library code stays runnable on both node and bun. Use a node: API instead."
+          }
+        ],
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": ["bun:*"]
+          }
+        ]
+      }
+    }
+  ]
+}

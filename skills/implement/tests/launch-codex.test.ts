@@ -1,0 +1,379 @@
+/// <reference types="node" />
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  assertStopped,
+  FAKE_ADAPTER,
+  type Fixture,
+  holderFile,
+  holdersOf,
+  implementRecordOf,
+  isolatedEnv,
+  launchPathOf,
+  launchRecord,
+  outputOf,
+  prepared,
+  PUBLISHED,
+  run,
+  SCRIPT,
+  waitFor,
+  worktreeOf,
+} from "./_launch-fixture.ts";
+
+interface CodexTurn {
+  thread?: string;
+  message?: string | Record<string, unknown>;
+  change?: boolean;
+  errorItem?: boolean;
+  noTurn?: boolean;
+  hang?: boolean;
+  exit?: number;
+  stderr?: string;
+}
+
+type CodexRole = "implement" | "resume" | "self" | "independent" | "again";
+
+type CodexPlan = Partial<Record<CodexRole, CodexTurn[]>>;
+
+const USAGE = { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 };
+
+function fakeCodex(f: Fixture, plan: CodexPlan): void {
+  writeFileSync(join(f.logs, "codex-plan.json"), JSON.stringify(plan));
+  writeFileSync(
+    join(f.bin, "codex"),
+    `#!/usr/bin/env bun
+const fs = require("node:fs");
+const logs = process.env.LOGS;
+const args = process.argv.slice(2);
+const stdin = fs.readFileSync(0, "utf8");
+const schema = args.includes("--output-schema");
+const role = args[1] === "fork" ? "self" : args[1] === "resume" ? (schema ? "again" : "resume") : schema ? "independent" : "implement";
+const log = logs + "/codex-calls";
+const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : []).filter((line) => line.startsWith(role + " ")).length;
+fs.appendFileSync(log, role + " " + JSON.stringify({ args, stdin, env: { CODEX_THREAD_ID: process.env.CODEX_THREAD_ID ?? null } }) + "\\n");
+const turn = (JSON.parse(fs.readFileSync(logs + "/codex-plan.json", "utf8"))[role] || [])[index] || {};
+const say = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
+if (turn.thread) say({ type: "thread.started", thread_id: turn.thread });
+if (turn.hang) {
+  fs.writeFileSync(logs + "/codex-hanging", String(process.pid));
+  for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+}
+say({ type: "turn.started" });
+if (turn.errorItem) say({ type: "item.completed", item: { id: "item_0", type: "error", message: "unknown config key" } });
+if (turn.change) fs.appendFileSync("CHANGE.md", role + " " + index + "\\n");
+if (turn.message !== undefined) {
+  say({ type: "item.completed", item: { id: "item_1", type: "agent_message", text: "an earlier message" } });
+  say({ type: "item.completed", item: { id: "item_2", type: "agent_message", text: typeof turn.message === "string" ? turn.message : JSON.stringify(turn.message) } });
+}
+if (!turn.noTurn) say({ type: "turn.completed", usage: ${JSON.stringify(USAGE)} });
+if (turn.stderr) process.stderr.write(turn.stderr);
+process.exit(turn.exit || 0);
+`,
+    { mode: 0o755 },
+  );
+}
+
+function refusingClaude(f: Fixture): void {
+  writeFileSync(join(f.bin, "claude"), `#!/bin/sh\necho called >> "$LOGS/claude-calls"\nexit 9\n`, { mode: 0o755 });
+}
+
+function answeringClaude(f: Fixture): void {
+  writeFileSync(
+    join(f.bin, "claude"),
+    `#!/bin/sh\necho called >> "$LOGS/claude-calls"\ncat > /dev/null\necho change >> CHANGE.md\necho '{"type":"result","session_id":"s-1","result":"finished","total_cost_usd":0.5,"duration_ms":1200}'\n`,
+    { mode: 0o755 },
+  );
+}
+
+const codexCalls = (f: Fixture): { role: string; args: string[]; stdin: string; env: Record<string, unknown> }[] =>
+  existsSync(join(f.logs, "codex-calls"))
+    ? readFileSync(join(f.logs, "codex-calls"), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => ({ role: line.slice(0, line.indexOf(" ")), ...JSON.parse(line.slice(line.indexOf(" ") + 1)) }))
+    : [];
+
+const claudeCalls = (f: Fixture): number =>
+  existsSync(join(f.logs, "claude-calls")) ? readFileSync(join(f.logs, "claude-calls"), "utf8").split("\n").filter(Boolean).length : 0;
+
+const implementAt = (f: Fixture, args: string[] = [], env: Record<string, string> = {}) =>
+  run(f, ["implement", "--worktree", worktreeOf(f), ...args], env);
+
+const IMPLEMENTED: CodexTurn = { thread: "t-impl", change: true, message: "implemented the change" };
+
+const findingsOf = (findings: Record<string, unknown>[], extra: Record<string, unknown> = {}) => ({
+  findings,
+  verified: "checked",
+  ...PUBLISHED,
+  ...extra,
+});
+
+const REQUIRED = { required: true, location: "a.ts:1", condition: "c1", problem: "p1", action: "a1" };
+
+const codexImplemented = (): Fixture => {
+  const f = prepared();
+  refusingClaude(f);
+  fakeCodex(f, { implement: [IMPLEMENTED] });
+  const result = implementAt(f, ["--provider", "codex"]);
+  assert.equal(result.status, 0, result.stdout);
+  rmSync(join(f.logs, "codex-calls"));
+  return f;
+};
+
+test("implement starts codex when CODEX_THREAD_ID is set and no --provider is given, and claude when it is not set", () => {
+  const withThread = prepared();
+  refusingClaude(withThread);
+  fakeCodex(withThread, { implement: [IMPLEMENTED] });
+  const started = implementAt(withThread, [], { CODEX_THREAD_ID: "parent-thread" });
+  assert.equal(started.status, 0, started.stdout);
+  assert.deepEqual(codexCalls(withThread).map(({ role }) => role), ["implement"]);
+  assert.equal(claudeCalls(withThread), 0);
+  assert.equal(launchRecord(worktreeOf(withThread)).provider, "codex");
+
+  const without = prepared();
+  answeringClaude(without);
+  fakeCodex(without, { implement: [IMPLEMENTED] });
+  assert.equal(implementAt(without).status, 0);
+  assert.equal(claudeCalls(without), 1);
+  assert.deepEqual(codexCalls(without), []);
+  assert.equal(launchRecord(worktreeOf(without)).provider, "claude");
+});
+
+test("--provider overrides CODEX_THREAD_ID in both directions", () => {
+  const toClaude = prepared();
+  answeringClaude(toClaude);
+  fakeCodex(toClaude, { implement: [IMPLEMENTED] });
+  assert.equal(implementAt(toClaude, ["--provider", "claude"], { CODEX_THREAD_ID: "parent-thread" }).status, 0);
+  assert.equal(claudeCalls(toClaude), 1);
+  assert.deepEqual(codexCalls(toClaude), []);
+
+  const toCodex = prepared();
+  refusingClaude(toCodex);
+  fakeCodex(toCodex, { implement: [IMPLEMENTED] });
+  assert.equal(implementAt(toCodex, ["--provider", "codex"]).status, 0);
+  assert.equal(claudeCalls(toCodex), 0);
+  assert.deepEqual(codexCalls(toCodex).map(({ role }) => role), ["implement"]);
+});
+
+test("a --provider value other than claude or codex prints the usage and exits 2 on each of the six actions", () => {
+  const f = prepared();
+  for (const action of ["implement", "review", "repair", "reread", "continue", "run"]) {
+    const result = run(f, [action, "--worktree", worktreeOf(f), "--provider", "gpt"]);
+    assert.equal(result.status, 2, action);
+    assert.equal(result.stdout, "", action);
+    assert.match(result.stderr, /^usage: /, action);
+  }
+});
+
+test("implement records thread_id as implement.session_id, its provider, and the last agent_message as the reply", () => {
+  const f = codexImplemented();
+  const stored = launchRecord(worktreeOf(f));
+  assert.equal(stored.provider, "codex");
+  assert.equal(implementRecordOf(f).session_id, "t-impl");
+  assert.equal(implementRecordOf(f).reply, "implemented the change");
+});
+
+test("an implement whose codex run holds an error item and exits 0 succeeds", () => {
+  const f = prepared();
+  fakeCodex(f, { implement: [{ ...IMPLEMENTED, errorItem: true }] });
+  const result = implementAt(f, ["--provider", "codex"]);
+  assert.equal(result.status, 0, result.stdout);
+  const out = outputOf(result);
+  assert.equal(out.ok, true);
+  assert.equal(out.session_id, "t-impl");
+  assert.deepEqual(out.usage, USAGE);
+  assert.ok(!("cost_usd" in out));
+  assert.equal(typeof out.duration_ms, "number");
+});
+
+test("a codex run that exits 0 without turn.completed, or exits non-zero, stops with child-failed naming codex exec", () => {
+  for (const turn of [{ ...IMPLEMENTED, noTurn: true }, { ...IMPLEMENTED, exit: 3 }]) {
+    const f = prepared();
+    fakeCodex(f, { implement: [turn] });
+    const out = assertStopped(implementAt(f, ["--provider", "codex"]), "child-failed");
+    assert.match(String(out.detail), /codex exec/, JSON.stringify(turn));
+  }
+});
+
+test("after codex is stopped before thread.started, the next implement starts a new session", () => {
+  const f = prepared();
+  fakeCodex(f, { implement: [{ exit: 3 }, IMPLEMENTED] });
+  assertStopped(implementAt(f, ["--provider", "codex"]), "child-failed");
+  assert.ok(!("session_id" in implementRecordOf(f)));
+  assert.equal(implementAt(f).status, 0);
+  assert.deepEqual(codexCalls(f).map(({ role }) => role), ["implement", "implement"]);
+});
+
+test("after launch.ts is ended by SIGTERM while codex runs past thread.started, launch.json holds the thread id and the next implement resumes it", async () => {
+  const f = prepared();
+  fakeCodex(f, { implement: [{ thread: "t-held", hang: true }], resume: [{ thread: "t-held", change: true, message: "resumed" }] });
+  const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "codex"], {
+    stdio: ["ignore", "ignore", "ignore"],
+    env: isolatedEnv({ PATH: `${f.bin}:${process.env.PATH}`, LOGS: f.logs, NODE: process.execPath, LAUNCH_CAPTURE_ADAPTER: join(f.bin, FAKE_ADAPTER) }),
+  });
+  const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
+  try {
+    const recorded = () => existsSync(join(f.logs, "codex-hanging")) && implementRecordOf(f).session_id === "t-held";
+    assert.ok(await waitFor(recorded, 20_000), "launch.json holds the thread id while codex still runs");
+    child.kill("SIGTERM");
+    assert.equal(await closed, 143);
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
+  assert.equal(implementRecordOf(f).session_id, "t-held");
+  const result = implementAt(f);
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(outputOf(result).resumed, true);
+  const resumed = codexCalls(f).filter(({ role }) => role === "resume");
+  assert.equal(resumed.length, 1);
+  assert.deepEqual(resumed[0].args.slice(0, 3), ["exec", "resume", "t-held"]);
+});
+
+test("after a resume that ends with no rollout found for thread id, implement starts a new codex session", () => {
+  const f = prepared();
+  fakeCodex(f, {
+    implement: [{ thread: "t-gone", exit: 3 }, { thread: "t-new", change: true, message: "started again" }],
+    resume: [{ exit: 1, stderr: "Error: no rollout found for thread id t-gone\n" }],
+  });
+  assertStopped(implementAt(f, ["--provider", "codex"]), "child-failed");
+  assert.equal(implementRecordOf(f).session_id, "t-gone");
+  const result = implementAt(f);
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(codexCalls(f).map(({ role }) => role), ["implement", "resume", "implement"]);
+  assert.equal(codexCalls(f)[1].args[2], "t-gone");
+  assert.equal(implementRecordOf(f).session_id, "t-new");
+  assert.equal(launchRecord(worktreeOf(f)).provider, "codex");
+});
+
+test("review reads findings from the last agent_message JSON, and asks a review whose message has no such shape once more with codex exec resume <its id>", () => {
+  const f = codexImplemented();
+  fakeCodex(f, {
+    self: [{ thread: "t-self", message: "prose, not JSON" }],
+    again: [{ thread: "t-self", message: findingsOf([]) }],
+    independent: [{ thread: "t-ind", message: findingsOf([REQUIRED]) }],
+  });
+  const result = run(f, ["review", "--worktree", worktreeOf(f)]);
+  assert.equal(result.status, 0, result.stdout);
+  const out = outputOf(result) as Record<string, unknown> & { reviews: Record<string, Record<string, unknown>>; required: Record<string, unknown>[] };
+  assert.equal(out.verdict, "rejected");
+  assert.deepEqual(out.required.map(({ key }) => key), ["1-independent-1"]);
+  assert.deepEqual(out.reviews.self.usage, USAGE);
+  assert.ok(!("cost_usd" in out.reviews.self));
+  const calls = codexCalls(f);
+  const self = calls.find(({ role }) => role === "self");
+  const again = calls.filter(({ role }) => role === "again");
+  assert.deepEqual(self?.args.slice(0, 3), ["exec", "fork", "t-impl"]);
+  assert.equal(again.length, 1);
+  assert.deepEqual(again[0].args.slice(0, 3), ["exec", "resume", "t-self"]);
+  assert.ok(again[0].args.includes("--output-schema"));
+});
+
+test("run on a worktree implemented with codex keeps using codex without a flag or CODEX_THREAD_ID, reads previous from the second review, and returns provider, usage, and a 0 cost_usd", () => {
+  const f = codexImplemented();
+  refusingClaude(f);
+  const previous = (state: string) => [{ key: "1-independent-1", state, reason: `seen ${state}` }];
+  fakeCodex(f, {
+    self: [{ thread: "t-self-1", message: findingsOf([]) }, { thread: "t-self-2", message: findingsOf([], { previous: previous("fixed") }) }],
+    independent: [
+      { thread: "t-ind-1", message: findingsOf([REQUIRED]) },
+      { thread: "t-ind-2", message: findingsOf([], { previous: previous("fixed") }) },
+    ],
+    resume: [{ thread: "t-impl", change: true, message: "repaired" }],
+  });
+  const result = run(f, ["run", "--worktree", worktreeOf(f)]);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const out = outputOf(result) as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  assert.equal(claudeCalls(f), 0);
+  assert.deepEqual(out.steps.map(({ action }) => action), ["review", "repair", "review"]);
+  assert.equal(out.verdict, "accepted");
+  assert.equal(out.provider, "codex");
+  assert.equal(out.cost_usd, 0);
+  assert.deepEqual(out.usage, { input_tokens: 50, cached_input_tokens: 20, output_tokens: 10 });
+  for (const step of out.steps) {
+    assert.ok(!("cost_usd" in step), JSON.stringify(step));
+    assert.equal(typeof step.usage, "object", JSON.stringify(step));
+  }
+  const repairCall = codexCalls(f).find(({ role }) => role === "resume");
+  assert.deepEqual(repairCall?.args.slice(0, 3), ["exec", "resume", "t-impl"]);
+  assert.equal(launchRecord(worktreeOf(f)).provider, "codex");
+});
+
+test("a --provider that differs from the recorded provider stops with provider-mismatch naming both, without starting a child", () => {
+  const f = codexImplemented();
+  refusingClaude(f);
+  fakeCodex(f, {});
+  for (const action of ["implement", "review", "repair", "reread", "continue", "run"]) {
+    const out = assertStopped(run(f, [action, "--worktree", worktreeOf(f), "--provider", "claude"]), "provider-mismatch");
+    assert.match(String(out.detail), /codex/, action);
+    assert.match(String(out.detail), /claude/, action);
+    if (action === "run") assert.equal(out.provider, "codex");
+  }
+  assert.equal(claudeCalls(f), 0);
+  assert.deepEqual(codexCalls(f), []);
+});
+
+test("implement --fresh with a different --provider starts that provider and records it", () => {
+  const f = codexImplemented();
+  answeringClaude(f);
+  const result = implementAt(f, ["--fresh", "--provider", "claude"]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(claudeCalls(f), 1);
+  assert.equal(launchRecord(worktreeOf(f)).provider, "claude");
+});
+
+test("a launch.json with implement.session_id and no provider is treated as claude, so --provider codex stops with provider-mismatch", () => {
+  const f = prepared();
+  answeringClaude(f);
+  assert.equal(implementAt(f).status, 0);
+  const path = launchPathOf(f);
+  const stored = JSON.parse(readFileSync(path, "utf8"));
+  delete stored.provider;
+  writeFileSync(path, JSON.stringify(stored));
+  assertStopped(run(f, ["review", "--worktree", worktreeOf(f), "--provider", "codex"]), "provider-mismatch");
+});
+
+test("a launch.ts that ended leaving a codex group running makes the next action stop with child-left-running naming codex", () => {
+  const f = codexImplemented();
+  const left = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+  try {
+    const pid = spawnSync("true").pid as number;
+    mkdirSync(holdersOf(f), { recursive: true });
+    writeFileSync(holderFile(f, pid), JSON.stringify({ pid, action: "implement", at: "2026-12-03T00:00:00.000Z" }));
+    writeFileSync(holderFile(f, pid, ".children"), JSON.stringify([left.pid]));
+    const out = assertStopped(run(f, ["agree", "--worktree", worktreeOf(f)]), "child-left-running");
+    assert.match(String(out.detail), /ended and left codex running on /);
+    for (const phrase of ["A codex that launch.ts ended", "end each group that is codex", "no process in those groups is codex."]) {
+      assert.ok(String(out.detail).includes(phrase), phrase);
+    }
+    assert.deepEqual((out.holder as Record<string, unknown>).children, [left.pid]);
+  } finally {
+    left.kill("SIGKILL");
+  }
+});
+
+test("a worktree recorded as claude keeps starting claude while CODEX_THREAD_ID is set and no --provider is given", () => {
+  const f = prepared();
+  answeringClaude(f);
+  assert.equal(implementAt(f).status, 0);
+  fakeCodex(f, {});
+  const result = run(f, ["review", "--worktree", worktreeOf(f)], { CODEX_THREAD_ID: "parent-thread" });
+  assert.ok(claudeCalls(f) > 1, result.stdout);
+  assert.deepEqual(codexCalls(f), []);
+});
+
+test("launch.ts passes -m to codex only when --model is given", () => {
+  const plain = prepared();
+  fakeCodex(plain, { implement: [IMPLEMENTED] });
+  assert.equal(implementAt(plain, ["--provider", "codex"]).status, 0);
+  assert.ok(!codexCalls(plain)[0].args.includes("-m"));
+  assert.ok(!codexCalls(plain)[0].args.includes("opus"));
+
+  const given = prepared();
+  fakeCodex(given, { implement: [IMPLEMENTED] });
+  assert.equal(implementAt(given, ["--provider", "codex", "--model", "gpt-5.5"]).status, 0);
+  const { args } = codexCalls(given)[0];
+  assert.equal(args[args.indexOf("-m") + 1], "gpt-5.5");
+});

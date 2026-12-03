@@ -85,6 +85,7 @@ type RunOut = {
   required: Record<string, unknown>[];
   rounds: number;
   steps: Record<string, unknown>[];
+  provider: string;
   cost_usd: number;
   launch_file: string | null;
   reason?: string;
@@ -106,7 +107,8 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
     { action: out.action, ok: out.ok, verdict: out.verdict, required: out.required, rounds: out.rounds },
     { action: "run", ok: true, verdict: "accepted", required: [], rounds: 1 },
   );
-  assert.deepEqual(Object.keys(out), ["action", "ok", "verdict", "required", "rounds", "steps", "cost_usd", "launch_file"]);
+  assert.deepEqual(Object.keys(out), ["action", "ok", "verdict", "required", "rounds", "steps", "provider", "cost_usd", "launch_file"]);
+  assert.equal(out.provider, "claude");
   assert.equal(out.launch_file, launchPathOf(f));
   assert.equal(JSON.parse(readFileSync(String(out.launch_file), "utf8")).implement.reply, "run implement reply");
   assert.deepEqual(out.steps, [

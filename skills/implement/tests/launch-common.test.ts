@@ -156,6 +156,7 @@ const keepsImplementStart = (f: Fixture, before: string): void => {
   assert.equal(typeof after.implement.started_at, "string");
   assert.deepEqual(after, {
     ...earlier,
+    provider: "claude",
     implement: { session_id: args[args.indexOf("--session-id") + 1], issue_digest: earlier.issue_digest, started_at: after.implement.started_at },
   });
 };
@@ -275,7 +276,7 @@ test("--fresh twice, --fresh with a value, or --fresh on another action prints t
     assert.match(result.stderr, /^usage: /, args.join(" "));
   }
   assert.deepEqual(implementCalls(f), []);
-  assert.ok(run(f, []).stderr.includes("launch.ts implement --worktree <abs path> [--model <name>] [--effort <level>] [--fresh]\n"));
+  assert.ok(run(f, []).stderr.includes("launch.ts implement --worktree <abs path> [--model <name>] [--effort <level>] [--provider claude|codex] [--fresh]\n"));
 });
 
 const deadPid = (): number => spawnSync("true").pid as number;
@@ -283,7 +284,7 @@ const deadPid = (): number => spawnSync("true").pid as number;
 const unreadableDetail = (file: string, worktree: string): string =>
   `The record ${file} of a launch.ts working on ${worktree} cannot be read. Confirm with \`ps -axo pid,pgid,command\`, run outside any sandbox, that no launch.ts and no claude it started is running on ${worktree}. Then delete ${file} and call again.`;
 
-test("after launch.ts is killed and then its claude process alone ends while the child in its group runs, an action stops with claude-left-running", async () => {
+test("after launch.ts is killed and then its claude process alone ends while the child in its group runs, an action stops with child-left-running", async () => {
   const f = prepared();
   const waiting = await killedLaunch(f);
   try {
@@ -291,7 +292,7 @@ test("after launch.ts is killed and then its claude process alone ends while the
     process.kill(claude, "SIGKILL");
     assert.ok(await waitFor(() => !isRunning(claude), 5_000));
     assert.ok(groupRunning(claude));
-    assertStopped(agree(f), "claude-left-running");
+    assertStopped(agree(f), "child-left-running");
   } finally {
     endWaiting(f, waiting);
   }

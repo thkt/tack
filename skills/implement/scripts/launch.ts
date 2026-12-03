@@ -7,9 +7,9 @@ import { gateLocation, git, LAUNCH_FILE } from "../../../hooks/_lib/gate_record.
 import { endAll } from "./claude-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import { isMainModule } from "../../_lib/entry-point.ts";
-import { digestOf, gateAt, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { digestOf, gateAt, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { capture, endCapture } from "./capture.ts";
-import { agree, continueWork, implement, repair, reread, review, runFields, runRounds } from "./rounds.ts";
+import { agree, continueWork, implement, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
 import { body, publish, publishable, published } from "./publish.ts";
 
 export const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
@@ -157,11 +157,12 @@ const prepare = (argv: string[]): Result | null => {
 };
 
 const WORKTREE_FLAGS = ["--worktree"];
-const CHILD_FLAGS = [...WORKTREE_FLAGS, "--model", "--effort"];
+const CHILD_FLAGS = [...WORKTREE_FLAGS, "--model", "--effort", "--provider"];
 const FLAG_USAGE: Record<string, string> = {
   "--worktree": "--worktree <abs path>",
   "--model": "[--model <name>]",
   "--effort": "[--effort <level>]",
+  "--provider": "[--provider claude|codex]",
   "--fresh": "[--fresh]",
 };
 
@@ -199,7 +200,9 @@ const worktreeCall = (argv: string[], spec: HeldAction): WorktreeCall | null => 
   if (!flags || !worktree || !isAbsolute(worktree)) return null;
   const effort = flags["--effort"];
   if (effort !== undefined && !EFFORTS.includes(effort)) return null;
-  return { worktree, model: flags["--model"] ?? "opus", effort, fresh: Object.hasOwn(flags, "--fresh") };
+  const provider = flags["--provider"];
+  if (provider !== undefined && !isProvider(provider)) return null;
+  return { worktree, model: flags["--model"], effort, fresh: Object.hasOwn(flags, "--fresh"), provider };
 };
 
 const gateDirOf = (worktree: string): string | null => {
@@ -207,8 +210,8 @@ const gateDirOf = (worktree: string): string | null => {
   return gate !== null && statSync(gate.dir, { throwIfNoEntry: false })?.isDirectory() ? gate.dir : null;
 };
 
-const holderStopped = (action: string, worktree: string, { reason, detail, holder }: HolderStop): Result => {
-  const extra = action === "run" ? runFields(worktree, [], 0) : {};
+const holderStopped = (action: string, call: WorktreeCall, { reason, detail, holder }: HolderStop): Result => {
+  const extra = action === "run" ? runFields(call.worktree, [], runProviderOf(call)) : {};
   return stopped(action, reason, detail, holder === undefined ? extra : { ...extra, holder });
 };
 
@@ -221,7 +224,7 @@ const actOn = async (action: string, argv: string[]): Promise<Result | null> => 
   const gateDir = gateDirOf(call.worktree);
   if (gateDir === null) return spec.act(call);
   const held = hold(gateDir, action, call.worktree);
-  if ("reason" in held) return holderStopped(action, call.worktree, held);
+  if ("reason" in held) return holderStopped(action, call, held);
   setHolding(held);
   const result = await spec.act(call);
   held.release();

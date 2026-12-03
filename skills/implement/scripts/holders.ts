@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { LAUNCH_FILE } from "../../../hooks/_lib/gate_record.ts";
 
 export const HOLDERS_DIR = "launch-holders";
 const RECORD_NAME = /^[1-9][0-9]*\.json$/;
@@ -54,7 +55,7 @@ const recordOf = (value: unknown, n: number): { pid: number; action: string; at:
   return pid === n && typeof action === "string" && typeof at === "string" ? { pid, action, at } : null;
 };
 
-const STOP_ORDER = ["busy", "claude-left-running", "holder-unreadable"] as const;
+const STOP_ORDER = ["busy", "child-left-running", "holder-unreadable"] as const;
 type StopKind = (typeof STOP_ORDER)[number];
 type Judged = { kind: StopKind; n: number; holder: Record<string, unknown> };
 
@@ -72,21 +73,28 @@ const judge = (dir: string, name: string): Judged | null => {
   if (children !== undefined && !(Array.isArray(children) && children.every((pid) => Number.isInteger(pid) && pid > 0))) {
     return { kind: "holder-unreadable", n, holder: { file: childrenFile } };
   }
-  const claude = (children ?? []).filter(groupRunning);
-  if (claude.length > 0) return { kind: "claude-left-running", n, holder: { ...held, claude } };
+  const running = (children ?? []).filter(groupRunning);
+  if (running.length > 0) return { kind: "child-left-running", n, holder: { ...held, children: running } };
   removeFile(file);
   removeFile(childrenFile);
   return null;
 };
 
-const detailOf = (kind: StopKind, holder: Record<string, unknown>, worktree: string): string => {
-  const { file, pid, action, at, claude } = holder;
+const providerNameOf = (gateDir: string): string => {
+  const stored = readJson(join(gateDir, LAUNCH_FILE));
+  const record = typeof stored === "object" && stored !== null ? (stored as Record<string, unknown>) : {};
+  return record.provider === "codex" ? "codex" : "claude";
+};
+
+const detailOf = (kind: StopKind, holder: Record<string, unknown>, worktree: string, gateDir: string): string => {
+  const { file, pid, action, at, children } = holder;
   if (kind === "busy") {
     return `launch.ts ${action} (pid ${pid}, started ${at}) is working on ${worktree}. Wait for it to end, or end it, and call again. Its record is ${file}. Delete the record only when \`ps -p ${pid} -o command=\`, run outside any sandbox, shows a process that is not launch.ts.`;
   }
-  if (kind === "claude-left-running") {
-    const ids = (claude as number[]).join(", ");
-    return `launch.ts ${action} (pid ${pid}, started ${at}) ended and left claude running on ${worktree}. Process group ids still running: ${ids}. A claude that launch.ts ended on a signal is gone within a second, so call again first. If the groups stay, list their processes with \`ps -axo pid,pgid,command\`, run outside any sandbox, end each group that is claude with \`kill -TERM -- -<id>\`, and call again. Its record is ${file}. Delete the record only when ps shows that no process in those groups is claude.`;
+  if (kind === "child-left-running") {
+    const ids = (children as number[]).join(", ");
+    const name = providerNameOf(gateDir);
+    return `launch.ts ${action} (pid ${pid}, started ${at}) ended and left ${name} running on ${worktree}. Process group ids still running: ${ids}. A ${name} that launch.ts ended on a signal is gone within a second, so call again first. If the groups stay, list their processes with \`ps -axo pid,pgid,command\`, run outside any sandbox, end each group that is ${name} with \`kill -TERM -- -<id>\`, and call again. Its record is ${file}. Delete the record only when ps shows that no process in those groups is ${name}.`;
   }
   return `The record ${file} of a launch.ts working on ${worktree} cannot be read. Confirm with \`ps -axo pid,pgid,command\`, run outside any sandbox, that no launch.ts and no claude it started is running on ${worktree}. Then delete ${file} and call again.`;
 };
@@ -118,7 +126,7 @@ export const hold = (gateDir: string, action: string, worktree: string): Holding
   }
   if (first !== null) {
     release();
-    return { reason: first.kind, detail: detailOf(first.kind, first.holder, worktree), holder: first.holder };
+    return { reason: first.kind, detail: detailOf(first.kind, first.holder, worktree, gateDir), holder: first.holder };
   }
   let children: number[] = [];
   const rewrite = () => {

@@ -91,10 +91,10 @@ test("each unhyphenated reason appears as a double-quoted literal in a script", 
   }
 });
 
-test("the extraction finds 66 reasons, 64 hyphenated plus busy and disagreement", () => {
+test("the extraction finds 67 reasons, 65 hyphenated plus busy and disagreement", () => {
   const reasons = extractReasons();
-  assert.equal(reasons.length, 66);
-  assert.equal(reasons.filter((reason) => reason.includes("-")).length, 64);
+  assert.equal(reasons.length, 67);
+  assert.equal(reasons.filter((reason) => reason.includes("-")).length, 65);
 });
 
 test("every name on the not-a-reason list appears as a double-quoted literal in a script", () => {

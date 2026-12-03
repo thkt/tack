@@ -12,4 +12,4 @@
 
 - shebangと、linterか型の検査へのdirective。`/// <reference types="node" />`がその例である
 - thktがPRで認めた、`why-not:`か`source:`で始まる1行のコメント。`why-not:`は、コード、名前、テストの名前では示せない、禁止の理由だけを書く。`source:`は、`rules/development/SOURCING.md`が求める出典のURLだけを書く
-- `scripts/feedback-loop/`の下のfile。thkt/feedback-loopが生成するので、直接は編集しない
+- `scripts/rein/`の下のfile。thkt/reinが生成するので、直接は編集しない

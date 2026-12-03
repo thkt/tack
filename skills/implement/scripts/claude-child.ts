@@ -41,7 +41,6 @@ export const endGroup = (pid: number, name: NodeJS.Signals) => {
   }
 };
 export const sessionGroups = (listing: string, roots: Iterable<number>, launcherPid: number): Set<number> => {
-  // Each detached session leads its own process group, even when ps is unavailable.
   const groups = new Set(roots);
   const pending = [...groups];
   const children = new Map<number, { pid: number; group: number }[]>();

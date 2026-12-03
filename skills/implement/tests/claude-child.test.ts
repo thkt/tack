@@ -380,7 +380,6 @@ test("a missing grandchild group fails the five-second check and the test stops 
   const dir = mkdtempSync(join(tmpdir(), "missed-grandchild-"));
   const pidFile = join(dir, "pid");
   try {
-    // Return an empty process list, retaining the grandchild PID for inspection after cleanup.
     writeFileSync(join(dir, "ps"), `#!/bin/sh
 for file in "$TMPDIR"/session-stop-*/grandchild; do
   if test -f "$file"; then cp "$file" "$TMPDIR/pid"; fi

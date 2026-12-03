@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { waitFor } from "./_launch-fixture.ts";
 import { checkSessionStop, cleanGrandchild, isAlive } from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -317,7 +318,11 @@ test("runClaudeOnce times out and ends claude when ps exits 1", async () => {
     assert.equal(outcome.code, null);
   } finally {
     clearTimeout(timer);
-    if (pid && isAlive(pid)) process.kill(pid, "SIGKILL");
+    if (pid && isAlive(pid)) {
+      const childPid = pid;
+      process.kill(childPid, "SIGKILL");
+      await waitFor(() => !isAlive(childPid), 2000);
+    }
     rmSync(dirname(bin), { recursive: true, force: true });
   }
 });
@@ -376,7 +381,7 @@ process.kill = (pid, signal) => {
   }
 });
 
-test("a missing grandchild group fails the five-second check and the test stops the survivor", { timeout: 20_000 }, () => {
+test("a missing grandchild group fails the five-second check and the test stops the survivor", { timeout: 20_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "missed-grandchild-"));
   const pidFile = join(dir, "pid");
   try {
@@ -392,7 +397,7 @@ exit 0
     assert.equal(result.status, 1, result.stderr);
     const pid = Number(readFileSync(pidFile, "utf8"));
     assert.ok(result.stderr.includes(`grandchild ${pid} still exists`), result.stderr);
-    assert.ok(!isAlive(pid), "grandchild survived test cleanup");
+    assert.ok(await waitFor(() => !isAlive(pid), 5000), "grandchild survived test cleanup");
   } finally {
     cleanGrandchild(pidFile);
     rmSync(dir, { recursive: true, force: true });

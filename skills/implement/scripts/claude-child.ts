@@ -30,6 +30,7 @@ export interface ChildOutcome {
   stderr: string;
   timedOut: boolean;
   durationMs: number;
+  sessionError?: string;
 }
 
 const runningChildren = new Set<number>();

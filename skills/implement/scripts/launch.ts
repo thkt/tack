@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { gateLocation, git, LAUNCH_FILE } from "../../../hooks/_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
+import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import { isMainModule } from "../../_lib/entry-point.ts";
 import { digestOf, gateAt, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
@@ -175,12 +176,12 @@ interface HeldAction {
 
 const HELD_ACTIONS: Record<string, HeldAction> = {
   implement: { flags: CHILD_FLAGS, switches: ["--fresh"], act: implement, end: [endAll, endCapture] },
-  review: { flags: CHILD_FLAGS, act: review, end: [endAll] },
+  review: { flags: CHILD_FLAGS, act: review, end: [endAll, removeSchemaDirs] },
   repair: { flags: CHILD_FLAGS, act: repair, end: [endAll, endCapture] },
   agree: { flags: WORKTREE_FLAGS, act: agree },
   reread: { flags: CHILD_FLAGS, act: reread, end: [endAll, endCapture] },
   continue: { flags: CHILD_FLAGS, act: continueWork, end: [endAll, endCapture] },
-  run: { flags: CHILD_FLAGS, act: runRounds, end: [endAll, endCapture] },
+  run: { flags: CHILD_FLAGS, act: runRounds, end: [endAll, removeSchemaDirs, endCapture] },
   publishable: { flags: WORKTREE_FLAGS, act: publishable },
   published: { flags: WORKTREE_FLAGS, act: published },
   body: { flags: WORKTREE_FLAGS, act: body },

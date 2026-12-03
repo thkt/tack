@@ -96,7 +96,7 @@ const detailOf = (kind: StopKind, holder: Record<string, unknown>, worktree: str
     const name = providerNameOf(gateDir);
     return `launch.ts ${action} (pid ${pid}, started ${at}) ended and left ${name} running on ${worktree}. Process group ids still running: ${ids}. A ${name} that launch.ts ended on a signal is gone within a second, so call again first. If the groups stay, list their processes with \`ps -axo pid,pgid,command\`, run outside any sandbox, end each group that is ${name} with \`kill -TERM -- -<id>\`, and call again. Its record is ${file}. Delete the record only when ps shows that no process in those groups is ${name}.`;
   }
-  return `The record ${file} of a launch.ts working on ${worktree} cannot be read. Confirm with \`ps -axo pid,pgid,command\`, run outside any sandbox, that no launch.ts and no claude it started is running on ${worktree}. Then delete ${file} and call again.`;
+  return `The record ${file} of a launch.ts working on ${worktree} cannot be read. Confirm with \`ps -axo pid,pgid,command\`, run outside any sandbox, that no launch.ts and no ${providerNameOf(gateDir)} it started is running on ${worktree}. Then delete ${file} and call again.`;
 };
 
 export const hold = (gateDir: string, action: string, worktree: string): Holding | HolderStop => {

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -30,6 +30,7 @@ interface CodexTurn {
   errorItem?: boolean;
   noTurn?: boolean;
   hang?: boolean;
+  breakLaunch?: string;
   exit?: number;
   stderr?: string;
 }
@@ -56,9 +57,13 @@ const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : 
 fs.appendFileSync(log, role + " " + JSON.stringify({ args, stdin, env: { CODEX_THREAD_ID: process.env.CODEX_THREAD_ID ?? null } }) + "\\n");
 const turn = (JSON.parse(fs.readFileSync(logs + "/codex-plan.json", "utf8"))[role] || [])[index] || {};
 const say = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
+if (turn.breakLaunch) {
+  fs.rmSync(turn.breakLaunch);
+  fs.mkdirSync(turn.breakLaunch);
+}
+if (turn.hang) fs.appendFileSync(logs + "/codex-hanging", process.pid + "\\n");
 if (turn.thread) say({ type: "thread.started", thread_id: turn.thread });
 if (turn.hang) {
-  fs.writeFileSync(logs + "/codex-hanging", String(process.pid));
   const until = Date.now() + 30000;
   while (Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   process.exit(4);
@@ -104,13 +109,30 @@ const claudeCalls = (f: Fixture): number =>
 const implementAt = (f: Fixture, args: string[] = [], env: Record<string, string> = {}) =>
   run(f, ["implement", "--worktree", worktreeOf(f), ...args], env);
 
-const endHanging = (f: Fixture): void => {
+const hangingPids = (f: Fixture): number[] => {
   const file = join(f.logs, "codex-hanging");
-  if (!existsSync(file)) return;
-  try {
-    process.kill(Number(readFileSync(file, "utf8")), "SIGKILL");
-  } catch {}
+  return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : [];
 };
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const endHanging = (f: Fixture): void => {
+  for (const pid of hangingPids(f)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
+};
+
+const launchEnvOf = (f: Fixture, extra: Record<string, string> = {}) =>
+  isolatedEnv({ PATH: `${f.bin}:${process.env.PATH}`, LOGS: f.logs, NODE: process.execPath, LAUNCH_CAPTURE_ADAPTER: join(f.bin, FAKE_ADAPTER), ...extra });
 
 const IMPLEMENTED: CodexTurn = { thread: "t-impl", change: true, message: "implemented the change" };
 
@@ -222,14 +244,15 @@ test("after launch.ts is ended by SIGTERM while codex runs past thread.started, 
   fakeCodex(f, { implement: [{ thread: "t-held", hang: true }], resume: [{ thread: "t-held", change: true, message: "resumed" }] });
   const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "codex"], {
     stdio: ["ignore", "ignore", "ignore"],
-    env: isolatedEnv({ PATH: `${f.bin}:${process.env.PATH}`, LOGS: f.logs, NODE: process.execPath, LAUNCH_CAPTURE_ADAPTER: join(f.bin, FAKE_ADAPTER) }),
+    env: launchEnvOf(f),
   });
   const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
   try {
-    const recorded = () => existsSync(join(f.logs, "codex-hanging")) && implementRecordOf(f).session_id === "t-held";
+    const recorded = () => hangingPids(f).length === 1 && implementRecordOf(f).session_id === "t-held";
     assert.ok(await waitFor(recorded, 20_000), "launch.json holds the thread id while codex still runs");
     child.kill("SIGTERM");
     assert.equal(await closed, 143);
+    assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "the codex launch.ts started ends within 5 seconds");
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");
     endHanging(f);
@@ -271,7 +294,11 @@ test("review reads findings from the last agent_message JSON, and asks a review 
   const out = outputOf(result) as Record<string, unknown> & { reviews: Record<string, Record<string, unknown>>; required: Record<string, unknown>[] };
   assert.equal(out.verdict, "rejected");
   assert.deepEqual(out.required.map(({ key }) => key), ["1-independent-1"]);
-  assert.deepEqual(out.reviews.self.usage, USAGE);
+  const twice = { input_tokens: 20, cached_input_tokens: 8, output_tokens: 4 };
+  assert.deepEqual(out.reviews.self.usage, twice);
+  assert.deepEqual(out.reviews.independent.usage, USAGE);
+  const stored = launchRecord(worktreeOf(f)) as { reviews: Record<string, Record<string, unknown>>[] };
+  assert.deepEqual(stored.reviews[stored.reviews.length - 1].self.usage, twice);
   assert.ok(!("cost_usd" in out.reviews.self));
   const calls = codexCalls(f);
   const self = calls.find(({ role }) => role === "self");
@@ -402,4 +429,58 @@ test("launch.ts passes -m to codex only when --model is given", () => {
   assert.equal(implementAt(given, ["--provider", "codex", "--model", "gpt-5.5"]).status, 0);
   const { args } = codexCalls(given)[0];
   assert.equal(args[args.indexOf("-m") + 1], "gpt-5.5");
+});
+
+test("after launch.ts is ended by SIGTERM while both review codex runs wait, its TMPDIR holds no launch-codex-schema- directory and both codex runs end", async () => {
+  const f = codexImplemented();
+  const temp = join(f.root, "launch-tmp");
+  mkdirSync(temp);
+  fakeCodex(f, { self: [{ thread: "t-self", hang: true }], independent: [{ thread: "t-ind", hang: true }] });
+  const child = spawn(SCRIPT, ["review", "--worktree", worktreeOf(f)], { stdio: ["ignore", "ignore", "ignore"], env: launchEnvOf(f, { TMPDIR: temp }) });
+  const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
+  const schemaDirs = () => readdirSync(temp).filter((name) => name.startsWith("launch-codex-schema-"));
+  try {
+    assert.ok(await waitFor(() => hangingPids(f).length === 2, 20_000), "both review codex runs started");
+    assert.equal(schemaDirs().length, 2, "the schema directory of each review exists before the signal");
+    child.kill("SIGTERM");
+    assert.equal(await closed, 143);
+    assert.deepEqual(schemaDirs(), []);
+    assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "both codex runs end within 5 seconds");
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+    endHanging(f);
+  }
+});
+
+test("when launch.json cannot be written at thread.started, implement ends codex within 5 seconds and stops with child-failed, exiting 1", async () => {
+  const f = prepared();
+  fakeCodex(f, { implement: [{ breakLaunch: launchPathOf(f), thread: "t-lost", hang: true }] });
+  const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "codex"], { stdio: ["ignore", "pipe", "ignore"], env: launchEnvOf(f) });
+  let stdout = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    stdout += chunk;
+  });
+  const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
+  try {
+    assert.ok(await waitFor(() => hangingPids(f).length === 1, 20_000), "codex started and printed its pid");
+    assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "the codex launch.ts started ends within 5 seconds");
+    assert.ok(await waitFor(() => child.exitCode !== null, 5_000), "launch.ts ends within 5 seconds after codex");
+    assert.equal(await closed, 1);
+    const out = JSON.parse(stdout.trim()) as Record<string, unknown>;
+    assert.equal(out.reason, "child-failed");
+    assert.match(String(out.detail), /could not write the thread id t-lost to launch\.json/);
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+    endHanging(f);
+  }
+});
+
+test("on a worktree whose launch.json records codex, holder-unreadable names codex and not claude as the process to look for", () => {
+  const f = codexImplemented();
+  mkdirSync(holdersOf(f), { recursive: true });
+  const pid = spawnSync("true").pid as number;
+  writeFileSync(holderFile(f, pid), "not json");
+  const out = assertStopped(run(f, ["agree", "--worktree", worktreeOf(f)]), "holder-unreadable");
+  assert.ok(String(out.detail).includes("no launch.ts and no codex it started"), String(out.detail));
+  assert.ok(!String(out.detail).includes("no claude it started"), String(out.detail));
 });

@@ -89,6 +89,7 @@ const tailOf = (outcome: ChildOutcome): string => oneLine(outcome.stderr.split("
 
 const failureOf = (outcome: Outcome): string | null => {
   const command = COMMAND[outcome.provider];
+  if (outcome.sessionError !== undefined) return `${outcome.sessionError}. launch.ts ended ${command}.`;
   if (outcome.timedOut) return `${command} was ended at its ${CHILD_TIMEOUT_MS} ms limit. ${tailOf(outcome)}`;
   if (outcome.code !== 0) return `${command} exited ${outcome.code}. ${tailOf(outcome)}`;
   return null;
@@ -336,7 +337,9 @@ const runReview = async (
   if (!nonEmpty(first.session_id)) return `${unshaped}, and the JSON has no session_id to ask again in.`;
   const again = replyOf(await runChild(provider, { ...run, prompt: GIVE_REPLY, resume: first.session_id, fork: undefined }));
   if (typeof again === "string") return `${unshaped}; asked once more, ${again}`;
-  return reviewOf(provider, again, keys, published) ?? `${unshaped}, also after asking once more.`;
+  const answered = reviewOf(provider, again, keys, published);
+  if (answered === null) return `${unshaped}, also after asking once more.`;
+  return provider === "codex" ? { ...answered, usage: addUsage(addUsage(NO_USAGE, first.usage), again.usage) } : answered;
 };
 
 const recordOf = ({ session_id, verdict, findings, previous, verified, assessments, documents, handoff, usage }: Review) => ({
@@ -830,8 +833,9 @@ const totalOf = (provider: Provider, steps: Record<string, unknown>[]) => {
 export const runProviderOf = (call: WorktreeCall): Provider =>
   recordedProviderOf(preparedAt(call.worktree)?.stored ?? {}) ?? chosenProviderOf(call.provider);
 
-export const runFields = (worktree: string, steps: Record<string, unknown>[], provider: Provider): Record<string, unknown> => {
-  const stored = preparedAt(worktree)?.stored ?? {};
+export const runFields = (
+  worktree: string, steps: Record<string, unknown>[], provider: Provider, stored: Record<string, unknown> = preparedAt(worktree)?.stored ?? {},
+): Record<string, unknown> => {
   const current = currentReviewOf(stored);
   return {
     verdict: current?.verdict ?? null,
@@ -856,8 +860,12 @@ const progressOf = (provider: Provider, step: Record<string, unknown>, steps: Re
 
 export const runRounds = async (call: WorktreeCall): Promise<Result> => {
   const { worktree, model, effort } = call;
-  const provider = providerOf(call, preparedAt(worktree)?.stored ?? {});
-  if (typeof provider !== "string") return runOutput(worktree, [], runProviderOf(call), { kind: "stop", ...provider });
+  const stored = preparedAt(worktree)?.stored ?? {};
+  const provider = providerOf(call, stored);
+  if (typeof provider !== "string") {
+    const recorded = recordedProviderOf(stored) ?? chosenProviderOf(call.provider);
+    return stopped("run", provider.reason, provider.detail, runFields(worktree, [], recorded, stored));
+  }
   const childCall: ChildCall = { worktree, model, effort, fresh: false, provider };
   const steps: Record<string, unknown>[] = [];
   let previous: StepAction | null = null;

@@ -5,11 +5,12 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { gateLocation, git, LAUNCH_FILE } from "../../../hooks/_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
+import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import { isMainModule } from "../../_lib/entry-point.ts";
-import { digestOf, gateAt, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { digestOf, gateAt, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { capture, endCapture } from "./capture.ts";
-import { agree, continueWork, implement, repair, reread, review, runFields, runRounds } from "./rounds.ts";
+import { agree, continueWork, implement, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
 import { body, publish, publishable, published } from "./publish.ts";
 
 export const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
@@ -157,11 +158,12 @@ const prepare = (argv: string[]): Result | null => {
 };
 
 const WORKTREE_FLAGS = ["--worktree"];
-const CHILD_FLAGS = [...WORKTREE_FLAGS, "--model", "--effort"];
+const CHILD_FLAGS = [...WORKTREE_FLAGS, "--model", "--effort", "--provider"];
 const FLAG_USAGE: Record<string, string> = {
   "--worktree": "--worktree <abs path>",
   "--model": "[--model <name>]",
   "--effort": "[--effort <level>]",
+  "--provider": "[--provider claude|codex]",
   "--fresh": "[--fresh]",
 };
 
@@ -174,12 +176,12 @@ interface HeldAction {
 
 const HELD_ACTIONS: Record<string, HeldAction> = {
   implement: { flags: CHILD_FLAGS, switches: ["--fresh"], act: implement, end: [endAll, endCapture] },
-  review: { flags: CHILD_FLAGS, act: review, end: [endAll] },
+  review: { flags: CHILD_FLAGS, act: review, end: [endAll, removeSchemaDirs] },
   repair: { flags: CHILD_FLAGS, act: repair, end: [endAll, endCapture] },
   agree: { flags: WORKTREE_FLAGS, act: agree },
   reread: { flags: CHILD_FLAGS, act: reread, end: [endAll, endCapture] },
   continue: { flags: CHILD_FLAGS, act: continueWork, end: [endAll, endCapture] },
-  run: { flags: CHILD_FLAGS, act: runRounds, end: [endAll, endCapture] },
+  run: { flags: CHILD_FLAGS, act: runRounds, end: [endAll, removeSchemaDirs, endCapture] },
   publishable: { flags: WORKTREE_FLAGS, act: publishable },
   published: { flags: WORKTREE_FLAGS, act: published },
   body: { flags: WORKTREE_FLAGS, act: body },
@@ -199,7 +201,9 @@ const worktreeCall = (argv: string[], spec: HeldAction): WorktreeCall | null => 
   if (!flags || !worktree || !isAbsolute(worktree)) return null;
   const effort = flags["--effort"];
   if (effort !== undefined && !EFFORTS.includes(effort)) return null;
-  return { worktree, model: flags["--model"] ?? "opus", effort, fresh: Object.hasOwn(flags, "--fresh") };
+  const provider = flags["--provider"];
+  if (provider !== undefined && !isProvider(provider)) return null;
+  return { worktree, model: flags["--model"], effort, fresh: Object.hasOwn(flags, "--fresh"), provider };
 };
 
 const gateDirOf = (worktree: string): string | null => {
@@ -207,8 +211,8 @@ const gateDirOf = (worktree: string): string | null => {
   return gate !== null && statSync(gate.dir, { throwIfNoEntry: false })?.isDirectory() ? gate.dir : null;
 };
 
-const holderStopped = (action: string, worktree: string, { reason, detail, holder }: HolderStop): Result => {
-  const extra = action === "run" ? runFields(worktree, [], 0) : {};
+const holderStopped = (action: string, call: WorktreeCall, { reason, detail, holder }: HolderStop): Result => {
+  const extra = action === "run" ? runFields(call.worktree, [], runProviderOf(call)) : {};
   return stopped(action, reason, detail, holder === undefined ? extra : { ...extra, holder });
 };
 
@@ -221,7 +225,7 @@ const actOn = async (action: string, argv: string[]): Promise<Result | null> => 
   const gateDir = gateDirOf(call.worktree);
   if (gateDir === null) return spec.act(call);
   const held = hold(gateDir, action, call.worktree);
-  if ("reason" in held) return holderStopped(action, call.worktree, held);
+  if ("reason" in held) return holderStopped(action, call, held);
   setHolding(held);
   const result = await spec.act(call);
   held.release();

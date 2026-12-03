@@ -11,7 +11,7 @@ export const GIVE_REPLY =
 
 export interface ChildRun {
   prompt: string;
-  model: string;
+  model: string | undefined;
   effort: string | undefined;
   schema: Record<string, unknown> | undefined;
   cwd: string;
@@ -22,12 +22,15 @@ export interface ChildRun {
   sessionId?: string;
   everyTurn?: boolean;
   onStart?: (pid: number) => void;
+  onSession?: (id: string) => void;
 }
 export interface ChildOutcome {
   code: number | null;
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  durationMs: number;
+  sessionError?: string;
 }
 
 const runningChildren = new Set<number>();
@@ -78,7 +81,7 @@ const claudeArgv = ({ model, effort, schema, resume, fork, tools, sessionId, eve
   const given = givenSettingsOf(process.env.CLAUDE_RUN_SETTINGS, cwd);
   if (typeof given === "string") return given;
   const format = everyTurn ? ["stream-json", "--verbose"] : ["json"];
-  const argv = ["-p", "--model", model, "--output-format", ...format, "--allowedTools", tools ?? CHILD_TOOLS];
+  const argv = ["-p", "--model", model ?? "opus", "--output-format", ...format, "--allowedTools", tools ?? CHILD_TOOLS];
   argv.push("--disallowedTools", CHILD_DENIED);
   if (effort) argv.push("--effort", effort);
   if (resume) argv.push("--resume", resume);
@@ -89,15 +92,11 @@ const claudeArgv = ({ model, effort, schema, resume, fork, tools, sessionId, eve
   return argv;
 };
 
-export const runClaudeOnce = (run: ChildRun): Promise<ChildOutcome> =>
+export const runOnce = (command: string, argv: string[], run: ChildRun, onStdout?: (chunk: string) => void): Promise<ChildOutcome> =>
   new Promise((done) => {
     const { prompt, cwd, timeoutMs } = run;
-    const argv = claudeArgv(run);
-    if (typeof argv === "string") {
-      done({ code: 1, stdout: "", stderr: `claude was not started: ${argv}`, timedOut: false });
-      return;
-    }
-    const child = spawn("claude", argv, { cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const startedAt = Date.now();
+    const child = spawn(command, argv, { cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
     const pid = child.pid ?? 0;
     if (pid) runningChildren.add(pid);
     if (pid) run.onStart?.(pid);
@@ -108,13 +107,14 @@ export const runClaudeOnce = (run: ChildRun): Promise<ChildOutcome> =>
       timedOut = true;
       if (pid) endGroup(pid, "SIGKILL");
     }, timeoutMs);
-    const finish = (outcome: ChildOutcome) => {
+    const finish = (outcome: Omit<ChildOutcome, "durationMs">) => {
       clearTimeout(timer);
       runningChildren.delete(pid);
-      done(outcome);
+      done({ ...outcome, durationMs: Date.now() - startedAt });
     };
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;
+      onStdout?.(chunk);
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr += chunk;
@@ -128,3 +128,11 @@ export const runClaudeOnce = (run: ChildRun): Promise<ChildOutcome> =>
     child.stdin.on("error", () => {});
     child.stdin.end(prompt);
   });
+
+export const runClaudeOnce = (run: ChildRun): Promise<ChildOutcome> => {
+  const argv = claudeArgv(run);
+  if (typeof argv === "string") {
+    return Promise.resolve({ code: 1, stdout: "", stderr: `claude was not started: ${argv}`, timedOut: false, durationMs: 0 });
+  }
+  return runOnce("claude", argv, run);
+};

@@ -19,7 +19,8 @@
 | `head-moved` | レビューの間に、worktree の HEAD か branch が動いた。`git reflog` で動きを確かめ、detail の元の commit と branch に戻してから、`run` を呼ぶ |
 | `busy` | 別の `launch.ts` が、同じ worktree で動いている。止めずに、終わるのを待って、呼び直す |
 | `holder-write-failed` | `launch.ts` が、自分の記録を書けない。sandbox の中で呼んでいる。sandbox の外で呼び直す |
-| `claude-left-running` `holder-unreadable` | 前の `launch.ts` が、process か記録を残している。`detail` を人に示す。process を止めるか、記録を消すかは、人が決める |
+| `child-left-running` `holder-unreadable` | 前の `launch.ts` が、process か記録を残している。`detail` を人に示す。process を止めるか、記録を消すかは、人が決める |
+| `provider-mismatch` | `--provider` が、`launch.json` に記録した provider と違う。`--provider` を外して呼び直す。provider を変えるかは人が決め、変えるなら `implement --fresh` を使う |
 | `no-progress` | `run` が、同じ action を続けて呼ぼうとした。レビューの指摘とは関わりがない。`detail` と `launch_file` を人に示す。呼び直さない |
 
 ## 起動の前
@@ -38,7 +39,7 @@
 | 理由 | 扱い |
 | --- | --- |
 | `requirements-changed` | 合意した版の後に、Issue の題、本文、state が変わった。人が合意した変更なら、`agree` を呼んでから `run` を呼ぶ。そうでなければ、`/scoping` へ戻す |
-| `child-failed` `review-failed` | claude の session が、結果を返さなかった。`detail` を人に示す。呼び直すかを、人が決める |
+| `child-failed` `review-failed` | 子の session が、結果を返さなかった。`detail` を人に示す。呼び直すかを、人が決める |
 | `not-done` | worktree に commit していない変更が残っているか、積む先の上に commit が無い。`detail` が `continue round` で始まる場合は、実装の session が、同じ tree のまま commit を済ませられなかった。人に示す。`publishable`、`publish`、`published`、`body` が返した場合も、人に示し、`run` を呼ばない。他の場合は、`run` を呼ぶ。`run` が、実装の session に続きを行わせ、その turn の後に `launch.ts` が変更を commit する |
 | `check-failed` | `check:feedback` が 2 回続けて落ちた。`launch.json` の `checks` の末尾の `log_tail` を人に示す。`run` を呼び直すかは、人が決める |
 | `worktree-unreadable` | worktree の git の状態を読めない。`detail` を人に示す |

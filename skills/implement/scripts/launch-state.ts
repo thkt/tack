@@ -212,12 +212,21 @@ const launchOf = (value: unknown): Launch | null => {
   return { issue: issue as number, repository, branch, base, base_branch, issue_digest };
 };
 
+export type Provider = "claude" | "codex";
+
+export const PROVIDERS: readonly Provider[] = ["claude", "codex"];
+
+export const isProvider = (value: unknown): value is Provider => PROVIDERS.includes(value as Provider);
+
 export interface WorktreeCall {
   worktree: string;
-  model: string;
+  model: string | undefined;
   effort: string | undefined;
   fresh: boolean;
+  provider: Provider | undefined;
 }
+
+export type ChildCall = WorktreeCall & { provider: Provider };
 
 export interface Prepared {
   gate: GateLocation;
@@ -251,6 +260,22 @@ export const notImplemented = (worktree: string, stored: Record<string, unknown>
   implementStateOf(stored) === "none"
     ? `launch.json of ${worktree} has no implement.session_id.`
     : `The implementing session of ${worktree} has not finished. Call implement or run to resume it.`;
+
+export const recordedProviderOf = (stored: Record<string, unknown>): Provider | null => {
+  if (isProvider(stored.provider)) return stored.provider;
+  return nonEmpty(objectOf(stored.implement)?.session_id) ? "claude" : null;
+};
+
+export const chosenProviderOf = (given: Provider | undefined): Provider =>
+  given ?? ((process.env.CODEX_THREAD_ID ?? "") !== "" ? "codex" : "claude");
+
+export const providerOf = (call: WorktreeCall, stored: Record<string, unknown>): Provider | Problem => {
+  const recorded = recordedProviderOf(stored);
+  if (recorded === null) return chosenProviderOf(call.provider);
+  if (call.provider === undefined || call.provider === recorded) return recorded;
+  const detail = `launch.json of ${call.worktree} records the provider ${recorded}, and --provider asks for ${call.provider}.`;
+  return { reason: "provider-mismatch", detail };
+};
 
 export const implementedAt = (worktree: string): (Prepared & { implemented: string }) | Problem => {
   const prepared = preparedAt(worktree);

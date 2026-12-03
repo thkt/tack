@@ -298,7 +298,7 @@ test("while the new session runs, launch.json holds the agreed fields and an imp
   assert.equal(implementAt(f).status, 0);
   const [{ args, launch }] = implementCalls(f);
   const record = launch.implement as Record<string, unknown>;
-  assert.deepEqual(Object.keys(launch).sort(), ["base", "base_branch", "branch", "implement", "issue", "issue_digest", "repository"]);
+  assert.deepEqual(Object.keys(launch).sort(), ["base", "base_branch", "branch", "implement", "issue", "issue_digest", "provider", "repository"]);
   assert.deepEqual(Object.keys(record).sort(), ["issue_digest", "session_id", "started_at"]);
   assert.equal(record.session_id, flagValue(args, "--session-id"));
   assert.equal(record.issue_digest, digestOf(ISSUE_REPLY));
@@ -532,7 +532,7 @@ test("implement ended by SIGTERM leaves its two records, and agree after claude 
   assert.deepEqual(recordFilesOf(f), []);
 });
 
-test("after launch.ts alone is killed by SIGKILL, implement stops with claude-left-running naming the claude still running, starts no claude, and keeps launch.json and both records", async () => {
+test("after launch.ts alone is killed by SIGKILL, implement stops with child-left-running naming the claude still running, starts no claude, and keeps launch.json and both records", async () => {
   const f = prepared();
   const waiting = await killedLaunch(f);
   try {
@@ -540,9 +540,9 @@ test("after launch.ts alone is killed by SIGKILL, implement stops with claude-le
     const claude = pidsIn(f, "hanging-claude-pids");
     const text = launchFile(f);
     const file = holderFile(f, waiting.pid);
-    const out = assertStopped(run(f, ["implement", "--worktree", worktreeOf(f)]), "claude-left-running");
+    const out = assertStopped(run(f, ["implement", "--worktree", worktreeOf(f)]), "child-left-running");
     assert.equal(out.detail, leftDetail(waiting.pid, "implement", record.at, worktreeOf(f), claude.join(", "), file));
-    assert.deepEqual(out.holder, { file, pid: waiting.pid, action: "implement", at: record.at, claude });
+    assert.deepEqual(out.holder, { file, pid: waiting.pid, action: "implement", at: record.at, children: claude });
     assert.equal(pidsIn(f, "hanging-claude-pids").length, 1);
     assert.equal(launchFile(f), text);
     assert.deepEqual(recordFilesOf(f), [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort());
@@ -563,7 +563,7 @@ test("implement --fresh after published keeps publications unchanged between the
   const [{ launch }] = implementCalls(f);
   const after = launchRecord(worktreeOf(f));
   for (const stored of [launch, after]) {
-    assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "publications", "implement"]);
+    assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "publications", "provider", "implement"]);
     assert.deepEqual(stored.publications, publications);
   }
 });
@@ -574,7 +574,7 @@ test("implement --fresh on a launch.json without publications keeps only the pre
   const result = implementAt(f, "--fresh");
   assert.equal(result.status, 0, result.stdout);
   const [{ launch }] = implementCalls(f);
-  for (const stored of [launch, launchRecord(worktreeOf(f))]) assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "implement"]);
+  for (const stored of [launch, launchRecord(worktreeOf(f))]) assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "provider", "implement"]);
 });
 
 const implementPrinting = (lines: string[]): { result: SpawnSyncReturns<string>; f: Fixture } => {

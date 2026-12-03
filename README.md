@@ -17,7 +17,8 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 | --- | --- |
 | `bun` | `scoping` と `implement` の script |
 | `git` と、認証を済ませた `gh` | `scoping` と `implement` |
-| `claude`（Claude Code の CLI） | `implement`。`launch.ts` が、実装とレビューの session を `claude` で起動する |
+| `claude`（Claude Code の CLI） | `implement` を Claude Code から呼ぶとき。`launch.ts` が、実装とレビューの session を `claude` で起動する |
+| `codex`（Codex の CLI） | `implement` を Codex から呼ぶとき。`launch.ts` が、実装とレビューの session を `codex` で起動する |
 | `scout` | `use-cli-scout` と、`scoping` の出典の確認 |
 | `recall` | `use-cli-recall` |
 
@@ -41,11 +42,10 @@ ln -s <tack>/skills/implement ~/.agents/skills/implement
 ln -s <tack>/rules ~/.agents/rules
 ```
 
-symlink を張るときは、次の 3 点に注意する。
+symlink を張るときは、次の 2 点に注意する。
 
 - symlink の先は、`<tack>` の作業 tree である。そのため、`<tack>` で branch を切り替えたり編集したりすると、その内容がすぐ skill として読まれる。
 - `scoping` と `implement` は、`rules/` の 3 つの文書（`DOCUMENTS.md`、`PROSE.md`、`SOURCING.md`）へ相対リンクを持つ。Claude Code は、このリンクを `~/.claude/rules/` の下の同じ名前のファイルとして読む。`~/.claude/rules` が無い環境では、`ln -s <tack>/rules ~/.claude/rules` を張る。
-- `implement` を Codex から呼んでも、`launch.ts` が起動する session は Claude である。
 
 ## 確かめた範囲
 

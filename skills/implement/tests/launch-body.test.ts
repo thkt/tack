@@ -9,7 +9,7 @@ import {
   git,
   type Fixture,
   fixture,
-  COMMIT_CHANGE,
+  SESSION_CHANGE,
   run,
   outputOf,
   assertStopped,
@@ -132,7 +132,7 @@ function acceptedAfterRepair(roundOne: Record<string, Step> = REJECTED): Fixture
   const f = implemented();
   fakeReviewer(f, roundOne);
   assert.equal(reviewOut(f).verdict, "rejected");
-  fakeRepairer(f, EDIT_FILE + COMMIT_CHANGE + REPAIR_REPLY);
+  fakeRepairer(f, EDIT_FILE + SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f).status, 0);
   fakeReviewer(f, {
     self: { reply: judging("self-2", allStates("fixed")) },

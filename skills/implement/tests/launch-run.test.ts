@@ -11,7 +11,7 @@ import {
   fakeGh,
   fakeClaude,
   SESSION_REPLY,
-  COMMIT_CHANGE,
+  SESSION_CHANGE,
   run,
   outputOf,
   assertStopped,
@@ -296,13 +296,15 @@ test("run stops with the reason and detail of a review that fails, and review is
   assert.equal(out.detail, outputOf(review(f)).detail);
 });
 
-test("run stops with the reason and detail of a repair that ends without committing the change, and repair is the last step", () => {
+test("run stops with the reason and detail of a repair whose change launch.ts cannot commit, and repair is the last step", () => {
   const f = prepared();
-  fakeRounds(f, { ...REJECTED_SCRIPT, repair: [{ ...REPAIRED, commit: false }] });
-  const out = assertStopped(runLaunch(f), "not-done") as unknown as RunOut;
+  const hook = git(worktreeOf(f), "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit");
+  writeFileSync(hook, "#!/bin/sh\nif grep -q '^repair' README.md; then echo repair rejected >&2; exit 1; fi\n", { mode: 0o755 });
+  fakeRounds(f, { ...REJECTED_SCRIPT, repair: [REPAIRED] });
+  const out = assertStopped(runLaunch(f), "commit-failed") as unknown as RunOut;
   const last = out.steps[out.steps.length - 1];
-  assert.deepEqual(last, { action: "repair", ok: false, round: 1, changed: true, cost_usd: 0.25, duration_ms: 900, reason: "not-done" });
-  assert.match(String(out.detail), /^HEAD of the worktree |^The worktree .* has uncommitted changes: /);
+  assert.deepEqual(last, { action: "repair", ok: false, round: 1, changed: true, cost_usd: 0.25, duration_ms: 900, reason: "commit-failed" });
+  assert.match(String(out.detail), /repair rejected/);
   assert.equal(out.verdict, "rejected");
 });
 
@@ -453,13 +455,15 @@ test("run stops at the review after implement with requirements-changed when the
   assert.deepEqual(roundCalls(f).map((call) => call.role), ["implement"]);
 });
 
-const REREAD_EDITED: Turn = { edit: true, commit: true, reply: { session_id: "s-1", result: "reread", total_cost_usd: 0.3, duration_ms: 700 } };
+const REREAD_EDITED: Turn = { edit: true, reply: { session_id: "s-1", result: "reread", total_cost_usd: 0.3, duration_ms: 700 } };
 
 const REREAD_UNCHANGED: Turn = { reply: { session_id: "s-1", result: "reread", total_cost_usd: 0.3, duration_ms: 700 } };
 
+const DROP_COMMIT = "git reset -q --hard HEAD^\n";
+
 test("run on a worktree whose reread stopped with not-done starts with reread", () => {
   const f = agreedAfterChange();
-  fakeRereader(f, EDIT_FILE + REREAD_REPLY);
+  fakeRereader(f, DROP_COMMIT + REREAD_REPLY);
   assertStopped(reread(f), "not-done");
   fakeRounds(f, { reread: [REREAD_EDITED], self: [{ reply: shaped("self-1") }], independent: [{ reply: shaped("ind-1") }] });
   const result = runLaunch(f);
@@ -552,7 +556,7 @@ test("run stops with the reason and detail of a reread that fails, and reread is
   assert.equal(out.detail, outputOf(reread(f)).detail);
 });
 
-const CONTINUED: Turn = { commit: true, reply: { session_id: "s-1", result: "continued", total_cost_usd: 0.4, duration_ms: 800 } };
+const CONTINUED: Turn = { change: true, reply: { session_id: "s-1", result: "continued", total_cost_usd: 0.4, duration_ms: 800 } };
 
 const CONTINUED_UNCHECKED: Turn = { reply: { session_id: "s-1", result: "continued", total_cost_usd: 0.4, duration_ms: 800 } };
 
@@ -564,7 +568,7 @@ test("run on a worktree whose implement stopped with not-done continues, reviews
   const out = runOut(result);
   assert.equal(out.verdict, "accepted");
   assert.deepEqual(actionsOf(out), ["continue", "review"]);
-  assert.deepEqual(out.steps[0], { action: "continue", ok: true, round: 1, changed: false, cost_usd: 0.4, duration_ms: 800 });
+  assert.deepEqual(out.steps[0], { action: "continue", ok: true, round: 1, changed: true, cost_usd: 0.4, duration_ms: 800 });
   const first = JSON.parse(result.stderr.split("\n")[0]);
   assert.deepEqual(Object.keys(first).sort(), ["action", "changed", "cost_usd", "duration_ms", "ok", "round", "total_cost_usd"]);
   assert.equal(first.total_cost_usd, 0.4);
@@ -572,7 +576,7 @@ test("run on a worktree whose implement stopped with not-done continues, reviews
 
 test("run on a worktree whose repair stopped with not-done continues and then reviews the earlier findings with the judging schema", () => {
   const f = rejected();
-  fakeRepairer(f, EDIT_FILE + REPAIR_REPLY);
+  fakeRepairer(f, DROP_COMMIT + REPAIR_REPLY);
   assertStopped(repair(f), "not-done");
   fakeRounds(f, {
     continue: [CONTINUED],
@@ -749,7 +753,7 @@ wait
 
 test("no record is left after an action succeeds, an action stops, run completes, or agree ends", () => {
   const succeeded = prepared();
-  fakeClaude(succeeded, COMMIT_CHANGE + SESSION_REPLY);
+  fakeClaude(succeeded, SESSION_CHANGE + SESSION_REPLY);
   assert.equal(run(succeeded, ["implement", "--worktree", worktreeOf(succeeded)]).status, 0);
   assert.deepEqual(recordFilesOf(succeeded), []);
 

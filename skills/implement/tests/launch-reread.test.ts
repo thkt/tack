@@ -7,7 +7,7 @@ import {
   type Fixture,
   fixture,
   fakeGh,
-  COMMIT_CHANGE,
+  SESSION_CHANGE,
   run,
   outputOf,
   assertStopped,
@@ -31,7 +31,7 @@ import {
 } from "./_launch-fixture.ts";
 
 const assertRereadPrompt = (stdin: string, base: string): void => {
-  assertIncludesAll(stdin, ["changed after you last read it", "#42", "owner/repo", `git diff ${base}`, "Commit the change in this worktree before you finish."]);
+  assertIncludesAll(stdin, ["changed after you last read it", "#42", "owner/repo", `git diff ${base}`, "Do not commit. After your turn ends, launch.ts runs"]);
   assertIssueInPrompt(stdin, CHANGED_BODY);
 };
 
@@ -40,7 +40,7 @@ const rereadCalls = (f: Fixture): number =>
 
 test("reread after agree resumes the implement session without a fork in the worktree and passes the full prompt on stdin", () => {
   const f = agreedAfterChange();
-  fakeRereader(f, COMMIT_CHANGE + REREAD_REPLY);
+  fakeRereader(f, SESSION_CHANGE + REREAD_REPLY);
   const result = reread(f);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(f.logs, "reread-cwd"), "utf8").trim(), realpathSync(worktreeOf(f)));
@@ -55,7 +55,7 @@ test("reread after agree resumes the implement session without a fork in the wor
 test("reread gives claude the base commit that launch.json records, not HEAD or origin's main", () => {
   const f = agreedAfterChange();
   const base = moveBaseToParent(f);
-  fakeRereader(f, COMMIT_CHANGE + REREAD_REPLY);
+  fakeRereader(f, SESSION_CHANGE + REREAD_REPLY);
   assert.equal(reread(f).status, 0);
   assertRereadPrompt(readFileSync(join(f.logs, "reread-stdin"), "utf8"), base);
 });
@@ -69,7 +69,7 @@ test("reread passes --model to claude", () => {
 
 test("reread appends round 1 to rereads and reports it, with changed true when the child edits and false when it does not", () => {
   const cases: [string, string, boolean][] = [
-    ["edits", EDIT_FILE + COMMIT_CHANGE + REREAD_REPLY, true],
+    ["edits", EDIT_FILE + SESSION_CHANGE + REREAD_REPLY, true],
     ["no edit", REREAD_REPLY, false],
   ];
   for (const [label, body, changed] of cases) {
@@ -154,7 +154,7 @@ test("reread stops with not-prepared, not-implemented, issue-unreadable, child-f
     ["child-failed", agreedAfterChange, `${REREAD_REPLY}exit 3\n`],
     ["child-failed", agreedAfterChange, "echo 'not json'\n"],
     ["child-failed", agreedAfterChange, `echo '{"type":"result","result":"reread"}'\n`],
-    ["not-done", agreedAfterChange, EDIT_FILE + REREAD_REPLY],
+    ["not-done", agreedAfterChange, `git reset -q --hard HEAD^\n${REREAD_REPLY}`],
   ];
   for (const [reason, arrange, body] of cases) {
     const f = arrange();

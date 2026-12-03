@@ -10,7 +10,7 @@ import {
   commitFile,
   fixture,
   fakeGh,
-  COMMIT_CHANGE,
+  SESSION_CHANGE,
   run,
   outputOf,
   assertStopped,
@@ -35,7 +35,7 @@ import {
 } from "./_launch-fixture.ts";
 
 const assertContinuePrompt = (stdin: string, base: string): void =>
-  assertIncludesAll(stdin, ["judged it not done", "#42", "owner/repo", `git diff ${base}`, "Commit the change in this worktree before you finish."]);
+  assertIncludesAll(stdin, ["judged it not done", "#42", "owner/repo", `git diff ${base}`, "Do not commit. After your turn ends, launch.ts runs"]);
 
 const continueCalls = (f: Fixture): number =>
   existsSync(join(f.logs, "continue-calls")) ? readFileSync(join(f.logs, "continue-calls"), "utf8").split("\n").filter(Boolean).length : 0;
@@ -43,7 +43,7 @@ const continueCalls = (f: Fixture): number =>
 test("continue on a worktree whose implement stopped with not-done resumes the implement session without a fork and passes the full prompt on stdin", () => {
   const f = unfinished();
   const implementArgs = readFileSync(join(f.logs, "args"), "utf8").split("\n");
-  fakeContinuer(f, COMMIT_CHANGE + CONTINUE_REPLY);
+  fakeContinuer(f, SESSION_CHANGE + CONTINUE_REPLY);
   const result = continueWork(f);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(f.logs, "continue-cwd"), "utf8").trim(), realpathSync(worktreeOf(f)));
@@ -60,7 +60,7 @@ test("continue gives claude the base commit that launch.json records, not HEAD o
   const f = unfinished();
   const base = moveBaseToParent(f);
   writeFileSync(join(worktreeOf(f), "README.md"), "uncommitted\n");
-  fakeContinuer(f, COMMIT_CHANGE + CONTINUE_REPLY);
+  fakeContinuer(f, SESSION_CHANGE + CONTINUE_REPLY);
   assert.equal(continueWork(f).status, 0);
   assertContinuePrompt(readFileSync(join(f.logs, "continue-stdin"), "utf8"), base);
 });
@@ -68,7 +68,7 @@ test("continue gives claude the base commit that launch.json records, not HEAD o
 test("continue reports ok, appends round 1 to continues with done true, and passes --model when the child commits the change", () => {
   const f = unfinished();
   const before = launchRecord(worktreeOf(f)) as Record<string, unknown> & { implement: Record<string, unknown> };
-  fakeContinuer(f, EDIT_FILE + COMMIT_CHANGE + CONTINUE_REPLY);
+  fakeContinuer(f, EDIT_FILE + SESSION_CHANGE + CONTINUE_REPLY);
   const result = continueWork(f, "--model", "sonnet");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(flagValue(readFileSync(join(f.logs, "continue-args"), "utf8").split("\n"), "--model"), "sonnet");
@@ -94,11 +94,8 @@ test("continue reports ok, appends round 1 to continues with done true, and pass
   ]);
 });
 
-test("continue stops with not-done and appends a record with done false, with changed true when the child edits and false when it does not", () => {
-  for (const [label, body, changed] of [
-    ["edits", EDIT_FILE + CONTINUE_REPLY, true],
-    ["no edit", CONTINUE_REPLY, false],
-  ] as const) {
+test("continue stops with not-done and appends a record with done false and changed false when the child changes nothing", () => {
+  for (const [label, body, changed] of [["no edit", CONTINUE_REPLY, false]] as const) {
     const f = unfinished();
     fakeContinuer(f, body);
     const out = assertStopped(continueWork(f), "not-done");
@@ -121,7 +118,7 @@ test("continue stops with not-done and appends a record with done false, with ch
 test("continue records round 1 when continues is not an array, and an empty reply when the child's result is not a string", () => {
   const f = unfinished();
   rewriteLaunch(f, (stored) => ({ ...stored, continues: { round: 5 } }));
-  fakeContinuer(f, `${COMMIT_CHANGE}echo '{"type":"result","session_id":"s-1","result":7,"total_cost_usd":0.4,"duration_ms":800}'\n`);
+  fakeContinuer(f, `${SESSION_CHANGE}echo '{"type":"result","session_id":"s-1","result":7,"total_cost_usd":0.4,"duration_ms":800}'\n`);
   const result = continueWork(f);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).round, 1);
@@ -136,7 +133,7 @@ test("continue on a worktree whose status is done stops with nothing-to-continue
     const f = implemented();
     const before = launchFile(f);
     fakeGh(f, issue);
-    fakeContinuer(f, COMMIT_CHANGE + CONTINUE_REPLY);
+    fakeContinuer(f, SESSION_CHANGE + CONTINUE_REPLY);
     assertStopped(continueWork(f), "nothing-to-continue");
     assert.equal(continueCalls(f), 0);
     assert.equal(launchFile(f), before);
@@ -149,7 +146,7 @@ test("continue on a finished worktree with two commits on the base squashes them
   commitFile(worktree, "SECOND.md", "second commit\n");
   assert.equal(git(worktree, "rev-list", "--count", `${baseOf(f)}..HEAD`), "2");
   const tree = git(worktree, "rev-parse", "HEAD^{tree}");
-  fakeContinuer(f, COMMIT_CHANGE + CONTINUE_REPLY);
+  fakeContinuer(f, SESSION_CHANGE + CONTINUE_REPLY);
   assertStopped(continueWork(f), "nothing-to-continue");
   assert.equal(continueCalls(f), 0);
   assert.equal(git(worktree, "rev-parse", "HEAD^"), baseOf(f));

@@ -23,7 +23,7 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 ## Phase 2: 実装とレビュー
 
-`launch.ts` が起動する session が実行できるのは、利用者自身の permission の規則で許可されたコマンドだけである。`launch.ts` は、検査のコマンドを走らせない。変更は、対象 repo の commit の前の hook と、公開の後の CI が確かめる。実装の session が変更を commit できなければ、`run` は `not-done` で止まる。
+`launch.ts` が起動する session が実行できるのは、利用者自身の permission の規則で許可されたコマンドだけである。`launch.ts` は、実装と修正の session の turn が終わるたびに、対象 repo の `check:feedback` を走らせ、通った変更を commit する。対象 repo が `check:feedback` を持たなければ、検査を走らせずに commit する。公開の後の CI も、変更を確かめる。検査が 2 回続けて落ちると、`run` は `check-failed` で止まる。
 
 1. `launch.ts prepare --repo "<絶対パス>" --issue <番号>` を呼ぶ。Issue の題が英語の語を 2 つ以上持たない場合は、`--description <小文字の英語の 2 語から 4 語を - でつないだもの>` を足す。出力の `worktree` と `branch` を控える。worktree は、対象 repo の `.claude/worktrees/implement-<番号>` である。
 2. `launch.ts run --worktree "<worktree>" > "<結果の file>"` を background で呼ぶ。時間の上限は 2 時間にする。`run` は、結果の JSON を stdout に 1 行で書き、step ごとの行を stderr に書く。

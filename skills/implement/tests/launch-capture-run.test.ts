@@ -48,7 +48,7 @@ const assertCapturePrompt = (stdin: string, base: string, how: string, logTail: 
     `CAPTURE_OUTPUT_BEGIN\n${logTail}\nCAPTURE_OUTPUT_END`,
     ...location,
     `git diff ${base}`,
-    "Commit the change in this worktree before you finish.",
+    "Do not commit. After your turn ends, launch.ts runs",
   ]);
   assert.ok(!stdin.includes(".dotagents.json"), stdin);
 };
@@ -57,7 +57,7 @@ const CLEAN_REVIEWS: Script = { self: [{ reply: shaped("self-1") }], independent
 
 const SCREEN_IMPLEMENTED: Turn = { ...IMPLEMENTED, screen: true };
 
-const CONTINUED: Turn = { edit: true, commit: true, reply: { session_id: "s-1", result: "continued", total_cost_usd: 0.4, duration_ms: 800 } };
+const CONTINUED: Turn = { edit: true, change: true, reply: { session_id: "s-1", result: "continued", total_cost_usd: 0.4, duration_ms: 800 } };
 
 const UNCHANGED: Turn = { reply: { session_id: "s-1", result: "nothing to change", total_cost_usd: 0.25, duration_ms: 900 } };
 
@@ -124,7 +124,7 @@ test("after a repair that changes a screen file, run captures again before the n
     implement: [SCREEN_IMPLEMENTED],
     self: [REJECTED.self as Turn, { reply: judging("self-2", allStates("fixed")) }],
     independent: [REJECTED.independent as Turn, { reply: judging("ind-2", allStates("fixed")) }],
-    repair: [{ screen: true, commit: true, reply: { session_id: "s-1", result: "repaired", total_cost_usd: 0.25, duration_ms: 900 } }],
+    repair: [{ screen: true, change: true, reply: { session_id: "s-1", result: "repaired", total_cost_usd: 0.25, duration_ms: 900 } }],
   });
   const out = ranOk(f);
   assert.deepEqual(actionsOf(out), ["implement", "capture", "review", "repair", "capture", "review"]);

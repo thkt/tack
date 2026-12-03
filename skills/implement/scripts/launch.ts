@@ -173,12 +173,12 @@ interface HeldAction {
 }
 
 const HELD_ACTIONS: Record<string, HeldAction> = {
-  implement: { flags: CHILD_FLAGS, switches: ["--fresh"], act: implement, end: [endAll] },
+  implement: { flags: CHILD_FLAGS, switches: ["--fresh"], act: implement, end: [endAll, endCapture] },
   review: { flags: CHILD_FLAGS, act: review, end: [endAll] },
-  repair: { flags: CHILD_FLAGS, act: repair, end: [endAll] },
+  repair: { flags: CHILD_FLAGS, act: repair, end: [endAll, endCapture] },
   agree: { flags: WORKTREE_FLAGS, act: agree },
-  reread: { flags: CHILD_FLAGS, act: reread, end: [endAll] },
-  continue: { flags: CHILD_FLAGS, act: continueWork, end: [endAll] },
+  reread: { flags: CHILD_FLAGS, act: reread, end: [endAll, endCapture] },
+  continue: { flags: CHILD_FLAGS, act: continueWork, end: [endAll, endCapture] },
   run: { flags: CHILD_FLAGS, act: runRounds, end: [endAll, endCapture] },
   publishable: { flags: WORKTREE_FLAGS, act: publishable },
   published: { flags: WORKTREE_FLAGS, act: published },

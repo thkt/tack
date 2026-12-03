@@ -12,7 +12,7 @@ import {
   fakeGh,
   fakeClaude,
   SESSION_REPLY,
-  COMMIT_CHANGE,
+  SESSION_CHANGE,
   run,
   prepared,
   prepare,
@@ -211,7 +211,7 @@ test("review gives each review its full prompt with the Issue number and reposit
 test("review gives both reviews the base commit that launch.json records, not HEAD or origin's main", () => {
   const f = prepared();
   const base = moveBaseToParent(f);
-  fakeClaude(f, COMMIT_CHANGE + SESSION_REPLY);
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
   assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
   fakeReviewer(f, CLEAN);
   assert.equal(review(f).status, 0);
@@ -440,7 +440,7 @@ test("a review after a round with required findings gives both reviews the earli
 
 test("the implementing session's reply to the last reviewed round reaches only the independent review", () => {
   const f = rejected();
-  fakeRepairer(f, COMMIT_CHANGE + REPAIR_REPLY);
+  fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f).status, 0);
   fakeReviewer(f, BOTH_OPEN);
   reviewOut(f);
@@ -460,7 +460,7 @@ test("no review gets the reply paragraph when the last repair answered another r
   ];
   for (const [label, change] of cases) {
     const f = rejected();
-    fakeRepairer(f, COMMIT_CHANGE + REPAIR_REPLY);
+    fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
     assert.equal(repair(f).status, 0);
     rewriteLaunch(f, (stored) => ({ ...stored, repairs: change((stored as Stored).repairs) }));
     fakeReviewer(f, BOTH_OPEN);
@@ -655,7 +655,7 @@ test("review, repair, reread, and continue on an unfinished worktree stop with n
 
 test("the next round's independent review gets the repair's replies of both turns joined by a blank line", () => {
   const f = rejected();
-  fakeRepairer(f, COMMIT_CHANGE + printing(f, TWO_TURNS));
+  fakeRepairer(f, SESSION_CHANGE + printing(f, TWO_TURNS));
   assert.equal(repair(f).status, 0);
   fakeReviewer(f, BOTH_OPEN);
   reviewOut(f);

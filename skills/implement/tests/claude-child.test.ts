@@ -1,10 +1,13 @@
 /// <reference types="node" />
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { checkSessionStop, cleanGrandchild, isAlive } from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { endAll, runClaudeOnce } from "../scripts/claude-child.ts";
+import { dirname, join } from "node:path";
+import { endAll, runClaudeOnce, sessionGroups } from "../scripts/claude-child.ts";
 import type { ChildRun } from "../scripts/claude-child.ts";
 
 const argvOfOnce = async (extra: Partial<ChildRun>): Promise<string[]> => {
@@ -276,3 +279,123 @@ for (const [label, settings, reason] of [
     assert.ok(!existsSync(claude.called), "claude was started");
   });
 }
+
+for (const [name, rows, groups] of [
+  ["descendants in the root group", "11 10 10", [10]],
+  ["direct child in another group", "11 10 11", [10, 11]],
+  ["nested descendant in another group", "12 11 12\n11 10 10", [10, 12]],
+  ["two descendants in one group", "11 10 11\n12 10 11", [10, 11]],
+  ["unrelated orphan", "11 1 11", [10]],
+  ["launcher group and groups at or below one", "11 10 90\n12 10 1\n13 10 0", [10]],
+  ["malformed and blank rows", "bad 10 11\n12 10 bad\n13 10 14 extra\n\n ", [10]],
+] as const) {
+  test(`sessionGroups selects groups for ${name}`, () => {
+    assert.deepEqual([...sessionGroups(`99 1 90\n  10   99   10\n${rows}`, [10], 99)], groups);
+  });
+}
+
+test("endAll ends a detached grandchild of claude", { timeout: 20_000 }, (context) => checkSessionStop(context, "claude", "endAll"));
+
+test("runClaudeOnce times out and ends claude when ps exits 1", async () => {
+  const bin = hangingClaude();
+  let pid: number | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    writeFileSync(join(bin, "ps"), '#!/bin/sh\n: > "$0.called"\nexit 1\n', { mode: 0o755 });
+    const outcome = await withPath(`${bin}:${process.env.PATH}`, async () => {
+      const result = runClaudeOnce({
+        prompt: "p", model: undefined, effort: undefined, schema: undefined, cwd: bin, timeoutMs: 1000,
+        onStart: (child) => { pid = child; },
+      });
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("claude survived the timeout")), 3000);
+      });
+      return Promise.race([result, deadline]);
+    });
+    assert.ok(existsSync(join(bin, "ps.called")), "the failing ps ran");
+    assert.equal(outcome.timedOut, true);
+    assert.equal(outcome.code, null);
+  } finally {
+    clearTimeout(timer);
+    if (pid && isAlive(pid)) process.kill(pid, "SIGKILL");
+    rmSync(dirname(bin), { recursive: true, force: true });
+  }
+});
+
+test("a claude timeout ends its detached grandchild", { timeout: 20_000 }, (context) => checkSessionStop(context, "claude", "timeout"));
+
+test("selecting only the seven group cases never invokes ps", () => {
+  const dir = mkdtempSync(join(tmpdir(), "session-groups-"));
+  try {
+    writeFileSync(join(dir, "ps"), '#!/bin/sh\n: > "$0.called"\nexit 127\n', { mode: 0o755 });
+    const result = spawnSync("bun", ["test", "--test-name-pattern", "^sessionGroups selects", fileURLToPath(import.meta.url)], {
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /\b7 pass\b/);
+    assert.ok(!existsSync(join(dir, "ps.called")), "ps ran during group selection tests");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the failing-ps test cleans up claude when its group signal is lost", { timeout: 15000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "claude-timeout-cleanup-"));
+  const pidFile = join(dir, "pid");
+  try {
+    const preload = join(dir, "drop-group-signal.ts");
+    writeFileSync(preload, `
+import { writeFileSync } from "node:fs";
+const kill = process.kill;
+process.kill = (pid, signal) => {
+  if (pid < -1 && signal === "SIGKILL") {
+    writeFileSync(${JSON.stringify(pidFile)}, String(-pid));
+    return true;
+  }
+  const sent = kill(pid, signal);
+  if (pid > 1 && signal === "SIGKILL") writeFileSync(${JSON.stringify(join(dir, "stopped"))}, String(pid));
+  return sent;
+};
+`);
+    const result = spawnSync("bun", [
+      "test", "--timeout=8000", "--preload", preload,
+      "--test-name-pattern", "^runClaudeOnce times out and ends claude when ps exits 1$", fileURLToPath(import.meta.url),
+    ], { encoding: "utf8", env: { ...process.env, TMPDIR: dir } });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /error: claude survived the timeout/i);
+    const pid = readFileSync(pidFile, "utf8");
+    assert.equal(readFileSync(join(dir, "stopped"), "utf8"), pid, "cleanup signaled the recorded child directly");
+    assert.ok(!isAlive(Number(pid)), "the detached claude survived cleanup");
+  } finally {
+    if (existsSync(pidFile)) {
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      if (isAlive(pid)) process.kill(pid, "SIGKILL");
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a missing grandchild group fails the five-second check and the test stops the survivor", { timeout: 20_000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "missed-grandchild-"));
+  const pidFile = join(dir, "pid");
+  try {
+    // Return an empty process list, retaining the grandchild PID for inspection after cleanup.
+    writeFileSync(join(dir, "ps"), `#!/bin/sh
+for file in "$TMPDIR"/session-stop-*/grandchild; do
+  if test -f "$file"; then cp "$file" "$TMPDIR/pid"; fi
+done
+exit 0
+`, { mode: 0o755 });
+    const result = spawnSync("bun", [
+      "test", "--test-name-pattern", "^a claude timeout ends its detached grandchild$", fileURLToPath(import.meta.url),
+    ], { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TMPDIR: dir } });
+    assert.equal(result.status, 1, result.stderr);
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    assert.ok(result.stderr.includes(`grandchild ${pid} still exists`), result.stderr);
+    assert.ok(!isAlive(pid), "grandchild survived test cleanup");
+  } finally {
+    cleanGrandchild(pidFile);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

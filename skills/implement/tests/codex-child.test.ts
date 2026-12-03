@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { checkSessionStop } from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -133,3 +134,5 @@ process.exit(fs.existsSync(${JSON.stringify(marker)}) ? 0 : 7);
     process.env.PATH = before;
   }
 });
+
+test("a codex timeout ends its detached grandchild", { timeout: 20_000 }, (context) => checkSessionStop(context, "codex", "timeout"));

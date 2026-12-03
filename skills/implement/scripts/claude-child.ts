@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { objectOf, parseObject } from "./launch-state.ts";
@@ -40,8 +40,39 @@ export const endGroup = (pid: number, name: NodeJS.Signals) => {
   } catch {
   }
 };
+export const sessionGroups = (listing: string, roots: Iterable<number>, launcherPid: number): Set<number> => {
+  // Each detached session leads its own process group, even when ps is unavailable.
+  const groups = new Set(roots);
+  const pending = [...groups];
+  const children = new Map<number, { pid: number; group: number }[]>();
+  let launcherGroup = 0;
+  for (const line of listing.split("\n")) {
+    const row = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+    if (!row) continue;
+    const [, pid, parent, group] = row.map(Number);
+    if (pid === launcherPid) launcherGroup = group;
+    const siblings = children.get(parent);
+    if (siblings) siblings.push({ pid, group });
+    else children.set(parent, [{ pid, group }]);
+  }
+  for (const parent of pending) {
+    for (const child of children.get(parent) ?? []) {
+      groups.add(child.group);
+      pending.push(child.pid);
+    }
+    children.delete(parent);
+  }
+  groups.delete(launcherGroup);
+  return new Set([...groups].filter((group) => group > 1));
+};
+
+export const endSessions = (pids: Iterable<number>, name: NodeJS.Signals) => {
+  const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8" });
+  for (const group of sessionGroups(ps.status === 0 ? ps.stdout : "", pids, process.pid)) endGroup(group, name);
+};
+
 export const endAll = () => {
-  for (const pid of runningChildren) endGroup(pid, "SIGTERM");
+  if (runningChildren.size) endSessions(runningChildren, "SIGTERM");
 };
 
 const GITHUB_HOSTS = ["github.com", "api.github.com", "*.github.com"];
@@ -105,7 +136,7 @@ export const runOnce = (command: string, argv: string[], run: ChildRun, onStdout
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      if (pid) endGroup(pid, "SIGKILL");
+      if (pid) endSessions([pid], "SIGKILL");
     }, timeoutMs);
     const finish = (outcome: Omit<ChildOutcome, "durationMs">) => {
       clearTimeout(timer);

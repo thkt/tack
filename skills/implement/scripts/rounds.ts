@@ -5,7 +5,7 @@ import { git, LAUNCH_FILE, treeHash } from "../../../hooks/_lib/gate_record.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage } from "./codex-child.ts";
 import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitOntoOf, digestOf, implementedAt, gateAt, headShapeOf, holding, implementStateOf, isStackedOn, type Launch, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, stopped, uncommittedOf, viewIssue, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
-import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePrompt, earlierParagraph, INDEPENDENT_JUDGING_SCHEMA, INDEPENDENT_REVIEW_SCHEMA, independentOpening, type IssueText, JUDGE_EARLIER, JUDGING_SCHEMA, notCapturedParagraph, checkFailedPrompt, commitMessageOf, promptFor, PUBLISHED_FIELDS, repairPrompt, replyParagraph, rereadPrompt, resumePrompt, REVIEW_SCHEMA, REVIEW_TOOLS, reviewPrompt, ROLES, selfOpening, STATES } from "./prompts.ts";
+import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePrompt, earlierParagraph, INDEPENDENT_JUDGING_SCHEMA, INDEPENDENT_REVIEW_SCHEMA, independentOpening, type IssueText, JUDGE_EARLIER, JUDGING_SCHEMA, notAcceptedPrompt, notCapturedParagraph, checkFailedPrompt, commitMessageOf, promptFor, PUBLISHED_FIELDS, repairPrompt, replyParagraph, rereadPrompt, resumePrompt, REVIEW_SCHEMA, REVIEW_TOOLS, reviewPrompt, ROLES, selfOpening, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkTurn, failedCheckOf } from "./check.ts";
 import { capture, captureDecisionOf, captureLocationOf, captureStateOf, filesOf, hasPlaywrightConfig, lastPassedOf, MEDIA_DIR } from "./capture.ts";
 
@@ -244,22 +244,44 @@ interface Review {
 
 type Published = Pick<Review, "assessments" | "documents" | "handoff">;
 
-type PublishedCheck = (output: Record<string, unknown>) => Published | null;
+type PublishedCheck = (output: Record<string, unknown>) => string | null;
+
+type Unaccepted = { unaccepted: string | null };
 
 const verdictOf = (rejected: boolean): Verdict => (rejected ? "rejected" : "accepted");
 
-const previousOf = (value: unknown, keys: readonly string[]): Record<string, unknown>[] | null => {
-  if (!Array.isArray(value)) return null;
+const quoted = (values: readonly unknown[]): string => values.map((value) => `\`${String(value)}\``).join(", ");
+
+const repeatedIn = (values: readonly unknown[]): unknown[] => [...new Set(values.filter((value, index) => values.indexOf(value) !== index))];
+
+const FINDINGS_UNACCEPTED = "`findings` must be an array whose every element is an object with a boolean `required`.";
+
+const PREVIOUS_UNSHAPED = "`previous` must be an array whose every element has a string `key` and a `state` of fixed, open, or withdrawn.";
+
+const previousOf = (value: unknown, keys: readonly string[]): Record<string, unknown>[] | string => {
+  if (!Array.isArray(value)) return PREVIOUS_UNSHAPED;
   const judged = value.map(objectOf);
   const named = judged.map((judgment) => judgment?.key);
   const shaped = judged.every((judgment) => typeof judgment?.key === "string" && STATES.includes(judgment.state));
+  if (!shaped) return PREVIOUS_UNSHAPED;
   const sameKeys = named.length === keys.length && new Set(named).size === named.length && keys.every((key) => named.includes(key));
-  return shaped && sameKeys ? (judged as Record<string, unknown>[]) : null;
+  if (sameKeys) return judged as Record<string, unknown>[];
+  const missing = keys.filter((key) => !named.includes(key));
+  const unknown = [...new Set(named.filter((key) => !keys.includes(key as string)))];
+  const repeated = repeatedIn(named);
+  const parts = [
+    ...(missing.length > 0 ? [`it misses ${quoted(missing)}`] : []),
+    ...(unknown.length > 0 ? [`it names ${quoted(unknown)}, which the earlier round did not report`] : []),
+    ...(repeated.length > 0 ? [`it judges ${quoted(repeated)} more than once`] : []),
+  ];
+  return `\`previous\` must judge each earlier key exactly once, but ${parts.length > 0 ? parts.join(", and ") : "it does not"}.`;
 };
 
-const assessedOf = (value: unknown): boolean => {
+const assessmentsUnaccepted = (value: unknown): string | null => {
   const assessments = objectOf(value);
-  return assessments !== null && ASSESSED.every((name) => nonEmpty(assessments[name]));
+  if (assessments === null) return `\`assessments\` must be an object with a non-blank string in ${quoted(ASSESSED)}.`;
+  const blank = ASSESSED.filter((name) => !nonEmpty(assessments[name]));
+  return blank.length === 0 ? null : `\`assessments\` must have a non-blank string in ${quoted(blank)}.`;
 };
 
 const regularFileIn = (root: string, tree: string | null, path: string): boolean => {
@@ -272,40 +294,52 @@ const regularFileIn = (root: string, tree: string | null, path: string): boolean
   return (mode === "100644" || mode === "100755") && entry.slice(entry.indexOf("\t") + 1) === path;
 };
 
-const documentsOf = (value: unknown, holds: (path: string) => boolean): boolean => {
-  if (!Array.isArray(value)) return false;
+const DOCUMENTS_UNSHAPED =
+  "`documents` must be an array whose every element is an object with a string `path`, a `role` of current, historical, or proposal, and a non-blank `reason`.";
+
+const documentsUnaccepted = (value: unknown, holds: (path: string) => boolean): string | null => {
+  if (!Array.isArray(value)) return DOCUMENTS_UNSHAPED;
   const documents = value.map(objectOf);
-  const paths = documents.map((document) => document?.path);
-  const shaped = documents.every(
-    (document) =>
-      typeof document?.path === "string" && ROLES.includes(document.role) && nonEmpty(document.reason) && holds(document.path),
-  );
-  return shaped && new Set(paths).size === paths.length;
+  const shaped = documents.every((document) => typeof document?.path === "string" && ROLES.includes(document.role) && nonEmpty(document.reason));
+  if (!shaped) return DOCUMENTS_UNSHAPED;
+  const paths = documents.map((document) => document?.path as string);
+  const outside = [...new Set(paths.filter((path) => !holds(path)))];
+  if (outside.length > 0) {
+    return `\`documents\` lists ${quoted(outside)}, which is not a regular file of this repository in this worktree as \`git ls-files\` prints it; name such a file in \`assessments.documentation\` instead.`;
+  }
+  const repeated = repeatedIn(paths);
+  return repeated.length === 0 ? null : `\`documents\` lists ${quoted(repeated)} more than once; list each path once.`;
 };
 
-const handoffOf = (value: unknown): boolean => Array.isArray(value) && value.every(nonEmpty);
+const handoffUnaccepted = (value: unknown): string | null =>
+  Array.isArray(value) && value.every(nonEmpty) ? null : "`handoff` must be an array of non-blank strings.";
+
+const publishedUnaccepted = ({ assessments, documents, handoff }: Record<string, unknown>, holds: (path: string) => boolean): string | null =>
+  assessmentsUnaccepted(assessments) ?? documentsUnaccepted(documents, holds) ?? handoffUnaccepted(handoff);
 
 export const publishedFieldsOf = (
   { assessments, documents, handoff }: Record<string, unknown>,
   holds: (path: string) => boolean,
 ): Published | null =>
-  assessedOf(assessments) && documentsOf(documents, holds) && handoffOf(handoff) ? { assessments, documents, handoff } : null;
+  publishedUnaccepted({ assessments, documents, handoff }, holds) === null ? { assessments, documents, handoff } : null;
 
 const publishedCheck =
   (root: string, tree: string | null): PublishedCheck =>
   (output) =>
-    publishedFieldsOf(output, (path) => regularFileIn(root, tree, path));
+    publishedUnaccepted(output, (path) => regularFileIn(root, tree, path));
 
-const reviewOf = (provider: Provider, reply: Record<string, unknown>, keys: readonly string[] | null, published: PublishedCheck | null): Review | null => {
+const reviewOf = (provider: Provider, reply: Record<string, unknown>, keys: readonly string[] | null, published: PublishedCheck | null): Review | Unaccepted => {
   const output = objectOf(reply.structured_output);
-  const findings = output?.findings;
-  if (!output || !Array.isArray(findings)) return null;
-  const shaped = findings.map(objectOf);
-  if (!shaped.every((finding) => typeof finding?.required === "boolean")) return null;
+  if (!output) return { unaccepted: null };
+  const findings = output.findings;
+  if (!Array.isArray(findings) || !findings.map(objectOf).every((finding) => typeof finding?.required === "boolean")) {
+    return { unaccepted: FINDINGS_UNACCEPTED };
+  }
   const previous = keys === null ? [] : previousOf(output.previous, keys);
-  if (previous === null) return null;
-  const publishedFields = published === null ? {} : published(output);
-  if (publishedFields === null) return null;
+  if (typeof previous === "string") return { unaccepted: previous };
+  const unaccepted = published === null ? null : published(output);
+  if (unaccepted !== null) return { unaccepted };
+  const publishedFields = published === null ? {} : { assessments: output.assessments, documents: output.documents, handoff: output.handoff };
   return {
     verdict: verdictOf(findings.some((finding) => finding.required === true) || previous.some((judgment) => judgment.state === "open")),
     findings,
@@ -333,12 +367,13 @@ const runReview = async (
   const first = replyOf(await runChild(provider, run));
   if (typeof first === "string") return first;
   const review = reviewOf(provider, first, keys, published);
-  if (review !== null) return review;
+  if (!("unaccepted" in review)) return review;
   if (!nonEmpty(first.session_id)) return `${unshaped}, and the JSON has no session_id to ask again in.`;
-  const again = replyOf(await runChild(provider, { ...run, prompt: GIVE_REPLY, resume: first.session_id, fork: undefined }));
+  const prompt = review.unaccepted === null ? GIVE_REPLY : notAcceptedPrompt(review.unaccepted);
+  const again = replyOf(await runChild(provider, { ...run, prompt, resume: first.session_id, fork: undefined }));
   if (typeof again === "string") return `${unshaped}; asked once more, ${again}`;
   const answered = reviewOf(provider, again, keys, published);
-  if (answered === null) return `${unshaped}, also after asking once more.`;
+  if ("unaccepted" in answered) return `${unshaped}, also after asking once more.${answered.unaccepted === null ? "" : ` ${answered.unaccepted}`}`;
   return provider === "codex" ? { ...answered, usage: addUsage(addUsage(NO_USAGE, first.usage), again.usage) } : answered;
 };
 

@@ -491,14 +491,14 @@ test("a judging review whose previous is missing, misses a key, names an unknown
     structured_output: { findings: [], verified: "v", ...PUBLISHED, ...(previous === undefined ? {} : { previous }) },
   });
   const entry = (key: string, state = "fixed") => ({ key, state, reason: "r" });
-  const cases: [string, unknown][] = [
-    ["no previous", undefined],
-    ["a key is missing", [entry("1-self-1")]],
-    ["an unknown key", [entry("1-self-1"), entry("1-independent-1"), entry("9-self-1")]],
-    ["a key twice", [entry("1-self-1"), entry("1-self-1")]],
-    ["an unknown state", [entry("1-self-1"), entry("1-independent-1", "gone")]],
+  const cases: [string, unknown, string[]][] = [
+    ["no previous", undefined, ["previous"]],
+    ["a key is missing", [entry("1-self-1")], ["previous", "1-independent-1"]],
+    ["an unknown key", [entry("1-self-1"), entry("1-independent-1"), entry("9-self-1")], ["previous", "9-self-1"]],
+    ["a key twice", [entry("1-self-1"), entry("1-self-1")], ["previous", "1-self-1", "1-independent-1"]],
+    ["an unknown state", [entry("1-self-1"), entry("1-independent-1", "gone")], ["previous"]],
   ];
-  for (const [label, previous] of cases) {
+  for (const [label, previous, named] of cases) {
     const f = rejected();
     const before = launchRecord(worktreeOf(f));
     fakeReviewer(f, { self: BOTH_OPEN.self, independent: { reply: withPrevious(previous) }, "again-ind-2": { reply: withPrevious(previous) } });
@@ -506,6 +506,9 @@ test("a judging review whose previous is missing, misses a key, names an unknown
     assert.match(out.detail, /independent/, label);
     assert.deepEqual(callsOf(f).filter((name) => name.startsWith("again-")), ["again-ind-2"], label);
     assert.deepEqual(JSON.parse(flagValue(callOf(f, "again-ind-2").args, "--json-schema")), INDEPENDENT_JUDGING_SCHEMA, label);
+    const asked = callOf(f, "again-ind-2").stdin;
+    assert.notEqual(asked, GIVE_REPLY, label);
+    for (const word of named) assert.ok(asked.includes(word), `${label}: ${word} in ${asked}`);
     assert.deepEqual(launchRecord(worktreeOf(f)), before, label);
   }
 });
@@ -519,7 +522,7 @@ const independentReply = (published: Record<string, unknown>): Record<string, un
 
 const DOCUMENT = { path: "README.md", role: "current", reason: "states what the fixture holds" };
 
-const PATH_KINDS = "mkdir -p docs\nprintf 'doc\\n' > docs/new.md\nln -s README.md link.md\nprintf 'ignored.md\\n' > .gitignore\nprintf 'ignored\\n' > ignored.md\n";
+const PATH_KINDS = "mkdir -p docs\nprintf 'doc\\n' > docs/new.md\nln -s README.md link.md\nln -s docs linkdir\nprintf 'ignored.md\\n' > .gitignore\nprintf 'ignored\\n' > ignored.md\n";
 
 const UNSHAPED_INDEPENDENT =
   "its structured_output is not an object whose findings array has a boolean required in every element and whose assessments, documents, and handoff are as the prompt asks";
@@ -574,37 +577,73 @@ test("an independent review without assessments is asked once more in its sessio
   });
   reviewOut(f);
   assert.deepEqual(callsOf(f).filter((name) => name.startsWith("again-")), ["again-ind-1"]);
-  assert.equal(callOf(f, "again-ind-1").stdin, GIVE_REPLY);
+  const asked = callOf(f, "again-ind-1").stdin;
+  assert.notEqual(asked, GIVE_REPLY);
+  assert.ok(asked.includes("assessments"), asked);
   assert.deepEqual((lastReview(f) as unknown as Record<string, Record<string, unknown>>).independent.documents, [DOCUMENT]);
+});
+
+test("an independent review that lists a file under a symlinked directory is told the path, and the corrected reply is recorded", () => {
+  const f = implemented(PATH_KINDS);
+  fakeReviewer(f, {
+    self: CLEAN.self,
+    independent: { reply: independentReply({ assessments: ASSESSMENTS, documents: [{ ...DOCUMENT, path: "linkdir/new.md" }], handoff: [] }) },
+    "again-ind-1": { reply: independentReply({ assessments: ASSESSMENTS, documents: [DOCUMENT], handoff: [] }) },
+  });
+  assert.equal(reviewOut(f).verdict, "accepted");
+  assert.deepEqual(callsOf(f).filter((name) => name.startsWith("again-")), ["again-ind-1"]);
+  assert.ok(callOf(f, "again-ind-1").stdin.includes("linkdir/new.md"));
+  assert.deepEqual((lastReview(f) as unknown as Record<string, Record<string, unknown>>).independent.documents, [DOCUMENT]);
+});
+
+test("an independent review whose finding has a required that is not boolean is asked once more naming findings", () => {
+  const f = implemented();
+  const reply = { ...independentReply(PUBLISHED), structured_output: { findings: [{ required: "yes", ...FINDING }], verified: "v", ...PUBLISHED } };
+  fakeReviewer(f, { self: CLEAN.self, independent: { reply }, "again-ind-1": CLEAN.independent });
+  assert.equal(reviewOut(f).verdict, "accepted");
+  const asked = callOf(f, "again-ind-1").stdin;
+  assert.notEqual(asked, GIVE_REPLY);
+  assert.ok(asked.includes("findings"), asked);
 });
 
 test("an independent review whose assessments, documents, or handoff fails twice stops with review-failed naming the published fields and adds no record", () => {
   const withoutDocumentation = Object.fromEntries(Object.entries(ASSESSMENTS).filter(([name]) => name !== "documentation"));
   const documented = (documents: unknown[]) => ({ assessments: ASSESSMENTS, documents, handoff: [] });
-  const cases: [string, Record<string, unknown>][] = [
-    ["tests is only spaces", { assessments: { ...ASSESSMENTS, tests: "  " }, documents: [], handoff: [] }],
-    ["documentation is missing", { assessments: withoutDocumentation, documents: [], handoff: [] }],
-    ["a document is not an object", documented(["README.md"])],
-    ["the path is not in the tree", documented([{ ...DOCUMENT, path: "missing.md" }])],
-    ["the path is written as ./README.md", documented([{ ...DOCUMENT, path: "./README.md" }])],
-    ["the path is a directory", documented([{ ...DOCUMENT, path: "docs" }])],
-    ["the path is a symlink", documented([{ ...DOCUMENT, path: "link.md" }])],
-    ["the path is ignored by git", documented([{ ...DOCUMENT, path: "ignored.md" }])],
-    ["two documents share a path", documented([DOCUMENT, DOCUMENT])],
-    ["the role is draft", documented([{ ...DOCUMENT, role: "draft" }])],
-    ["the reason is empty", documented([{ ...DOCUMENT, reason: "" }])],
-    ["handoff holds an empty string", { assessments: ASSESSMENTS, documents: [], handoff: [""] }],
-    ["handoff is not an array", { assessments: ASSESSMENTS, documents: [], handoff: "nothing" }],
+  const cases: [string, Record<string, unknown>, string[]][] = [
+    ["tests is only spaces", { assessments: { ...ASSESSMENTS, tests: "  " }, documents: [], handoff: [] }, ["assessments", "tests"]],
+    ["documentation is missing", { assessments: withoutDocumentation, documents: [], handoff: [] }, ["assessments", "documentation"]],
+    ["assessments is not an object", { assessments: "none", documents: [], handoff: [] }, ["assessments"]],
+    ["a document is not an object", documented(["README.md"]), ["documents"]],
+    ["documents is not an array", { assessments: ASSESSMENTS, documents: "none", handoff: [] }, ["documents"]],
+    ["the path is not in the tree", documented([{ ...DOCUMENT, path: "missing.md" }]), ["documents", "missing.md"]],
+    ["the path is written as ./README.md", documented([{ ...DOCUMENT, path: "./README.md" }]), ["documents", "./README.md"]],
+    ["the path is a directory", documented([{ ...DOCUMENT, path: "docs" }]), ["documents", "docs"]],
+    ["the path is a symlink", documented([{ ...DOCUMENT, path: "link.md" }]), ["documents", "link.md"]],
+    ["the path is ignored by git", documented([{ ...DOCUMENT, path: "ignored.md" }]), ["documents", "ignored.md"]],
+    ["the path is under a symlinked directory", documented([{ ...DOCUMENT, path: "linkdir/new.md" }]), ["documents", "linkdir/new.md"]],
+    ["two documents share a path", documented([DOCUMENT, DOCUMENT]), ["documents", "README.md"]],
+    ["the role is draft", documented([{ ...DOCUMENT, role: "draft" }]), ["documents"]],
+    ["the reason is empty", documented([{ ...DOCUMENT, reason: "" }]), ["documents"]],
+    ["handoff holds an empty string", { assessments: ASSESSMENTS, documents: [], handoff: [""] }, ["handoff"]],
+    ["handoff is not an array", { assessments: ASSESSMENTS, documents: [], handoff: "nothing" }, ["handoff"]],
   ];
   const f = implemented(PATH_KINDS);
   const before = launchRecord(worktreeOf(f));
-  for (const [label, published] of cases) {
+  for (const [label, published, named] of cases) {
     for (const name of ["calls", "started-self", "started-independent"]) rmSync(join(f.logs, name), { force: true });
     const reply = independentReply(published);
     fakeReviewer(f, { self: CLEAN.self, independent: { reply }, "again-ind-1": { reply } });
     const out = assertStopped(review(f), "review-failed") as { detail: string };
     assert.ok(out.detail.includes(`The independent review gave no readable result: ${UNSHAPED_INDEPENDENT}, also after asking once more.`), `${label}: ${out.detail}`);
     assert.deepEqual(callsOf(f).filter((name) => name.startsWith("again-")), ["again-ind-1"], label);
+    const asked = callOf(f, "again-ind-1").stdin;
+    assert.notEqual(asked, GIVE_REPLY, label);
+    const marker = "also after asking once more.";
+    const reason = out.detail.slice(out.detail.indexOf(marker) + marker.length);
+    for (const word of named) {
+      assert.ok(asked.includes(word), `${label}: ${word} in ${asked}`);
+      assert.ok(reason.includes(word), `${label}: ${word} in ${out.detail}`);
+    }
     assert.deepEqual(launchRecord(worktreeOf(f)), before, label);
   }
 });

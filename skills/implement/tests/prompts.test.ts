@@ -8,6 +8,7 @@ import {
   continuePrompt,
   independentOpening,
   promptFor,
+  PUBLISHED_FIELDS,
   repairPrompt,
   rereadPrompt,
   resumePrompt,
@@ -106,4 +107,11 @@ test("the capture prompt names the spec and config paths when launch.ts found th
   assert.ok(missing.includes("could not find exactly one capture spec"), missing);
   assert.ok(!missing.includes(LOCATION.spec), missing);
   assert.ok(!missing.includes(".dotagents.json"), missing);
+});
+
+test("the published fields tell the review which document paths are accepted", () => {
+  const sentence =
+    "`path` is relative to the repository root, written as `git ls-files` prints it, and must be a regular file of this repository in this worktree. A directory, a symlink, a file reached through a symlinked directory, a file git ignores, and a file outside this repository are rejected. List each path once. Name a rejected file you consulted in `assessments.documentation` instead.";
+  assert.ok(PUBLISHED_FIELDS.includes(sentence));
+  assert.ok(!PUBLISHED_FIELDS.includes("must be a regular file in this worktree"));
 });

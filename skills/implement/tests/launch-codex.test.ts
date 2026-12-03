@@ -23,7 +23,10 @@ import {
   worktreeOf,
 } from "./_launch-fixture.ts";
 
+import { assertGrandchildEnded, cleanGrandchild, isAlive, skipIfPsUnavailable, spawnGrandchild, waitForChildExit } from "./_session-fixture.ts";
+
 interface CodexTurn {
+  grandchild?: boolean;
   thread?: string;
   message?: string | Record<string, unknown>;
   change?: boolean;
@@ -57,11 +60,12 @@ const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : 
 fs.appendFileSync(log, role + " " + JSON.stringify({ args, stdin, env: { CODEX_THREAD_ID: process.env.CODEX_THREAD_ID ?? null } }) + "\\n");
 const turn = (JSON.parse(fs.readFileSync(logs + "/codex-plan.json", "utf8"))[role] || [])[index] || {};
 const say = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
+if (turn.hang) fs.appendFileSync(logs + "/codex-hanging", process.pid + "\\n");
+if (turn.grandchild) { ${spawnGrandchild(join(f.logs, "grandchild"))} }
 if (turn.breakLaunch) {
   fs.rmSync(turn.breakLaunch);
   fs.mkdirSync(turn.breakLaunch);
 }
-if (turn.hang) fs.appendFileSync(logs + "/codex-hanging", process.pid + "\\n");
 if (turn.thread) say({ type: "thread.started", thread_id: turn.thread });
 if (turn.hang) {
   const until = Date.now() + 30000;
@@ -112,15 +116,6 @@ const implementAt = (f: Fixture, args: string[] = [], env: Record<string, string
 const hangingPids = (f: Fixture): number[] => {
   const file = join(f.logs, "codex-hanging");
   return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : [];
-};
-
-const isAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 };
 
 const endHanging = (f: Fixture): void => {
@@ -239,32 +234,38 @@ test("after codex is stopped before thread.started, the next implement starts a 
   assert.deepEqual(codexCalls(f).map(({ role }) => role), ["implement", "implement"]);
 });
 
-test("after launch.ts is ended by SIGTERM while codex runs past thread.started, launch.json holds the thread id and the next implement resumes it", async () => {
-  const f = prepared();
-  fakeCodex(f, { implement: [{ thread: "t-held", hang: true }], resume: [{ thread: "t-held", change: true, message: "resumed" }] });
-  const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "codex"], {
-    stdio: ["ignore", "ignore", "ignore"],
-    env: launchEnvOf(f),
+for (const grandchild of [false, true]) {
+  const name = "after launch.ts is ended by SIGTERM while codex runs past thread.started, launch.json holds the thread id and the next implement resumes it";
+  test(grandchild ? `${name} and its detached grandchild ends` : name, { timeout: 60_000 }, async (context) => {
+    if (grandchild && skipIfPsUnavailable(context)) return;
+    const f = prepared();
+    fakeCodex(f, { implement: [{ thread: "t-held", hang: true, grandchild }], resume: [{ thread: "t-held", change: true, message: "resumed" }] });
+    const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "codex"], {
+      stdio: ["ignore", "ignore", "ignore"],
+      env: launchEnvOf(f),
+    });
+    const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
+    try {
+      const recorded = () => hangingPids(f).length === 1 && implementRecordOf(f).session_id === "t-held";
+      assert.ok(await waitFor(recorded, 20_000), "launch.json holds the thread id while codex still runs");
+      child.kill("SIGTERM");
+      assert.equal(await waitForChildExit(closed, "launch.ts"), 143);
+      if (grandchild) await assertGrandchildEnded(join(f.logs, "grandchild"));
+      assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "the codex launch.ts started ends within 5 seconds");
+    } finally {
+      if (child.exitCode === null) child.kill("SIGKILL");
+      endHanging(f);
+      if (grandchild) cleanGrandchild(join(f.logs, "grandchild"));
+    }
+    assert.equal(implementRecordOf(f).session_id, "t-held");
+    const result = implementAt(f);
+    assert.equal(result.status, 0, result.stdout);
+    assert.equal(outputOf(result).resumed, true);
+    const resumed = codexCalls(f).filter(({ role }) => role === "resume");
+    assert.equal(resumed.length, 1);
+    assert.deepEqual(resumed[0].args.slice(0, 3), ["exec", "resume", "t-held"]);
   });
-  const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
-  try {
-    const recorded = () => hangingPids(f).length === 1 && implementRecordOf(f).session_id === "t-held";
-    assert.ok(await waitFor(recorded, 20_000), "launch.json holds the thread id while codex still runs");
-    child.kill("SIGTERM");
-    assert.equal(await closed, 143);
-    assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "the codex launch.ts started ends within 5 seconds");
-  } finally {
-    if (child.exitCode === null) child.kill("SIGKILL");
-    endHanging(f);
-  }
-  assert.equal(implementRecordOf(f).session_id, "t-held");
-  const result = implementAt(f);
-  assert.equal(result.status, 0, result.stdout);
-  assert.equal(outputOf(result).resumed, true);
-  const resumed = codexCalls(f).filter(({ role }) => role === "resume");
-  assert.equal(resumed.length, 1);
-  assert.deepEqual(resumed[0].args.slice(0, 3), ["exec", "resume", "t-held"]);
-});
+}
 
 test("after a resume that ends with no rollout found for thread id, implement starts a new codex session", () => {
   const f = prepared();
@@ -452,28 +453,33 @@ test("after launch.ts is ended by SIGTERM while both review codex runs wait, its
   }
 });
 
-test("when launch.json cannot be written at thread.started, implement ends codex within 5 seconds and stops with child-failed, exiting 1", async () => {
-  const f = prepared();
-  fakeCodex(f, { implement: [{ breakLaunch: launchPathOf(f), thread: "t-lost", hang: true }] });
-  const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "codex"], { stdio: ["ignore", "pipe", "ignore"], env: launchEnvOf(f) });
-  let stdout = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-    stdout += chunk;
+for (const grandchild of [false, true]) {
+  const name = "when launch.json cannot be written at thread.started, implement ends codex within 5 seconds and stops with child-failed, exiting 1";
+  test(grandchild ? `${name} and its detached grandchild ends` : name, { timeout: 60_000 }, async (context) => {
+    if (grandchild && skipIfPsUnavailable(context)) return;
+    const f = prepared();
+    fakeCodex(f, { implement: [{ breakLaunch: launchPathOf(f), thread: "t-lost", hang: true, grandchild }] });
+    const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "codex"], { stdio: ["ignore", "pipe", "ignore"], env: launchEnvOf(f) });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
+    try {
+      assert.ok(await waitFor(() => hangingPids(f).length === 1, 20_000), "codex started and printed its pid");
+      assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "the codex launch.ts started ends within 5 seconds");
+      if (grandchild) await assertGrandchildEnded(join(f.logs, "grandchild"));
+      assert.equal(await waitForChildExit(closed, "launch.ts"), 1);
+      const out = JSON.parse(stdout.trim()) as Record<string, unknown>;
+      assert.equal(out.reason, "child-failed");
+      assert.match(String(out.detail), /could not write the thread id t-lost to launch\.json/);
+    } finally {
+      if (child.exitCode === null) child.kill("SIGKILL");
+      endHanging(f);
+      if (grandchild) cleanGrandchild(join(f.logs, "grandchild"));
+    }
   });
-  const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
-  try {
-    assert.ok(await waitFor(() => hangingPids(f).length === 1, 20_000), "codex started and printed its pid");
-    assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "the codex launch.ts started ends within 5 seconds");
-    assert.ok(await waitFor(() => child.exitCode !== null, 5_000), "launch.ts ends within 5 seconds after codex");
-    assert.equal(await closed, 1);
-    const out = JSON.parse(stdout.trim()) as Record<string, unknown>;
-    assert.equal(out.reason, "child-failed");
-    assert.match(String(out.detail), /could not write the thread id t-lost to launch\.json/);
-  } finally {
-    if (child.exitCode === null) child.kill("SIGKILL");
-    endHanging(f);
-  }
-});
+}
 
 test("on a worktree whose launch.json records codex, holder-unreadable names codex and not claude as the process to look for", () => {
   const f = codexImplemented();

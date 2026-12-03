@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ChildOutcome, type ChildRun, endGroup, runOnce } from "./claude-child.ts";
+import { type ChildOutcome, type ChildRun, endSessions, runOnce } from "./claude-child.ts";
 import { nonEmpty, objectOf, parseObject } from "./launch-state.ts";
 
 const WRITES = `workspace-write`;
@@ -92,7 +92,7 @@ const sessionWatcher = (onSession: ((id: string) => void) | undefined, pidOf: ()
       } catch (err) {
         error = `launch.ts could not write the thread id ${id} to launch.json: ${(err as Error).message}`;
         const pid = pidOf();
-        if (pid) endGroup(pid, "SIGKILL");
+        if (pid) endSessions([pid], "SIGKILL");
       }
       return;
     }

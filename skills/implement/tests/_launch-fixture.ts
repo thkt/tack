@@ -247,22 +247,7 @@ export function fakeClaude(f: Fixture, body: string): void {
 
 export const SESSION_REPLY = `echo '{"type":"result","session_id":"s-1","result":"finished","total_cost_usd":0.5,"duration_ms":1200}'\n`;
 
-const ONTO_PATTERN = "when `git rev-parse HEAD` prints `([0-9a-f]+)`";
-
-export const COMMIT_CHANGE = [
-  "onto=$(sed -n 's/.*when `git rev-parse HEAD` prints `\\([0-9a-f]*\\)`.*/\\1/p' \"$prompt_file\" | head -n 1)",
-  "git add -A",
-  'if [ -z "$onto" ] || [ "$(git rev-parse HEAD)" = "$onto" ]; then git commit -q --allow-empty -m change; else git commit -q --amend --no-edit --allow-empty; fi',
-  "",
-].join("\n");
-
-const COMMIT_IN_SESSION = `const commitChange = () => {
-  const onto = new RegExp(${JSON.stringify(ONTO_PATTERN)}).exec(stdin)?.[1];
-  const head = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
-  spawnSync("git", ["add", "-A"], { stdio: "ignore" });
-  const args = onto === undefined || head === onto ? ["commit", "-q", "--allow-empty", "-m", "change"] : ["commit", "-q", "--amend", "--no-edit", "--allow-empty"];
-  spawnSync("git", args, { stdio: "ignore" });
-};`;
+export const SESSION_CHANGE = "echo change >> CHANGE.md\n";
 
 export const FAKE_ADAPTER = "fake-adapter.mjs";
 
@@ -395,7 +380,7 @@ process.exit(step.exit || 0);
 function buildImplemented(beforeCheck = ""): Fixture {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, beforeCheck + COMMIT_CHANGE + SESSION_REPLY);
+  fakeClaude(f, beforeCheck + SESSION_CHANGE + SESSION_REPLY);
   assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
   return f;
 }
@@ -531,7 +516,7 @@ export interface Turn {
   edit?: boolean;
   screen?: boolean;
   spec?: string;
-  commit?: boolean;
+  change?: boolean;
   issue?: Record<string, unknown>;
 }
 
@@ -543,7 +528,6 @@ export function fakeRounds(f: Fixture, script: Script): void {
     join(f.bin, "claude"),
     `#!/usr/bin/env bun
 const fs = require("node:fs");
-const { spawnSync } = require("node:child_process");
 const logs = process.env.LOGS;
 const args = process.argv.slice(2);
 const stdin = fs.readFileSync(0, "utf8");
@@ -557,7 +541,7 @@ const role = schema
     : "independent"
   : stdin.includes("changed after you last read it")
     ? "reread"
-    : stdin.includes("judged it not done") || stdin.includes("CAPTURE_OUTPUT_BEGIN")
+    : stdin.includes("judged it not done") || stdin.includes("CAPTURE_OUTPUT_BEGIN") || stdin.includes("CHECK_OUTPUT_BEGIN")
       ? "continue"
       : stdin.includes("was interrupted")
         ? "implement"
@@ -567,12 +551,12 @@ const role = schema
 const log = logs + "/run-calls";
 const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : []).filter((line) => line.startsWith(role + " ")).length;
 fs.appendFileSync(log, role + " " + JSON.stringify(args) + "\\n");
+fs.writeFileSync(logs + "/" + role + "-" + index + "-stdin", stdin);
 const turn = (JSON.parse(fs.readFileSync(logs + "/script.json", "utf8"))[role] || [])[index] || {};
-${COMMIT_IN_SESSION}
 if (turn.edit) fs.appendFileSync("README.md", role + " " + index + "\\n");
 if (turn.screen) fs.appendFileSync("app.tsx", role + " " + index + "\\n");
 if (turn.spec) fs.writeFileSync(turn.spec, "spec " + role + " " + index + "\\n");
-if (turn.commit) commitChange();
+if (turn.change) fs.appendFileSync("CHANGE.md", role + " " + index + "\\n");
 if (turn.issue) fs.writeFileSync(logs + "/gh-reply.json", JSON.stringify(turn.issue));
 if (turn.reply !== undefined) process.stdout.write(typeof turn.reply === "string" ? turn.reply : JSON.stringify({ type: "result", ...turn.reply }));
 process.exit(turn.exit || 0);
@@ -589,9 +573,9 @@ export const roundCalls = (f: Fixture): { role: string; args: string[] }[] =>
         .map((line) => ({ role: line.slice(0, line.indexOf(" ")), args: JSON.parse(line.slice(line.indexOf(" ") + 1)) }))
     : [];
 
-export const IMPLEMENTED: Turn = { commit: true, reply: { session_id: "s-1", result: "finished", total_cost_usd: 0.5, duration_ms: 1200 } };
+export const IMPLEMENTED: Turn = { change: true, reply: { session_id: "s-1", result: "finished", total_cost_usd: 0.5, duration_ms: 1200 } };
 
-export const REPAIRED: Turn = { edit: true, commit: true, reply: { session_id: "s-1", result: "repaired", total_cost_usd: 0.25, duration_ms: 900 } };
+export const REPAIRED: Turn = { edit: true, change: true, reply: { session_id: "s-1", result: "repaired", total_cost_usd: 0.25, duration_ms: 900 } };
 
 export const runLaunch = (f: Fixture, ...extra: string[]) => run(f, ["run", "--worktree", worktreeOf(f), ...extra]);
 
@@ -793,7 +777,7 @@ export type Continued = Record<string, unknown> & { continues: Record<string, un
 export interface ImplementTurn {
   exit?: number;
   stderr?: string;
-  commit?: boolean;
+  change?: boolean;
   reply?: Record<string, unknown>;
 }
 
@@ -805,7 +789,7 @@ interface ImplementCall {
 
 export const NO_SESSION = (id: string): string => `No conversation found with session ID: ${id}\n`;
 
-export const FINISHED: ImplementTurn = { commit: true, reply: { session_id: "s-2", result: "finished", total_cost_usd: 0.5, duration_ms: 1200 } };
+export const FINISHED: ImplementTurn = { change: true, reply: { session_id: "s-2", result: "finished", total_cost_usd: 0.5, duration_ms: 1200 } };
 
 export function fakeImplementer(f: Fixture, turns: ImplementTurn[]): void {
   writeFileSync(join(f.logs, "implement-plan.json"), JSON.stringify(turns));
@@ -814,7 +798,6 @@ export function fakeImplementer(f: Fixture, turns: ImplementTurn[]): void {
     join(f.bin, "claude"),
     `#!/usr/bin/env bun
 const fs = require("node:fs");
-const { spawnSync } = require("node:child_process");
 const logs = process.env.LOGS;
 const args = process.argv.slice(2);
 const stdin = fs.readFileSync(0, "utf8");
@@ -823,8 +806,7 @@ const index = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n").fil
 const launch = JSON.parse(fs.readFileSync(${JSON.stringify(launchPathOf(f))}, "utf8"));
 fs.appendFileSync(log, JSON.stringify({ args, stdin, launch }) + "\\n");
 const turn = JSON.parse(fs.readFileSync(logs + "/implement-plan.json", "utf8"))[index] || {};
-${COMMIT_IN_SESSION}
-if (turn.commit) commitChange();
+if (turn.change) fs.appendFileSync("CHANGE.md", "implement " + index + "\\n");
 if (turn.stderr) process.stderr.write(turn.stderr);
 if (turn.reply !== undefined) process.stdout.write(JSON.stringify({ type: "result", ...turn.reply }));
 process.exit(turn.exit || 0);
@@ -935,7 +917,7 @@ export const publishable = (f: Fixture, env: Record<string, string> = {}) => run
 function buildAcceptedWithChanges(config: Record<string, unknown> | null = null, plan: Record<string, Step> = CLEAN): Fixture {
   const f = fixture(config);
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, `echo changed >> README.md\necho new > NEW.md\n${COMMIT_CHANGE}${SESSION_REPLY}`);
+  fakeClaude(f, `echo changed >> README.md\necho new > NEW.md\n${SESSION_CHANGE}${SESSION_REPLY}`);
   assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
   fakeReviewer(f, plan);
   assert.equal(review(f).status, 0);
@@ -1140,7 +1122,7 @@ function buildCapturing(body = WRITE_PNG, layout: Record<string, string> = PLAYW
   if (Object.keys(layout).length > 0) commitToBase(f, layout);
   writeFileSync(join(f.logs, "shot.png"), PNG);
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, session + COMMIT_CHANGE + SESSION_REPLY);
+  fakeClaude(f, session + SESSION_CHANGE + SESSION_REPLY);
   assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
   fakeCapture(f, body);
   return f;

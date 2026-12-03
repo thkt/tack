@@ -133,7 +133,7 @@ const setAsideOutput = (output: string): string | null => {
   }
 };
 
-const runInGroup = (argv: string[], cwd: string, timeoutMs: number | null): Promise<Shot | { error: string }> =>
+export const runInGroup = (argv: string[], cwd: string, timeoutMs: number | null): Promise<Shot | { error: string }> =>
   new Promise((done) => {
     const [file, ...args] = argv;
     const child = spawn(file, args, { cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -174,7 +174,7 @@ const runInGroup = (argv: string[], cwd: string, timeoutMs: number | null): Prom
     });
   });
 
-const logTailOf = (text: string): string => text.replace(/\n+$/, "").split("\n").slice(-80).join("\n").slice(-6000);
+export const logTailOf = (text: string): string => text.replace(/\n+$/, "").split("\n").slice(-80).join("\n").slice(-6000);
 
 const shotOutcomeOf = (shot: Shot, tree: string, after: string | null, timeoutMs: number): { outcome: string; stop: Problem | null } => {
   if (shot.timedOut) {

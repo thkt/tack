@@ -12,12 +12,13 @@ import {
   digestOf,
   isolatedEnv,
   type Fixture,
+  git,
   fixture,
   commitToBase,
   fakeGh,
   fakeClaude,
   SESSION_REPLY,
-  COMMIT_CHANGE,
+  SESSION_CHANGE,
   run,
   prepare,
   outputOf,
@@ -85,10 +86,10 @@ import {
   assertIssueInPrompt,
 } from "./_launch-fixture.ts";
 
-test("implement starts claude in the worktree and passes the prompt on stdin with the Issue, repository, and the commit step", () => {
+test("implement starts claude in the worktree and passes the prompt on stdin with the Issue, repository, and the instruction to leave the commit to launch.ts", () => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, COMMIT_CHANGE + SESSION_REPLY);
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
   const result = run(f, ["implement", "--worktree", worktreeOf(f)]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(f.logs, "cwd"), "utf8").trim(), realpathSync(worktreeOf(f)));
@@ -98,13 +99,13 @@ test("implement starts claude in the worktree and passes the prompt on stdin wit
   const prompt = readFileSync(join(f.logs, "stdin"), "utf8");
   assert.ok(prompt.includes(`Issue #${ISSUE} of owner/repo`));
   assertIssueInPrompt(prompt, ISSUE_REPLY);
-  assert.ok(prompt.includes("Commit the change in this worktree before you finish."));
+  assert.ok(prompt.includes("Do not commit. After your turn ends, launch.ts runs"));
 });
 
 test("implement passes --model to claude", () => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, COMMIT_CHANGE + SESSION_REPLY);
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
   assert.equal(run(f, ["implement", "--worktree", worktreeOf(f), "--model", "sonnet"]).status, 0);
   const args = readFileSync(join(f.logs, "args"), "utf8").split("\n");
   assert.equal(args[args.indexOf("--model") + 1], "sonnet");
@@ -113,7 +114,7 @@ test("implement passes --model to claude", () => {
 test("implement reports ok and records the session and tree when the child commits the change", () => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, COMMIT_CHANGE + SESSION_REPLY.replace('"result":"finished"', '"result":"pass reply"'));
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY.replace('"result":"finished"', '"result":"pass reply"'));
   const result = run(f, ["implement", "--worktree", worktreeOf(f)]);
   assert.equal(result.status, 0, result.stderr);
   const out = outputOf(result);
@@ -141,7 +142,7 @@ test("implement prints its JSON line whole through a pipe when the child's resul
   assert.equal(prepare(f).status, 0);
   const long = "r".repeat(200_000);
   writeFileSync(join(f.logs, "reply.json"), JSON.stringify({ type: "result", session_id: "s-1", result: long, total_cost_usd: 0, duration_ms: 1 }));
-  fakeClaude(f, `${COMMIT_CHANGE}cat "$LOGS/reply.json"\n`);
+  fakeClaude(f, `${SESSION_CHANGE}cat "$LOGS/reply.json"\n`);
   const piped = spawnSync("/bin/sh", ["-c", '"$0" implement --worktree "$1" | cat', SCRIPT, worktreeOf(f)], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -167,7 +168,7 @@ test("implement stops with not-done and still records the session when the child
 test("implement exits 0 with an empty string result in its JSON and records an empty reply when the child that commits the change gives no result", () => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, `${COMMIT_CHANGE}echo '{"type":"result","session_id":"s-1"}'\n`);
+  fakeClaude(f, `${SESSION_CHANGE}echo '{"type":"result","session_id":"s-1"}'\n`);
   const result = run(f, ["implement", "--worktree", worktreeOf(f)]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).result, "");
@@ -177,7 +178,7 @@ test("implement exits 0 with an empty string result in its JSON and records an e
 test("implement exits 0 with an empty string result in its JSON and records an empty reply when the child that commits the change gives the result 3", () => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, `${COMMIT_CHANGE}echo '{"type":"result","session_id":"s-1","result":3}'\n`);
+  fakeClaude(f, `${SESSION_CHANGE}echo '{"type":"result","session_id":"s-1","result":3}'\n`);
   const result = run(f, ["implement", "--worktree", worktreeOf(f)]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).result, "");
@@ -270,12 +271,12 @@ test("implement records the agreed issue_digest in launch.json's implement, and 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const assertImplementPrompt = (stdin: string): void => {
-  assertIncludesAll(stdin, ["Implement GitHub Issue", "#42", "owner/repo", "Commit the change in this worktree before you finish."]);
+  assertIncludesAll(stdin, ["Implement GitHub Issue", "#42", "owner/repo", "Do not commit. After your turn ends, launch.ts runs"]);
   assertIssueInPrompt(stdin, ISSUE_REPLY);
 };
 
 const assertResumePrompt = (stdin: string, base: string): void => {
-  assertIncludesAll(stdin, ["was interrupted", "#42", "owner/repo", `git diff ${base}`, "Commit the change in this worktree before you finish."]);
+  assertIncludesAll(stdin, ["was interrupted", "#42", "owner/repo", `git diff ${base}`, "Do not commit. After your turn ends, launch.ts runs"]);
   assertIssueInPrompt(stdin, ISSUE_REPLY);
 };
 
@@ -579,7 +580,7 @@ test("implement --fresh on a launch.json without publications keeps only the pre
 const implementPrinting = (lines: string[]): { result: SpawnSyncReturns<string>; f: Fixture } => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, COMMIT_CHANGE + printing(f, lines));
+  fakeClaude(f, SESSION_CHANGE + printing(f, lines));
   return { result: run(f, ["implement", "--worktree", worktreeOf(f)]), f };
 };
 
@@ -640,33 +641,36 @@ test("implement, repair, reread, and continue start claude with --output-format 
     assert.equal(flagValue(args, "--output-format"), "json", side);
     assert.ok(!args.includes("--verbose"), side);
   }
-  fakeRepairer(f, COMMIT_CHANGE + REPAIR_REPLY);
+  fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f).status, 0);
   streamed(argsIn(f, "repair-args"), "repair");
 
   const rereadAt = agreedAfterChange();
-  fakeRereader(rereadAt, COMMIT_CHANGE + REREAD_REPLY);
+  fakeRereader(rereadAt, SESSION_CHANGE + REREAD_REPLY);
   assert.equal(reread(rereadAt).status, 0);
   streamed(argsIn(rereadAt, "reread-args"), "reread");
 
   const continued = unfinished();
-  fakeContinuer(continued, COMMIT_CHANGE + CONTINUE_REPLY);
+  fakeContinuer(continued, SESSION_CHANGE + CONTINUE_REPLY);
   assert.equal(continueWork(continued).status, 0);
   streamed(argsIn(continued, "continue-args"), "continue");
 });
 
-const commitLineOf = (onto: string): string =>
-  `\`git commit -m '${FEATURE_TITLE} (#${ISSUE})'\` when \`git rev-parse HEAD\` prints \`${onto}\``;
+const assertCommittedOn = (f: Fixture, onto: string): void => {
+  const worktree = worktreeOf(f);
+  assert.equal(git(worktree, "rev-parse", "HEAD^"), onto);
+  assert.equal(git(worktree, "log", "-1", "--format=%s"), `${FEATURE_TITLE} (#${ISSUE})`);
+  assert.equal(git(worktree, "status", "--porcelain"), "");
+};
 
-test("before any publication, the implement prompt has the session commit on top of the base commit with the Issue title as the message", () => {
+test("before any publication, launch.ts commits the change the session leaves on top of the base commit with the Issue title as the message", () => {
   const f = prepared();
   fakeImplementer(f, [FINISHED]);
   assert.equal(implementAt(f).status, 0);
-  const [{ stdin }] = implementCalls(f);
-  assert.ok(stdin.includes(commitLineOf(baseOf(f))), stdin);
+  assertCommittedOn(f, baseOf(f));
 });
 
-test("after a publication, the implement prompt has the session commit on top of the last published commit", () => {
+test("after a publication, launch.ts commits the change the session leaves on top of the last published commit", () => {
   const f = publishedReady();
   assert.equal(published(f).status, 0);
   const publications = launchRecord(worktreeOf(f)).publications as { commit: string }[];
@@ -674,8 +678,7 @@ test("after a publication, the implement prompt has the session commit on top of
   assert.notEqual(last, baseOf(f));
   fakeImplementer(f, [FINISHED]);
   assert.equal(implementAt(f, "--fresh").status, 0);
-  const [{ stdin }] = implementCalls(f);
-  assert.ok(stdin.includes(commitLineOf(last)), stdin);
+  assertCommittedOn(f, last);
 });
 
 test("implement adds the capture step to the session prompt only when the worktree has a Playwright config file", () => {
@@ -688,7 +691,7 @@ test("implement adds the capture step to the session prompt only when the worktr
     const f = fixture();
     commitToBase(f, { [path]: "export default {};\n" });
     assert.equal(prepare(f).status, 0);
-    fakeClaude(f, COMMIT_CHANGE + SESSION_REPLY);
+    fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
     assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
     const stdin = readFileSync(join(f.logs, "stdin"), "utf8");
     for (const token of tokens) assert.equal(stdin.includes(token), expected, `${path}: ${token}`);

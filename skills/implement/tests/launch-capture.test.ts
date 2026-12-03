@@ -18,7 +18,7 @@ import {
   SCREEN,
   SPEC,
   type Fixture,
-  COMMIT_CHANGE,
+  SESSION_CHANGE,
   SESSION_REPLY,
   WRITE_PNG,
   allEnded,
@@ -152,7 +152,7 @@ test("capture stops before starting the adapter and keeps launch.json when the s
   assert.equal(early.detail, `launch.json of ${worktreeOf(f)} has no implement.session_id.`);
   assert.equal(launchFile(f), text);
 
-  fakeClaude(f, COMMIT_CHANGE + SESSION_REPLY);
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
   assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
   writeFileSync(join(worktreeOf(f), "README.md"), "edited without a commit\n");
   text = launchFile(f);
@@ -738,7 +738,7 @@ test("when the install changes the tree and HEAD is a commit on the base, captur
   assert.notEqual(out.installed, out.tree);
   assert.equal(git(worktreeOf(f), "rev-parse", "HEAD^"), recordedBase(f));
   assert.equal(git(worktreeOf(f), "rev-parse", "HEAD^{tree}"), out.installed);
-  assert.equal(subjectOf(f), "change");
+  assert.equal(subjectOf(f), `${FEATURE_TITLE} (#${ISSUE})`);
   assert.equal(porcelainOf(f), "");
 });
 
@@ -792,6 +792,6 @@ test("when HEAD is a commit on the base, capture amends without reading the Issu
   writeChecked(f, "src.ts", "change\n");
   fakeGh(f, null);
   succeeded(f);
-  assert.equal(subjectOf(f), "change");
+  assert.equal(subjectOf(f), `${FEATURE_TITLE} (#${ISSUE})`);
   assert.equal(git(worktreeOf(f), "rev-parse", "HEAD^"), recordedBase(f));
 });

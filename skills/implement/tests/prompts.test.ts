@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   captureFailedPrompt,
+  checkFailedPrompt,
   commitMessageOf,
   continuePrompt,
   independentOpening,
@@ -16,24 +17,20 @@ import {
 
 const ISSUE = 7;
 const BASE = "b".repeat(40);
-const ONTO = "c".repeat(40);
 const NOT_DONE = "HEAD of the worktree /w is 1234567, which is neither the commit to stack the change on nor a single commit on top of it.";
 const TEXT = { title: "[Feature] Add it's flag", body: "Body." };
-const COMMIT = { onto: ONTO, message: commitMessageOf(ISSUE, TEXT.title) };
 const LOCATION = { spec: "apps/web/e2e/capture.spec.ts", config: "apps/web/playwright.config.ts" };
 const CAPTURE_TOKENS = ["capture.spec", "CAPTURE_OUTPUT", "capture-media"];
 
 const changingPrompts: [string, string][] = [
-  ["implement", promptFor(ISSUE, "o/r", TEXT, COMMIT, false)],
-  ["implement with Playwright", promptFor(ISSUE, "o/r", TEXT, COMMIT, true)],
-  ["resume", resumePrompt(ISSUE, "o/r", TEXT, BASE, COMMIT)],
-  ["repair", repairPrompt(ISSUE, BASE, "{}", COMMIT)],
-  ["reread", rereadPrompt(ISSUE, "o/r", TEXT, BASE, COMMIT)],
-  ["continue", continuePrompt(ISSUE, "o/r", BASE, COMMIT, NOT_DONE)],
-  [
-    "capture",
-    captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, commit: COMMIT, how: "with exit code 1", logTail: "", location: LOCATION }),
-  ],
+  ["implement", promptFor(ISSUE, "o/r", TEXT, false)],
+  ["implement with Playwright", promptFor(ISSUE, "o/r", TEXT, true)],
+  ["resume", resumePrompt(ISSUE, "o/r", TEXT, BASE)],
+  ["repair", repairPrompt(ISSUE, BASE, "{}")],
+  ["reread", rereadPrompt(ISSUE, "o/r", TEXT, BASE)],
+  ["continue", continuePrompt(ISSUE, "o/r", BASE, NOT_DONE)],
+  ["capture", captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "", location: LOCATION })],
+  ["check", checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "npm run check:feedback", exitCode: 1, logTail: "" })],
 ];
 
 test("the commit message is the Issue title followed by the Issue number", () => {
@@ -41,23 +38,23 @@ test("the commit message is the Issue title followed by the Issue number", () =>
 });
 
 for (const [name, prompt] of changingPrompts) {
-  test(`the ${name} prompt has the session commit with the Issue title when HEAD is the commit to build on, and amend otherwise`, () => {
-    assert.ok(prompt.includes("`git add -A`"), prompt);
-    assert.ok(prompt.includes(`\`git commit -m '[Feature] Add it'\\''s flag (#${ISSUE})'\` when \`git rev-parse HEAD\` prints \`${ONTO}\``), prompt);
-    assert.ok(prompt.includes("`git commit --amend --no-edit` otherwise"), prompt);
-    assert.ok(prompt.includes("do not use `git -C`"), prompt);
-    assert.ok(prompt.includes("When a hook stops the commit, read its output, fix the cause, and run the commit again."), prompt);
+  test(`the ${name} prompt carries no git command that stages or commits`, () => {
+    assert.ok(!prompt.includes("git commit"), prompt);
+    assert.ok(!prompt.includes("git add"), prompt);
   });
 
-  test(`the ${name} prompt still forbids push and pull requests and no longer forbids the commit`, () => {
+  test(`the ${name} prompt forbids the commit, push, and pull requests, and says launch.ts runs check:feedback and commits after the turn`, () => {
+    assert.ok(prompt.includes("Do not commit."), prompt);
+    assert.ok(prompt.includes("launch.ts runs the repository's `check:feedback` script"), prompt);
+    assert.ok(prompt.includes("commits the change in this worktree"), prompt);
     assert.ok(prompt.includes("Do not push or open a pull request."), prompt);
-    assert.ok(!prompt.includes("Do not commit"), prompt);
   });
 
-  test(`the ${name} prompt has no done_gate step and makes the commit its last numbered step`, () => {
+  test(`the ${name} prompt has no done_gate step and no commit step`, () => {
     assert.ok(!prompt.includes("done_gate"), prompt);
     const steps = prompt.split("\n").filter((line) => /^\d+\. /.test(line));
-    assert.ok(steps[steps.length - 1].includes("Commit the change in this worktree before you finish."), prompt);
+    assert.ok(steps.length > 0, prompt);
+    assert.ok(steps.every((line) => !line.includes("Commit the change")), prompt);
   });
 
   test(`the ${name} prompt asks the reply for what git status --short and git rev-parse HEAD printed`, () => {
@@ -66,8 +63,18 @@ for (const [name, prompt] of changingPrompts) {
 }
 
 test("the continue prompt carries the not-done detail that launch.ts judged", () => {
-  const prompt = continuePrompt(ISSUE, "o/r", BASE, COMMIT, NOT_DONE);
+  const prompt = continuePrompt(ISSUE, "o/r", BASE, NOT_DONE);
   assert.ok(prompt.includes(NOT_DONE), prompt);
+  assert.ok(!prompt.includes("before you committed"), prompt);
+});
+
+test("the check prompt names the command and the exit code and puts the output tail between the markers", () => {
+  const prompt = checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "bun run check:feedback", exitCode: 2, logTail: "lint failed\nat a.ts:3" });
+  assert.ok(prompt.includes("`bun run check:feedback`"), prompt);
+  assert.ok(prompt.includes("exit code 2"), prompt);
+  assert.ok(prompt.includes("\nCHECK_OUTPUT_BEGIN\nlint failed\nat a.ts:3\nCHECK_OUTPUT_END\n"), prompt);
+  const timedOut = checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "npm run check:feedback", exitCode: null, logTail: "" });
+  assert.ok(timedOut.includes("did not end with an exit code"), timedOut);
 });
 
 test("the self-review and independent-review prompts forbid the commit and carry no commit command", () => {
@@ -79,17 +86,17 @@ test("the self-review and independent-review prompts forbid the commit and carry
 });
 
 test("the implement prompt has a capture step that names capture.spec, CAPTURE_OUTPUT, and capture-media only when the worktree has a Playwright config file", () => {
-  const withPlaywright = promptFor(ISSUE, "o/r", TEXT, COMMIT, true);
+  const withPlaywright = promptFor(ISSUE, "o/r", TEXT, true);
   for (const token of CAPTURE_TOKENS) assert.ok(withPlaywright.includes(token), token);
   const steps = withPlaywright.split("\n").filter((line) => /^\d+\. /.test(line));
-  assert.equal(steps.length, 4);
+  assert.equal(steps.length, 3);
   assert.ok(steps[2].startsWith("3. ") && steps[2].includes("capture.spec"), steps[2]);
-  const without = promptFor(ISSUE, "o/r", TEXT, COMMIT, false);
+  const without = promptFor(ISSUE, "o/r", TEXT, false);
   for (const token of CAPTURE_TOKENS) assert.ok(!without.includes(token), token);
 });
 
 test("the capture prompt names the spec and config paths when launch.ts found them, says when it did not, and never names .dotagents.json", () => {
-  const input = { issue: ISSUE, repository: "o/r", base: BASE, commit: COMMIT, how: "with exit code 1", logTail: "tail" };
+  const input = { issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "tail" };
   const found = captureFailedPrompt({ ...input, location: LOCATION });
   assert.ok(found.includes(`\`${LOCATION.spec}\``), found);
   assert.ok(found.includes(`\`${LOCATION.config}\``), found);

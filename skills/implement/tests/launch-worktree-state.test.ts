@@ -8,7 +8,6 @@ import {
   assertStopped,
   baseOf,
   CHANGED_BODY,
-  COMMIT_CHANGE,
   FEATURE_TITLE,
   type Fixture,
   fakeClaude,
@@ -47,18 +46,29 @@ const afterAgreedChange = (): Fixture => {
   return f;
 };
 
-test("implement stops with not-done naming the git status --short lines when the session leaves a change uncommitted, untracked files included", () => {
+const assertOneCommitOn = (f: Fixture, onto: string, files: string[]): void => {
+  assert.equal(headOf(f, "HEAD^"), onto);
+  assert.equal(git(worktreeOf(f), "log", "-1", "--format=%s"), `${FEATURE_TITLE} (#${ISSUE})`);
+  assert.equal(git(worktreeOf(f), "status", "--porcelain"), "");
+  assert.deepEqual(git(worktreeOf(f), "diff", "--name-only", onto, "HEAD").split("\n"), files);
+};
+
+test("implement commits what the session leaves uncommitted, untracked files included, as one commit with the Issue title on the base", () => {
   const f = prepared();
   fakeClaude(f, `echo changed >> README.md\necho new > NEW.txt\n${SESSION_REPLY}`);
-  const out = assertStopped(implementAt(f), "not-done");
-  assert.equal(out.detail, `The worktree ${worktreeOf(f)} has uncommitted changes: M README.md ?? NEW.txt`);
+  const result = implementAt(f);
+  assert.equal(result.status, 0, result.stdout);
+  assertOneCommitOn(f, baseOf(f), ["NEW.txt", "README.md"]);
 });
 
-test("implement stops with not-done when the session commits its edit and leaves only an untracked file", () => {
+test("implement amends the commit the session made with the untracked file it left", () => {
   const f = prepared();
-  fakeClaude(f, `echo changed >> README.md\n${COMMIT_CHANGE}echo new > NEW.txt\n${SESSION_REPLY}`);
-  const out = assertStopped(implementAt(f), "not-done");
-  assert.equal(out.detail, `The worktree ${worktreeOf(f)} has uncommitted changes: ?? NEW.txt`);
+  fakeClaude(f, `${commitEdit("first")}echo new > NEW.txt\n${SESSION_REPLY}`);
+  const result = implementAt(f);
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(headOf(f, "HEAD^"), baseOf(f));
+  assert.equal(git(worktreeOf(f), "log", "-1", "--format=%s"), "first");
+  assert.deepEqual(git(worktreeOf(f), "diff", "--name-only", baseOf(f), "HEAD").split("\n"), ["NEW.txt", "README.md"]);
 });
 
 test("implement stops with not-done naming HEAD when the session commits nothing and HEAD stays at the base", () => {
@@ -70,7 +80,7 @@ test("implement stops with not-done naming HEAD when the session commits nothing
 
 test("implement succeeds when the session stacks exactly one commit on the base and leaves nothing uncommitted", () => {
   const f = prepared();
-  fakeClaude(f, `echo changed >> README.md\n${COMMIT_CHANGE}${SESSION_REPLY}`);
+  fakeClaude(f, `${commitEdit("changed")}${SESSION_REPLY}`);
   const result = implementAt(f);
   assert.equal(result.status, 0, result.stdout);
   assert.equal(outputOf(result).ok, true);
@@ -85,11 +95,13 @@ test("reread after a publication succeeds when HEAD is the published commit and 
   assert.equal(headOf(f), publicationsOf(f).at(-1)?.commit);
 });
 
-test("reread after a publication stops with not-done when the session leaves a change uncommitted", () => {
+test("reread after a publication commits the change the session leaves as one commit on top of the published commit", () => {
   const f = afterAgreedChange();
+  const publishedCommit = String(publicationsOf(f).at(-1)?.commit);
   fakeRereader(f, `echo changed >> README.md\n${REREAD_REPLY}`);
-  const out = assertStopped(reread(f), "not-done");
-  assert.equal(out.detail, `The worktree ${worktreeOf(f)} has uncommitted changes: M README.md`);
+  const result = reread(f);
+  assert.equal(result.status, 0, result.stdout);
+  assertOneCommitOn(f, publishedCommit, ["README.md"]);
 });
 
 test("implement folds two commits on the base into one commit with the Issue title, keeping the tree", () => {
@@ -130,6 +142,17 @@ test("implement stops with commit-failed carrying the hook output when the pre-c
   writeFileSync(hook, "#!/bin/sh\necho rejected by the hook >&2\nexit 1\n", { mode: 0o755 });
   const out = assertStopped(implementAt(f), "commit-failed");
   assert.match(String(out.detail), /rejected by the hook/);
+});
+
+test("implement stops with commit-failed carrying the hook output and keeps the change uncommitted when the pre-commit hook rejects the commit launch.ts makes", () => {
+  const f = prepared();
+  const hook = git(worktreeOf(f), "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit");
+  fakeClaude(f, `echo changed >> README.md\n${SESSION_REPLY}`);
+  writeFileSync(hook, "#!/bin/sh\necho rejected by the hook >&2\nexit 1\n", { mode: 0o755 });
+  const out = assertStopped(implementAt(f), "commit-failed");
+  assert.match(String(out.detail), /rejected by the hook/);
+  assert.equal(headOf(f), baseOf(f));
+  assert.equal(git(worktreeOf(f), "status", "--porcelain"), "M  README.md");
 });
 
 for (const [reason, change] of [

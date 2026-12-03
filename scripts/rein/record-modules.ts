@@ -1,5 +1,5 @@
-// 生成元: thkt/feedback-loop scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// バージョン: 0.5.6
+// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
+// バージョン: 0.6.0
 import { plugin } from 'bun';
 import { afterAll, mock } from 'bun:test';
 import * as fs from 'node:fs';
@@ -13,49 +13,34 @@ import { fileURLToPath } from 'node:url';
 // Bun 1.4.5のplugin()で読み込むモジュールをテストごとに記録します。
 // onLoadはundefined返却を拒否するため、コードをUTF-8文字列とloaderで返します。
 
-const recordDirVariable = 'FEEDBACK_LOOP_RECORD_DIR';
-const recordTopVariable = 'FEEDBACK_LOOP_RECORD_TOP';
+const recordDirVariable = 'REIN_RECORD_DIR';
+const recordTopVariable = 'REIN_RECORD_TOP';
 // テストファイルを起動した側が決めた持ち主です。子のbunは環境変数で引き継ぎます。
-const recordOwnerVariable = 'FEEDBACK_LOOP_RECORD_TEST';
+const recordOwnerVariable = 'REIN_RECORD_TEST';
 
 const recordedPattern = /^(?!.*[\\/]node_modules[\\/]).*\.(?:[cm]?[jt]sx?)$/;
-const loaders = new Map<string, Bun.Loader>([
-  ['ts', 'ts'],
-  ['mts', 'ts'],
-  ['cts', 'ts'],
-  ['tsx', 'tsx'],
-  ['js', 'js'],
-  ['mjs', 'js'],
-  ['cjs', 'js'],
-  ['jsx', 'jsx'],
-]);
+function moduleLoader(path: string): Bun.Loader {
+  const extension = path.slice(path.lastIndexOf('.') + 1);
+  const loader = extension.replace(/^[cm](?=[jt]s$)/, '');
+  if (loader === 'ts' || loader === 'tsx' || loader === 'js' || loader === 'jsx') {
+    return loader;
+  }
+  throw new Error(`No loader for recorded module: ${path}`);
+}
 
+const listingReaders = ['readdir', 'opendir'];
+const pairedReaders = ['open', ...listingReaders, 'stat', 'lstat', 'exists', 'access'];
 const fileReaders = [
   'readFile',
   'readFileSync',
   'createReadStream',
-  'open',
-  'openSync',
-  'readdir',
-  'readdirSync',
-  'opendir',
-  'opendirSync',
-  'stat',
-  'statSync',
-  'lstat',
-  'lstatSync',
-  'exists',
-  'existsSync',
-  'access',
-  'accessSync',
+  ...pairedReaders.flatMap((name) => [name, `${name}Sync`]),
 ];
-const unrecordedSegments = new Set(['node_modules', '.git', '.feedback-loop-records']);
-const originalKey = Symbol.for('feedback-loop.record-modules.original');
+const unrecordedSegments = new Set(['node_modules', '.git', '.rein-records']);
+const originalKey = Symbol.for('rein.record-modules.original');
 
-type InputKind = 'module' | 'read' | 'list' | 'tree';
-const inputKinds = new Set<unknown>(['module', 'read', 'list', 'tree']);
 const inputSets = { module: 'modules', read: 'reads', list: 'lists', tree: 'trees' } as const;
-const listingReaders = new Set(['readdir', 'readdirSync', 'opendir', 'opendirSync']);
+type InputKind = keyof typeof inputSets;
 export type RecordedInputs = Record<(typeof inputSets)[InputKind], Set<string>>;
 type Reader = (this: unknown, ...args: unknown[]) => unknown;
 type ReadListener = (name: string, args: unknown[]) => void;
@@ -84,7 +69,7 @@ export function recorderEnv(
 }
 
 function isInputKind(value: unknown): value is InputKind {
-  return inputKinds.has(value);
+  return typeof value === 'string' && Object.hasOwn(inputSets, value);
 }
 
 function recordLine(line: string, file: string): [string, string, InputKind] {
@@ -140,7 +125,7 @@ function insideTop(top: string, path: string): boolean {
 }
 
 function readKind(name: string, options: unknown): InputKind {
-  if (!listingReaders.has(name)) {
+  if (!listingReaders.includes(name.replace(/Sync$/, ''))) {
     return 'read';
   }
   return typeof options === 'object' && options !== null && ownValue(options, 'recursive') === true
@@ -156,43 +141,35 @@ function ownValue(target: unknown, key: PropertyKey): unknown {
   return Object.getOwnPropertyDescriptor(target, key)?.value;
 }
 
-function wrapReader(current: Reader, name: string, onRead: ReadListener): Reader {
-  const unwrapped = ownValue(current, originalKey);
-  const original = isReader(unwrapped) ? unwrapped : current;
-  const wrapper: Reader = function (this: unknown, ...args: unknown[]) {
-    onRead(name, args);
-    return original.apply(this, args);
-  };
-  for (const key of Reflect.ownKeys(original)) {
-    const descriptor = Object.getOwnPropertyDescriptor(original, key);
-    if (key !== 'prototype' && descriptor !== undefined) {
-      Object.defineProperty(wrapper, key, descriptor);
-    }
-  }
-  Object.defineProperty(wrapper, originalKey, { value: original });
-  return wrapper;
-}
-
-function wrapReaders(target: unknown, onRead: ReadListener) {
+function wrappedReaders(target: unknown, names: string[], onRead: ReadListener) {
   const wrapped: Record<string, Reader> = {};
-  for (const name of fileReaders) {
+  for (const name of names) {
     const current = ownValue(target, name);
-    if (isReader(current)) {
-      wrapped[name] = wrapReader(current, name, onRead);
+    if (!isReader(current)) {
+      continue;
     }
+    const unwrapped = ownValue(current, originalKey);
+    const original = isReader(unwrapped) ? unwrapped : current;
+    const wrapper: Reader = function (this: unknown, ...args: unknown[]) {
+      onRead(name, args);
+      return original.apply(this, args);
+    };
+    const { prototype: _prototype, ...descriptors } = Object.getOwnPropertyDescriptors(original);
+    Object.defineProperties(wrapper, descriptors);
+    wrapped[name] = Object.defineProperty(wrapper, originalKey, { value: original });
   }
   return wrapped;
 }
 
 async function replaceFileSystem(onRead: ReadListener) {
-  const syncReaders = wrapReaders(fs, onRead);
-  const promiseReaders = wrapReaders(fsPromises, onRead);
+  const syncReaders = wrappedReaders(fs, fileReaders, onRead);
+  const promiseReaders = wrappedReaders(fsPromises, fileReaders, onRead);
   const promisesObject = fs.promises;
   Object.assign(promisesObject, promiseReaders);
   Object.assign(fsObject, syncReaders);
-  const file = ownValue(Bun, 'file');
-  if (isReader(file)) {
-    Object.defineProperty(Bun, 'file', { value: wrapReader(file, 'file', onRead) });
+  const { file } = wrappedReaders(Bun, ['file'], onRead);
+  if (file) {
+    Object.defineProperty(Bun, 'file', { value: file });
   }
   const syncModule = () => ({ ...fs, ...syncReaders, promises: promisesObject, default: fsObject });
   const promisesModule = () => ({ ...fsPromises, ...promiseReaders, default: promisesObject });
@@ -228,18 +205,18 @@ async function register(recordDir: string, top: string) {
   const written = new Set<string>();
   let owner = inherited;
 
-  const record = (path: string, kind: InputKind) => {
-    if (owner !== undefined && isAbsolute(path)) {
-      const line = JSON.stringify([owner, path, kind]);
-      if (!written.has(line)) {
-        written.add(line);
-        appendRecord(recordFile, `${line}\n`);
-      }
+  const record = (path: string, kind: InputKind = 'module') => {
+    if (
+      owner === undefined ||
+      !isAbsolute(path) ||
+      (kind === 'module' && path.split(/[\\/]/).includes('node_modules'))
+    ) {
+      return;
     }
-  };
-  const recordModule = (path: string) => {
-    if (!path.split(/[\\/]/).includes('node_modules')) {
-      record(path, 'module');
+    const line = JSON.stringify([owner, path, kind]);
+    if (!written.has(line)) {
+      written.add(line);
+      appendRecord(recordFile, `${line}\n`);
     }
   };
   const recordRead = (name: string, args: unknown[]) => {
@@ -249,26 +226,22 @@ async function register(recordDir: string, top: string) {
     }
   };
 
-  // JSONとTOMLはBun既定のloaderが読み、onLoadを通りません。テストの終わりに、読み込み済みのパスを記録します。
-  const recordCachedData = () => {
+  let inTestRunner = false;
+  // JSONとTOMLはonLoadを通らない。テストではafterAll、通常の子Bunではexitで記録する。
+  const recordCachedData = (requireOwner: boolean) => {
+    if (requireOwner && owner === undefined) {
+      throw new Error(
+        `No record owner for the running test file / 依存記録の持ち主を決められません: Bun.main=${Bun.main}, Bun ${Bun.version}`,
+      );
+    }
     for (const path of Object.keys(createRequire(import.meta.url).cache)) {
       if (/\.(?:json|toml)$/.test(path)) {
-        recordModule(path);
+        record(path);
       }
     }
   };
-  // bun testの中で読み込まれたかを表します。持ち主にするのは、bun testが実行するテストファイルだけです。
-  let inTestRunner = false;
   try {
-    afterAll(() => {
-      // 持ち主がないと記録が残らず、実行後の照合が原因を示さない診断で止まります。
-      if (owner === undefined) {
-        throw new Error(
-          `No record owner for the running test file / 依存記録の持ち主を決められません: Bun.main=${Bun.main}, Bun ${Bun.version}`,
-        );
-      }
-      recordCachedData();
-    });
+    afterAll(() => recordCachedData(true));
     inTestRunner = true;
   } catch (error) {
     // 同じpreloadを使う通常の子Bunにはテストのライフサイクルがありません。
@@ -278,7 +251,7 @@ async function register(recordDir: string, top: string) {
     ) {
       throw error;
     }
-    process.on('exit', recordCachedData);
+    process.on('exit', () => recordCachedData(false));
   }
 
   await assertReplaced(recordRead);
@@ -294,11 +267,8 @@ async function register(recordDir: string, top: string) {
           owner = path;
           process.env[recordOwnerVariable] = path;
         }
-        recordModule(path);
-        const loader = loaders.get(path.slice(path.lastIndexOf('.') + 1));
-        if (loader === undefined) {
-          throw new Error(`No loader for recorded module: ${path}`);
-        }
+        record(path);
+        const loader = moduleLoader(path);
         return { contents: readModule(path, 'utf8'), loader };
       });
     },
@@ -307,11 +277,6 @@ async function register(recordDir: string, top: string) {
 
 const activeRecordDir = process.env[recordDirVariable];
 const activeRecordTop = process.env[recordTopVariable];
-if (
-  activeRecordDir !== undefined &&
-  activeRecordDir !== '' &&
-  activeRecordTop !== undefined &&
-  activeRecordTop !== ''
-) {
+if (activeRecordDir && activeRecordTop) {
   await register(activeRecordDir, activeRecordTop);
 }

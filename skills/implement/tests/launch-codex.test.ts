@@ -59,7 +59,9 @@ const say = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
 if (turn.thread) say({ type: "thread.started", thread_id: turn.thread });
 if (turn.hang) {
   fs.writeFileSync(logs + "/codex-hanging", String(process.pid));
-  for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  const until = Date.now() + 30000;
+  while (Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  process.exit(4);
 }
 say({ type: "turn.started" });
 if (turn.errorItem) say({ type: "item.completed", item: { id: "item_0", type: "error", message: "unknown config key" } });
@@ -101,6 +103,14 @@ const claudeCalls = (f: Fixture): number =>
 
 const implementAt = (f: Fixture, args: string[] = [], env: Record<string, string> = {}) =>
   run(f, ["implement", "--worktree", worktreeOf(f), ...args], env);
+
+const endHanging = (f: Fixture): void => {
+  const file = join(f.logs, "codex-hanging");
+  if (!existsSync(file)) return;
+  try {
+    process.kill(Number(readFileSync(file, "utf8")), "SIGKILL");
+  } catch {}
+};
 
 const IMPLEMENTED: CodexTurn = { thread: "t-impl", change: true, message: "implemented the change" };
 
@@ -222,6 +232,7 @@ test("after launch.ts is ended by SIGTERM while codex runs past thread.started, 
     assert.equal(await closed, 143);
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");
+    endHanging(f);
   }
   assert.equal(implementRecordOf(f).session_id, "t-held");
   const result = implementAt(f);
@@ -298,7 +309,22 @@ test("run on a worktree implemented with codex keeps using codex without a flag 
   }
   const repairCall = codexCalls(f).find(({ role }) => role === "resume");
   assert.deepEqual(repairCall?.args.slice(0, 3), ["exec", "resume", "t-impl"]);
-  assert.equal(launchRecord(worktreeOf(f)).provider, "codex");
+  const stored = launchRecord(worktreeOf(f)) as Record<string, unknown> & {
+    implement: Record<string, unknown>;
+    reviews: Record<string, Record<string, unknown>>[];
+    repairs: Record<string, unknown>[];
+  };
+  assert.equal(stored.provider, "codex");
+  const lastReview = stored.reviews[stored.reviews.length - 1];
+  for (const [label, record] of [
+    ["implement", stored.implement],
+    ["self", lastReview.self],
+    ["independent", lastReview.independent],
+    ["repair", stored.repairs[stored.repairs.length - 1]],
+  ] as const) {
+    assert.deepEqual(record.usage, USAGE, label);
+    assert.ok(!("cost_usd" in record), label);
+  }
 });
 
 test("a --provider that differs from the recorded provider stops with provider-mismatch naming both, without starting a child", () => {

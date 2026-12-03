@@ -129,6 +129,9 @@ const sessionReplyOf = (outcome: Outcome): (Record<string, unknown> & { session_
 const spentOf = (provider: Provider, reply: Record<string, unknown>) =>
   provider === "codex" ? { usage: reply.usage } : { cost_usd: reply.total_cost_usd };
 
+const recordedUsageOf = (provider: Provider, reply: Record<string, unknown>) =>
+  provider === "codex" ? { usage: reply.usage } : {};
+
 const shownOf = (provider: Provider, reply: Record<string, unknown>) => ({
   result: reply.result,
   ...spentOf(provider, reply),
@@ -210,6 +213,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     tree,
     issue_digest: child.issueDigest,
     reply: typeof reply.result === "string" ? reply.result : "",
+    ...recordedUsageOf(provider, reply),
     at: new Date().toISOString(),
   };
   writeLaunch(launchPath, { ...child.base, ...checks, implement: finished });
@@ -335,7 +339,7 @@ const runReview = async (
   return reviewOf(provider, again, keys, published) ?? `${unshaped}, also after asking once more.`;
 };
 
-const recordOf = ({ session_id, verdict, findings, previous, verified, assessments, documents, handoff }: Review) => ({
+const recordOf = ({ session_id, verdict, findings, previous, verified, assessments, documents, handoff, usage }: Review) => ({
   session_id,
   verdict,
   findings,
@@ -344,6 +348,7 @@ const recordOf = ({ session_id, verdict, findings, previous, verified, assessmen
   assessments,
   documents,
   handoff,
+  ...(usage === undefined ? {} : { usage }),
 });
 
 const earlierRequired = (records: unknown[]): Record<string, unknown>[] | null => {
@@ -534,6 +539,7 @@ const resumeRound = async (
     ...record,
     ...(action === "continue" ? { done: problem === null } : {}),
     reply: typeof reply.result === "string" ? reply.result : "",
+    ...recordedUsageOf(call.provider, reply),
     at: new Date().toISOString(),
   };
   const recorded = action !== "reread" || problem === null || problem.reason === "check-failed";

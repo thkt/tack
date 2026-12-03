@@ -28,6 +28,17 @@ test("scoping names the three handlings of a step launch.ts cannot carry out, an
   assert.match(section, /人に示す選択肢にも/);
 });
 
+test("scoping places the guidance for vague improvement goals before the evidence section and specifies what the proposal covers", () => {
+  const text = readFileSync(join(root, "skills", "scoping", "references", "sufficiency.md"), "utf8");
+  const sections = text.split(/\n(?=## )/);
+  const index = sections.findIndex((section) => section.startsWith("## 改善の目標が曖昧なとき\n"));
+  assert.ok(index >= 0, "missing guidance for vague improvement goals");
+  assert.equal(sections[index + 1]?.split("\n")[0], "## 根拠と方針の整理");
+  for (const phrase of ["目指す結果", "変えてはいけない振る舞い", "達成を判定する測定やテスト", "仮説として扱う"]) {
+    assert.ok(sections[index].includes(phrase), `the guidance is missing "${phrase}"`);
+  }
+});
+
 test("scoping confirms a bug's root cause in the code before agreeing on a fix", () => {
   const path = ["skills", "scoping", "references", "sufficiency.md"];
   const from = "## 根拠と方針の整理";

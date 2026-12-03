@@ -6,6 +6,7 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 
 | skill | 説明 |
 | --- | --- |
+| [`reword`](skills/reword/SKILL.md) | 平易な日常の言葉で書かれた依頼文を、用語集の精確な語に書き直す。 |
 | [`scoping`](skills/scoping/SKILL.md) | 要求、完了条件、検証方法を整理し、合意した範囲を GitHub Issue にする。 |
 | [`implement`](skills/implement/SKILL.md) | 合意済みの GitHub Issue を `launch.ts` で実装、検証、レビューし、draft PR の公開、CI の確認、ready への切り替えまで進める。 |
 | [`use-cli-scout`](skills/use-cli-scout/SKILL.md) | `scout` で、web の検索、渡された URL の取得、最新の文書の確認、GitHub の repo の調査をする。 |
@@ -27,16 +28,18 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 1. tack を clone する。clone した場所を、以下では `<tack>` と書く。
 2. 使う agent の skill の directory に、tack の skill の directory への symlink を張る。
 
-Claude Code では、次の 2 行を実行する。
+Claude Code では、次の 3 行を実行する。
 
 ```sh
+ln -s <tack>/skills/reword ~/.claude/skills/reword
 ln -s <tack>/skills/scoping ~/.claude/skills/scoping
 ln -s <tack>/skills/implement ~/.claude/skills/implement
 ```
 
-Codex では、次の 3 行を実行する。
+Codex では、次の 4 行を実行する。
 
 ```sh
+ln -s <tack>/skills/reword ~/.agents/skills/reword
 ln -s <tack>/skills/scoping ~/.agents/skills/scoping
 ln -s <tack>/skills/implement ~/.agents/skills/implement
 ln -s <tack>/rules ~/.agents/rules

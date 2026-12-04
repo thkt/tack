@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildRun } from "../scripts/claude-child.ts";
-import { runCodexOnce } from "../scripts/codex-child.ts";
+import { codexReplyOf, runCodexOnce } from "../scripts/codex-child.ts";
 
 interface Call {
   argv: string[];
@@ -136,3 +136,16 @@ process.exit(fs.existsSync(${JSON.stringify(marker)}) ? 0 : 7);
 });
 
 test("a codex timeout ends its detached grandchild", { timeout: 20_000 }, (context) => checkSessionStop(context, "codex", "timeout"));
+
+test("when one codex exec prints turn.completed twice, the reply usage is the usage of the second", () => {
+  const first = { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 };
+  const second = { input_tokens: 25, cached_input_tokens: 9, output_tokens: 7 };
+  const stdout = [
+    { type: "thread.started", thread_id: "t-1" },
+    { type: "turn.completed", usage: first },
+    { type: "turn.completed", usage: second },
+  ].map((event) => JSON.stringify(event)).join("\n");
+  const reply = codexReplyOf(stdout);
+  assert.equal(typeof reply, "object");
+  assert.deepEqual((reply as Record<string, unknown>).usage, second);
+});

@@ -48,6 +48,16 @@ export const addUsage = (sum: Usage, value: unknown): Usage => {
 
 export const NO_USAGE: Usage = { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 };
 
+export const maxUsage = (kept: Usage, value: unknown): Usage => {
+  const usage = addUsage(NO_USAGE, value);
+  return Object.fromEntries(USAGE_KEYS.map((key) => [key, Math.max(kept[key], usage[key])])) as Usage;
+};
+
+export const usageSince = (total: unknown, baseline: Usage): Usage => {
+  const usage = addUsage(NO_USAGE, total);
+  return Object.fromEntries(USAGE_KEYS.map((key) => [key, Math.max(0, usage[key] - baseline[key])])) as Usage;
+};
+
 export const codexReplyOf = (stdout: string): Record<string, unknown> | string => {
   const events = eventsOf(stdout);
   const thread = events.map(threadIdOf).find((id) => id !== null);
@@ -64,7 +74,7 @@ export const codexReplyOf = (stdout: string): Record<string, unknown> | string =
     session_id: thread,
     result,
     structured_output: parseObject(result),
-    usage: turns.reduce<Usage>((sum, turn) => addUsage(sum, turn.usage), NO_USAGE),
+    usage: addUsage(NO_USAGE, turns[turns.length - 1].usage),
   };
 };
 

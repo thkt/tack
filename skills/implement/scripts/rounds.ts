@@ -1,9 +1,9 @@
 /// <reference types="node" />
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { git, LAUNCH_FILE, treeHash } from "../../../hooks/_lib/gate_record.ts";
+import { git, LAUNCH_FILE, readJson, treeHash } from "../../../hooks/_lib/gate_record.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
-import { addUsage, codexReplyOf, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage } from "./codex-child.ts";
+import { addUsage, codexReplyOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
 import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitOntoOf, digestOf, implementedAt, gateAt, headShapeOf, holding, implementStateOf, isStackedOn, type Launch, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, stopped, uncommittedOf, viewIssue, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePrompt, earlierParagraph, INDEPENDENT_JUDGING_SCHEMA, INDEPENDENT_REVIEW_SCHEMA, independentOpening, type IssueText, JUDGE_EARLIER, JUDGING_SCHEMA, notAcceptedPrompt, notCapturedParagraph, checkFailedPrompt, commitMessageOf, promptFor, PUBLISHED_FIELDS, repairPrompt, replyParagraph, rereadPrompt, resumePrompt, REVIEW_SCHEMA, REVIEW_TOOLS, reviewPrompt, ROLES, selfOpening, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkTurn, failedCheckOf } from "./check.ts";
@@ -131,7 +131,32 @@ const spentOf = (provider: Provider, reply: Record<string, unknown>) =>
   provider === "codex" ? { usage: reply.usage } : { cost_usd: reply.total_cost_usd };
 
 const recordedUsageOf = (provider: Provider, reply: Record<string, unknown>) =>
-  provider === "codex" ? { usage: reply.usage } : {};
+  provider === "codex" ? { usage: reply.usage, thread_usage: reply.thread_usage } : {};
+
+const sinceBaseline = <T extends Record<string, unknown>>(provider: Provider, reply: T, baseline: Usage): T =>
+  provider === "codex" ? { ...reply, usage: usageSince(reply.usage, baseline), thread_usage: addUsage(NO_USAGE, reply.usage) } : reply;
+
+const RECORD_LISTS = ["repairs", "rereads", "continues"];
+
+const threadRecordsOf = (stored: Record<string, unknown>): (Record<string, unknown> | null)[] => [
+  objectOf(stored.implement),
+  ...RECORD_LISTS.flatMap((name) => listOf(stored, name).map(objectOf)),
+  ...listOf(stored, "reviews").flatMap((review) => SIDES.map((side) => objectOf(objectOf(review)?.[side]))),
+];
+
+const baselineOf = (stored: Record<string, unknown>, thread: unknown): Usage => {
+  if (typeof thread !== "string") return NO_USAGE;
+  const recorded = objectOf(stored.thread_usage)?.[thread];
+  if (recorded !== undefined) return addUsage(NO_USAGE, recorded);
+  return threadRecordsOf(stored)
+    .filter((record) => record?.session_id === thread)
+    .reduce<Usage>((max, record) => maxUsage(max, record?.usage), NO_USAGE);
+};
+
+const latestThreadUsage = (launchPath: string): Record<string, unknown> => {
+  const threads = objectOf(readJson(launchPath))?.thread_usage;
+  return threads === undefined ? {} : { thread_usage: threads };
+};
 
 const shownOf = (provider: Provider, reply: Record<string, unknown>) => ({
   result: reply.result,
@@ -144,6 +169,7 @@ interface ImplementChild {
   resumed: boolean;
   issueDigest: unknown;
   base: Record<string, unknown>;
+  baseline: Usage;
 }
 
 const childCallOf = (call: WorktreeCall, stored: Record<string, unknown>): ChildCall | Problem => {
@@ -151,18 +177,28 @@ const childCallOf = (call: WorktreeCall, stored: Record<string, unknown>): Child
   return typeof provider === "string" ? { ...call, provider } : provider;
 };
 
-const runChild = async (provider: Provider, run: ChildRun): Promise<Outcome> => {
+const noteThreadUsage = (launchPath: string, stdout: string): void => {
+  const reply = codexReplyOf(stdout);
+  const current = objectOf(readJson(launchPath));
+  if (typeof reply === "string" || current === null) return;
+  const threads = objectOf(current.thread_usage) ?? {};
+  const thread = String(reply.session_id);
+  writeLaunch(launchPath, { ...current, thread_usage: { ...threads, [thread]: maxUsage(addUsage(NO_USAGE, threads[thread]), reply.usage) } });
+};
+
+const runChild = async (provider: Provider, run: ChildRun, launchPath: string): Promise<Outcome> => {
   const once = provider === "codex" ? runCodexOnce : runClaudeOnce;
   const outcome = await once({ ...run, onStart: (pid) => holding?.started(pid) });
   holding?.ended();
+  if (provider === "codex") noteThreadUsage(launchPath, outcome.stdout);
   return { ...outcome, provider };
 };
 
 const implementingRun = ({ worktree, model, effort }: WorktreeCall) =>
   ({ model, effort, schema: undefined, cwd: worktree, timeoutMs: CHILD_TIMEOUT_MS, everyTurn: true });
 
-const resumeImplementing = (call: ChildCall, prompt: string, resume: string): Promise<Outcome> =>
-  runChild(call.provider, { ...implementingRun(call), prompt, resume });
+const resumeImplementing = (call: ChildCall, prompt: string, resume: string, launchPath: string): Promise<Outcome> =>
+  runChild(call.provider, { ...implementingRun(call), prompt, resume }, launchPath);
 
 const capturableAt = (worktree: string, root: string): boolean => {
   const tree = treeHash(root);
@@ -194,18 +230,20 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     writeLaunch(launchPath, base);
     const onSession = sessionId === undefined ? (id: string) => writeLaunch(launchPath, recordOn(id)) : undefined;
     const prompt = promptFor(launch.issue, launch.repository, issueText, capturableAt(worktree, gate.root));
-    const outcome = await runChild(provider, { ...implementingRun(call), prompt, sessionId, onSession });
-    return { outcome, resumed: false, issueDigest: launch.issue_digest, base };
+    const outcome = await runChild(provider, { ...implementingRun(call), prompt, sessionId, onSession }, launchPath);
+    return { outcome, resumed: false, issueDigest: launch.issue_digest, base, baseline: NO_USAGE };
   };
   const resume = async (): Promise<ImplementChild> => {
     const earlier = objectOf(stored.implement) ?? {};
     const prompt = resumePrompt(launch.issue, launch.repository, issueText, launch.base);
-    const outcome = await resumeImplementing(call, prompt, earlier.session_id as string);
-    return noSessionOf(outcome) ? startNew() : { outcome, resumed: true, issueDigest: earlier.issue_digest, base: stored };
+    const baseline = baselineOf(stored, earlier.session_id);
+    const outcome = await resumeImplementing(call, prompt, earlier.session_id as string, launchPath);
+    return noSessionOf(outcome) ? startNew() : { outcome, resumed: true, issueDigest: earlier.issue_digest, base: stored, baseline };
   };
   const child = state === "unfinished" && !fresh ? await resume() : await startNew();
-  const reply = sessionReplyOf(child.outcome);
-  if (typeof reply === "string") return stop("child-failed", reply);
+  const replied = sessionReplyOf(child.outcome);
+  if (typeof replied === "string") return stop("child-failed", replied);
+  const reply = sinceBaseline(provider, replied, child.baseline);
 
   const { checks, problem: unsettled } = await settleTurn(worktree, gate.root, child.base, launch, commitTargetOf(child.base, launch, issueText));
   const tree = treeHash(gate.root);
@@ -217,7 +255,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     ...recordedUsageOf(provider, reply),
     at: new Date().toISOString(),
   };
-  writeLaunch(launchPath, { ...child.base, ...checks, implement: finished });
+  writeLaunch(launchPath, { ...child.base, ...checks, ...latestThreadUsage(launchPath), implement: finished });
   const shown = { session_id: reply.session_id, tree, ...shownOf(provider, reply), ...(child.resumed ? { resumed: true } : {}) };
   if (unsettled !== null) return stop(unsettled.reason, unsettled.detail, shown);
   return { action: "implement", ok: true, ...shown };
@@ -236,6 +274,7 @@ interface Review {
   session_id: unknown;
   cost_usd?: unknown;
   usage?: unknown;
+  thread_usage?: unknown;
   duration_ms: unknown;
   assessments?: unknown;
   documents?: unknown;
@@ -347,6 +386,7 @@ const reviewOf = (provider: Provider, reply: Record<string, unknown>, keys: read
     verified: output.verified,
     session_id: reply.session_id,
     ...spentOf(provider, reply),
+    ...(reply.thread_usage === undefined ? {} : { thread_usage: reply.thread_usage }),
     duration_ms: reply.duration_ms,
     ...publishedFields,
   };
@@ -361,23 +401,26 @@ const unshapedOf = (keys: readonly string[] | null, published: PublishedCheck | 
 };
 
 const runReview = async (
-  provider: Provider, run: ChildRun, keys: readonly string[] | null, published: PublishedCheck | null,
+  provider: Provider, run: ChildRun, keys: readonly string[] | null, published: PublishedCheck | null, launchPath: string, baseline: Usage,
 ): Promise<Review | string> => {
   const unshaped = unshapedOf(keys, published);
-  const first = replyOf(await runChild(provider, run));
-  if (typeof first === "string") return first;
+  const firstReply = replyOf(await runChild(provider, run, launchPath));
+  if (typeof firstReply === "string") return firstReply;
+  const first = sinceBaseline(provider, firstReply, baseline);
   const review = reviewOf(provider, first, keys, published);
   if (!("unaccepted" in review)) return review;
   if (!nonEmpty(first.session_id)) return `${unshaped}, and the JSON has no session_id to ask again in.`;
   const prompt = review.unaccepted === null ? GIVE_REPLY : notAcceptedPrompt(review.unaccepted);
-  const again = replyOf(await runChild(provider, { ...run, prompt, resume: first.session_id, fork: undefined }));
+  const again = replyOf(await runChild(provider, { ...run, prompt, resume: first.session_id, fork: undefined }, launchPath));
   if (typeof again === "string") return `${unshaped}; asked once more, ${again}`;
-  const answered = reviewOf(provider, again, keys, published);
+  const answered = reviewOf(provider, sinceBaseline(provider, again, baseline), keys, published);
   if ("unaccepted" in answered) return `${unshaped}, also after asking once more.${answered.unaccepted === null ? "" : ` ${answered.unaccepted}`}`;
-  return provider === "codex" ? { ...answered, usage: addUsage(addUsage(NO_USAGE, first.usage), again.usage) } : answered;
+  return answered;
 };
 
-const recordOf = ({ session_id, verdict, findings, previous, verified, assessments, documents, handoff, usage }: Review) => ({
+const shownReviewOf = ({ thread_usage: _recorded, ...shown }: Review) => shown;
+
+const recordOf = ({ session_id, verdict, findings, previous, verified, assessments, documents, handoff, usage, thread_usage }: Review) => ({
   session_id,
   verdict,
   findings,
@@ -387,6 +430,7 @@ const recordOf = ({ session_id, verdict, findings, previous, verified, assessmen
   documents,
   handoff,
   ...(usage === undefined ? {} : { usage }),
+  ...(thread_usage === undefined ? {} : { thread_usage }),
 });
 
 const earlierRequired = (records: unknown[]): Record<string, unknown>[] | null => {
@@ -510,11 +554,13 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const independentPrompt = reviewPrompt(independentOpened, capturedParagraphs, independentJudging, [PUBLISHED_FIELDS]);
   const head = headOf(gate.root);
   const [self, independent] = await Promise.all([
-    runReview(provider, { ...common, schema: selfSchema, prompt: selfPrompt, resume: implemented, fork: true }, keys, null),
-    runReview(provider, { ...common, schema: independentSchema, prompt: independentPrompt }, keys, publishedCheck(gate.root, tree)),
+    runReview(provider, { ...common, schema: selfSchema, prompt: selfPrompt, resume: implemented, fork: true }, keys, null, launchPath, baselineOf(stored, implemented)),
+    runReview(provider, { ...common, schema: independentSchema, prompt: independentPrompt }, keys, publishedCheck(gate.root, tree), launchPath, NO_USAGE),
   ]);
   const results: Record<Side, Review | string> = { self, independent };
-  const readable = Object.fromEntries(Object.entries(results).filter(([, result]) => typeof result !== "string"));
+  const readable = Object.fromEntries(
+    Object.entries(results).flatMap(([side, result]) => (typeof result === "string" ? [] : [[side, shownReviewOf(result)]])),
+  );
   const failures = Object.entries(results).filter((entry): entry is [Side, string] => typeof entry[1] === "string");
   const moved = headMoved(head, headOf(gate.root));
   if (moved !== null) return stop(moved.reason, moved.detail, { reviews: readable });
@@ -522,9 +568,9 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     const detail = failures.map(([side, why]) => `The ${side} review gave no readable result: ${why}`).join(" ");
     return stop("review-failed", detail, { reviews: readable });
   }
-  const reviews = readable as Record<Side, Review>;
+  const reviews = results as Record<Side, Review>;
   const changedAfter = changeDuringReviews(tree, treeHash(gate.root), launch, worktree);
-  if (changedAfter !== null) return stop(changedAfter.reason, changedAfter.detail, { reviews });
+  if (changedAfter !== null) return stop(changedAfter.reason, changedAfter.detail, { reviews: readable });
 
   const required = requiredAfter(round, judged, reviews);
   const verdict = verdictOf(required.length > 0);
@@ -538,8 +584,8 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     self: recordOf(reviews.self),
     independent: recordOf(reviews.independent),
   };
-  writeLaunch(launchPath, { ...stored, reviews: [...earlier, record] });
-  return { action: "review", ok: true, round, tree, verdict, required, reviews };
+  writeLaunch(launchPath, { ...stored, ...latestThreadUsage(launchPath), reviews: [...earlier, record] });
+  return { action: "review", ok: true, round, tree, verdict, required, reviews: readable };
 };
 
 const repairLine = (entry: unknown): string => {
@@ -557,8 +603,10 @@ const resumeRound = async (
 ): Promise<Result> => {
   const { action } = round;
   const { gate, stored, launch, launchPath, implemented } = prepared;
-  const reply = sessionReplyOf(await resumeImplementing(call, prompt, implemented));
-  if (typeof reply === "string") return stopped(action, "child-failed", reply);
+  const baseline = baselineOf(stored, implemented);
+  const replied = sessionReplyOf(await resumeImplementing(call, prompt, implemented, launchPath));
+  if (typeof replied === "string") return stopped(action, "child-failed", replied);
+  const reply = sinceBaseline(call.provider, replied, baseline);
 
   const { checks, problem } = await settleTurn(call.worktree, gate.root, stored, launch, commit);
   const tree = treeHash(gate.root);
@@ -581,7 +629,7 @@ const resumeRound = async (
     at: new Date().toISOString(),
   };
   const recorded = action !== "reread" || problem === null || problem.reason === "check-failed";
-  writeLaunch(launchPath, { ...stored, ...checks, ...(recorded ? { [key]: [...earlier, entry] } : {}) });
+  writeLaunch(launchPath, { ...stored, ...checks, ...latestThreadUsage(launchPath), ...(recorded ? { [key]: [...earlier, entry] } : {}) });
   const shown = { ...record, ...shownOf(call.provider, reply) };
   return problem ? stopped(action, problem.reason, problem.detail, shown) : { action, ok: true, ...shown };
 };

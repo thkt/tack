@@ -84,6 +84,28 @@ test("the Phase 2 guide names the runtime search script and its verification rul
     assert.match(verification, new RegExp(`^${heading}$`, "m"), `verification.md lost "${heading}"`);
 });
 
+test("scoping sends a design with state to an independent review before it asks the user, through a section of sufficiency.md", () => {
+  const heading = "## 状態を持つ仕組みの要求";
+  const skillDir = join(root, "skills", "scoping");
+  const doc = readFileSync(join(skillDir, "SKILL.md"), "utf8");
+  const phase2 = /^## Phase 2[^\n]*\n([\s\S]*?)(?=^## )/m.exec(doc)?.[1];
+  assert.ok(phase2, "scoping lost Phase 2");
+  const steps = phase2.split("\n").filter((line) => /^\d+\. /.test(line));
+  const review = steps.findIndex((line) => line.includes("独立評価"));
+  const question = steps.findIndex((line) => line.includes("利用者に選択肢と影響を示して質問する"));
+  assert.ok(review >= 0, "no Phase 2 step runs an independent review");
+  assert.ok(question >= 0, "no Phase 2 step asks the user");
+  assert.ok(review < question, "the independent review step comes after the step that asks the user");
+  assert.ok(steps[review].includes("](references/sufficiency.md) § 状態を持つ仕組みの要求"), "the review step does not link the section");
+  const sufficiency = readFileSync(join(skillDir, "references", "sufficiency.md"), "utf8");
+  assert.match(sufficiency, new RegExp(`^${heading}$`, "m"), `sufficiency.md lost "${heading}"`);
+  const start = sufficiency.indexOf(heading);
+  const next = sufficiency.indexOf("\n## ", start + heading.length);
+  const section = sufficiency.slice(start, next < 0 ? undefined : next);
+  for (const phrase of ["不変条件", "この作業に関わっていない agent"])
+    assert.ok(section.includes(phrase), `the section does not name "${phrase}"`);
+});
+
 test("scoping keeps its SKILL.md body and sufficiency.md within 100 lines", () => {
   const body = (doc) => {
     assert.ok(doc.startsWith("---\n"), "SKILL.md opens with frontmatter");

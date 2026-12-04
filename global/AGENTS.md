@@ -82,7 +82,6 @@
 | `~/.claude/rules/core/PREFLIGHT.md` | 常に読む |
 | `~/.claude/rules/conventions/DOCUMENTS.md` | `CLAUDE.md`、`.claude/CLAUDE.md`、`docs/research/` の下、`rules/` の下、`.claude/rules/` の下のファイルを読むか書くとき |
 | `~/.claude/rules/conventions/MARKDOWN.md` | `.claude/`、`.ja/`、`agents/`、`docs/`、`rules/`、`skills/` の下の `.md` か、`CLAUDE.md`、`README.md` を読むか書くとき |
-| `~/.claude/rules/conventions/MIRROR.md` | 常に読む |
 | `~/.claude/rules/conventions/PROSE.md` | 常に読む |
 | `~/.claude/rules/conventions/SKILLS.md` | `.claude/skills/`、`skills/`、`.ja/skills/` の下のファイルを読むか書くとき |
 | `~/.claude/rules/conventions/SKILL_REFACTOR.md` | `.claude/skills/`、`skills/`、`.ja/skills/` の下のファイルを読むか書くとき |

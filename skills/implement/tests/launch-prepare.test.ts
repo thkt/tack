@@ -26,7 +26,10 @@ import {
   worktreeOf,
   launchRecord,
   launchPathOf,
+  removeCreatedRootsAfterAll,
 } from "./_launch-fixture.ts";
+
+removeCreatedRootsAfterAll();
 
 function prepareWithHost(f: Fixture, host: string): SpawnSyncReturns<string> {
   return run(f, ["prepare", "--repo", f.repo, "--issue", String(ISSUE)], { GH_HOST: host });

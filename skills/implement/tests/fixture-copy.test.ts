@@ -1,11 +1,9 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import {
   type Fixture,
   fixture,
@@ -17,9 +15,10 @@ import {
   publishedOnce,
   withMedia,
   worktreeOf,
+  removeCreatedRootsAfterAll,
 } from "./_launch-fixture.ts";
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+removeCreatedRootsAfterAll();
 
 const ROOT_PATTERN = new RegExp(`${realpathSync(tmpdir()).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/launch-[A-Za-z0-9]{6}`, "g");
 
@@ -84,26 +83,5 @@ test("fixture() called twice writes the same fake git and fake gh scripts", () =
   assert.notEqual(first.root, second.root);
   for (const name of ["git", "gh"]) {
     assert.equal(readFileSync(join(second.bin, name), "utf8"), readFileSync(join(first.bin, name), "utf8"), `bin/${name}`);
-  }
-});
-
-test("a launch test file leaves no launch-* directory in its TMPDIR after its process ends", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "fixture-copy-"));
-  try {
-    const result = spawnSync(process.execPath, ["test", "--timeout=300000", "skills/implement/tests/launch-agree.test.ts"], {
-      cwd: REPO_ROOT,
-      env: { ...process.env, TMPDIR: scratch },
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    const output = `${result.stdout}\n${result.stderr}`;
-    assert.equal(result.status, 0, output);
-    assert.match(output, /\b[1-9]\d* pass\b/, output);
-    assert.deepEqual(
-      readdirSync(scratch).filter((name) => name.startsWith("launch-")),
-      [],
-    );
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
   }
 });

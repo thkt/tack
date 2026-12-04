@@ -28,7 +28,10 @@ import {
   endWaiting,
   implementWaiting,
   killedLaunch,
+  removeCreatedRootsAfterAll,
 } from "./_launch-fixture.ts";
+
+removeCreatedRootsAfterAll();
 
 test("agree after the body changed returns changed true with the title and body gh returned, rewrites only issue_digest, and starts no claude", () => {
   const f = implemented();

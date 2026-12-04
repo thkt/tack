@@ -28,7 +28,10 @@ import {
   agreedAfterChange,
   assertIncludesAll,
   assertIssueInPrompt,
+  removeCreatedRootsAfterAll,
 } from "./_launch-fixture.ts";
+
+removeCreatedRootsAfterAll();
 
 const assertRereadPrompt = (stdin: string, base: string): void => {
   assertIncludesAll(stdin, ["changed after you last read it", "#42", "owner/repo", `git diff ${base}`, "Do not commit. After your turn ends, launch.ts runs"]);

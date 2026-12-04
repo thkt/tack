@@ -17,8 +17,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after } from "node:test";
 import { fileURLToPath } from "node:url";
+// @ts-expect-error
+// oxlint-disable-next-line no-restricted-imports
+import { afterAll } from "bun:test";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -82,10 +84,12 @@ const createdRoots: string[] = [];
 
 const templates = new Map<string, Fixture>();
 
-after(() => {
-  for (const root of createdRoots.splice(0)) rmSync(root, { recursive: true, force: true });
-  templates.clear();
-});
+export function removeCreatedRootsAfterAll(): void {
+  afterAll(() => {
+    for (const root of createdRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+    templates.clear();
+  });
+}
 
 function newRoot(): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-")));

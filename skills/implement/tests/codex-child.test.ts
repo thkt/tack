@@ -2,7 +2,7 @@
 import { checkSessionStop } from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildRun } from "../scripts/claude-child.ts";
@@ -40,6 +40,7 @@ fs.writeFileSync(${JSON.stringify(join(dir, "call.json"))}, JSON.stringify({ arg
     return { ...JSON.parse(readFileSync(join(dir, "call.json"), "utf8")), dir };
   } finally {
     process.env.PATH = before;
+    rmSync(dir, { recursive: true, force: true });
   }
 };
 
@@ -132,6 +133,7 @@ process.exit(fs.existsSync(${JSON.stringify(marker)}) ? 0 : 7);
     assert.deepEqual(seen, ["t-9"]);
   } finally {
     process.env.PATH = before;
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

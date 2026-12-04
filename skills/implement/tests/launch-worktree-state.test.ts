@@ -25,7 +25,10 @@ import {
   run,
   SESSION_REPLY,
   worktreeOf,
+  removeCreatedRootsAfterAll,
 } from "./_launch-fixture.ts";
+
+removeCreatedRootsAfterAll();
 
 const implementAt = (f: Fixture) => run(f, ["implement", "--worktree", worktreeOf(f)]);
 

@@ -1,6 +1,6 @@
 # OUTCOME
 
-CLAUDE.md の Foundation Outcome-driven をリポジトリ単位で具体化するルール定義。実体は各リポジトリの `.claude/OUTCOME.md` に置き、CLAUDE.md と独立して読めるようリポルートには置かない。既存の CLAUDE.md を書き換えずに追加するだけの層であり、移行は強制しない。
+全体の指示（tack の `global/AGENTS.md`）の Foundation にある Outcome-driven を、リポジトリ単位で具体化するルール定義。実体は各リポジトリの `.claude/OUTCOME.md` に置き、CLAUDE.md と独立して読めるようリポルートには置かない。既存の CLAUDE.md を書き換えずに追加するだけの層であり、移行は強制しない。
 
 ## なぜ必要か
 

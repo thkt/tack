@@ -81,5 +81,14 @@
 | `~/.claude/rules/core/OUTCOME.md` | 常に読む |
 | `~/.claude/rules/core/PREFLIGHT.md` | 常に読む |
 | `~/.claude/rules/conventions/DOCUMENTS.md` | `CLAUDE.md`、`.claude/CLAUDE.md`、`docs/research/` の下、`rules/` の下、`.claude/rules/` の下のファイルを読むか書くとき |
+| `~/.claude/rules/conventions/MARKDOWN.md` | `.claude/`、`.ja/`、`agents/`、`docs/`、`rules/`、`skills/` の下の `.md` か、`CLAUDE.md`、`README.md` を読むか書くとき |
+| `~/.claude/rules/conventions/MIRROR.md` | 常に読む |
 | `~/.claude/rules/conventions/PROSE.md` | 常に読む |
+| `~/.claude/rules/conventions/SKILLS.md` | `.claude/skills/`、`skills/`、`.ja/skills/` の下のファイルを読むか書くとき |
+| `~/.claude/rules/conventions/SKILL_REFACTOR.md` | `.claude/skills/`、`skills/`、`.ja/skills/` の下のファイルを読むか書くとき |
+| `~/.claude/rules/development/BUN.md` | 名前が `package.json`、`bunfig.toml`、`bun.lock` のファイルを読むか書くとき |
+| `~/.claude/rules/development/E2E.md` | `e2e/` の下のファイル、名前に `.e2e.` を含むファイル、`tests/` の下の `.spec.ts` と `.spec.tsx`、名前が `playwright.config.` で始まるファイルを読むか書くとき |
 | `~/.claude/rules/development/SOURCING.md` | 拡張子が `.ts`、`.tsx`、`.js`、`.jsx`、`.mjs`、`.cjs`、`.rs`、`.py`、`.go`、`.swift` のファイルを読むか書くとき |
+| `~/.claude/rules/development/TESTING.md` | 拡張子が `.ts`、`.tsx`、`.js`、`.jsx`、`.mjs`、`.cjs`、`.rs`、`.py`、`.go`、`.swift` のファイルを読むか書くとき |
+| `~/.claude/rules/development/TIDYINGS.md` | 拡張子が `.ts`、`.tsx`、`.js`、`.jsx`、`.mjs`、`.cjs`、`.rs`、`.py`、`.go`、`.swift` のファイルを読むか書くとき |
+| `~/.claude/rules/development/TOOLS.md` | 常に読む |

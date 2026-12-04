@@ -46,6 +46,43 @@
         "skills/implement/scripts/launch.ts"
       ],
       "tests": ["skills/implement/tests/workflow-contract.test.js"]
+    },
+    {
+      "inputs": [
+        "skills/dr/SKILL.md",
+        "skills/dr/templates/madr-template.md",
+        "skills/dr/references/madr-format.md"
+      ],
+      "tests": ["skills/dr/tests/script-contract.test.js"]
+    },
+    {
+      "inputs": ["skills/dr/SKILL.md", "skills/dr/templates/madr-template.md"],
+      "tests": ["skills/dr/tests/verification-lines.test.ts"]
+    },
+    {
+      "inputs": [
+        "skills/outcome/SKILL.md",
+        "skills/outcome/templates/outcome.md",
+        "rules/core/OUTCOME.md"
+      ],
+      "tests": [
+        "skills/outcome/tests/template-alignment.test.js",
+        "skills/outcome/tests/validate-outcome.test.ts"
+      ]
+    },
+    {
+      "inputs": [
+        "skills/_lib/publish.md",
+        "skills/dr/SKILL.md",
+        "skills/outcome/SKILL.md",
+        "skills/sweep/SKILL.md",
+        "rules/core/PREFLIGHT.md"
+      ],
+      "tests": ["skills/_lib/tests/publish-contract.test.ts"]
+    },
+    {
+      "inputs": ["README.md"],
+      "tests": ["skills/_lib/tests/readme-counts.test.ts"]
     }
   ]
 }

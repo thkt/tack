@@ -9,6 +9,10 @@ import { fileURLToPath } from "node:url";
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 const CLI_SCRIPTS = [
+  "skills/dr/scripts/pre-check.ts",
+  "skills/dr/scripts/update-index.ts",
+  "skills/dr/scripts/validate-dr.ts",
+  "skills/outcome/scripts/validate-outcome.ts",
   "skills/scoping/scripts/find-prior-research.ts",
   "skills/scoping/scripts/verify-issue.ts",
   "skills/implement/scripts/launch.ts",

@@ -19,14 +19,14 @@ const HOST_SPECIFIC_TERMS = [
 const ALLOWED_FRONTMATTER_KEYS = ["name", "description"];
 
 function markdownFiles(root: string): string[] {
-  const files = ["skills", "rules"].flatMap((top) => {
+  const files = ["skills", "rules", "global"].flatMap((top) => {
     const dir = join(root, top);
     if (!existsSync(dir)) return [];
     return readdirSync(dir, { recursive: true, encoding: "utf8" })
       .filter((path) => path.endsWith(".md"))
       .map((path) => join(dir, path));
   });
-  assert.ok(files.length > 0, `no .md files under skills/ or rules/ in ${root}`);
+  assert.ok(files.length > 0, `no .md files under skills/, rules/, or global/ in ${root}`);
   return files.sort();
 }
 
@@ -152,7 +152,7 @@ test("frontmatter check fails when no SKILL.md exists", () => {
   });
 });
 
-test("term check reports each host-specific term in skills and rules", () => {
+test("term check reports each host-specific term in skills, rules, and global", () => {
   const documents = [
     "Read `${CLAUDE_SKILL_DIR}/references/a.md`.",
     "Ask with AskUserQuestion.",
@@ -161,7 +161,7 @@ test("term check reports each host-specific term in skills and rules", () => {
     "Set run_in_background.",
   ];
   for (const [index, body] of documents.entries()) {
-    for (const path of ["skills/sample/references/a.md", "rules/conventions/a.md"]) {
+    for (const path of ["skills/sample/references/a.md", "rules/conventions/a.md", "global/AGENTS.md"]) {
       withTempRepo({ [path]: `# a\n\n${body}\n` }, (root) => {
         assert.equal(hostSpecificTermViolations(root).length, 1, `document ${index} at ${path}`);
       });

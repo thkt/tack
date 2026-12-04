@@ -7,8 +7,12 @@
   "ignoredChanges": ["**/*.md"],
   "dependencies": [
     {
-      "inputs": ["skills/**/*.md", "rules/**/*.md"],
+      "inputs": ["skills/**/*.md", "rules/**/*.md", "global/**/*.md"],
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
+    },
+    {
+      "inputs": ["global/**/*.md", "rules/**/*.md"],
+      "tests": ["skills/_lib/tests/global-rules-guide.test.ts"]
     },
     {
       "inputs": ["skills/implement/harness/scripts/**"],

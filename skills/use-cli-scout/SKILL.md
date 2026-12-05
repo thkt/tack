@@ -7,19 +7,22 @@ description: Use scout for web search, supplied URLs, current documentation, and
 
 ## When to use
 
-Reach for scout whenever the answer depends on something on the web. It returns the page body itself, so the answer can rest on the primary source. When the input carries an `http://` or `https://` URL, fetch it before answering.
+Reach for scout whenever the answer depends on something on the web. It returns the page body itself, so the answer can rest on the primary source. For a supplied URL, use the matching route below before answering.
 
 ## Commands
 
 ### When a URL is given
 
-`repo-overview` and `repo-read` accept a full URL as well as `owner/repo`. A Slack permalink is detected by `fetch` and routed to the Slack Web API.
+`repo-overview` and `repo-read` accept a full URL as well as `owner/repo`.
 
 | URL shape                                     | Command                               |
 | --------------------------------------------- | ------------------------------------- |
 | `github.com/<owner>/<repo>`                   | `scout repo-overview <url>`           |
 | `github.com/<owner>/<repo>/blob/<ref>/<path>` | `scout repo-read <owner/repo> <path>` |
-| anything else (Slack permalinks included)     | `scout fetch <url>`                   |
+| Slack message or reply permalink              | Slack MCP                             |
+| Other web URLs                                | `scout fetch <url>`                   |
+
+For a Slack reply, use `slack_read_thread` with the channel ID and parent `thread_ts`. If the URL omits the parent timestamp, search for the exact permalink with Slack MCP to identify the parent. Match the reply timestamp in the link to the returned message, paging as needed. If Slack MCP is unavailable or lacks access, report that limitation.
 
 ### Researching
 
@@ -45,7 +48,6 @@ Reach for scout whenever the answer depends on something on the web. It returns 
 
 | Environment variable | What its absence costs                            |
 | -------------------- | ------------------------------------------------- |
-| `SLACK_TOKEN`        | Fetching a Slack permalink fails                  |
 | `GITHUB_TOKEN`       | The GitHub rate limit drops; fetching still works |
 
 ## Pitfalls

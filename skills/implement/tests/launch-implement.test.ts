@@ -84,7 +84,10 @@ import {
   printing,
   assertIncludesAll,
   assertIssueInPrompt,
+  removeCreatedRootsAfterAll,
 } from "./_launch-fixture.ts";
+
+removeCreatedRootsAfterAll();
 
 test("implement starts claude in the worktree and passes the prompt on stdin with the Issue, repository, and the instruction to leave the commit to launch.ts", () => {
   const f = fixture();

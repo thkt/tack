@@ -32,7 +32,10 @@ import {
   indexBroken,
   type Continued,
   assertIncludesAll,
+  removeCreatedRootsAfterAll,
 } from "./_launch-fixture.ts";
+
+removeCreatedRootsAfterAll();
 
 const assertContinuePrompt = (stdin: string, base: string): void =>
   assertIncludesAll(stdin, ["judged it not done", "#42", "owner/repo", `git diff ${base}`, "Do not commit. After your turn ends, launch.ts runs"]);

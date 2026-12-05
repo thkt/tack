@@ -47,7 +47,10 @@ import {
   JOINED_REPLY,
   printing,
   assertIncludesAll,
+  removeCreatedRootsAfterAll,
 } from "./_launch-fixture.ts";
+
+removeCreatedRootsAfterAll();
 
 const FIRST_ROUND_LINES = [
   '{"key":"1-self-1","side":"self","location":"a.ts:1","condition":"c1","problem":"p1","action":"a1","reopened":[]}',

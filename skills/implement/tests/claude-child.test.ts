@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { waitFor } from "./_launch-fixture.ts";
+import { waitFor, removeCreatedRootsAfterAll } from "./_launch-fixture.ts";
 import { checkSessionStop, cleanGrandchild, isAlive } from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { endAll, runClaudeOnce, sessionGroups } from "../scripts/claude-child.ts";
 import type { ChildRun } from "../scripts/claude-child.ts";
+
+removeCreatedRootsAfterAll();
 
 const argvOfOnce = async (extra: Partial<ChildRun>): Promise<string[]> => {
   const dir = mkdtempSync(join(tmpdir(), "claude-run-once-"));
@@ -26,6 +28,7 @@ const argvOfOnce = async (extra: Partial<ChildRun>): Promise<string[]> => {
   } finally {
     process.env.PATH = before.PATH;
     if (before.settings !== undefined) process.env.CLAUDE_RUN_SETTINGS = before.settings;
+    rmSync(dir, { recursive: true, force: true });
   }
 };
 
@@ -83,6 +86,7 @@ test("runClaudeOnce calls onStart once with the pid of the child it started, whi
     assert.deepEqual(started, [JSON.parse(outcome.stdout).pid]);
   } finally {
     process.env.PATH = before;
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -120,70 +124,86 @@ fs.writeFileSync(${JSON.stringify(join(dir, "call.json"))}, JSON.stringify({ arg
   );
   const schema = { type: "object", properties: { status: { type: "string" } } };
   const settings = '{"sandbox":{"enabled":false}}';
-  const outcome = await withPath(`${bin}:${process.env.PATH}`, () => {
-    process.env.CLAUDE_RUN_SETTINGS = settings;
-    return runClaudeOnce({ prompt: "implement 本文", model: "opus", effort: "high", schema, cwd: dir, timeoutMs: 60_000 });
-  });
-  assert.equal(outcome.code, 0, outcome.stderr);
-  const call = JSON.parse(readFileSync(join(dir, "call.json"), "utf8"));
-  assert.deepEqual(call.argv.slice(0, -1), [
-    "-p",
-    "--model",
-    "opus",
-    "--output-format",
-    "json",
-    "--allowedTools",
-    "Read,Write,Edit,MultiEdit,Glob,Grep,LS",
-    "--disallowedTools",
-    "Agent,Workflow",
-    "--effort",
-    "high",
-    "--json-schema",
-    JSON.stringify(schema),
-    "--settings",
-  ]);
-  assert.equal(call.argv.filter((arg: string) => arg === "--settings").length, 1);
-  assert.equal(JSON.parse(call.argv[call.argv.length - 1]).sandbox.enabled, true);
-  assert.equal(call.stdin, "implement 本文");
-  assert.equal(call.cwd, realpathSync(dir));
+  try {
+    const outcome = await withPath(`${bin}:${process.env.PATH}`, () => {
+      process.env.CLAUDE_RUN_SETTINGS = settings;
+      return runClaudeOnce({ prompt: "implement 本文", model: "opus", effort: "high", schema, cwd: dir, timeoutMs: 60_000 });
+    });
+    assert.equal(outcome.code, 0, outcome.stderr);
+    const call = JSON.parse(readFileSync(join(dir, "call.json"), "utf8"));
+    assert.deepEqual(call.argv.slice(0, -1), [
+      "-p",
+      "--model",
+      "opus",
+      "--output-format",
+      "json",
+      "--allowedTools",
+      "Read,Write,Edit,MultiEdit,Glob,Grep,LS",
+      "--disallowedTools",
+      "Agent,Workflow",
+      "--effort",
+      "high",
+      "--json-schema",
+      JSON.stringify(schema),
+      "--settings",
+    ]);
+    assert.equal(call.argv.filter((arg: string) => arg === "--settings").length, 1);
+    assert.equal(JSON.parse(call.argv[call.argv.length - 1]).sandbox.enabled, true);
+    assert.equal(call.stdin, "implement 本文");
+    assert.equal(call.cwd, realpathSync(dir));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("runClaudeOnce with no claude on PATH returns code -1, an stderr naming ENOENT, and timedOut false", async () => {
   const dir = mkdtempSync(join(tmpdir(), "claude-child-none-"));
-  const outcome = await withPath("/nonexistent", () =>
-    runClaudeOnce({ prompt: "p", model: "opus", effort: undefined, schema: undefined, cwd: dir, timeoutMs: 60_000 }),
-  );
-  assert.equal(outcome.code, -1);
-  assert.match(outcome.stderr, /ENOENT/);
-  assert.equal(outcome.timedOut, false);
+  try {
+    const outcome = await withPath("/nonexistent", () =>
+      runClaudeOnce({ prompt: "p", model: "opus", effort: undefined, schema: undefined, cwd: dir, timeoutMs: 60_000 }),
+    );
+    assert.equal(outcome.code, -1);
+    assert.match(outcome.stderr, /ENOENT/);
+    assert.equal(outcome.timedOut, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("runClaudeOnce ends a claude that runs past timeoutMs and returns timedOut true with code null", async () => {
   const bin = hangingClaude();
-  const outcome = await withPath(`${bin}:${process.env.PATH}`, () =>
-    runClaudeOnce({ prompt: "p", model: "opus", effort: undefined, schema: undefined, cwd: bin, timeoutMs: 1_000 }),
-  );
-  assert.equal(outcome.timedOut, true);
-  assert.equal(outcome.code, null);
+  try {
+    const outcome = await withPath(`${bin}:${process.env.PATH}`, () =>
+      runClaudeOnce({ prompt: "p", model: "opus", effort: undefined, schema: undefined, cwd: bin, timeoutMs: 1_000 }),
+    );
+    assert.equal(outcome.timedOut, true);
+    assert.equal(outcome.code, null);
+  } finally {
+    rmSync(dirname(bin), { recursive: true, force: true });
+  }
 });
 
 test("endAll ends a running claude before its time limit, and runClaudeOnce returns code null with timedOut false", async () => {
   const bin = hangingClaude();
-  const outcome = await withPath(`${bin}:${process.env.PATH}`, () =>
-    runClaudeOnce({
-      prompt: "p",
-      model: "opus",
-      effort: undefined,
-      schema: undefined,
-      cwd: bin,
-      timeoutMs: 60_000,
-      onStart: () => {
-        setTimeout(endAll, 500);
-      },
-    }),
-  );
-  assert.equal(outcome.code, null);
-  assert.equal(outcome.timedOut, false);
+  try {
+    const outcome = await withPath(`${bin}:${process.env.PATH}`, () =>
+      runClaudeOnce({
+        prompt: "p",
+        model: "opus",
+        effort: undefined,
+        schema: undefined,
+        cwd: bin,
+        timeoutMs: 60_000,
+        onStart: () => {
+          setTimeout(endAll, 500);
+        },
+      }),
+    );
+    assert.equal(outcome.code, null);
+    assert.equal(outcome.timedOut, false);
+  } finally {
+    rmSync(dirname(bin), { recursive: true, force: true });
+  }
 });
 
 const SANDBOX_TABLE = { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false };
@@ -206,18 +226,23 @@ require("node:fs").writeFileSync(${JSON.stringify(called)}, JSON.stringify(proce
 
 const runWithSettings = async (settings: string | undefined) => {
   const claude = recordingClaude();
-  const outcome = await withPath(`${claude.bin}:${process.env.PATH}`, () => {
-    if (settings === undefined) delete process.env.CLAUDE_RUN_SETTINGS;
-    else process.env.CLAUDE_RUN_SETTINGS = settings;
-    return runClaudeOnce({ prompt: "p", model: "opus", effort: undefined, schema: undefined, cwd: claude.dir, timeoutMs: 60_000 });
-  });
-  return { outcome, claude };
+  try {
+    const outcome = await withPath(`${claude.bin}:${process.env.PATH}`, () => {
+      if (settings === undefined) delete process.env.CLAUDE_RUN_SETTINGS;
+      else process.env.CLAUDE_RUN_SETTINGS = settings;
+      return runClaudeOnce({ prompt: "p", model: "opus", effort: undefined, schema: undefined, cwd: claude.dir, timeoutMs: 60_000 });
+    });
+    const argv: string[] | undefined = existsSync(claude.called) ? JSON.parse(readFileSync(claude.called, "utf8")) : undefined;
+    return { outcome, argv };
+  } finally {
+    rmSync(claude.dir, { recursive: true, force: true });
+  }
 };
 
 const passedSettingsOf = async (settings: string | undefined): Promise<Record<string, any>> => {
-  const { outcome, claude } = await runWithSettings(settings);
+  const { outcome, argv } = await runWithSettings(settings);
   assert.equal(outcome.code, 0, outcome.stderr);
-  const argv: string[] = JSON.parse(readFileSync(claude.called, "utf8"));
+  assert.ok(argv, "claude was not started");
   assert.equal(argv[argv.length - 2], "--settings");
   return JSON.parse(argv[argv.length - 1]);
 };
@@ -254,16 +279,20 @@ test("runClaudeOnce keeps the other keys and the deniedDomains entries of CLAUDE
 
 test("runClaudeOnce reads CLAUDE_RUN_SETTINGS as a file path relative to cwd when it does not start with { or [, and merges the sandbox values into that file's JSON", async () => {
   const claude = recordingClaude();
-  writeFileSync(join(claude.dir, "child-settings.json"), JSON.stringify({ env: { FROM_FILE: "1" }, sandbox: { enabled: false } }));
-  const outcome = await withPath(`${claude.bin}:${process.env.PATH}`, () => {
-    process.env.CLAUDE_RUN_SETTINGS = "child-settings.json";
-    return runClaudeOnce({ prompt: "p", model: "opus", effort: undefined, schema: undefined, cwd: claude.dir, timeoutMs: 60_000 });
-  });
-  assert.equal(outcome.code, 0, outcome.stderr);
-  const argv: string[] = JSON.parse(readFileSync(claude.called, "utf8"));
-  const passed = JSON.parse(argv[argv.length - 1]);
-  assert.deepEqual(passed.env, { FROM_FILE: "1" });
-  assertSandboxTable(passed);
+  try {
+    writeFileSync(join(claude.dir, "child-settings.json"), JSON.stringify({ env: { FROM_FILE: "1" }, sandbox: { enabled: false } }));
+    const outcome = await withPath(`${claude.bin}:${process.env.PATH}`, () => {
+      process.env.CLAUDE_RUN_SETTINGS = "child-settings.json";
+      return runClaudeOnce({ prompt: "p", model: "opus", effort: undefined, schema: undefined, cwd: claude.dir, timeoutMs: 60_000 });
+    });
+    assert.equal(outcome.code, 0, outcome.stderr);
+    const argv: string[] = JSON.parse(readFileSync(claude.called, "utf8"));
+    const passed = JSON.parse(argv[argv.length - 1]);
+    assert.deepEqual(passed.env, { FROM_FILE: "1" });
+    assertSandboxTable(passed);
+  } finally {
+    rmSync(claude.dir, { recursive: true, force: true });
+  }
 });
 
 for (const [label, settings, reason] of [
@@ -272,12 +301,12 @@ for (const [label, settings, reason] of [
   ["a path to a missing file", "missing-settings.json", /could not be read/],
 ] as const) {
   test(`runClaudeOnce does not start claude and returns a nonzero code with the reason in stderr when CLAUDE_RUN_SETTINGS is ${label}`, async () => {
-    const { outcome, claude } = await runWithSettings(settings);
+    const { outcome, argv } = await runWithSettings(settings);
     assert.notEqual(outcome.code, 0);
     assert.match(outcome.stderr, /CLAUDE_RUN_SETTINGS/);
     assert.match(outcome.stderr, reason);
     assert.equal(outcome.timedOut, false);
-    assert.ok(!existsSync(claude.called), "claude was started");
+    assert.equal(argv, undefined, "claude was started");
   });
 }
 

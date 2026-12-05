@@ -57,7 +57,10 @@ import {
   unfinished,
   signalWhileClaudeWaits,
   assertEndedBySignal,
+  removeCreatedRootsAfterAll,
 } from "./_launch-fixture.ts";
+
+removeCreatedRootsAfterAll();
 
 test("the session state and resumable id agree for every combination of the two record predicates", () => {
   for (const [session_id, validId] of [[undefined, false], [" ", false], [12, false], [" abc ", true]] as const) {

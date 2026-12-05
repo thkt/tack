@@ -52,7 +52,10 @@ import {
   pullWithHead,
   recordedNoPrDetail,
   sha256,
+  removeCreatedRootsAfterAll,
 } from "./_launch-fixture.ts";
+
+removeCreatedRootsAfterAll();
 
 const notAcceptedDetail = (f: Fixture, action: string): string =>
   `run would call ${action} next for ${worktreeOf(f)}, so the current working tree has no accepted review against the agreed Issue. Call run first.`;

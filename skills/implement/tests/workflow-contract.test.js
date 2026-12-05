@@ -65,6 +65,48 @@ test("scoping confirms a bug's root cause in the code before agreeing on a fix",
     assert.match(item, pattern, `${path.join("/")} lost the ${name} point of the root-cause item`);
 });
 
+test("Reuse Ordering adds a maintained library by a human's choice before writing new code, and scoping checks a new dependency before agreeing", () => {
+  const sectionOf = (relative, from) => {
+    const text = readFileSync(join(root, relative), "utf8");
+    const start = text.indexOf(from);
+    assert.ok(start >= 0, `${relative} lost ${from}`);
+    const next = text.indexOf("\n## ", start + from.length);
+    return text.slice(start, next < 0 ? undefined : next + 1);
+  };
+  const numbered = (section) => section.split("\n").filter((line) => /^\d+\. /.test(line));
+
+  const steps = numbered(sectionOf("rules/core/BOUNDARIES.md", "## Reuse Ordering"));
+  assert.equal(steps.length, 7, "Reuse Ordering does not have 7 steps");
+  assert.ok(steps[4].startsWith("5. 既存依存を使う"), "step 5 is not the existing-dependency step");
+  assert.ok(steps[5].startsWith("6. 保守されている外部のライブラリを足す"), "step 6 is not the external-library step");
+  assert.ok(steps[6].startsWith("7. 上で埋まらないときだけ新規実装する"), "step 7 is not the new-implementation step");
+  for (const phrase of ["足すかは人が決める", "記憶から書かず"])
+    assert.ok(steps[5].includes(phrase), `step 6 lost ${phrase}`);
+
+  const policy = numbered(sectionOf("skills/scoping/references/sufficiency.md", "## 根拠と方針の整理"))
+    .find((line) => line.includes("既存部品・標準 API・導入済みライブラリ"));
+  assert.ok(policy, "sufficiency.md lost the item that compares existing parts");
+  assert.ok(policy.includes("[dependencies.md](dependencies.md)"), "the existing-parts item does not link dependencies.md");
+
+  const dependencies = readFileSync(join(root, "skills/scoping/references/dependencies.md"), "utf8");
+  const checks = numbered(dependencies);
+  const expected = [
+    "記憶から書かない",
+    "レジストリにその名前がある",
+    "ライセンスが対象 repo で使える",
+    "直近の release か commit の日付",
+    "install スクリプトを走らせない形",
+    "§ 前提に書く",
+  ];
+  assert.equal(checks.length, expected.length, "dependencies.md does not have 6 checks");
+  expected.forEach((phrase, index) =>
+    assert.ok(checks[index].includes(phrase), `check ${index + 1} of dependencies.md lost ${phrase}`));
+  assert.ok(checks[4].includes("通信できないとき"), "check 5 of dependencies.md lost the offline fallback");
+  const lead = dependencies.slice(0, dependencies.indexOf(checks[0]));
+  for (const phrase of ["依存が main に入るまで、Issue を合意しない", "lockfile を持つ repo では lockfile も入れる", "入った commit を、Issue の § 前提に"])
+    assert.ok(lead.includes(phrase), `dependencies.md lost ${phrase} before its checks`);
+});
+
 test("the Phase 2 guide names the runtime search script and its verification rules", () => {
   const sweepTrigger = /既存のコードが要求と違う結果を返すことを直す要求で根本原因を確かめたとき/;
   const sections = ["## Cross-method 検証", "## 一次ソース検証", "## 0 件の解釈", "## Same-origin sweep"];

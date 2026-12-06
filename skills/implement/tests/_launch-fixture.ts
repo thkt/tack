@@ -53,6 +53,7 @@ export function isolatedEnv(extra: Record<string, string> = {}): NodeJS.ProcessE
     GIT_AUTHOR_EMAIL: "launch-test@example.invalid",
     GIT_COMMITTER_NAME: "launch-test",
     GIT_COMMITTER_EMAIL: "launch-test@example.invalid",
+    LAUNCH_SWEEP_PLACES: "",
   };
   for (const key of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GH_HOST", "CODEX_THREAD_ID"]) {
     delete env[key];

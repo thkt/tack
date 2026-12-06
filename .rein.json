@@ -83,6 +83,10 @@
       "tests": ["skills/_lib/tests/publish-contract.test.ts"]
     },
     {
+      "inputs": ["skills/sweep/SKILL.md"],
+      "tests": ["skills/sweep/tests/lenses.test.ts"]
+    },
+    {
       "inputs": ["README.md"],
       "tests": ["skills/_lib/tests/readme-counts.test.ts"]
     }

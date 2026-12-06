@@ -43,7 +43,9 @@
 | `not-done` | worktree に commit していない変更が残っているか、積む先の上に commit が無い。`detail` が `continue round` で始まる場合は、実装の session が、同じ tree のまま commit を済ませられなかった。人に示す。`publishable`、`publish`、`published`、`body` が返した場合も、人に示し、`run` を呼ばない。他の場合は、`run` を呼ぶ。`run` が、実装の session に続きを行わせ、その turn の後に `launch.ts` が変更を commit する |
 | `check-failed` | `check:feedback` が 2 回続けて落ちた。`launch.json` の `checks` の末尾の `log_tail` を人に示す。`run` を呼び直すかは、人が決める |
 | `worktree-unreadable` | worktree の git の状態を読めない。`detail` を人に示す |
-| `disagreement` `not-converging` | 修理とレビューが、同じ指摘で進まない。`run` の `required` を人に示し、要求、範囲、権限についての判断を仰ぐ。判断は、`/scoping` の手順で Issue の本文へ書く。本文が変わったら、`agree` と `run` を呼ぶ |
+| `disagreement` `not-converging` | 修理とレビューが、同じ指摘で進まない。`run` の `required` を人に示し、要求、範囲、権限についての判断を仰ぐ。判断は、`/scoping` の手順で Issue の本文へ書く。本文が変わったら、`agree` と `run` を呼ぶ。本文が変わった巡では、証明を持つ指摘のうち `quote` が空でないものも、レビュー役が判定する。`quote` が空の証明の指摘は、本文を変えても `launch.ts` が証明で判定し続ける。その指摘が残るときは、人が引き取るか、`implement --fresh` で始め直す |
+| `proof-suppressed` | 前の巡のレビューの後の差分に、証明の結果を変えうる変更がある。`ast-grep-ignore` のコメント、`bunfig.toml` の `preload`、`.ignore` などである。`detail` を人に示し、抑制かどうかを人が決める。抑制なら、人が worktree で戻してから `run` を呼ぶ。抑制でなければ、`launch.ts` では続けられないので、人が引き取るか、`implement --fresh` で始め直す |
+| `suppression-unchecked` | 前の巡のレビューの後の差分を、`launch.ts` が読めなかった。`detail` を人に示す。人が引き取るか、`implement --fresh` で始め直す |
 
 ## 撮影
 

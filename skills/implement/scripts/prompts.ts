@@ -24,6 +24,9 @@ const LEAVE_COMMIT =
 
 const STAY_IN_WORKTREE = `${LEAVE_COMMIT} Do not push or open a pull request. Do not edit files outside this worktree.`;
 
+const NO_SUPPRESSION =
+  "Do not silence a proof of a review finding. Do not add an `ast-grep-ignore` comment (on the line before a match or at the end of its line) to a file whose name contains neither `.test.` nor `.spec.` and that is not a `.md` file, do not add, change, or remove a line with `preload` in a `bunfig.toml`, and do not add, change, or delete a file named `.ignore`, `sgconfig.yml`, `sgconfig.yaml`, or `.gitattributes`. When launch.ts finds such a change in what changed after the last review round, it stops the run and hands it to a person. Do not add `.skip`, `.todo`, `.skipIf`, or `.todoIf` to a test to silence the test of a proof either.";
+
 const firstReply =
   "When you are done, reply with: the files you changed, what `git status --short` and `git rev-parse HEAD` printed, each decision you made that the Issue does not state, and each step the Issue hands over to a named person.";
 
@@ -62,16 +65,23 @@ ${firstReply}
 `;
 
 export const repairPrompt = (issue: number, base: string, findings: string): string =>
-  `The reviews of your change for Issue #${issue} reported findings that must be settled before the change is published. The change is everything in this worktree that differs from commit ${base}, committed or not. Each line below is one finding as a JSON object. \`key\` names the finding, \`side\` is the review that reported it, \`location\` is where it is, \`condition\` is the input or state that triggers it, \`problem\` is what goes wrong, and \`action\` is what the review suggests. \`reopened\` lists the reviews that judged the finding still open after an earlier repair, each with its reason. ${FINDING_BASIS}
+  `The reviews of your change for Issue #${issue} reported findings that must be settled before the change is published. The change is everything in this worktree that differs from commit ${base}, committed or not. Each line below is one finding as a JSON object. \`key\` names the finding, \`side\` is the review that reported it, \`location\` is where it is, \`condition\` is the input or state that triggers it, \`problem\` is what goes wrong, and \`action\` is what the review suggests. \`reopened\` lists the reviews that judged the finding still open after an earlier repair, each with its reason. An element of \`reopened\` whose \`side\` is \`launch\` means that launch.ts ran the proof of the finding again and judged the finding open. ${FINDING_BASIS}
 
 ${findings}
 
 1. For each finding, read the code it names and reproduce the problem, and judge whether the finding holds. Fix each finding that holds, and add or change a test that fails without the fix. Do not change the scope of the Issue.
 
+${PROOF_RERUN}
+
+${NO_SUPPRESSION}
+
 ${STAY_IN_WORKTREE}
 
 ${laterReply("for each finding, its `key` and what you changed, or why you changed nothing")}
 `;
+
+const PROOF_RERUN =
+  "For a finding whose `proof` has the `kind` `test` or `ast-grep`, launch.ts runs the recorded `proof` again on the current tree in the next review round, and decides from the result whether the finding is fixed or open. Rewriting the file at the `path` of the proof does not change what launch.ts runs again. Keep the test of a `test` proof in the repository at the same `path` as a regression test; you may rewrite it for lint or formatting. Do not keep the rule of an `ast-grep` proof in the repository.";
 
 export const rereadPrompt = (issue: number, repository: string, issueText: IssueText, base: string): string =>
   `GitHub Issue #${issue} of ${repository} changed after you last read it. The Issue as it is now is the agreed requirement.
@@ -80,6 +90,8 @@ ${issueBlock(issueText)}
 
 1. Read the Issue as it is now between the markers, and find what changed from the version you read before.
 2. Compare every requirement, done condition, and out-of-scope item of the Issue with your change. The change is everything in this worktree that differs from commit ${base}, committed or not. Read it with \`git diff ${base}\` and \`git status --short\`. Change the code, the tests, and the documents that no longer match the Issue. Do not change what the Issue does not ask for.
+
+${NO_SUPPRESSION}
 
 ${STAY_IN_WORKTREE}
 
@@ -90,6 +102,8 @@ export const continuePrompt = (issue: number, repository: string, base: string, 
   `Your work on GitHub Issue #${issue} of ${repository} in this worktree is not finished. launch.ts read the state of this worktree with git and judged it not done: ${notDone} Your last turn may have ended before the change was in this worktree.
 
 1. Find where the work stopped. Read \`git status --short\` and \`git diff ${base}\`, and recall what you were doing: implementing the Issue, settling review findings, or bringing the change in line with a changed Issue. Keep the changes that are in the worktree, and finish that work.
+
+${NO_SUPPRESSION}
 
 ${STAY_IN_WORKTREE}
 
@@ -123,6 +137,8 @@ ${locationSentence(location)} launch.ts runs the capture spec with its Playwrigh
 
 If the cause is outside this worktree, change nothing and say so in your reply.
 
+${NO_SUPPRESSION}
+
 ${STAY_IN_WORKTREE}
 
 ${laterReply("why the capture failed; what you changed")}
@@ -148,13 +164,15 @@ CHECK_OUTPUT_END
 
 If the cause is outside this worktree, change nothing and say so in your reply.
 
+${NO_SUPPRESSION}
+
 ${STAY_IN_WORKTREE}
 
 ${laterReply("why the check failed; what you changed")}
 `;
 
 const FINDING_BASIS =
-  "`basis` is why launch.ts made the finding required: `quoted` for a finding that cites a line of the Issue, and `proven` for a finding whose proof fails on the current tree and passes on the base commit. `quote` is the line of the Issue the review cited, or an empty string. `proof` is the proof the review gave to show the finding.";
+  "`basis` is why launch.ts made the finding required: `quoted` for a finding that cites a line of the Issue, and `proven` for a finding whose `test` proof fails on the current tree and passes on the base commit, or whose `ast-grep` proof has on the current tree a match that the base commit does not have. `quote` is the line of the Issue the review cited, or an empty string. `proof` is the proof the review gave to show the finding.";
 
 export const REVIEW_TOOLS = "Read,Glob,Grep,LS";
 
@@ -273,6 +291,11 @@ export const replyParagraph = (reply: string): string =>
   `The implementing session replied to the earlier findings as follows. Treat the reply as a claim to check, not as a fact.
 
 ${reply}`;
+
+export const recheckedParagraph = (rechecked: string): string =>
+  `launch.ts ran the proofs of the earlier findings below again on the current tree and judged each of them itself. Each line is one finding as a JSON object with its \`key\` and the \`state\` launch.ts gave it. Do not judge these findings in \`previous\`, and do not repeat them in \`findings\`. When you find the same problem through another path that their proofs do not cover, you may report it as a new finding.
+
+${rechecked}`;
 
 export const JUDGE_EARLIER =
   "Judge each earlier finding against the current change. In `previous`, return exactly one entry for every `key`. `state` is `fixed` when the problem no longer occurs, `open` when it still occurs, and `withdrawn` when you now judge that the finding did not hold. `reason` says what you checked and what you saw. Do not repeat an earlier finding in `findings`. `findings` is for problems the earlier rounds did not report.";

@@ -522,11 +522,22 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
       const judgment = objectOf(previous[i]);
       if (typeof judgment?.key === "string") judgments.set(judgment.key, judgment);
     }
+    for (const entry of listOf(record, "rechecks")) {
+      const recheck = objectOf(entry);
+      if (typeof recheck?.key === "string" && (recheck.state === "fixed" || recheck.state === "open")) {
+        judgments.set(recheck.key, { ...recheck, rechecked: true });
+      }
+    }
   }
   return [...firsts].map(([key, { side, problem, basis }]) => {
     const judgment = judgments.get(key);
     const state = judgment === undefined ? "unjudged" : String(judgment.state);
-    const reason = judgment !== undefined && nonEmpty(judgment.reason) ? judgment.reason : textOf(problem);
+    const reason =
+      judgment?.rechecked === true
+        ? `${textOf(problem)} ${textOf(judgment.reason)}`
+        : judgment !== undefined && nonEmpty(judgment.reason)
+          ? judgment.reason
+          : textOf(problem);
     return `- reported by ${String(side)} / ${typeof basis === "string" ? basis : "review"} / ${state}: ${publicText(reason)}`;
   });
 };

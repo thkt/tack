@@ -139,3 +139,32 @@ test("the published fields ask for the condition, problem, and action of each fi
   assert.ok(PUBLISHED_FIELDS.includes("and `condition`, `problem`, and `action` of each finding."), PUBLISHED_FIELDS);
   assert.ok(!PUBLISHED_FIELDS.includes("not required"), PUBLISHED_FIELDS);
 });
+
+test("the repair prompt says launch.ts runs a test or ast-grep proof again, asks to keep the test proof at its path, and explains a launch reopening", () => {
+  const prompt = repairPrompt(ISSUE, BASE, "{}");
+  for (const word of ["runs the recorded `proof` again", "at the same `path`", "Do not keep the rule of an `ast-grep` proof", "`side` is `launch`"]) {
+    assert.ok(prompt.includes(word), `${word} in ${prompt}`);
+  }
+});
+
+const resumingPrompts: [string, string][] = [
+  ["repair", repairPrompt(ISSUE, BASE, "{}")],
+  ["check", checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "bun run check:feedback", exitCode: 1, logTail: "" })],
+  ["continue", continuePrompt(ISSUE, "o/r", BASE, NOT_DONE)],
+  ["capture", captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "", location: LOCATION })],
+  ["reread", rereadPrompt(ISSUE, "o/r", TEXT, BASE)],
+];
+
+for (const [name, prompt] of resumingPrompts) {
+  test(`the ${name} prompt forbids the changes that silence a proof and says launch.ts stops the run on them`, () => {
+    for (const word of ["`ast-grep-ignore`", "`preload`", "`sgconfig.yml`", "`.gitattributes`", "`.ignore`", "`.skipIf`", "`.todoIf`", "stops the run"]) {
+      assert.ok(prompt.includes(word), `${word} in ${prompt}`);
+    }
+  });
+}
+
+test("the explanation of basis separates a proven test proof from a proven ast-grep proof", () => {
+  const paragraph = earlierParagraph("{}");
+  assert.ok(paragraph.includes("whose `test` proof fails on the current tree and passes on the base commit"), paragraph);
+  assert.ok(paragraph.includes("whose `ast-grep` proof has on the current tree a match that the base commit does not have"), paragraph);
+});

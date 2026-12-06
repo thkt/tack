@@ -28,11 +28,18 @@ For a Slack reply, use `slack_read_thread` with the channel ID and parent `threa
 
 `-l ja` and `-l en` pin the search language, which is auto by default. Add `--js` for a page that renders through JavaScript, `--raw` for the whole page rather than the extracted article.
 
-| What you want     | Command                            | What comes back                        |
-| ----------------- | ---------------------------------- | -------------------------------------- |
-| Candidate sources | `scout search "query"`             | One URL per line                       |
-| A topic's bodies  | `scout research "topic" -d <1-10>` | Markdown report over the top N fetched |
-| One page's body   | `scout fetch <url>`                | Extracted body as Markdown             |
+For `search` and `research`, write the goal in `--objective` and pass two or three keyword queries of 3-6 words each. Name the pages to avoid in the objective too. A whole question passed as the only query ranks generic pages such as getting-started guides first.
+
+| Query shape | Example                                                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bad         | `scout search "which tokio futures are cancel safe"`                                                                                                                      |
+| Good        | `scout search "tokio cancel safety" "select macro cancel" --objective "Official docs or maintainer posts on which tokio futures are cancel-safe, not beginner tutorials"` |
+
+| What you want     | Command                                                       | What comes back                        |
+| ----------------- | ------------------------------------------------------------- | -------------------------------------- |
+| Candidate sources | `scout search "<keywords>" "<keywords>" --objective "<goal>"` | One URL per line                       |
+| A topic's bodies  | `scout research "<keywords>" --objective "<goal>" -d <1-10>`  | Markdown report over the top N fetched |
+| One page's body   | `scout fetch <url>`                                           | Extracted body as Markdown             |
 
 ### Walking a GitHub repo
 

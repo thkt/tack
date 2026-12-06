@@ -2,6 +2,7 @@
 /// <reference types="node" />
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync } from "node:fs";
+import { userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { gateLocation, git, LAUNCH_FILE } from "../../../hooks/_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
@@ -12,6 +13,7 @@ import { digestOf, gateAt, isProvider, type Launch, publishTargetOf, REMOTE, rem
 import { capture, endCapture } from "./capture.ts";
 import { agree, continueWork, implement, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
 import { body, publish, publishable, published } from "./publish.ts";
+import { sweepAgeOf, sweepPlacesOf, sweepTempDirs } from "./sweep-temp-dirs.ts";
 
 export const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
 
@@ -138,6 +140,13 @@ const createWorktree = ({ repo, issue }: PrepareCall, { baseBranch, branch, work
 const prepare = (argv: string[]): Result | null => {
   const call = prepareCall(argv);
   if (call === null) return null;
+  const { uid } = userInfo();
+  sweepTempDirs({
+    places: sweepPlacesOf(process.env.LAUNCH_SWEEP_PLACES, uid),
+    now: Date.now(),
+    ageMs: sweepAgeOf(process.env.LAUNCH_SWEEP_AGE_MS),
+    uid,
+  });
   const plan = planOf(call);
   if ("ok" in plan) return plan;
   const base = createWorktree(call, plan);

@@ -36,7 +36,7 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 `implement --fresh` は、記録を見ずに下の 3 行で決め、記録を書き直す。
 
-1. `launch.ts prepare --repo "<絶対パス>" --issue <番号>` を呼ぶ。Issue の題が英語の語を 2 つ以上持たない場合は、`--description <小文字の英語の 2 語から 4 語を - でつないだもの>` を足す。出力の `worktree` と `branch` を控える。worktree は、対象 repo の `.claude/worktrees/implement-<番号>` である。
+1. `launch.ts prepare --repo "<絶対パス>" --issue <番号>` を呼ぶ。Issue の題が英語の語を 2 つ以上持たない場合は、`--description <小文字の英語の 2 語から 4 語を - でつないだもの>` を足す。出力の `worktree` と `branch` を控える。worktree は、対象 repo の `.claude/worktrees/implement-<番号>` である。`prepare` は `/private/tmp` と `/private/tmp/claude/claude-<uid>` の直下から、作成から 24 時間を超えた一時ディレクトリを消す。
 2. `launch.ts run --worktree "<worktree>" > "<結果の file>"` を background で呼ぶ。時間の上限は 2 時間にする。`run` は、結果の JSON を stdout に 1 行で書き、step ごとの行を stderr に書く。
 3. 完了の通知を待つ。完了まで状態を polling せず、worktree を編集しない。
 4. 結果の file の JSON を読む。`action` が `run` で、`ok` が true で、`verdict` が `accepted` なら、Phase 3 へ進む。`rounds` と `cost_usd` を控えておく。Codex の子のときは、`cost_usd` の代わりに `usage` を控える。file が空の場合は、`run` が signal か時間切れで止まっている。手順 2 から呼び直す。他の場合は、§ 停止条件で扱う。

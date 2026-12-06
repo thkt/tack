@@ -26,6 +26,12 @@ const NOT_REASONS = [
   "capture-media",
   "stream-json",
   "check-ignore",
+  "read-tree",
+  "checkout-index",
+  "ast-grep",
+  "no-ast-grep",
+  "no-testcase",
+  "not-bun",
 ];
 const UNHYPHENATED_REASONS = ["busy", "disagreement"];
 

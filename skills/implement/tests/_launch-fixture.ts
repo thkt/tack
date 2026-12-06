@@ -30,7 +30,9 @@ export const ISSUE = 42;
 
 export const FEATURE_TITLE = "[Feature] publish_gate.ts が、サブシェルの中の公開を見つける";
 
-export const ISSUE_REPLY = { number: ISSUE, title: FEATURE_TITLE, body: "body", state: "OPEN" };
+export const SCOPE_LINE = "publish_gate.ts は、サブシェルの中の公開を止める。";
+
+export const ISSUE_REPLY = { number: ISSUE, title: FEATURE_TITLE, body: `## 範囲\n\n- ${SCOPE_LINE}`, state: "OPEN" };
 
 export const REPO_REPLY = { nameWithOwner: "owner/repo", viewerPermission: "WRITE", defaultBranchRef: { name: "main" } };
 
@@ -314,9 +316,20 @@ export const REVIEW_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["required", "location", "condition", "problem", "action"],
+        required: ["quote", "proof", "location", "condition", "problem", "action"],
         properties: {
-          required: { type: "boolean" },
+          quote: { type: "string" },
+          proof: {
+            type: "object",
+            additionalProperties: false,
+            required: ["kind", "path", "content", "rule"],
+            properties: {
+              kind: { type: "string", enum: ["none", "test", "ast-grep"] },
+              path: { type: "string" },
+              content: { type: "string" },
+              rule: { type: "string" },
+            },
+          },
           location: { type: "string" },
           condition: { type: "string" },
           problem: { type: "string" },
@@ -392,6 +405,27 @@ function buildImplemented(beforeCheck = ""): Fixture {
 
 export const implemented = reused("implemented", buildImplemented);
 
+export const CALC_TEST = `import { expect, test } from "bun:test";
+import { double } from "./calc.ts";
+test("doubles two", () => expect(double(2)).toBe(4));
+`;
+
+const CHANGED_CALC = "export const double = (n: number): number => (n < 0 ? 0 : n * 2);";
+
+export const proofImplemented = reused("proofImplemented", (): Fixture => {
+  const f = fixture();
+  commitFile(f.repo, "package.json", `${JSON.stringify({ name: "fixture", packageManager: "bun@1.4.5" })}\n`);
+  commitFile(f.repo, "calc.ts", "export const double = (n: number): number => n * 2;\n");
+  commitFile(f.repo, "calc.test.ts", CALC_TEST);
+  commitFile(f.repo, "a.ts", "console.log(1);\n");
+  git(f.repo, "push", "-q", "origin", "main");
+  assert.equal(prepare(f).status, 0);
+  fakeClaude(f, `printf '%s\\n' '${CHANGED_CALC}' > calc.ts\nprintf 'console.log(2);\\n' > b.ts\n${SESSION_REPLY}`);
+  const result = run(f, ["implement", "--worktree", worktreeOf(f)]);
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  return f;
+});
+
 export const review = (f: Fixture, ...extra: string[]) => run(f, ["review", "--worktree", worktreeOf(f), ...extra]);
 
 export const callOf = (f: Fixture, name: string): { cwd: string; args: string[]; stdin: string } =>
@@ -399,11 +433,17 @@ export const callOf = (f: Fixture, name: string): { cwd: string; args: string[];
 
 export const flagValue = (args: string[], flag: string): string => args[args.indexOf(flag) + 1];
 
-export const SELF_REQUIRED = { required: true, location: "a.ts:1", condition: "c1", problem: "p1", action: "a1" };
+export const NO_PROOF = { kind: "none", path: "", content: "", rule: "" };
 
-export const SELF_OPTIONAL = { required: false, location: "a.ts:2", condition: "c2", problem: "p2", action: "a2" };
+export const QUOTED = { quote: SCOPE_LINE, proof: NO_PROOF };
 
-export const INDEPENDENT_REQUIRED = { required: true, location: "", condition: "c3", problem: "p3", action: "a3" };
+export const UNQUOTED = { quote: "", proof: NO_PROOF };
+
+export const SELF_REQUIRED = { ...QUOTED, location: "a.ts:1", condition: "c1", problem: "p1", action: "a1" };
+
+export const SELF_OPTIONAL = { ...UNQUOTED, location: "a.ts:2", condition: "c2", problem: "p2", action: "a2" };
+
+export const INDEPENDENT_REQUIRED = { ...QUOTED, location: "", condition: "c3", problem: "p3", action: "a3" };
 
 export const REJECTED: Record<string, Step> = {
   self: { reply: shaped("self-1", [SELF_REQUIRED, SELF_OPTIONAL]) },
@@ -513,7 +553,7 @@ export const lastReview = (f: Fixture): Record<string, unknown> & { required: Re
   return reviews[reviews.length - 1] as Record<string, unknown> & { required: Record<string, unknown>[] };
 };
 
-export const REQUIRED_FIELDS = ["key", "side", "location", "condition", "problem", "action", "reopened"];
+export const REQUIRED_FIELDS = ["key", "side", "location", "condition", "problem", "action", "reopened", "basis", "quote", "proof", "current", "base"];
 
 export interface Turn {
   reply?: Record<string, unknown> | string;

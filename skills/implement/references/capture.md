@@ -1,6 +1,6 @@
 # 撮影と Issue の必要媒体
 
-`launch.ts` は、対象 repo の設定を読まずに、撮影するかを変更の中身で決める。Issue の必要媒体は、この動きに合わせて書く。Issue の要求と `launch.ts` の動きが食い違うと、レビューが必須の指摘を返し、修理とレビューが進まずに止まる。
+`launch.ts` は、対象 repo の設定を読まずに、撮影するかを変更の中身で決める。Issue の必要媒体は、この動きに合わせて書く。Issue の要求と `launch.ts` の動きが食い違うと、レビューは Issue の要求の行を引いて指摘し、`launch.ts` がその指摘を必須にする。修理とレビューは進まずに止まる。
 
 撮影は、この repo が同梱する Playwright の adapter を、`launch.ts` が sandbox の外で走らせる。macOS では、Claude Code の sandbox の中で Chromium を起動できない (Mach service の登録が拒否され、許可する設定も無い)。`launch.ts` を sandbox の中で呼ぶと、撮影は `capture-unavailable` で止まる。
 

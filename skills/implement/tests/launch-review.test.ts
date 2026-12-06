@@ -36,6 +36,10 @@ import {
   SELF_REQUIRED,
   SELF_OPTIONAL,
   INDEPENDENT_REQUIRED,
+  NO_PROOF,
+  QUOTED,
+  SCOPE_LINE,
+  UNQUOTED,
   REPAIR_REPLY,
   fakeRepairer,
   repair,
@@ -102,8 +106,10 @@ const PUBLISHED_MARKER = "pull request body publishes";
 
 const JUDGING_MARKER = "Judge each earlier finding";
 
-const EARLIER_LINES = `\n\n{"key":"1-self-1","side":"self","location":"a.ts:1","condition":"c1","problem":"p1","action":"a1"}
-{"key":"1-independent-1","side":"independent","location":"","condition":"c3","problem":"p3","action":"a3"}\n\n`;
+const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF };
+
+const EARLIER_LINES = `\n\n${JSON.stringify({ key: "1-self-1", side: "self", location: "a.ts:1", condition: "c1", problem: "p1", action: "a1", ...CITED })}
+${JSON.stringify({ key: "1-independent-1", side: "independent", location: "", condition: "c3", problem: "p3", action: "a3", ...CITED })}\n\n`;
 
 const replyIn = (stdin: string, reply: string): boolean => stdin.includes(`\n\n${reply}\n\n`);
 
@@ -114,6 +120,7 @@ function assertJudgingOrNot(stdin: string, judges: boolean, label: string): void
 
 function assertSelfPrompt(stdin: string, base: string, judges: boolean, label = "self"): void {
   assertIncludesAll(stdin, ["try to refute", "#42", `git diff ${base}`], label);
+  assertIssueInPrompt(stdin, ISSUE_REPLY, label);
   assert.ok(!stdin.includes(PUBLISHED_MARKER), `${label}: ${stdin}`);
   assertJudgingOrNot(stdin, judges, label);
 }
@@ -145,10 +152,10 @@ test("review returns accepted round 1 and appends its record to launch.json when
     verdict: "accepted",
     required: [],
     reviews: {
-      self: { verdict: "accepted", findings: [], previous: [], verified: "self-1 checked", session_id: "self-1", cost_usd: 1, duration_ms: 10 },
+      self: { findings: [], treatments: [], previous: [], verified: "self-1 checked", session_id: "self-1", cost_usd: 1, duration_ms: 10 },
       independent: {
-        verdict: "accepted",
         findings: [],
+        treatments: [],
         previous: [],
         verified: "ind-1 checked",
         session_id: "ind-1",
@@ -171,8 +178,8 @@ test("review returns accepted round 1 and appends its record to launch.json when
     at: reviews[0].at,
     verdict: "accepted",
     required: [],
-    self: { session_id: "self-1", verdict: "accepted", findings: [], previous: [], verified: "self-1 checked" },
-    independent: { session_id: "ind-1", verdict: "accepted", findings: [], previous: [], verified: "ind-1 checked", ...PUBLISHED },
+    self: { session_id: "self-1", findings: [], treatments: [], previous: [], verified: "self-1 checked" },
+    independent: { session_id: "ind-1", findings: [], treatments: [], previous: [], verified: "ind-1 checked", ...PUBLISHED },
   });
 });
 
@@ -231,33 +238,33 @@ test("review runs the two reviews at the same time", () => {
   assert.ok(existsSync(join(f.logs, "started-independent")));
 });
 
-test("review is rejected with ok true when one side returns a required finding, and only that side is rejected", () => {
+test("the round is rejected with ok true when either side reports a finding that quotes a scope line, and neither review in the output or the record has a verdict", () => {
   for (const side of ["self", "independent"] as const) {
     const f = implemented();
-    const other = side === "self" ? "independent" : "self";
-    fakeReviewer(f, { ...CLEAN, [side]: { reply: shaped(`${side}-1`, [{ required: true, ...FINDING }]) } });
+    fakeReviewer(f, { ...CLEAN, [side]: { reply: shaped(`${side}-1`, [{ ...QUOTED, ...FINDING }]) } });
     const result = review(f);
     assert.equal(result.status, 0, result.stderr);
-    const out = outputOf(result) as { ok: boolean; verdict: string; reviews: Record<string, { verdict: string }> };
+    const out = outputOf(result) as { ok: boolean; verdict: string; reviews: Record<string, Record<string, unknown>> };
     assert.equal(out.ok, true);
     assert.equal(out.verdict, "rejected", side);
-    assert.equal(out.reviews[side].verdict, "rejected", side);
-    assert.equal(out.reviews[other].verdict, "accepted", side);
     const record = (launchRecord(worktreeOf(f)) as { reviews: Record<string, Record<string, unknown>>[] }).reviews[0];
     assert.equal(record.verdict, "rejected");
-    assert.equal(record[side].verdict, "rejected");
+    for (const name of ["self", "independent"]) {
+      assert.ok(!Object.hasOwn(out.reviews[name], "verdict"), `${side} ${name}`);
+      assert.ok(!Object.hasOwn(record[name], "verdict"), `${side} ${name}`);
+    }
   }
 });
 
-test("review is accepted when every finding has required false", () => {
+test("the round is accepted when every finding has no proof and an empty quote, and each such finding is treated unproven", () => {
   const f = implemented();
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ required: false, ...FINDING }]) } });
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ ...UNQUOTED, ...FINDING }]) } });
   const result = review(f);
   assert.equal(result.status, 0, result.stderr);
-  const out = outputOf(result) as { verdict: string; reviews: { self: { verdict: string; findings: unknown[] } } };
+  const out = outputOf(result) as { verdict: string; reviews: { self: { findings: unknown[]; treatments: unknown[] } } };
   assert.equal(out.verdict, "accepted");
-  assert.equal(out.reviews.self.verdict, "accepted");
-  assert.deepEqual(out.reviews.self.findings, [{ required: false, ...FINDING }]);
+  assert.deepEqual(out.reviews.self.findings, [{ ...UNQUOTED, ...FINDING }]);
+  assert.deepEqual(out.reviews.self.treatments, [{ treatment: "unproven", quote_valid: false, current: null, base: null }]);
 });
 
 test("a second review is round 2 and leaves two records in launch.json", () => {
@@ -295,10 +302,10 @@ test("review stops with review-failed, keeps launch.json, and returns the readab
     ["the child exits non-zero", { independent: { reply: shaped("ind-1"), exit: 3 } }],
     ["the child prints no JSON", { independent: { reply: "not json" } }],
     [
-      "required is not boolean",
+      "a finding has no proof",
       {
-        independent: { reply: shaped("ind-1", [{ required: "yes", ...FINDING }]) },
-        "again-ind-1": { reply: shaped("ind-1", [{ required: "yes", ...FINDING }]) },
+        independent: { reply: shaped("ind-1", [{ quote: "", ...FINDING }]) },
+        "again-ind-1": { reply: shaped("ind-1", [{ quote: "", ...FINDING }]) },
       },
     ],
   ];
@@ -393,17 +400,18 @@ const INDEPENDENT_JUDGING_SCHEMA = {
   properties: { ...JUDGING_SCHEMA.properties, ...PUBLISHED_PROPERTIES },
 };
 
-test("review lists the required findings of round 1 as self then independent with keys named by round, side, and position, and no reopened", () => {
+test("review lists the required findings of round 1 as self then independent with keys named by round, side, and position among all findings, and no reopened", () => {
   const f = implemented();
   fakeReviewer(f, {
     self: { reply: shaped("self-1", [SELF_REQUIRED, SELF_OPTIONAL, { ...SELF_REQUIRED, condition: "c4" }]) },
     independent: { reply: shaped("ind-1", [INDEPENDENT_REQUIRED]) },
   });
   const out = reviewOut(f);
+  const treated = { current: null, base: null };
   const expected = [
-    { key: "1-self-1", side: "self", location: "a.ts:1", condition: "c1", problem: "p1", action: "a1", reopened: [] },
-    { key: "1-self-2", side: "self", location: "a.ts:1", condition: "c4", problem: "p1", action: "a1", reopened: [] },
-    { key: "1-independent-1", side: "independent", location: "", condition: "c3", problem: "p3", action: "a3", reopened: [] },
+    { key: "1-self-1", side: "self", location: "a.ts:1", condition: "c1", problem: "p1", action: "a1", reopened: [], ...CITED, ...treated },
+    { key: "1-self-3", side: "self", location: "a.ts:1", condition: "c4", problem: "p1", action: "a1", reopened: [], ...CITED, ...treated },
+    { key: "1-independent-1", side: "independent", location: "", condition: "c3", problem: "p3", action: "a3", reopened: [], ...CITED, ...treated },
   ];
   assert.deepEqual(out.required, expected);
   assert.deepEqual(lastReview(f).required, expected);
@@ -528,7 +536,7 @@ const DOCUMENT = { path: "README.md", role: "current", reason: "states what the 
 const PATH_KINDS = "mkdir -p docs\nprintf 'doc\\n' > docs/new.md\nln -s README.md link.md\nln -s docs linkdir\nprintf 'ignored.md\\n' > .gitignore\nprintf 'ignored\\n' > ignored.md\n";
 
 const UNSHAPED_INDEPENDENT =
-  "its structured_output is not an object whose findings array has a boolean required in every element and whose assessments, documents, and handoff are as the prompt asks";
+  "its structured_output is not an object whose findings array has, in every element, a quote that is empty or a line the Issue lets the review cite, and a proof whose kind is none, test, or ast-grep with the path, content, and rule that kind asks for and whose assessments, documents, and handoff are as the prompt asks";
 
 test("an accepted review records the independent review's assessments, documents, and handoff after its other keys as returned, and self has none of them", () => {
   const f = implemented();
@@ -540,7 +548,7 @@ test("an accepted review records the independent review's assessments, documents
   fakeReviewer(f, { self: CLEAN.self, independent: { reply: independentReply(published) } });
   const out = reviewOut(f) as unknown as { reviews: Record<string, Record<string, unknown>> };
   const record = lastReview(f) as unknown as Record<string, Record<string, unknown>>;
-  assert.deepEqual(Object.keys(record.independent), ["session_id", "verdict", "findings", "previous", "verified", "assessments", "documents", "handoff"]);
+  assert.deepEqual(Object.keys(record.independent), ["session_id", "findings", "treatments", "previous", "verified", "assessments", "documents", "handoff"]);
   for (const key of ["assessments", "documents", "handoff"]) {
     assert.deepEqual(record.independent[key], published[key], key);
     assert.deepEqual(out.reviews.independent[key], published[key], key);
@@ -599,9 +607,9 @@ test("an independent review that lists a file under a symlinked directory is tol
   assert.deepEqual((lastReview(f) as unknown as Record<string, Record<string, unknown>>).independent.documents, [DOCUMENT]);
 });
 
-test("an independent review whose finding has a required that is not boolean is asked once more naming findings", () => {
+test("an independent review whose finding has no proof is asked once more naming findings", () => {
   const f = implemented();
-  const reply = { ...independentReply(PUBLISHED), structured_output: { findings: [{ required: "yes", ...FINDING }], verified: "v", ...PUBLISHED } };
+  const reply = { ...independentReply(PUBLISHED), structured_output: { findings: [{ quote: "", ...FINDING }], verified: "v", ...PUBLISHED } };
   fakeReviewer(f, { self: CLEAN.self, independent: { reply }, "again-ind-1": CLEAN.independent });
   assert.equal(reviewOut(f).verdict, "accepted");
   const asked = callOf(f, "again-ind-1").stdin;

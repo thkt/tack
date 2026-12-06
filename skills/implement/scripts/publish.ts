@@ -9,6 +9,7 @@ import { MEDIA_FILE } from "../harness/scripts/shared/media.ts";
 import { captureDecisionOf, lastPassedOf, MEDIA_DIR } from "./capture.ts";
 import { NO_PLAYWRIGHT_NOTE } from "./prompts.ts";
 import { currentReviewOf, nextOf, publishedFieldsOf } from "./rounds.ts";
+import { basisOf, type Treatment } from "./treatments.ts";
 
 const parseArray = (text: string): unknown[] | null => {
   try {
@@ -488,13 +489,18 @@ interface BodyFields {
   documents: BodyDocument[];
   handoff: string[];
   findings: unknown[];
+  treatments: unknown[] | null;
 }
 
 const bodyFieldsOf = (worktree: string, stored: Record<string, unknown>): BodyFields | Problem => {
   const independent = objectOf(currentReviewOf(stored)?.independent);
   const fields = independent === null ? null : publishedFieldsOf(independent, (path) => path !== "");
   if (independent !== null && fields !== null) {
-    return { ...(fields as Omit<BodyFields, "findings">), findings: Array.isArray(independent.findings) ? independent.findings : [] };
+    return {
+      ...(fields as Omit<BodyFields, "findings" | "treatments">),
+      findings: Array.isArray(independent.findings) ? independent.findings : [],
+      treatments: Array.isArray(independent.treatments) ? independent.treatments : null,
+    };
   }
   const detail = `The last review round of ${worktree} has no assessments, documents, and handoff from the independent review. Call review to record them.`;
   return { reason: "no-assessments", detail };
@@ -517,22 +523,34 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
       if (typeof judgment?.key === "string") judgments.set(judgment.key, judgment);
     }
   }
-  return [...firsts].map(([key, { side, problem }]) => {
+  return [...firsts].map(([key, { side, problem, basis }]) => {
     const judgment = judgments.get(key);
     const state = judgment === undefined ? "unjudged" : String(judgment.state);
     const reason = judgment !== undefined && nonEmpty(judgment.reason) ? judgment.reason : textOf(problem);
-    return `- reported by ${String(side)} / ${state}: ${publicText(reason)}`;
+    return `- reported by ${String(side)} / ${typeof basis === "string" ? basis : "review"} / ${state}: ${publicText(reason)}`;
   });
 };
 
-const concernLines = (findings: unknown[], publicText: (value: string) => string): string[] =>
-  findings
-    .map(objectOf)
-    .filter((finding): finding is Record<string, unknown> => finding?.required === false)
-    .map(
-      ({ condition, problem, action }) =>
-        `- concern: ${publicText(textOf(condition))} Problem: ${publicText(textOf(problem))} Suggested action: ${publicText(textOf(action))}`,
-    );
+const UNRUNNABLE_AT: Record<string, "current" | "base"> = { "current-unrunnable": "current", "base-unrunnable": "base" };
+
+const concernLabelOf = (treated: Record<string, unknown> | null): string | null => {
+  if (treated === null) return "unproven";
+  const treatment = String(treated.treatment);
+  if (basisOf(treatment as Treatment) !== null) return null;
+  const at = UNRUNNABLE_AT[treatment];
+  const reason = at === undefined ? undefined : objectOf(treated[at])?.reason;
+  return typeof reason === "string" ? `${treatment} (${reason})` : treatment;
+};
+
+const concernLines = (findings: unknown[], treatments: unknown[] | null, publicText: (value: string) => string): string[] =>
+  findings.flatMap((entry, index) => {
+    const finding = objectOf(entry);
+    if (finding === null || (treatments === null && finding.required === true)) return [];
+    const label = concernLabelOf(treatments === null ? null : objectOf(treatments[index]));
+    if (label === null) return [];
+    const { condition, problem, action } = finding;
+    return [`- concern / ${label}: ${publicText(textOf(condition))} Problem: ${publicText(textOf(problem))} Suggested action: ${publicText(textOf(action))}`];
+  });
 
 const documentLink = (repository: string, commit: string, path: string): string =>
   `https://github.com/${repository}/blob/${commit}/${path.split("/").map(encodeURIComponent).join("/")}`;
@@ -579,7 +597,7 @@ const bodyTextOf = (worktree: string, facts: PublishFacts, mediaAt = "HEAD"): { 
     return { reason: "media-path-unsupported", detail };
   }
   const publicText = publicTextOf([worktree, ...repoRootOf(worktree)]);
-  const findingLines = [...requiredLines(stored, publicText), ...concernLines(fields.findings, publicText)];
+  const findingLines = [...requiredLines(stored, publicText), ...concernLines(fields.findings, fields.treatments, publicText)];
   const commit = String(facts.head);
   const text = `${[
     `Closes #${issue}`,

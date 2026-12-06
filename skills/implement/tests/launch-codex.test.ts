@@ -18,6 +18,7 @@ import {
   outputOf,
   prepared,
   PUBLISHED,
+  QUOTED,
   run,
   SCRIPT,
   waitFor,
@@ -59,6 +60,7 @@ const args = process.argv.slice(2);
 const stdin = fs.readFileSync(0, "utf8");
 const schema = args.includes("--output-schema");
 const role = args[1] === "fork" ? "self" : args[1] === "resume" ? (schema ? "again" : "resume") : schema ? "independent" : "implement";
+if (schema) fs.copyFileSync(args[args.indexOf("--output-schema") + 1], logs + "/codex-schema-" + role + ".json");
 const log = logs + "/codex-calls";
 const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : []).filter((line) => line.startsWith(role + " ")).length;
 const turn = (JSON.parse(fs.readFileSync(logs + "/codex-plan.json", "utf8"))[role] || [])[index] || {};
@@ -177,7 +179,7 @@ const findingsOf = (findings: Record<string, unknown>[], extra: Record<string, u
   ...extra,
 });
 
-const REQUIRED = { required: true, location: "a.ts:1", condition: "c1", problem: "p1", action: "a1" };
+const REQUIRED = { ...QUOTED, location: "a.ts:1", condition: "c1", problem: "p1", action: "a1" };
 
 const codexImplemented = (): Fixture => {
   const f = prepared();
@@ -356,6 +358,29 @@ test("review reads findings from the last agent_message JSON, and asks a review 
   assert.equal(again.length, 1);
   assert.deepEqual(again[0].args.slice(0, 3), ["exec", "resume", "t-self"]);
   assert.ok(again[0].args.includes("--output-schema"));
+});
+
+test("codex gets a review schema whose findings carry quote and proof and no required, and neither review in the output or the record has a verdict", () => {
+  const f = codexImplemented();
+  fakeCodex(f, {
+    self: [{ thread: "t-self", message: findingsOf([]) }],
+    independent: [{ thread: "t-ind", message: findingsOf([REQUIRED]) }],
+  });
+  const result = run(f, ["review", "--worktree", worktreeOf(f)]);
+  assert.equal(result.status, 0, result.stdout);
+  for (const role of ["self", "independent"]) {
+    const schema = JSON.parse(readFileSync(join(f.logs, `codex-schema-${role}.json`), "utf8"));
+    const finding = schema.properties.findings.items;
+    assert.deepEqual(Object.keys(finding.properties).sort(), ["action", "condition", "location", "problem", "proof", "quote"], role);
+    assert.deepEqual(finding.properties.proof.properties.kind.enum, ["none", "test", "ast-grep"], role);
+    assert.ok(!finding.required.includes("required"), role);
+  }
+  const out = outputOf(result) as { reviews: Record<string, Record<string, unknown>> };
+  const stored = launchRecord(worktreeOf(f)) as { reviews: Record<string, Record<string, unknown>>[] };
+  for (const side of ["self", "independent"]) {
+    assert.ok(!Object.hasOwn(out.reviews[side], "verdict"), side);
+    assert.ok(!Object.hasOwn(stored.reviews[0][side], "verdict"), side);
+  }
 });
 
 test("run on a worktree implemented with codex keeps using codex without a flag or CODEX_THREAD_ID, reads previous from the second review, and returns provider, usage, and a 0 cost_usd", () => {

@@ -1,8 +1,9 @@
 /// <reference types="node" />
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { CAPTURE_KILL_DELAY_MS } from "./capture.ts";
 import { endGroup } from "./claude-child.ts";
 
@@ -100,6 +101,7 @@ const runGroup = (argv: string[], cwd: string, timeoutMs: number, keepStdout = f
     child.stderr.once("close", drained);
     child.once("exit", (code) => {
       exited = { code };
+      endGroup(child.pid as number, "SIGKILL");
       if (open === 0) ran(code);
       else timers.push(setTimeout(() => ran(code), CAPTURE_KILL_DELAY_MS));
     });
@@ -198,10 +200,27 @@ const matchesOf = (stdout: string): Match[] | null => {
   }
 };
 
+const startsWithShebang = (path: string): boolean => {
+  const head = Buffer.alloc(2);
+  const fd = openSync(path, "r");
+  try {
+    return readSync(fd, head, 0, 2, 0) === 2 && head.toString("latin1") === "#!";
+  } finally {
+    closeSync(fd);
+  }
+};
+
+const astGrepCommand = (): string[] => {
+  if (process.env.LAUNCH_AST_GREP) return [process.env.LAUNCH_AST_GREP];
+  const bundled = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "..", "..", "..", "node_modules", "@ast-grep", "cli", "ast-grep");
+  if (!existsSync(bundled)) return ["ast-grep"];
+  return startsWithShebang(bundled) ? [process.execPath, bundled] : [bundled];
+};
+
 const judgeAstGrep = async (work: string, root: string, rule: string): Promise<Judgment> => {
   const yml = join(work, "rule.yml");
   writeFileSync(yml, rule);
-  const ran = await runGroup([process.env.LAUNCH_AST_GREP || "ast-grep", "scan", "--rule", yml, "--json=compact"], root, msFromEnv("LAUNCH_PROOF_TIMEOUT_MS", DEFAULT_TIMEOUT_MS), true);
+  const ran = await runGroup([...astGrepCommand(), "scan", "--rule", yml, "--json=compact"], root, msFromEnv("LAUNCH_PROOF_TIMEOUT_MS", DEFAULT_TIMEOUT_MS), true);
   if ("error" in ran) return unrunnable("no-ast-grep", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const matches = ran.code === 0 ? matchesOf(ran.stdout) : null;

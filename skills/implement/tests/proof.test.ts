@@ -38,6 +38,11 @@ rule:
 const passingTest = `import { expect, test } from "bun:test";\ntest("one is one", () => expect(1).toBe(1));\n`;
 const failingTest = `import { expect, test } from "bun:test";\ntest("one is two", () => expect(1).toBe(2));\n`;
 
+const grandchildTest = (mark: string, body: string): string =>
+  `import { spawn } from "node:child_process";\nimport { test } from "bun:test";\ntest("starts a grandchild", () => {\n  spawn("sh", ["-c", ${JSON.stringify(`sleep 2; touch '${mark}'`)}], { stdio: "ignore" }).unref();\n  ${body}\n});\n`;
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 const withRoot = async (body: (root: string) => Promise<void>): Promise<void> => {
   const root = mkdtempSync(join(tmpdir(), "proof-test-"));
   try {
@@ -68,11 +73,14 @@ const repoStateOf = (repo: string): string[] => [
   git(repo, "show-ref"),
 ];
 
-const withProofDir = async <T>(place: string, values: Record<string, string>, body: () => Promise<T>): Promise<T> => {
+const withProofDir = async <T>(place: string, values: Record<string, string | undefined>, body: () => Promise<T>): Promise<T> => {
   const names = ["LAUNCH_PROOF_DIR", ...Object.keys(values)];
   const saved = names.map((name) => process.env[name]);
   process.env.LAUNCH_PROOF_DIR = place;
-  Object.assign(process.env, values);
+  for (const [name, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
   try {
     return await body();
   } finally {
@@ -83,7 +91,7 @@ const withProofDir = async <T>(place: string, values: Record<string, string>, bo
   }
 };
 
-const judgedLeavingNoTrace = async (root: string, repo: string, tree: string, proof: Proof, values: Record<string, string> = {}): Promise<Judgment> => {
+const judgedLeavingNoTrace = async (root: string, repo: string, tree: string, proof: Proof, values: Record<string, string | undefined> = {}): Promise<Judgment> => {
   const place = mkdtempSync(join(root, "place-"));
   const before = repoStateOf(repo);
   const judged = await withProofDir(place, values, () => runProof(repo, tree, proof));
@@ -176,6 +184,38 @@ test("a test proof that never ends is unrunnable for timeout once LAUNCH_PROOF_T
     const content = `import { test } from "bun:test";\ntest("spins", () => { while (true) {} });\n`;
     const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content }, { LAUNCH_PROOF_TIMEOUT_MS: "1500" });
     assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "timeout"]);
+  });
+});
+
+test("a grandchild that a passing test proof leaves running does not create its mark file after the proof returns passes", async () => {
+  await withRoot(async (root) => {
+    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
+    const mark = join(root, "mark");
+    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content: grandchildTest(mark, "") });
+    assert.equal(judged.verdict, "passes", judged.output);
+    await pause(3_000);
+    assert.equal(existsSync(mark), false);
+  });
+});
+
+test("a grandchild that a never-ending test proof starts does not create its mark file after the proof returns unrunnable for timeout", async () => {
+  await withRoot(async (root) => {
+    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
+    const mark = join(root, "mark");
+    const proof: Proof = { kind: "test", path: "x.test.ts", content: grandchildTest(mark, "while (true) {}") };
+    const judged = await judgedLeavingNoTrace(root, repo, commit, proof, { LAUNCH_PROOF_TIMEOUT_MS: "1500" });
+    assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "timeout"]);
+    await pause(3_000);
+    assert.equal(existsSync(mark), false);
+  });
+});
+
+test("an ast-grep proof that matches is judged fails with the matches when LAUNCH_AST_GREP is unset and PATH holds neither ast-grep nor node", async () => {
+  await withRoot(async (root) => {
+    const { repo, commit } = repoWith(root, { "a.ts": "console.log(1)\n" });
+    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "ast-grep", rule: CONSOLE_RULE }, { LAUNCH_AST_GREP: undefined, PATH: "/usr/bin:/bin" });
+    assert.equal(judged.verdict, "fails", judged.output);
+    assert.deepEqual("matches" in judged && judged.matches, [{ file: "a.ts", text: "console.log(1)" }]);
   });
 });
 

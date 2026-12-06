@@ -76,7 +76,7 @@ export const suppressionOf = (root: string, earlier: unknown, now: string): Prob
   if (typeof earlier !== "string") {
     return { reason: "suppression-unchecked", detail: "The last review round records no tree, so launch.ts cannot read what changed after it." };
   }
-  const args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "-U0", earlier, now];
+  const args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", earlier, now];
   const diff = spawnSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: DIFF_BUFFER });
   if (diff.status !== 0) {
     return {

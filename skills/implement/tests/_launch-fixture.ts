@@ -720,10 +720,12 @@ interface CommandSignalled {
   survivors: number[];
 }
 
-export async function signalWhileCommandWaits(f: Fixture, args: string[], pidFile: string, count: number): Promise<CommandSignalled> {
+export async function signalWhileCommandWaits(
+  f: Fixture, args: string[], pidFile: string, count: number, env: Record<string, string> = {},
+): Promise<CommandSignalled> {
   const child = spawn(SCRIPT, args, {
     stdio: ["ignore", "pipe", "pipe"],
-    env: launchEnv(f),
+    env: launchEnv(f, env),
   });
   let stdout = "";
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => {

@@ -459,10 +459,10 @@ const repairReplyTo = (stored: Record<string, unknown>, reviewRound: unknown): s
 };
 
 const requiredAfter = (
-  round: number, earlier: Record<string, unknown>[], rechecks: Recheck[], reviews: Record<Side, Review>, treated: Record<Side, Treated[]>,
+  round: number, earlier: Record<string, unknown>[], settled: Recheck[], reviews: Record<Side, Review>, treated: Record<Side, Treated[]>,
 ) => {
   const carried = earlier.flatMap((entry): Record<string, unknown>[] => {
-    const rechecked = rechecks.find((recheck) => recheck.key === entry.key && recheck.state !== "unrunnable");
+    const rechecked = settled.find((recheck) => recheck.key === entry.key);
     if (rechecked !== undefined) return rechecked.state === "open" ? [{ ...entry, reopened: [{ side: "launch", reason: rechecked.reason }] }] : [];
     const reopened = SIDES.flatMap((judge) =>
       reviews[judge].previous

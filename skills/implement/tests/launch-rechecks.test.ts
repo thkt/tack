@@ -270,6 +270,15 @@ test("the proof-suppressed detail names the file and line of the added ast-grep-
   assert.ok(String(assertStopped(review(f), "proof-suppressed").detail).includes("c.ts:2"));
 });
 
+test("the proof-suppressed detail names the file with its leading directory when the repository sets diff.noprefix to true", () => {
+  const f = rejected();
+  git(worktreeOf(f), "config", "diff.noprefix", "true");
+  repaired(f, "mkdir -p src && printf 'console.log(5); // ast-grep-ignore\\n' > src/c.ts\n");
+  fakeReviewer(f, CLEAN);
+  const detail = String(assertStopped(review(f), "proof-suppressed").detail);
+  assert.ok(detail.includes("src/c.ts:1"), detail);
+});
+
 const NOT_SUPPRESSING: [string, string][] = [
   ["a .test.ts file gains a line with an ast-grep-ignore comment", "printf '// ast-grep-ignore\\n' > c.test.ts\n"],
   ["a .ts file gains the string ast-grep-ignore outside a comment", "printf 'export const s = \"ast-grep-ignore\";\\n' > c.ts\n"],

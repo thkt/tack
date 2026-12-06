@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { quoteValidIn } from "../scripts/treatments.ts";
@@ -204,9 +204,10 @@ test("a review that gives the invalid findings again stops with review-failed an
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
 });
 
-test("SIGTERM to launch.ts during review ends the process group of the running proof", async () => {
+test("SIGTERM to launch.ts during review ends the process group of the running proof and leaves no launch-proof- directory", async () => {
   const f = proofImplemented();
   const pids = join(f.logs, "proof-pids");
+  const proofDir = mkdtempSync(join(f.root, "proof-dir-"));
   const proof = {
     kind: "test",
     path: "waits.test.ts",
@@ -214,10 +215,11 @@ test("SIGTERM to launch.ts during review ends the process group of the running p
     rule: "",
   };
   fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ quote: "", proof, ...FINDING }]) } });
-  const ended = await signalWhileCommandWaits(f, ["review", "--worktree", worktreeOf(f)], "proof-pids", 1);
+  const ended = await signalWhileCommandWaits(f, ["review", "--worktree", worktreeOf(f)], "proof-pids", 1, { LAUNCH_PROOF_DIR: proofDir });
   assert.equal(ended.code, 143);
   assert.equal(ended.stdout, "");
   assert.deepEqual(ended.survivors, []);
+  assert.deepEqual(readdirSync(proofDir).filter((name) => name.startsWith("launch-proof-")), []);
 });
 
 const BODY = `## 今の動作

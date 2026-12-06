@@ -47,9 +47,12 @@ const msFromEnv = (name: string, fallback: number): number => {
 };
 
 const runningGroups = new Set<number>();
+const proofDirs = new Set<string>();
 
 export const endProofs = (): void => {
   for (const pid of runningGroups) endGroup(pid, "SIGKILL");
+  for (const dir of proofDirs) rmSync(dir, { recursive: true, force: true });
+  proofDirs.clear();
 };
 
 const runGroup = (argv: string[], cwd: string, timeoutMs: number, keepStdout = false): Promise<Ran | { error: string }> =>
@@ -244,6 +247,7 @@ export const runProof = async (repo: string, tree: string, proof: Proof): Promis
   } catch (error) {
     return unrunnable("expand", tailOf((error as Error).message));
   }
+  proofDirs.add(work);
   try {
     const failed = expandTree(repo, tree, work);
     if (failed !== null) return unrunnable("expand", failed);
@@ -256,6 +260,7 @@ export const runProof = async (repo: string, tree: string, proof: Proof): Promis
       rmSync(work, { recursive: true, force: true });
     } catch {
     }
+    proofDirs.delete(work);
   }
 };
 

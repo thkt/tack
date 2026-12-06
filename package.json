@@ -7,6 +7,7 @@
     "typecheck": "bun check --no-script -p tsconfig.json",
     "lint": "oxlint && bun run typecheck",
     "test": "bun test --parallel=4 --timeout=300000 ./skills",
+    "test:file": "bun test --timeout=300000",
     "check:affected": "bun scripts/rein/runtime.mjs affected",
     "check:classification": "bun scripts/rein/runtime.mjs classification",
     "check:feedback": "bun run lint && bun run check:affected",

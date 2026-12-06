@@ -28,12 +28,12 @@ For a Slack reply, use `slack_read_thread` with the channel ID and parent `threa
 
 `-l ja` and `-l en` pin the search language, which is auto by default. Add `--js` for a page that renders through JavaScript, `--raw` for the whole page rather than the extracted article.
 
-For `search` and `research`, write the goal in `--objective` and pass two or three keyword queries of 3-6 words each. Name the pages to avoid in the objective too. A whole question passed as the only query ranks generic pages such as getting-started guides first.
+For `search` and `research`, write the goal in `--objective` and pass two or three keyword queries of 3-6 words each. In the objective, name the API, identifiers, or terms you expect on the target page, and name the pages to avoid. A query alone ranks pages that match its words, such as READMEs and getting-started guides, first. Restating the query as the objective changes nothing; only what the query leaves out moves the ranking.
 
-| Query shape | Example                                                                                                                                                                   |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bad         | `scout search "which tokio futures are cancel safe"`                                                                                                                      |
-| Good        | `scout search "tokio cancel safety" "select macro cancel" --objective "Official docs or maintainer posts on which tokio futures are cancel-safe, not beginner tutorials"` |
+| Query shape | Example                                                                                                                                                                                                          |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- -----|
+| Bad         | `scout search "fast-check model-based testing TypeScript"`                                                                                                                                                       |
+| Good        | `scout search "fast-check model based testing" "fc.commands modelRun" --objective "fast-check API pages for model-based testing, such as fc.commands and fc.modelRun, not the README or getting-started guides"` |
 
 | What you want     | Command                                                       | What comes back                        |
 | ----------------- | ------------------------------------------------------------- | -------------------------------------- |

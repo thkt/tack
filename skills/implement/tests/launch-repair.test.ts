@@ -22,6 +22,8 @@ import {
   review,
   flagValue,
   SELF_REQUIRED,
+  NO_PROOF,
+  SCOPE_LINE,
   REPAIR_REPLY,
   EDIT_FILE,
   fakeRepairer,
@@ -52,9 +54,11 @@ import {
 
 removeCreatedRootsAfterAll();
 
+const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF };
+
 const FIRST_ROUND_LINES = [
-  '{"key":"1-self-1","side":"self","location":"a.ts:1","condition":"c1","problem":"p1","action":"a1","reopened":[]}',
-  '{"key":"1-independent-1","side":"independent","location":"","condition":"c3","problem":"p3","action":"a3","reopened":[]}',
+  JSON.stringify({ key: "1-self-1", side: "self", location: "a.ts:1", condition: "c1", problem: "p1", action: "a1", reopened: [], ...CITED }),
+  JSON.stringify({ key: "1-independent-1", side: "independent", location: "", condition: "c3", problem: "p3", action: "a3", reopened: [], ...CITED }),
 ];
 
 const assertRepairPrompt = (stdin: string, base: string, lines = FIRST_ROUND_LINES): void =>
@@ -121,7 +125,7 @@ test("repair passes --model to claude", () => {
   assert.equal(flagValue(readFileSync(join(f.logs, "repair-args"), "utf8").split("\n"), "--model"), "sonnet");
 });
 
-test("repair passes every entry of the last review's required list in order as JSON lines with key and reopened in the full prompt", () => {
+test("repair passes every entry of the last review's required list in order as JSON lines with key, reopened, basis, quote, and proof in the full prompt", () => {
   const f = rejected();
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f).status, 0);
@@ -268,8 +272,17 @@ test("repair passes a reopened finding carried from an earlier round with its ke
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f).status, 0);
   assertRepairPrompt(readFileSync(join(f.logs, "repair-stdin"), "utf8"), baseOf(f), [
-    '{"key":"1-independent-1","side":"independent","location":"","condition":"c3","problem":"p3","action":"a3","reopened":[{"side":"self","reason":"self-2 saw 1-independent-1 open"}]}',
-    '{"key":"2-self-1","side":"self","location":"a.ts:1","condition":"c9","problem":"p1","action":"a1","reopened":[]}',
+    JSON.stringify({
+      key: "1-independent-1",
+      side: "independent",
+      location: "",
+      condition: "c3",
+      problem: "p3",
+      action: "a3",
+      reopened: [{ side: "self", reason: "self-2 saw 1-independent-1 open" }],
+      ...CITED,
+    }),
+    JSON.stringify({ key: "2-self-1", side: "self", location: "a.ts:1", condition: "c9", problem: "p1", action: "a1", reopened: [], ...CITED }),
   ]);
 });
 

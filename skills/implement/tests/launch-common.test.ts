@@ -26,6 +26,8 @@ import {
   fakeReviewer,
   SELF_REQUIRED,
   SELF_OPTIONAL,
+  NO_PROOF,
+  SCOPE_LINE,
   rejected,
   EARLIER_KEYS,
   judging,
@@ -201,13 +203,16 @@ test("an earlier finding that only independent judges open stays required under 
       problem: "p1",
       action: "a1",
       reopened: [{ side: "independent", reason: "ind-2 saw 1-self-1 open" }],
+      basis: "quoted",
+      quote: SCOPE_LINE,
+      proof: NO_PROOF,
+      current: null,
+      base: null,
     },
   ];
   assert.deepEqual(out.required, expected);
   assert.deepEqual(Object.keys(out.required[0]), REQUIRED_FIELDS);
   assert.equal(out.verdict, "rejected");
-  assert.equal(out.reviews.self.verdict, "accepted");
-  assert.equal(out.reviews.independent.verdict, "rejected");
   const record = lastReview(f) as Record<string, unknown> & { required: unknown[]; self: { previous: unknown[] }; independent: { previous: unknown[] } };
   assert.deepEqual(record.required, expected);
   assert.equal(record.verdict, "rejected");
@@ -238,22 +243,27 @@ test("an earlier finding judged withdrawn does not stay required", () => {
   assert.equal(out.verdict, "accepted");
 });
 
-test("in round 2 the earlier finding still open comes before the new required finding 2-self-1", () => {
+test("in round 2 the earlier finding still open comes before the new required finding 2-self-2, keyed by its position after an optional finding", () => {
   const f = rejected();
   fakeReviewer(f, {
     self: { reply: judging("self-2", { "1-self-1": "fixed", "1-independent-1": "open" }, [SELF_OPTIONAL, { ...SELF_REQUIRED, condition: "c9" }]) },
     independent: { reply: judging("ind-2", allStates("fixed")) },
   });
   const out = reviewOut(f);
-  assert.deepEqual(out.required.map((entry) => entry.key), ["1-independent-1", "2-self-1"]);
+  assert.deepEqual(out.required.map((entry) => entry.key), ["1-independent-1", "2-self-2"]);
   assert.deepEqual(out.required[1], {
-    key: "2-self-1",
+    key: "2-self-2",
     side: "self",
     location: "a.ts:1",
     condition: "c9",
     problem: "p1",
     action: "a1",
     reopened: [],
+    basis: "quoted",
+    quote: SCOPE_LINE,
+    proof: NO_PROOF,
+    current: null,
+    base: null,
   });
 });
 

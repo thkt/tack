@@ -32,6 +32,9 @@ const NOT_REASONS = [
   "no-ast-grep",
   "no-testcase",
   "not-bun",
+  "not-shown",
+  "current-unrunnable",
+  "base-unrunnable",
 ];
 const UNHYPHENATED_REASONS = ["busy", "disagreement"];
 

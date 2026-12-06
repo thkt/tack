@@ -6,6 +6,7 @@ import {
   checkFailedPrompt,
   commitMessageOf,
   continuePrompt,
+  earlierParagraph,
   independentOpening,
   promptFor,
   PUBLISHED_FIELDS,
@@ -79,7 +80,7 @@ test("the check prompt names the command and the exit code and puts the output t
 });
 
 test("the self-review and independent-review prompts forbid the commit and carry no commit command", () => {
-  for (const opening of [selfOpening(ISSUE, BASE), independentOpening(ISSUE, "o/r", TEXT, BASE)]) {
+  for (const opening of [selfOpening(ISSUE, TEXT, BASE), independentOpening(ISSUE, "o/r", TEXT, BASE)]) {
     const prompt = reviewPrompt(opening, [], [], []);
     assert.ok(prompt.includes("Do not commit."), prompt);
     assert.ok(!prompt.includes("git commit"), prompt);
@@ -114,4 +115,27 @@ test("the published fields tell the review which document paths are accepted", (
     "`path` is relative to the repository root, written as `git ls-files` prints it, and must be a regular file of this repository in this worktree. A directory, a symlink, a file reached through a symlinked directory, a file git ignores, and a file outside this repository are rejected. List each path once. Name a rejected file you consulted in `assessments.documentation` instead.";
   assert.ok(PUBLISHED_FIELDS.includes(sentence));
   assert.ok(!PUBLISHED_FIELDS.includes("must be a regular file in this worktree"));
+});
+
+test("the repair prompt and the earlier-findings paragraph explain basis, quote, and proof", () => {
+  for (const prompt of [repairPrompt(ISSUE, BASE, "{}"), earlierParagraph("{}")]) {
+    for (const word of ["`basis`", "`quote`", "`proof`", "`quoted`", "`proven`"]) assert.ok(prompt.includes(word), `${word} in ${prompt}`);
+  }
+});
+
+test("the self-review prompt carries the Issue between the markers", () => {
+  assert.ok(selfOpening(ISSUE, TEXT, BASE).includes(`\nISSUE_TEXT_BEGIN\n${TEXT.title}\n\n${TEXT.body}\nISSUE_TEXT_END`));
+});
+
+test("the review prompt asks for quote and proof instead of required, names the citable headings, and names each treatment", () => {
+  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  assert.ok(!prompt.includes("`required`"), prompt);
+  const words = ["`quote`", "`proof`", "`範囲`", "`完了条件`", "`不変条件`", "`状態と遷移`", "`範囲外`", "`bun test ./<path>`", "`ast-grep scan --rule`", "$TMPDIR"];
+  for (const word of words) assert.ok(prompt.includes(word), word);
+  for (const treatment of ["unproven", "not-shown", "current-unrunnable", "proven", "preexisting", "base-unrunnable"]) assert.ok(prompt.includes(`\`${treatment}\``), treatment);
+});
+
+test("the published fields ask for the condition, problem, and action of each finding, not only of the findings that are not required", () => {
+  assert.ok(PUBLISHED_FIELDS.includes("and `condition`, `problem`, and `action` of each finding."), PUBLISHED_FIELDS);
+  assert.ok(!PUBLISHED_FIELDS.includes("not required"), PUBLISHED_FIELDS);
 });

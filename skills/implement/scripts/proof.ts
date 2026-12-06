@@ -46,6 +46,12 @@ const msFromEnv = (name: string, fallback: number): number => {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 };
 
+const runningGroups = new Set<number>();
+
+export const endProofs = (): void => {
+  for (const pid of runningGroups) endGroup(pid, "SIGKILL");
+};
+
 const runGroup = (argv: string[], cwd: string, timeoutMs: number, keepStdout = false): Promise<Ran | { error: string }> =>
   new Promise((done) => {
     const [file, ...args] = argv;
@@ -58,6 +64,7 @@ const runGroup = (argv: string[], cwd: string, timeoutMs: number, keepStdout = f
     const finish = (result: Ran | { error: string }) => {
       if (settled) return;
       settled = true;
+      if (child.pid !== undefined) runningGroups.delete(child.pid);
       for (const timer of timers) clearTimeout(timer);
       child.stdout.destroy();
       child.stderr.destroy();
@@ -78,6 +85,7 @@ const runGroup = (argv: string[], cwd: string, timeoutMs: number, keepStdout = f
     child.once("spawn", () => {
       started = true;
       const pid = child.pid as number;
+      runningGroups.add(pid);
       timers.push(
         setTimeout(() => {
           timedOut = true;
@@ -123,7 +131,7 @@ const expandTree = (repo: string, tree: string, work: string): string | null => 
   return written.ok ? null : written.output;
 };
 
-const isProofPath = (path: string): boolean => {
+export const isProofPath = (path: string): boolean => {
   const parts = path.split("/");
   const name = parts[parts.length - 1];
   return (

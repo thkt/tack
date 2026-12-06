@@ -62,7 +62,7 @@ ${firstReply}
 `;
 
 export const repairPrompt = (issue: number, base: string, findings: string): string =>
-  `The reviews of your change for Issue #${issue} reported findings that must be settled before the change is published. The change is everything in this worktree that differs from commit ${base}, committed or not. Each line below is one finding as a JSON object. \`key\` names the finding, \`side\` is the review that reported it, \`location\` is where it is, \`condition\` is the input or state that triggers it, \`problem\` is what goes wrong, and \`action\` is what the review suggests. \`reopened\` lists the reviews that judged the finding still open after an earlier repair, each with its reason.
+  `The reviews of your change for Issue #${issue} reported findings that must be settled before the change is published. The change is everything in this worktree that differs from commit ${base}, committed or not. Each line below is one finding as a JSON object. \`key\` names the finding, \`side\` is the review that reported it, \`location\` is where it is, \`condition\` is the input or state that triggers it, \`problem\` is what goes wrong, and \`action\` is what the review suggests. \`reopened\` lists the reviews that judged the finding still open after an earlier repair, each with its reason. ${FINDING_BASIS}
 
 ${findings}
 
@@ -153,6 +153,9 @@ ${STAY_IN_WORKTREE}
 ${laterReply("why the check failed; what you changed")}
 `;
 
+const FINDING_BASIS =
+  "`basis` is why launch.ts made the finding required: `quoted` for a finding that cites a line of the Issue, and `proven` for a finding whose proof fails on the current tree and passes on the base commit. `quote` is the line of the Issue the review cited, or an empty string. `proof` is the proof the review gave to show the finding.";
+
 export const REVIEW_TOOLS = "Read,Glob,Grep,LS";
 
 const requiredObject = <T extends Record<string, unknown>>(properties: T) => ({
@@ -167,10 +170,17 @@ const stringField = { type: "string" };
 
 export const STATES: readonly unknown[] = ["fixed", "open", "withdrawn"];
 export const ROLES: readonly unknown[] = ["current", "historical", "proposal"];
+export const PROOF_KINDS: readonly unknown[] = ["none", "test", "ast-grep"];
 
 export const REVIEW_SCHEMA = requiredObject({
   findings: arrayOf(requiredObject({
-    required: { type: "boolean" },
+    quote: stringField,
+    proof: requiredObject({
+      kind: { type: "string", enum: PROOF_KINDS },
+      path: stringField,
+      content: stringField,
+      rule: stringField,
+    }),
     location: stringField,
     condition: stringField,
     problem: stringField,
@@ -209,9 +219,27 @@ const REVIEW_POINTS = `Assess four separate things:
 
 const REVIEW_CLOSING = `Do not edit any file in this worktree. Do not commit. Scratch files go under the directory in $TMPDIR.
 
-Give the result through the structured output. \`findings\` lists every finding. Set \`required\` to true only for a defect you demonstrated or a requirement of the Issue that is not met, which must be fixed before the change is published. Set it to false for every other concern. \`location\` is \`file:line\`, or an empty string when no line applies. \`condition\` is the input or state that triggers the finding, \`problem\` is what goes wrong, and \`action\` is what to do. \`verified\` says what you checked and how. An empty \`findings\` is a valid result.`;
+Give the result through the structured output. \`findings\` lists every finding. \`location\` is \`file:line\`, or an empty string when no line applies. \`condition\` is the input or state that triggers the finding, \`problem\` is what goes wrong, and \`action\` is what to do. \`verified\` says what you checked and how. An empty \`findings\` is a valid result.
 
-export const PUBLISHED_FIELDS = `The pull request body publishes these fields of your result: \`assessments\`, \`documents\`, \`handoff\`, the \`reason\` of each judgment in \`previous\`, and \`condition\`, \`problem\`, and \`action\` of each finding that is not required. Write all of them in the language the Issue body is written in.
+You do not decide which findings are required. Give each finding a \`quote\` and a \`proof\`, and launch.ts decides from them.
+
+\`quote\` is one whole line of the Issue that the finding shows is not met, or an empty string. You can cite a line only from a section whose heading is exactly \`範囲\`, or starts with \`完了条件\`, \`不変条件\`, or \`状態と遷移\`. The section runs to the next heading of the same or a higher level, and includes the lines under its lower-level headings and inside its code blocks. So \`完了条件と検証方法\` can be cited, and \`範囲外\` and \`範囲に入れないもの\` cannot. A heading line, a code fence line, an empty line, a line of only \`|\`, \`-\`, \`:\`, and blanks, and the header row of a table cannot be cited. For a table row, quote the whole row. For any other line, launch.ts compares the line and \`quote\` after removing surrounding blanks and a leading list marker (\`- \`, \`* \`, or a number followed by \`. \`). A non-empty \`quote\` that matches no such line is rejected.
+
+\`proof\` is \`{ kind, path, content, rule }\`. Use \`kind\` \`none\` with an empty \`path\`, \`content\`, and \`rule\` when you give no proof. For \`kind\` \`test\`, launch.ts expands the tree of this worktree, untracked files included, into a temporary directory, writes \`content\` to \`path\` there, overwriting any file at that path, and runs \`bun test ./<path>\` at the root of the expanded tree. \`path\` is relative to the repository root, its file name contains \`.test.\` or \`.spec.\`, and \`rule\` is empty. For \`kind\` \`ast-grep\`, launch.ts runs \`ast-grep scan --rule\` with \`rule\` as the rule file at the root of the expanded tree and counts any match as a failure; \`path\` and \`content\` are empty. A failing proof shows the finding.
+
+launch.ts runs each proof on the current tree, and on the base commit only when it fails on the current tree, and treats the finding by the first row that applies:
+1. \`kind\` \`none\`: required when \`quote\` is valid, otherwise not required (\`unproven\`).
+2. The proof passes on the current tree: not required (\`not-shown\`), even with a valid \`quote\`, because the proof shows that the problem does not occur.
+3. The proof cannot run on the current tree: required when \`quote\` is valid, otherwise not required (\`current-unrunnable\`).
+4. The proof fails on the current tree and \`quote\` is valid: required, whatever the base commit shows.
+5. A \`test\` proof fails on the current tree and passes on the base commit: required (\`proven\`).
+6. An \`ast-grep\` proof matches on the current tree at least one match that the base commit does not have: required (\`proven\`).
+7. The proof also fails on the base commit: not required (\`preexisting\`).
+8. The proof cannot run on the base commit: not required (\`base-unrunnable\`).
+
+A proof can also show a mistake in behavior the change added. Such a proof fails on the base commit too, so cite the line of the Issue in \`quote\` for it. When you can write files and run commands, confirm in a copy under $TMPDIR, before you give the result, that each proof fails on the current tree.`;
+
+export const PUBLISHED_FIELDS = `The pull request body publishes these fields of your result: \`assessments\`, \`documents\`, \`handoff\`, the \`reason\` of each judgment in \`previous\`, and \`condition\`, \`problem\`, and \`action\` of each finding. Write all of them in the language the Issue body is written in.
 
 Give each explanation one home. \`assessments.code\` explains the final change and why. \`assessments.requirements\` maps the change to the behavior the Issue agreed. \`assessments.tests\` states what was actually verified and the limits of that verification. \`assessments.documentation\` explains which documents and sources apply, where they agree with the change, and which premises changed. Give a substantive reason in all four, also when one of them does not apply. Do not repeat the same change, conclusion, or caveat across them, and do not retell the history of review rounds and repairs.
 
@@ -224,8 +252,10 @@ In \`documents\`, list the principal repository documents you actually consulted
 export const notAcceptedPrompt = (reason: string): string =>
   `Your result was not accepted: ${reason} Correct that and give the whole result again through the structured output, in the shape the schema asks for. Do no further work.`;
 
-export const selfOpening = (issue: number, base: string): string =>
-  `Before your change for Issue #${issue} is published, review it yourself and try to refute it. The change is everything in this worktree that differs from commit ${base}, committed or not. Read the change again with \`git diff ${base}\` and \`git status --short\`, each untracked file, and the code the change calls or is called by.`;
+export const selfOpening = (issue: number, issueText: IssueText, base: string): string =>
+  `Before your change for Issue #${issue} is published, review it yourself and try to refute it. The change is everything in this worktree that differs from commit ${base}, committed or not. Read the change again with \`git diff ${base}\` and \`git status --short\`, each untracked file, and the code the change calls or is called by.
+
+${issueBlock(issueText)}`;
 
 export const independentOpening = (issue: number, repository: string, issueText: IssueText, base: string): string =>
   `Independently review the change in this worktree against GitHub Issue #${issue} of ${repository}. The change is everything in this worktree that differs from commit ${base}, committed or not. You did not write this change, and you have no context from the session that did. New files may be untracked, so read the change with \`git diff ${base}\` and \`git status --short\`, and read each untracked file.
@@ -235,7 +265,7 @@ ${issueBlock(issueText)}
 Read the Issue between the markers, the change, and the code the change calls or is called by.`;
 
 export const earlierParagraph = (earlier: string): string =>
-  `An earlier review round reported the findings below as required, and the change may have been repaired since. Each line is one finding as a JSON object with its \`key\`.
+  `An earlier review round reported the findings below as required, and the change may have been repaired since. Each line is one finding as a JSON object with its \`key\`. ${FINDING_BASIS}
 
 ${earlier}`;
 

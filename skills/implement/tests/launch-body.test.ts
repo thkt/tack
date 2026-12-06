@@ -22,6 +22,8 @@ import {
   implemented,
   SELF_OPTIONAL,
   INDEPENDENT_REQUIRED,
+  UNQUOTED,
+  rewriteLaunch,
   REJECTED,
   REPAIR_REPLY,
   EDIT_FILE,
@@ -115,11 +117,55 @@ test("body lists each document with a link whose path segments are URI-encoded, 
 test("body lists the optional findings of the last round's independent review and leaves out those of the self review", () => {
   const f = committed(null, {
     self: { reply: shaped("self-1", [SELF_OPTIONAL]) },
-    independent: { reply: shaped("ind-1", [{ required: false, location: "b.ts:3", condition: "c5", problem: "p5", action: "a5" }]) },
+    independent: { reply: shaped("ind-1", [{ ...UNQUOTED, location: "b.ts:3", condition: "c5", problem: "p5", action: "a5" }]) },
   });
   assert.equal(
     bodyText(f),
-    expectedBody({ commit: headOf(f), findings: ["- concern: c5 Problem: p5 Suggested action: a5"] }),
+    expectedBody({ commit: headOf(f), findings: ["- concern / unproven: c5 Problem: p5 Suggested action: a5"] }),
+  );
+});
+
+const CONCERN = { location: "", condition: "c7", problem: "p7", action: "a7" };
+
+test("body labels each optional finding with its treatment, adds the reason of a proof that could not run, and leaves out a finding treated as required", () => {
+  const f = committed();
+  const unrunnable = (reason: string) => ({ verdict: "unrunnable", reason, output: "" });
+  const failed = { verdict: "fails", output: "" };
+  rewriteLastIndependent(f, (independent) => ({
+    ...independent,
+    findings: [1, 2, 3, 4].map((n) => ({ ...UNQUOTED, ...CONCERN, condition: `c${n}` })),
+    treatments: [
+      { treatment: "current-unrunnable", quote_valid: false, current: unrunnable("not-bun"), base: null },
+      { treatment: "base-unrunnable", quote_valid: false, current: failed, base: unrunnable("install") },
+      { treatment: "preexisting", quote_valid: false, current: failed, base: failed },
+      { treatment: "proven", quote_valid: false, current: failed, base: { verdict: "passes", output: "" } },
+    ],
+  }));
+  assert.equal(
+    bodyText(f),
+    expectedBody({
+      commit: headOf(f),
+      findings: [
+        "- concern / current-unrunnable (not-bun): c1 Problem: p7 Suggested action: a7",
+        "- concern / base-unrunnable (install): c2 Problem: p7 Suggested action: a7",
+        "- concern / preexisting: c3 Problem: p7 Suggested action: a7",
+      ],
+    }),
+  );
+});
+
+test("body labels the findings of a record without treatments unproven and leaves out the ones that record marked required", () => {
+  const f = committed();
+  rewriteLastIndependent(f, ({ treatments: _, ...independent }) => ({
+    ...independent,
+    findings: [
+      { required: true, ...CONCERN, condition: "c1" },
+      { required: false, ...CONCERN, condition: "c2" },
+    ],
+  }));
+  assert.equal(
+    bodyText(f),
+    expectedBody({ commit: headOf(f), findings: ["- concern / unproven: c2 Problem: p7 Suggested action: a7"] }),
   );
 });
 
@@ -156,8 +202,27 @@ test("body lists the required findings in the order their keys first appear, wit
     expectedBody({
       commit: headOf(f),
       findings: [
-        "- reported by self / fixed: ind-2 saw 1-self-1 fixed",
-        "- reported by independent / withdrawn: ind-2 saw 1-independent-1 withdrawn",
+        "- reported by self / quoted / fixed: ind-2 saw 1-self-1 fixed",
+        "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
+      ],
+    }),
+  );
+});
+
+test("body labels a required finding of a record without basis as review", () => {
+  const f = acceptedAfterRepair();
+  rewriteLaunch(f, (stored) => {
+    const [first, ...rest] = stored.reviews as Record<string, unknown>[];
+    const required = (first.required as Record<string, unknown>[]).map(({ basis: _, ...entry }) => entry);
+    return { ...stored, reviews: [{ ...first, required }, ...rest] };
+  });
+  assert.equal(
+    bodyText(f),
+    expectedBody({
+      commit: headOf(f),
+      findings: [
+        "- reported by self / review / fixed: ind-2 saw 1-self-1 fixed",
+        "- reported by independent / review / withdrawn: ind-2 saw 1-independent-1 withdrawn",
       ],
     }),
   );
@@ -175,7 +240,7 @@ test("body uses the problem of a required finding whose judgment reason is only 
     bodyText(f),
     expectedBody({
       commit: headOf(f),
-      findings: ["- reported by self / fixed: p1", "- reported by independent / withdrawn: ind-2 saw 1-independent-1 withdrawn"],
+      findings: ["- reported by self / quoted / fixed: p1", "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn"],
     }),
   );
 });
@@ -187,7 +252,7 @@ test("body marks a required finding that no round judged as unjudged with its pr
     bodyText(f),
     expectedBody({
       commit: headOf(f),
-      findings: ["- reported by self / unjudged: p1", "- reported by independent / unjudged: p3"],
+      findings: ["- reported by self / quoted / unjudged: p1", "- reported by independent / quoted / unjudged: p3"],
     }),
   );
 });
@@ -195,15 +260,15 @@ test("body marks a required finding that no round judged as unjudged with its pr
 test("body leaves out an optional finding that only an earlier round reported", () => {
   const f = acceptedAfterRepair({
     ...REJECTED,
-    independent: { reply: shaped("ind-1", [INDEPENDENT_REQUIRED, { required: false, location: "", condition: "c6", problem: "p6", action: "a6" }]) },
+    independent: { reply: shaped("ind-1", [INDEPENDENT_REQUIRED, { ...UNQUOTED, location: "", condition: "c6", problem: "p6", action: "a6" }]) },
   });
   assert.equal(
     bodyText(f),
     expectedBody({
       commit: headOf(f),
       findings: [
-        "- reported by self / fixed: ind-2 saw 1-self-1 fixed",
-        "- reported by independent / withdrawn: ind-2 saw 1-independent-1 withdrawn",
+        "- reported by self / quoted / fixed: ind-2 saw 1-self-1 fixed",
+        "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
       ],
     }),
   );

@@ -120,7 +120,7 @@ export const findingsOf = (value: unknown, body: string): Finding[] | { unaccept
   return problems.length === 0 ? (findings as Finding[]) : { unaccepted: problems.join(" ") };
 };
 
-const proofOf = ({ kind, path, content, rule }: ProofField): Proof => (kind === "test" ? { kind, path, content } : { kind: "ast-grep", rule });
+export const proofOf = ({ kind, path, content, rule }: ProofField): Proof => (kind === "test" ? { kind, path, content } : { kind: "ast-grep", rule });
 
 export const treat = async (repo: string, tree: string, base: string, body: string, { quote, proof }: Finding): Promise<Treated> => {
   const quoteValid = quoteValidIn(body, quote);

@@ -151,6 +151,7 @@ test("review returns accepted round 1 and appends its record to launch.json when
     tree: out.tree,
     verdict: "accepted",
     required: [],
+    rechecks: [],
     reviews: {
       self: { findings: [], treatments: [], previous: [], verified: "self-1 checked", session_id: "self-1", cost_usd: 1, duration_ms: 10 },
       independent: {
@@ -178,6 +179,7 @@ test("review returns accepted round 1 and appends its record to launch.json when
     at: reviews[0].at,
     verdict: "accepted",
     required: [],
+    rechecks: [],
     self: { session_id: "self-1", findings: [], treatments: [], previous: [], verified: "self-1 checked" },
     independent: { session_id: "ind-1", findings: [], treatments: [], previous: [], verified: "ind-1 checked", ...PUBLISHED },
   });

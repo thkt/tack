@@ -5,10 +5,11 @@ import { git, LAUNCH_FILE, readJson, treeHash } from "../../../hooks/_lib/gate_r
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
 import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitOntoOf, digestOf, implementedAt, gateAt, headShapeOf, holding, implementStateOf, isStackedOn, type Launch, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, stopped, uncommittedOf, viewIssue, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
-import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePrompt, earlierParagraph, INDEPENDENT_JUDGING_SCHEMA, INDEPENDENT_REVIEW_SCHEMA, independentOpening, type IssueText, JUDGE_EARLIER, JUDGING_SCHEMA, notAcceptedPrompt, notCapturedParagraph, checkFailedPrompt, commitMessageOf, promptFor, PUBLISHED_FIELDS, repairPrompt, replyParagraph, rereadPrompt, resumePrompt, REVIEW_SCHEMA, REVIEW_TOOLS, reviewPrompt, ROLES, selfOpening, STATES } from "./prompts.ts";
+import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePrompt, earlierParagraph, recheckedParagraph, INDEPENDENT_JUDGING_SCHEMA, INDEPENDENT_REVIEW_SCHEMA, independentOpening, type IssueText, JUDGE_EARLIER, JUDGING_SCHEMA, notAcceptedPrompt, notCapturedParagraph, checkFailedPrompt, commitMessageOf, promptFor, PUBLISHED_FIELDS, repairPrompt, replyParagraph, rereadPrompt, resumePrompt, REVIEW_SCHEMA, REVIEW_TOOLS, reviewPrompt, ROLES, selfOpening, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkTurn, failedCheckOf } from "./check.ts";
 import { capture, captureDecisionOf, captureLocationOf, captureStateOf, filesOf, hasPlaywrightConfig, lastPassedOf, MEDIA_DIR } from "./capture.ts";
 import { basisOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
+import { type Recheck, recheckAll, sortEarlier, suppressionOf } from "./rechecks.ts";
 
 const CHILD_TIMEOUT_MS = 3_600_000;
 
@@ -443,8 +444,8 @@ const earlierRequired = (records: unknown[]): Record<string, unknown>[] | null =
   return Array.isArray(required) && required.length > 0 ? required.map((entry) => objectOf(entry) ?? {}) : null;
 };
 
-const earlierLine = ({ key, side, location, condition, problem, action, basis, quote, proof }: Record<string, unknown>): string =>
-  JSON.stringify({ key, side, location, condition, problem, action, basis, quote, proof });
+const earlierLine = ({ key, side, location, condition, problem, action, basis, quote, proof, state }: Record<string, unknown>): string =>
+  JSON.stringify({ key, side, location, condition, problem, action, basis, quote, proof, state });
 
 const repairAnswering = (stored: Record<string, unknown>, reviewRound: unknown): Record<string, unknown> | null => {
   const repairs = listOf(stored, "repairs");
@@ -457,8 +458,12 @@ const repairReplyTo = (stored: Record<string, unknown>, reviewRound: unknown): s
   return typeof reply === "string" && reply !== "" ? reply : null;
 };
 
-const requiredAfter = (round: number, earlier: Record<string, unknown>[], reviews: Record<Side, Review>, treated: Record<Side, Treated[]>) => {
-  const carried = earlier.flatMap((entry) => {
+const requiredAfter = (
+  round: number, earlier: Record<string, unknown>[], rechecks: Recheck[], reviews: Record<Side, Review>, treated: Record<Side, Treated[]>,
+) => {
+  const carried = earlier.flatMap((entry): Record<string, unknown>[] => {
+    const rechecked = rechecks.find((recheck) => recheck.key === entry.key && recheck.state !== "unrunnable");
+    if (rechecked !== undefined) return rechecked.state === "open" ? [{ ...entry, reopened: [{ side: "launch", reason: rechecked.reason }] }] : [];
     const reopened = SIDES.flatMap((judge) =>
       reviews[judge].previous
         .filter((judgment) => judgment.key === entry.key && judgment.state === "open")
@@ -542,6 +547,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const { provider } = child;
   const notDone = notDoneOf(worktree, stored, launch);
   if (notDone !== null) return stop(notDone.reason, notDone.detail);
+  const head = headOf(gate.root);
   const tree = treeHash(gate.root);
   const start = reviewStartOf(worktree, stored, launch, tree);
   if ("reason" in start) return stop(start.reason, start.detail);
@@ -549,10 +555,28 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
 
   const earlier = listOf(stored, "reviews");
   const round = earlier.length + 1;
-  const judged = earlierRequired(earlier) ?? [];
+  const last = objectOf(earlier[earlier.length - 1]);
+  const required = earlierRequired(earlier) ?? [];
+  if (required.length > 0) {
+    const suppressed = suppressionOf(gate.root, last?.tree, tree as string);
+    if (suppressed !== null) return stop(suppressed.reason, suppressed.detail);
+  }
+  const sorted = sortEarlier(required, last?.issue_digest !== launch.issue_digest);
+  const rerun = await recheckAll(gate.root, tree as string, sorted.byProof);
+  const changedByRechecks = headMoved(head, headOf(gate.root)) ?? treeChanged(tree, treeHash(gate.root), "the proofs ran again");
+  if (changedByRechecks !== null) return stop(changedByRechecks.reason, changedByRechecks.detail, { rechecks: rerun });
+  const settled = rerun.filter((recheck) => recheck.state !== "unrunnable");
+  const judged = required.filter((entry) => !settled.some((recheck) => recheck.key === entry.key));
   const keys = judged.length > 0 ? judged.map((entry) => String(entry.key)) : null;
-  const reply = keys === null ? null : repairReplyTo(stored, objectOf(earlier[earlier.length - 1])?.round);
-  const judging = keys === null ? [] : [earlierParagraph(judged.map(earlierLine).join("\n"))];
+  const reply = required.length === 0 ? null : repairReplyTo(stored, last?.round);
+  const rechecked = settled.map((recheck) => {
+    const entry = required.find((candidate) => candidate.key === recheck.key) ?? {};
+    return earlierLine({ ...entry, state: recheck.state });
+  });
+  const judging = [
+    ...(keys === null ? [] : [earlierParagraph(judged.map(earlierLine).join("\n"))]),
+    ...(rechecked.length === 0 ? [] : [recheckedParagraph(rechecked.join("\n"))]),
+  ];
   const closing = keys === null ? [] : [JUDGE_EARLIER];
 
   const common = { model, effort, cwd: worktree, timeoutMs: CHILD_TIMEOUT_MS, tools: REVIEW_TOOLS };
@@ -562,7 +586,6 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const independentJudging = [...judging, ...(reply === null ? [] : [replyParagraph(reply)]), ...closing];
   const independentOpened = independentOpening(launch.issue, launch.repository, issueText, launch.base);
   const independentPrompt = reviewPrompt(independentOpened, capturedParagraphs, independentJudging, [PUBLISHED_FIELDS]);
-  const head = headOf(gate.root);
   const { body } = issueText;
   const [self, independent] = await Promise.all([
     runReview(
@@ -600,20 +623,21 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const changedByProofs = headMoved(head, headOf(gate.root)) ?? treeChanged(tree, treeHash(gate.root), "the proofs ran");
   if (changedByProofs !== null) return stop(changedByProofs.reason, changedByProofs.detail, { reviews: shown });
 
-  const required = requiredAfter(round, judged, reviews, treated);
-  const verdict = verdictOf(required.length > 0);
+  const nextRequired = requiredAfter(round, required, settled, reviews, treated);
+  const verdict = verdictOf(nextRequired.length > 0);
   const record = {
     round,
     tree,
     issue_digest: launch.issue_digest,
     at: new Date().toISOString(),
     verdict,
-    required,
+    required: nextRequired,
+    rechecks: rerun,
     self: recordOf(treatedReviews.self),
     independent: recordOf(treatedReviews.independent),
   };
   writeLaunch(launchPath, { ...stored, ...latestThreadUsage(launchPath), reviews: [...earlier, record] });
-  return { action: "review", ok: true, round, tree, verdict, required, reviews: shown };
+  return { action: "review", ok: true, round, tree, verdict, required: nextRequired, rechecks: rerun, reviews: shown };
 };
 
 const repairLine = (entry: unknown): string => {

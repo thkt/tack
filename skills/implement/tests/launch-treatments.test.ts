@@ -13,7 +13,6 @@ import {
   type Fixture,
   git,
   implemented,
-  judging,
   lastReview,
   launchRecord,
   NO_PROOF,
@@ -151,19 +150,6 @@ test("the key of a required finding counts every finding of its review, so only 
     sharedReview().record.required.map((entry) => entry.key),
     ["1-self-1", "1-self-2", "1-self-5", "1-self-7", "1-self-9", "1-independent-2"],
   );
-});
-
-test("a required finding that both reviews judge open in the next round keeps the basis, quote, proof, current, and base of the round that made it required", () => {
-  const f = proofImplemented();
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ quote: "", proof: BASE_PASSES, ...FINDING }]) } });
-  const [first] = reviewOut(f).required;
-  assert.equal(first.basis, "proven");
-  fakeReviewer(f, { self: { reply: judging("self-2", { "1-self-1": "open" }) }, independent: { reply: judging("ind-2", { "1-self-1": "open" }) } });
-  const [carried] = reviewOut(f).required;
-  const { reopened, ...kept } = carried;
-  const { reopened: _, ...earlier } = first;
-  assert.deepEqual(kept, earlier);
-  assert.deepEqual((reopened as unknown[]).length, 2);
 });
 
 test("a test proof at the path of a tracked file runs over it in the expanded tree and leaves the worktree file and HEAD as they were", () => {

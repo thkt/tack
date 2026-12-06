@@ -351,3 +351,46 @@ test("body succeeds on the published commit and on a commit stacked on it, with 
   assert.notEqual(headOf(f), first);
   assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
 });
+
+const withRechecks = (f: Fixture, rechecks: Record<string, unknown>[], keptPrevious: string[]): void =>
+  rewriteLaunch(f, (stored) => {
+    const reviews = stored.reviews as Record<string, unknown>[];
+    const last = reviews[reviews.length - 1];
+    const independent = last.independent as Record<string, unknown>;
+    const previous = (independent.previous as Record<string, unknown>[]).filter((judgment) => keptPrevious.includes(String(judgment.key)));
+    return { ...stored, reviews: [...reviews.slice(0, -1), { ...last, rechecks, independent: { ...independent, previous } }] };
+  });
+
+test("body takes the state of a finding that launch.ts judged from rechecks and writes its problem followed by the recheck reason", () => {
+  const f = acceptedAfterRepair();
+  withRechecks(
+    f,
+    [
+      { key: "1-self-1", state: "fixed", current: { verdict: "passes", output: "" }, reason: "proof passes now." },
+      { key: "1-independent-1", state: "open", current: { verdict: "fails", output: "" }, reason: "proof still fails." },
+    ],
+    [],
+  );
+  assert.equal(
+    bodyText(f),
+    expectedBody({
+      commit: headOf(f),
+      findings: ["- reported by self / quoted / fixed: p1 proof passes now.", "- reported by independent / quoted / open: p3 proof still fails."],
+    }),
+  );
+});
+
+test("body ignores an unrunnable recheck and takes the state of that finding from the independent review of the same round", () => {
+  const f = acceptedAfterRepair();
+  withRechecks(f, [{ key: "1-self-1", state: "unrunnable", current: { verdict: "unrunnable", reason: "timeout", output: "" }, reason: "timeout" }], ["1-self-1", "1-independent-1"]);
+  assert.equal(
+    bodyText(f),
+    expectedBody({
+      commit: headOf(f),
+      findings: [
+        "- reported by self / quoted / fixed: ind-2 saw 1-self-1 fixed",
+        "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
+      ],
+    }),
+  );
+});

@@ -29,6 +29,7 @@ const NOT_REASONS = [
   "read-tree",
   "checkout-index",
   "ast-grep",
+  "ast-grep-ignore",
   "no-ast-grep",
   "no-testcase",
   "not-bun",
@@ -100,10 +101,10 @@ test("each unhyphenated reason appears as a double-quoted literal in a script", 
   }
 });
 
-test("the extraction finds 67 reasons, 65 hyphenated plus busy and disagreement", () => {
+test("the extraction finds 69 reasons, 67 hyphenated plus busy and disagreement", () => {
   const reasons = extractReasons();
-  assert.equal(reasons.length, 67);
-  assert.equal(reasons.filter((reason) => reason.includes("-")).length, 65);
+  assert.equal(reasons.length, 69);
+  assert.equal(reasons.filter((reason) => reason.includes("-")).length, 67);
 });
 
 test("every name on the not-a-reason list appears as a double-quoted literal in a script", () => {

@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -60,9 +60,17 @@ const astGrepProof = (pattern: string) => ({
   rule: `id: console\nlanguage: TypeScript\nrule:\n  pattern: ${pattern}\n`,
 });
 
+const spinsWhile = (marker: string, path: string, name: string, assertion: string) => ({
+  kind: "test",
+  path,
+  content: `import { existsSync } from "node:fs";\nimport { expect, test } from "bun:test";\nimport { double } from "./calc.ts";\ntest(${JSON.stringify(name)}, () => {\n  if (existsSync(${JSON.stringify(marker)})) while (true) {}\n  ${assertion};\n});\n`,
+  rule: "",
+});
+
+const UNFINISHED_PROOF_TIMEOUT = { LAUNCH_PROOF_TIMEOUT_MS: "1500" };
+
 const NEGATIVE = testProof("negative.test.ts", 'test("doubles a negative number", () => expect(double(-1)).toBe(-2));');
 const BOTH_FAIL = testProof("absolute.test.ts", 'test("doubles the absolute value of a negative number", () => expect(double(-1)).toBe(2));');
-const CURRENT_PASSES = testProof("two.test.ts", 'test("doubles two", () => expect(double(2)).toBe(4));');
 const ANY_CONSOLE = astGrepProof("console.log($A)");
 const CONSOLE_ONE = astGrepProof("console.log(1)");
 
@@ -181,8 +189,12 @@ test("a quoted ast-grep finding whose matches the base also had stays open until
 
 test("a quoted finding without a proof and a quoted finding whose proof could not run when it became required are judged by the reviews in previous, even when the proof would now pass", () => {
   const f = proofImplemented();
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [finding(SCOPE_LINE, CURRENT_PASSES, "c1"), finding(SCOPE_LINE, NO_PROOF, "c2")]) } });
-  const first = run(f, ["review", "--worktree", worktreeOf(f)], { LAUNCH_PROOF_TIMEOUT_MS: "1" });
+  const spinning = join(f.root, "spinning");
+  writeFileSync(spinning, "");
+  const passesOnceUnmarked = spinsWhile(spinning, "two.test.ts", "doubles two", "expect(double(2)).toBe(4)");
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [finding(SCOPE_LINE, passesOnceUnmarked, "c1"), finding(SCOPE_LINE, NO_PROOF, "c2")]) } });
+  const first = run(f, ["review", "--worktree", worktreeOf(f)], UNFINISHED_PROOF_TIMEOUT);
+  rmSync(spinning);
   assert.equal(first.status, 0, `${first.stdout}${first.stderr}`);
   const required = (outputOf(first) as unknown as Out).required;
   assert.deepEqual(required.map((entry) => [entry.key, entry.basis, (entry.current as Record<string, unknown> | null)?.verdict]), [
@@ -199,9 +211,15 @@ test("a quoted finding without a proof and a quoted finding whose proof could no
 
 test("a rerun proof that cannot run within LAUNCH_PROOF_TIMEOUT_MS goes to the reviews as an earlier finding and is settled by their judgment", () => {
   const f = proofImplemented();
-  firstRound(f, [finding("", NEGATIVE)]);
+  const spinning = join(f.root, "spinning");
+  const negativeUntilMarked = spinsWhile(spinning, "negative.test.ts", "doubles a negative number", "expect(double(-1)).toBe(-2)");
+  assert.deepEqual(
+    firstRound(f, [finding("", negativeUntilMarked)]).required.map((entry) => [entry.basis, (entry.current as Record<string, unknown>).verdict]),
+    [["proven", "fails"]],
+  );
+  writeFileSync(spinning, "");
   fakeReviewer(f, { self: { reply: judging("self-2", { "1-self-1": "fixed" }) }, independent: { reply: judging("ind-2", { "1-self-1": "open" }) } });
-  const result = run(f, ["review", "--worktree", worktreeOf(f)], { LAUNCH_PROOF_TIMEOUT_MS: "1" });
+  const result = run(f, ["review", "--worktree", worktreeOf(f)], UNFINISHED_PROOF_TIMEOUT);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   const out = outputOf(result) as unknown as Out;
   assert.deepEqual(out.rechecks.map(({ key, state, reason }) => [key, state, reason]), [["1-self-1", "unrunnable", "timeout"]]);

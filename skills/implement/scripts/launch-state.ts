@@ -34,6 +34,11 @@ export const oneLine = (text: string): string => text.trim().replace(/\s+/g, " "
 export const outputOf = (run: SpawnSyncReturns<string>): string =>
   oneLine(`${run.stdout ?? ""} ${run.stderr ?? ""} ${run.error?.message ?? ""}`);
 
+export const STDERR_LIMIT = 500;
+
+export const stderrOf = (run: SpawnSyncReturns<string>): string =>
+  oneLine(`${run.stderr ?? ""} ${run.error?.message ?? ""}`).slice(0, STDERR_LIMIT);
+
 export const runQuiet = (file: string, args: string[], cwd: string): SpawnSyncReturns<string> =>
   spawnSync(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 

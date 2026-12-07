@@ -193,10 +193,10 @@ const HELD_ACTIONS: Record<string, HeldAction> = {
   continue: { flags: CHILD_FLAGS, act: continueWork, end: [endAll, endCapture] },
   run: { flags: CHILD_FLAGS, act: runRounds, end: [endAll, removeSchemaDirs, endCapture, endProofs] },
   publishable: { flags: WORKTREE_FLAGS, act: publishable },
-  published: { flags: WORKTREE_FLAGS, act: published },
+  published: { flags: WORKTREE_FLAGS, act: published, end: [endProofs] },
   body: { flags: WORKTREE_FLAGS, act: body },
   capture: { flags: WORKTREE_FLAGS, act: capture, end: [endCapture] },
-  publish: { flags: WORKTREE_FLAGS, act: publish },
+  publish: { flags: WORKTREE_FLAGS, act: publish, end: [endProofs] },
 };
 
 const USAGE = "usage: launch.ts prepare --repo <abs path> --issue <number> [--description <words>]\n" +

@@ -83,7 +83,7 @@ function assertPublishedStops(f: Fixture, reason: string): Record<string, unknow
   return out;
 }
 
-test("published on a committed worktree whose open draft pull request matches succeeds with the sixteen fields in order, appends one publication to launch.json, starts no claude, and keeps HEAD", () => {
+test("published on a committed worktree whose open draft pull request matches succeeds with the seventeen fields in order, appends one publication to launch.json, starts no claude, and keeps HEAD", () => {
   const f = publishedReady();
   const worktree = worktreeOf(f);
   fakeRounds(f, {});
@@ -112,6 +112,7 @@ test("published on a committed worktree whose open draft pull request matches su
     ["body_digest", digest],
     ["at", at],
     ["launch_file", launchPathOf(f)],
+    ["filed", []],
   ]);
   const after = launchRecord(worktree);
   assert.deepEqual(Object.keys(after), [...Object.keys(before), "publications"]);

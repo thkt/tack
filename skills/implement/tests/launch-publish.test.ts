@@ -151,7 +151,9 @@ test("publish on a committed accepted worktree pushes the commit to the branch, 
     "pushed",
     "created",
     "attached",
+    "filed",
   ]);
+  assert.deepEqual(out.filed, []);
   assert.equal(out.action, "publish");
   assert.equal(out.commit, commit);
   assert.equal(out.number, 9);

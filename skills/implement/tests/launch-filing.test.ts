@@ -283,37 +283,187 @@ test("publish that stops as already-published still opens an Issue for a fingerp
   assert.equal(publicationsOf(f).length, 1);
 });
 
-test("a pending fingerprint is only searched for and stays pending without gh issue create when the search finds nothing", () => {
-  const f = accepted();
-  inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
-  const pending = { fingerprint: fingerprintOf(NOWHERE), state: "pending", reason: "interrupted", at: "2026-12-07T00:00:00.000Z" };
+const PENDING_SINCE = "2026-12-07T00:00:00.000Z";
+
+const TEN_MINUTES_BEFORE = "2026-12-06T23:50:00.000Z";
+
+const ISSUE_5 = "https://github.com/owner/repo/issues/5";
+
+const pendingAt = (f: Fixture, proof: Proof, pending_since = PENDING_SINCE): Record<string, unknown> => {
+  const pending = { fingerprint: fingerprintOf(proof), state: "pending", reason: "interrupted", pending_since, at: "2026-12-07T01:00:00.000Z" };
   rewriteLaunch(f, (stored) => ({ ...stored, filed: [pending] }));
+  return pending;
+};
+
+const ownIssue = (proof: Proof, html_url = ISSUE_5) => ({ html_url, body: `text\r\ntack-proof: ${fingerprintOf(proof)}\r\n` });
+
+const sinceOf = (args: string[]): string | undefined => args.find((arg) => arg.startsWith("since="));
+
+test("a pending fingerprint becomes created with the URL of the Issue the list of the actor's Issues finds, without searching or opening an Issue, and the list asks every page of the actor's Issues and pull requests since ten minutes before pending_since", () => {
+  const f = accepted();
+  inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
+  pendingAt(f, NOWHERE);
+  const out = publishWith(f, { issueLists: [[[ownIssue(NOWHERE)]]] });
+  assert.deepEqual(filedOf(out).map(({ state, url }) => [state, url]), [["created", ISSUE_5]]);
+  assert.deepEqual(storedFiled(f).map(({ state, url }) => [state, url]), [["created", ISSUE_5]]);
+  assert.deepEqual(ghCallsOf(f, "search"), []);
+  assert.deepEqual(ghCallsOf(f, "issue-create"), []);
+  assert.deepEqual(ghCallsOf(f, "issue-list").map(({ args }) => args), [
+    [
+      "api",
+      "--paginate",
+      "-X",
+      "GET",
+      "repos/owner/repo/issues",
+      "-f",
+      "creator=launch-test",
+      "-f",
+      "state=all",
+      "-f",
+      `since=${TEN_MINUTES_BEFORE}`,
+      "-f",
+      "per_page=100",
+      "--jq",
+      ".[] | select(.pull_request == null) | {html_url, body}",
+    ],
+  ]);
+});
+
+test("a pending fingerprint whose Issue the list does not find is judged, searched for, and opened, and becomes created", () => {
+  const f = accepted();
+  inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
+  pendingAt(f, NOWHERE);
   const out = publishWith(f);
-  assert.deepEqual(filedOf(out), [pending]);
+  assert.deepEqual(filedOf(out).map(({ state, url }) => [state, url]), [["created", "https://github.com/owner/repo/issues/101"]]);
+  assert.equal(ghCallsOf(f, "issue-list").length, 1);
   assert.equal(ghCallsOf(f, "search").length, 1);
+  assert.equal(ghCallsOf(f, "issue-create").length, 1);
+});
+
+test("a pending fingerprint whose passing proof the list does not find becomes fixed and keeps no pending_since", () => {
+  const f = accepted();
+  inLastRound(f, "independent", [reported(CURRENT_PASSES, "preexisting", { current: { verdict: "passes", output: "" } })]);
+  pendingAt(f, CURRENT_PASSES);
+  const out = publishWith(f);
+  assert.deepEqual(filedOf(out).map(({ state, pending_since }) => [state, pending_since]), [["fixed", undefined]]);
   assert.deepEqual(ghCallsOf(f, "issue-create"), []);
 });
 
-test("a pending fingerprint becomes existing when the search finds its Issue", () => {
+test("a pending fingerprint whose Issue the list does not find starts a new pending_since when gh issue create again prints no Issue URL", () => {
   const f = accepted();
   inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
-  rewriteLaunch(f, (stored) => ({ ...stored, filed: [{ fingerprint: fingerprintOf(NOWHERE), state: "pending", at: "2026-12-07T00:00:00.000Z" }] }));
-  const found = { html_url: "https://github.com/owner/repo/issues/5", body: `tack-proof: ${fingerprintOf(NOWHERE)}` };
-  const out = publishWith(f, { searches: [{ items: [found] }] });
-  assert.deepEqual(filedOf(out).map(({ state, url }) => [state, url]), [["existing", "https://github.com/owner/repo/issues/5"]]);
-  assert.deepEqual(ghCallsOf(f, "issue-create"), []);
-});
-
-test("gh issue create that exits 0 without an Issue URL leaves the fingerprint pending, and the next call does not create it again", () => {
-  const f = accepted();
-  inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
+  pendingAt(f, NOWHERE);
   const out = publishWith(f, { issueCreateStdout: "created\n" });
-  assert.deepEqual(filedOf(out).map(({ state }) => state), ["pending"]);
-  assert.deepEqual(storedFiled(f).map(({ state }) => state), ["pending"]);
+  const [entry] = filedOf(out);
+  assert.equal(entry.state, "pending");
+  assert.notEqual(entry.pending_since, PENDING_SINCE);
+  const sinces = ghCallsOf(f, "issue-list").map(({ args }) => sinceOf(args));
+  assert.equal(sinces.length, 2);
+  assert.equal(sinces[0], `since=${TEN_MINUTES_BEFORE}`);
+  assert.notEqual(sinces[1], `since=${TEN_MINUTES_BEFORE}`);
+});
+
+test("neither a pull request that holds the fingerprint line nor an Issue that only mentions the fingerprint counts as the pending fingerprint's Issue", () => {
+  const f = accepted();
+  inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
+  pendingAt(f, NOWHERE);
+  const pull = { ...ownIssue(NOWHERE, "https://github.com/owner/repo/pull/6"), pull_request: { url: "x" } };
+  const mentioning = { html_url: "https://github.com/owner/repo/issues/8", body: `see tack-proof: ${fingerprintOf(NOWHERE)} elsewhere` };
+  const out = publishWith(f, { issueLists: [[[pull, mentioning]]] });
+  assert.deepEqual(filedOf(out).map(({ state, url }) => [state, url]), [["created", "https://github.com/owner/repo/issues/101"]]);
+  assert.equal(ghCallsOf(f, "issue-create").length, 1);
+});
+
+test("the list finds the pending fingerprint's Issue on its second page", () => {
+  const f = accepted();
+  inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
+  pendingAt(f, NOWHERE);
+  const other = { html_url: "https://github.com/owner/repo/issues/4", body: "another Issue" };
+  const out = publishWith(f, { issueLists: [[[other], [ownIssue(NOWHERE)]]] });
+  assert.deepEqual(filedOf(out).map(({ state, url }) => [state, url]), [["created", ISSUE_5]]);
+  assert.deepEqual(ghCallsOf(f, "issue-create"), []);
+});
+
+test("a pending fingerprint stays pending with the list's stderr and its first pending_since when the list fails or prints a line that is not JSON, neither searching nor opening an Issue, and the next list asks since ten minutes before that first pending_since", () => {
+  const f = accepted();
+  inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
+  pendingAt(f, NOWHERE);
+  const out = publishWith(f, { failIssueList: [1] });
+  const [entry] = filedOf(out);
+  assert.equal(entry.state, "pending");
+  assert.match(String(entry.reason), /on purpose/);
+  assert.equal(entry.pending_since, PENDING_SINCE);
+  assert.notEqual(entry.at, "2026-12-07T01:00:00.000Z");
+  assert.deepEqual(storedFiled(f).map(({ state, pending_since }) => [state, pending_since]), [["pending", PENDING_SINCE]]);
+  assert.deepEqual(ghCallsOf(f, "search"), []);
+  assert.deepEqual(ghCallsOf(f, "issue-create"), []);
+  fakePublishGh(f, { issueListStdout: "not json\n" });
+  onOrigin(f, headOf(f), { number: 9, body: bodyText(f) });
+  const unreadable = published(f);
+  assert.equal(unreadable.status, 0, `${unreadable.stdout}${unreadable.stderr}`);
+  assert.deepEqual(filedOf(outputOf(unreadable)).map(({ state, pending_since }) => [state, pending_since]), [["pending", PENDING_SINCE]]);
+  assert.match(String(filedOf(outputOf(unreadable))[0].reason), /not json/);
+  fakePublishGh(f, { issueLists: [[[ownIssue(NOWHERE)]]] });
+  onOrigin(f, headOf(f), { number: 9, body: bodyText(f) });
   const again = published(f);
   assert.equal(again.status, 0, `${again.stdout}${again.stderr}`);
-  assert.deepEqual(filedOf(outputOf(again)).map(({ state }) => state), ["pending"]);
-  assert.equal(ghCallsOf(f, "issue-create").length, 1);
+  assert.deepEqual(filedOf(outputOf(again)).map(({ state }) => state), ["created"]);
+  assert.deepEqual(ghCallsOf(f, "issue-list").map(({ args }) => sinceOf(args)), [`since=${TEN_MINUTES_BEFORE}`]);
+  assert.deepEqual(ghCallsOf(f, "search"), []);
+  assert.deepEqual(ghCallsOf(f, "issue-create"), []);
+});
+
+test("a pending fingerprint whose pending time is not a date stays pending with a reason naming that time, without listing, searching, or opening an Issue", () => {
+  const f = accepted();
+  inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
+  rewriteLaunch(f, (stored) => ({ ...stored, filed: [{ fingerprint: fingerprintOf(NOWHERE), state: "pending", at: "interrupted" }] }));
+  const out = publishWith(f);
+  assert.equal(out.ok, true);
+  const [entry] = filedOf(out);
+  assert.equal(entry.state, "pending");
+  assert.match(String(entry.reason), /"interrupted"/);
+  assert.deepEqual(ghCallsOf(f, "issue-list"), []);
+  assert.deepEqual(ghCallsOf(f, "search"), []);
+  assert.deepEqual(ghCallsOf(f, "issue-create"), []);
+});
+
+test("gh issue create that exits 0 without an Issue URL makes the fingerprint created when the list finds its Issue, and leaves it pending when the list does not", () => {
+  const found = accepted();
+  inLastRound(found, "independent", [reported(NOWHERE, "preexisting")]);
+  const created = publishWith(found, { issueCreateStdout: "created\n", issueLists: [[[ownIssue(NOWHERE)]]] });
+  assert.deepEqual(filedOf(created).map(({ state, url }) => [state, url]), [["created", ISSUE_5]]);
+  const missing = accepted();
+  inLastRound(missing, "independent", [reported(NOWHERE, "preexisting")]);
+  const pending = publishWith(missing, { issueCreateStdout: "created\n" });
+  assert.deepEqual(filedOf(pending).map(({ state }) => state), ["pending"]);
+  assert.match(String(filedOf(pending)[0].reason), /printed no Issue URL/);
+  const [entry] = storedFiled(missing);
+  const [list] = ghCallsOf(missing, "issue-list");
+  const pendingSince = Date.parse(String(entry.pending_since));
+  assert.equal(sinceOf(list.args), `since=${new Date(pendingSince - 10 * 60 * 1000).toISOString()}`);
+});
+
+test("a failing gh issue create makes the fingerprint created when the list finds its Issue, and stays pending with both stderrs when the list fails", () => {
+  const found = accepted();
+  inLastRound(found, "independent", [reported(NOWHERE, "preexisting")]);
+  const created = publishWith(found, { failIssueCreate: [1], issueLists: [[[ownIssue(NOWHERE)]]] });
+  assert.deepEqual(filedOf(created).map(({ state, url }) => [state, url]), [["created", ISSUE_5]]);
+  const failing = accepted();
+  inLastRound(failing, "independent", [reported(NOWHERE, "preexisting")]);
+  const pending = publishWith(failing, { failIssueCreate: [1], failIssueList: [1] });
+  const [entry] = filedOf(pending);
+  assert.equal(entry.state, "pending");
+  assert.match(String(entry.reason), /gh issue-create failed on purpose.*gh issue-list failed on purpose/);
+});
+
+test("the reason of a failing gh issue create omits the worktree's absolute path and quotes a mention as code", () => {
+  const f = accepted();
+  inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
+  const out = publishWith(f, { failIssueCreate: [1], issueCreateStderr: `${worktreeOf(f)}/x.ts: @someone has no access\n` });
+  const [entry] = filedOf(out);
+  assert.equal(entry.state, "failed");
+  assert.equal(entry.reason, "gh issue create exited 1: (internal path omitted) `@someone` has no access");
+  assert.equal(storedFiled(f)[0].reason, entry.reason);
 });
 
 test("a failing gh issue create marks the fingerprint failed with its stderr, while publish stays ok and the pull request is published", () => {

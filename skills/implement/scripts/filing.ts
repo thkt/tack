@@ -14,6 +14,7 @@ export interface Filed {
   state: FiledState;
   url?: string;
   reason?: string;
+  pending_since?: string;
   at: string;
 }
 
@@ -21,6 +22,7 @@ export interface Filing {
   worktree: string;
   pr: string;
   commit: string;
+  actor: string;
   publicText: (value: string) => string;
 }
 
@@ -39,6 +41,8 @@ const TITLE_PREFIX = "[Bug] ";
 const TITLE_LIMIT = 120;
 const ISSUE_URL = /^https:\/\/\S+\/issues\/[1-9]\d*$/;
 const INTERNAL_PATH = "the proof contains an internal path";
+const CLOCK_SKEW_MS = 10 * 60 * 1000;
+const OWN_ISSUES = ".[] | select(.pull_request == null) | {html_url, body}";
 
 export const fingerprintOf = ({ kind, path, content, rule }: ProofField): string =>
   createHash("sha256")
@@ -120,14 +124,14 @@ const piecesOf = (text: string): Piece[] => {
   return plain === "" ? pieces : [...pieces, { kept: false, text: plain }];
 };
 
-const quoteReferences = (text: string): string => {
+export const quoteReferences = (text: string): string => {
   const pieces = piecesOf(text);
   const quote = pieces.some((piece) => piece.text.includes(ESCAPED_BACKTICK)) ? "``" : "`";
   return pieces
     .map(({ kept, text: piece }) =>
       kept
         ? piece
-        : piece.replace(/\\?(@[A-Za-z0-9-]+|#\d+)/g, (found: string, reference: string, at: number) => {
+        : piece.replace(/(?<![\w/.-])\\?([\w.-]+\/[\w.-]+#\d+|@[A-Za-z0-9-]+|#\d+)/g, (found: string, reference: string, at: number) => {
             const before = at > 0 && piece[at - 1] === "`" ? " " : "";
             const after = piece[at + found.length] === "`" ? " " : "";
             return `${before}${quote}${reference}${quote}${after}`;
@@ -224,9 +228,27 @@ const searchFor = (worktree: string, repository: string, fingerprint: string): S
   if (!Array.isArray(items)) {
     return { failed: `gh api search/issues printed no items: ${oneLine(searched.stdout).slice(0, STDERR_LIMIT)}` };
   }
-  const same = items
-    .map(objectOf)
-    .find((item) => typeof item?.body === "string" && item.body.split(/\r?\n/).includes(fingerprintLine(fingerprint)));
+  const same = items.map(objectOf).find((item) => hasFingerprintLine(item?.body, fingerprint));
+  if (same === undefined) return { url: null };
+  return { url: nonEmpty(same?.html_url) ? same.html_url : "unknown" };
+};
+
+const hasFingerprintLine = (body: unknown, fingerprint: string): boolean =>
+  typeof body === "string" && body.split(/\r?\n/).includes(fingerprintLine(fingerprint));
+
+const listFor = (worktree: string, repository: string, actor: string, fingerprint: string, pendingSince: string): Searched => {
+  const pendingAt = Date.parse(pendingSince);
+  if (Number.isNaN(pendingAt)) return { failed: `launch.json records the pending time ${JSON.stringify(pendingSince)}, which is not a date.` };
+  const since = new Date(pendingAt - CLOCK_SKEW_MS).toISOString();
+  const fields = [`creator=${actor}`, "state=all", `since=${since}`, "per_page=100"].flatMap((field) => ["-f", field]);
+  const args = ["api", "--paginate", "-X", "GET", `repos/${repository}/issues`, ...fields, "--jq", OWN_ISSUES];
+  const listed = runQuiet("gh", args, worktree);
+  if (listed.status !== 0) return { failed: `gh api repos/${repository}/issues exited ${listed.status ?? listed.signal}: ${stderrOf(listed)}` };
+  const items = listed.stdout.split("\n").filter((line) => line.trim() !== "").map(parseObject);
+  if (items.includes(null)) {
+    return { failed: `gh api repos/${repository}/issues printed a line that is not a JSON object: ${oneLine(listed.stdout).slice(0, STDERR_LIMIT)}` };
+  }
+  const same = items.find((item) => hasFingerprintLine(item?.body, fingerprint));
   if (same === undefined) return { url: null };
   return { url: nonEmpty(same?.html_url) ? same.html_url : "unknown" };
 };
@@ -241,14 +263,24 @@ const filedOf = (value: unknown): Filed | null => {
   return entry !== null && typeof entry.fingerprint === "string" && typeof entry.state === "string" ? (entry as unknown as Filed) : null;
 };
 
-const saveFiled = (launchPath: string, entry: Filed): Filed => {
+const otherFiled = (stored: Record<string, unknown>, fingerprint: string): unknown[] =>
+  listOf(stored, "filed").filter((value) => filedOf(value)?.fingerprint !== fingerprint);
+
+const dropFiled = (launchPath: string, fingerprint: string): void => {
   const stored = objectOf(readJson(launchPath)) ?? {};
-  const kept = listOf(stored, "filed").filter((value) => filedOf(value)?.fingerprint !== entry.fingerprint);
-  writeLaunch(launchPath, { ...stored, filed: [...kept, entry] });
-  return entry;
+  writeLaunch(launchPath, { ...stored, filed: otherFiled(stored, fingerprint) });
 };
 
-export const fileDefects = async ({ worktree, pr, commit, publicText }: Filing): Promise<Filed[]> => {
+const saveFiled = (launchPath: string, entry: Filed): Filed => {
+  const stored = objectOf(readJson(launchPath)) ?? {};
+  const before = listOf(stored, "filed").map(filedOf).find((value) => value?.fingerprint === entry.fingerprint);
+  const pending_since = before?.state === "pending" ? (before.pending_since ?? before.at) : entry.at;
+  const saved = entry.state === "pending" ? { ...entry, pending_since } : entry;
+  writeLaunch(launchPath, { ...stored, filed: [...otherFiled(stored, entry.fingerprint), saved] });
+  return saved;
+};
+
+export const fileDefects = async ({ worktree, pr, commit, actor, publicText }: Filing): Promise<Filed[]> => {
   const prepared = preparedAt(worktree);
   if (prepared === null) return [];
   const { gate, launchPath, stored, launch } = prepared;
@@ -263,17 +295,29 @@ export const fileDefects = async ({ worktree, pr, commit, publicText }: Filing):
   for (const candidate of candidatesOf(stored)) {
     const { fingerprint, finding } = candidate;
     const record = (state: FiledState, detail: { url: string } | { reason: string }): Filed =>
-      saveFiled(launchPath, { fingerprint, state, ...detail, at: new Date().toISOString() });
+      saveFiled(launchPath, {
+        fingerprint,
+        state,
+        ...("reason" in detail ? { reason: visible(detail.reason) } : detail),
+        at: new Date().toISOString(),
+      });
+    const listed = (pendingSince: string): Searched => listFor(worktree, launch.repository, actor, fingerprint, pendingSince);
     const before = previous.get(fingerprint);
     if (before?.state === "created" || before?.state === "existing") {
       results.push(before);
       continue;
     }
     if (before?.state === "pending") {
-      const found = searchFor(worktree, launch.repository, fingerprint);
-      if ("failed" in found) results.push(record("pending", { reason: found.failed }));
-      else results.push(found.url === null ? before : record("existing", { url: found.url }));
-      continue;
+      const found = listed(before.pending_since ?? before.at);
+      if ("failed" in found) {
+        results.push(record("pending", { reason: found.failed }));
+        continue;
+      }
+      if (found.url !== null) {
+        results.push(record("created", { url: found.url }));
+        continue;
+      }
+      dropFiled(launchPath, fingerprint);
     }
     const judgment = await judgmentOf(gate.root, commit, candidate);
     if (judgment.verdict === "passes") {
@@ -301,19 +345,22 @@ export const fileDefects = async ({ worktree, pr, commit, publicText }: Filing):
     const bodyFile = join(gate.dir, ISSUE_BODY_FILE);
     const facts = { candidate, matches: judgment.matches ?? [], pr, issue: launch.issue, base: launch.base, commit, visible };
     writeFileSync(bodyFile, issueBodyOf(facts), "utf8");
-    record("pending", { reason: "gh issue create was called and has not returned an Issue URL." });
+    const pending = record("pending", { reason: "gh issue create was called and has not returned an Issue URL." });
     const args = ["issue", "create", "--repo", launch.repository, "--title", titleOf(finding.condition, publicText), "--body-file", bodyFile];
     const created = runQuiet("gh", args, worktree);
-    if (created.status !== 0) {
-      results.push(record("failed", { reason: `gh issue create exited ${created.status ?? created.signal}: ${stderrOf(created)}` }));
+    const url = created.status === 0 ? createdUrlOf(created.stdout) : null;
+    if (url !== null) {
+      results.push(record("created", { url }));
       continue;
     }
-    const url = createdUrlOf(created.stdout);
-    results.push(
-      url === null
-        ? record("pending", { reason: `gh issue create printed no Issue URL: ${oneLine(created.stdout).slice(0, STDERR_LIMIT)}` })
-        : record("created", { url }),
-    );
+    const unconfirmed =
+      created.status === 0
+        ? { state: "pending" as const, reason: `gh issue create printed no Issue URL: ${oneLine(created.stdout).slice(0, STDERR_LIMIT)}` }
+        : { state: "failed" as const, reason: `gh issue create exited ${created.status ?? created.signal}: ${stderrOf(created)}` };
+    const confirmed = listed(pending.pending_since ?? pending.at);
+    if ("failed" in confirmed) results.push(record("pending", { reason: `${unconfirmed.reason} ${confirmed.failed}` }));
+    else if (confirmed.url !== null) results.push(record("created", { url: confirmed.url }));
+    else results.push(record(unconfirmed.state, { reason: unconfirmed.reason }));
   }
   return results;
 };

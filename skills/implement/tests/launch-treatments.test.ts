@@ -134,7 +134,7 @@ test("an ast-grep proof matching what the change added is required as proven wit
   assert.equal(added.treatment, "proven");
   assert.deepEqual(added.base?.matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
   assert.equal(requiredOf("1-self-7")?.basis, "proven");
-  assert.deepEqual((requiredOf("1-self-7")?.base as Record<string, unknown>).matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
+  assert.deepEqual((requiredOf("1-self-7")?.base as Record<string, unknown> | undefined)?.matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
   assert.equal(selfTreated(8).treatment, "preexisting");
   assert.equal(requiredOf("1-self-8"), undefined);
 });

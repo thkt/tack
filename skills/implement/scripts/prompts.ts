@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { ASSESSED, objectOf } from "./launch-state.ts";
+import { ASSESSED, objectOf, proofTimeoutMs } from "./launch-state.ts";
 
 export interface IssueText {
   title: string;
@@ -243,7 +243,7 @@ You do not decide which findings are required. Give each finding a \`quote\` and
 
 \`quote\` is one whole line of the Issue that the finding shows is not met, or an empty string. You can cite a line only from a section whose heading is exactly \`範囲\`, or starts with \`完了条件\`, \`不変条件\`, or \`状態と遷移\`. The section runs to the next heading of the same or a higher level, and includes the lines under its lower-level headings and inside its code blocks. So \`完了条件と検証方法\` can be cited, and \`範囲外\` and \`範囲に入れないもの\` cannot. A heading line, a code fence line, an empty line, a line of only \`|\`, \`-\`, \`:\`, and blanks, and the header row of a table cannot be cited. For a table row, quote the whole row. For any other line, launch.ts compares the line and \`quote\` after removing surrounding blanks and a leading list marker (\`- \`, \`* \`, or a number followed by \`. \`). A non-empty \`quote\` that matches no such line is rejected.
 
-\`proof\` is \`{ kind, path, content, rule }\`. Use \`kind\` \`none\` with an empty \`path\`, \`content\`, and \`rule\` when you give no proof. For \`kind\` \`test\`, launch.ts expands the tree of this worktree, untracked files included, into a temporary directory, writes \`content\` to \`path\` there, overwriting any file at that path, and runs \`bun test ./<path>\` at the root of the expanded tree. \`path\` is relative to the repository root, its file name contains \`.test.\` or \`.spec.\`, and \`rule\` is empty. For \`kind\` \`ast-grep\`, launch.ts runs \`ast-grep scan --rule\` with \`rule\` as the rule file at the root of the expanded tree and counts any match as a failure; \`path\` and \`content\` are empty. A failing proof shows the finding.
+\`proof\` is \`{ kind, path, content, rule }\`. Use \`kind\` \`none\` with an empty \`path\`, \`content\`, and \`rule\` when you give no proof. For \`kind\` \`test\`, launch.ts expands the tree of this worktree, untracked files included, into a temporary directory, writes \`content\` to \`path\` there, overwriting any file at that path, and runs \`bun test ./<path>\` with \`--timeout=${proofTimeoutMs()}\` at the root of the expanded tree. The whole run has the same limit of ${proofTimeoutMs()} ms, and a proof that runs past it is unrunnable with reason \`timeout\`, not a failure. \`path\` is relative to the repository root, its file name contains \`.test.\` or \`.spec.\`, and \`rule\` is empty. For \`kind\` \`ast-grep\`, launch.ts runs \`ast-grep scan --rule\` with \`rule\` as the rule file at the root of the expanded tree and counts any match as a failure; \`path\` and \`content\` are empty. A failing proof shows the finding.
 
 launch.ts runs each proof on the current tree, and on the base commit only when it fails on the current tree, and treats the finding by the first row that applies:
 1. \`kind\` \`none\`: required when \`quote\` is valid, otherwise not required (\`unproven\`).

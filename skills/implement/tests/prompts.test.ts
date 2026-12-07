@@ -162,6 +162,12 @@ test("the review prompt asks for quote and proof instead of required, names the 
   for (const treatment of ["unproven", "not-shown", "current-unrunnable", "proven", "scope-unrunnable", "in-scope", "preexisting", "base-unrunnable"]) assert.ok(prompt.includes(`\`${treatment}\``), treatment);
 });
 
+test("the review prompt gives the --timeout of a test proof and says a proof past that limit is unrunnable for timeout", () => {
+  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  assert.match(prompt, /`bun test \.\/<path>` with `--timeout=\d+`/);
+  assert.match(prompt, /unrunnable.*`timeout`/);
+});
+
 test("the published fields ask for the condition, problem, and action of each finding, not only of the findings that are not required", () => {
   assert.ok(PUBLISHED_FIELDS.includes("and `condition`, `problem`, and `action` of each finding."), PUBLISHED_FIELDS);
   assert.ok(!PUBLISHED_FIELDS.includes("not required"), PUBLISHED_FIELDS);

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CAPTURE_KILL_DELAY_MS } from "./capture.ts";
 import { endGroup } from "./claude-child.ts";
+import { msFromEnv, proofTimeoutMs } from "./launch-state.ts";
 
 export type Proof = { kind: "test"; path: string; content: string } | { kind: "ast-grep"; rule: string };
 
@@ -23,7 +24,6 @@ export type Judgment =
   | { verdict: "unrunnable"; reason: UnrunnableReason; output: string };
 
 const OUTPUT_TAIL = 2_000;
-const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_INSTALL_TIMEOUT_MS = 300_000;
 const STRIPPED_CHILD_ENV = ["BUN_OPTIONS", "REIN_RECORD_DIR", "REIN_RECORD_TOP", "REIN_RECORD_TEST"];
 const STRIPPED_GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"];
@@ -41,11 +41,6 @@ const envWithout = (names: string[], extra: Record<string, string> = {}): NodeJS
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const name of names) delete env[name];
   return { ...env, ...extra };
-};
-
-const msFromEnv = (name: string, fallback: number): number => {
-  const value = Number(process.env[name]);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
 };
 
 const runningGroups = new Set<number>();
@@ -191,7 +186,8 @@ const judgeTest = async (work: string, root: string, path: string, content: stri
     return unrunnable("path", tailOf((error as Error).message));
   }
   const xml = join(work, "junit.xml");
-  const ran = await runGroup(["bun", "test", `./${path}`, "--reporter=junit", `--reporter-outfile=${xml}`], root, msFromEnv("LAUNCH_PROOF_TIMEOUT_MS", DEFAULT_TIMEOUT_MS));
+  const timeoutMs = proofTimeoutMs();
+  const ran = await runGroup(["bun", "test", `./${path}`, `--timeout=${timeoutMs}`, "--reporter=junit", `--reporter-outfile=${xml}`], root, timeoutMs);
   if ("error" in ran) return unrunnable("no-testcase", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const cases = testcasesOf(existsSync(xml) ? readFileSync(xml, "utf8") : "");
@@ -241,7 +237,7 @@ const judgeAstGrep = async (work: string, root: string, rule: string, paths: str
   const yml = join(work, "rule.yml");
   writeFileSync(yml, rule);
   const only = paths.length === 0 ? [] : ["--", ...paths];
-  const ran = await runGroup([...astGrepCommand(), "scan", "--rule", yml, "--json=compact", ...only], root, msFromEnv("LAUNCH_PROOF_TIMEOUT_MS", DEFAULT_TIMEOUT_MS), true);
+  const ran = await runGroup([...astGrepCommand(), "scan", "--rule", yml, "--json=compact", ...only], root, proofTimeoutMs(), true);
   if ("error" in ran) return unrunnable("no-ast-grep", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const matches = ran.code === 0 ? matchesOf(ran.stdout) : null;

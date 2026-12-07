@@ -187,6 +187,24 @@ test("a test proof that never ends is unrunnable for timeout once LAUNCH_PROOF_T
   });
 });
 
+const sixSecondTest = `import { expect, test } from "bun:test";\ntest("waits six seconds", async () => {\n  await new Promise((resolve) => setTimeout(resolve, 6_000));\n  expect(1).toBe(1);\n});\n`;
+
+test("a test proof that waits six seconds and then holds is judged passes, past bun's five-second default for one test", { timeout: 30_000 }, async () => {
+  await withRoot(async (root) => {
+    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
+    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content: sixSecondTest });
+    assert.equal(judged.verdict, "passes", judged.output);
+  });
+});
+
+test("a test proof that waits six seconds is unrunnable for timeout when LAUNCH_PROOF_TIMEOUT_MS is 3000", { timeout: 30_000 }, async () => {
+  await withRoot(async (root) => {
+    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
+    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content: sixSecondTest }, { LAUNCH_PROOF_TIMEOUT_MS: "3000" });
+    assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "timeout"]);
+  });
+});
+
 test("a grandchild that a passing test proof leaves running does not create its mark file after the proof returns passes", async () => {
   await withRoot(async (root) => {
     const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });

@@ -153,6 +153,27 @@ test("an ast-grep proof matching what the change added is proven and does not as
   assert.equal(scopeCalls, before);
 });
 
+const SCOPE_FAILED = "git diff from a to b did not exit with 0: fatal: bad object\nsecond line";
+const scopeFails = () => Promise.resolve({ failed: SCOPE_FAILED });
+
+test("an ast-grep proof matching on both trees is scope-unrunnable, not preexisting, and keeps the reason, when the changed lines cannot be found", async () => {
+  const treated = await treat(repo, changed, base, "", findingOf(callRule("one")), scopeFails);
+  assert.deepEqual([treated.treatment, treated.scope_reason], ["scope-unrunnable", SCOPE_FAILED]);
+  assert.equal("in_scope" in treated, false);
+});
+
+test("only a scope-unrunnable finding has a scope reason", async () => {
+  for (const callee of ["one", "two"]) assert.equal("scope_reason" in (await treatedBy(callRule(callee))), false, callee);
+  assert.equal("scope_reason" in (await treatedBy("id: added\nlanguage: TypeScript\nrule:\n  pattern: const later = 0\n")), false);
+});
+
+test("a finding with a valid quote stays quoted and a match the change added stays proven when the changed lines cannot be found", async () => {
+  const quoted = await treat(repo, changed, base, "## 範囲\n\n- scope item\n", { ...findingOf(callRule("one")), quote: "scope item" }, scopeFails);
+  const proven = await treat(repo, changed, base, "", findingOf("id: added\nlanguage: TypeScript\nrule:\n  pattern: const later = 0\n"), scopeFails);
+  assert.deepEqual([quoted.treatment, proven.treatment], ["quoted", "proven"]);
+  assert.equal("scope_reason" in quoted || "scope_reason" in proven, false);
+});
+
 const recheckAfterRepair = async (rule: string, tree: string, scopeBase = base) => {
   const treated = await treatedBy(rule);
   assert.equal(treated.treatment, "in-scope");

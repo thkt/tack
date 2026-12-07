@@ -154,6 +154,25 @@ test("body labels each optional finding with its treatment, adds the reason of a
   );
 });
 
+test("body labels a scope-unrunnable finding with its scope reason on one line, newlines turned into blanks and internal paths omitted", () => {
+  const f = committed();
+  const failed = { verdict: "fails", output: "" };
+  rewriteLastIndependent(f, (independent) => ({
+    ...independent,
+    findings: [{ ...UNQUOTED, ...CONCERN, condition: "c1" }],
+    treatments: [
+      { treatment: "scope-unrunnable", quote_valid: false, current: failed, base: failed, scope_reason: `git diff failed:\nfatal: bad object\r\n${worktreeOf(f)}/a.ts` },
+    ],
+  }));
+  assert.equal(
+    bodyText(f),
+    expectedBody({
+      commit: headOf(f),
+      findings: ["- concern / scope-unrunnable (git diff failed: fatal: bad object (internal path omitted)): c1 Problem: p7 Suggested action: a7"],
+    }),
+  );
+});
+
 test("body labels the findings of a record without treatments unproven and leaves out the ones that record marked required", () => {
   const f = committed();
   rewriteLastIndependent(f, ({ treatments: _, ...independent }) => ({

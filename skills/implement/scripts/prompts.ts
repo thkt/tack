@@ -252,9 +252,10 @@ launch.ts runs each proof on the current tree, and on the base commit only when 
 4. The proof fails on the current tree and \`quote\` is valid: required, whatever the base commit shows.
 5. A \`test\` proof fails on the current tree and passes on the base commit: required (\`proven\`).
 6. An \`ast-grep\` proof matches on the current tree at least one match that the base commit does not have: required (\`proven\`).
-7. An \`ast-grep\` proof also matches on the base commit, and at least one of its matches on the current tree is on a changed line or inside the innermost function that contains a changed line: required (\`in-scope\`).
-8. The proof also fails on the base commit: not required (\`preexisting\`).
-9. The proof cannot run on the base commit: not required (\`base-unrunnable\`).
+7. An \`ast-grep\` proof also matches on the base commit, and launch.ts cannot find the changed lines and the functions that contain them: not required (\`scope-unrunnable\`).
+8. An \`ast-grep\` proof also matches on the base commit, and at least one of its matches on the current tree is on a changed line or inside the innermost function that contains a changed line: required (\`in-scope\`).
+9. The proof also fails on the base commit: not required (\`preexisting\`).
+10. The proof cannot run on the base commit: not required (\`base-unrunnable\`).
 
 A proof can also show a mistake in behavior the change added. Such a proof fails on the base commit too, so cite the line of the Issue in \`quote\` for it. When you can write files and run commands, confirm in a copy under $TMPDIR, before you give the result, that each proof fails on the current tree.`;
 

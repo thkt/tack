@@ -4,7 +4,7 @@ import { PROOF_KINDS } from "./prompts.ts";
 import { introducedMatches, isProofPath, type Judgment, type Match, type Proof, runProof } from "./proof.ts";
 import { type Found, isInScope } from "./scope.ts";
 
-export type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "preexisting" | "in-scope";
+export type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "preexisting" | "in-scope" | "scope-unrunnable";
 
 export type Basis = Extract<Treatment, "quoted" | "proven" | "in-scope">;
 
@@ -31,6 +31,7 @@ export interface Treated {
   base: Judgment | null;
   in_scope?: Match[];
   out_of_scope?: Match[];
+  scope_reason?: string;
 }
 
 export const FINDINGS_UNACCEPTED =
@@ -147,7 +148,7 @@ export const treat = async (
   const matches = current.matches ?? [];
   if (introducedMatches(atBase.matches ?? [], matches).length > 0) return as("proven", current, atBase);
   const found = await scope();
-  if ("failed" in found) return as("preexisting", current, atBase);
+  if ("failed" in found) return { ...as("scope-unrunnable", current, atBase), scope_reason: found.failed };
   const changed = found.scope;
   const inScope = matches.filter((match) => isInScope(changed, match));
   if (inScope.length === 0) return as("preexisting", current, atBase);

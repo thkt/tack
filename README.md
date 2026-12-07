@@ -60,7 +60,6 @@ ln -s <tack>/rules ~/.agents/rules
 
 ```sh
 mkdir -p ~/.claude/rules/core ~/.claude/rules/conventions ~/.claude/rules/development
-ln -s <tack>/rules/PRINCIPLES.md ~/.claude/rules/PRINCIPLES.md
 ln -s <tack>/rules/core/BOUNDARIES.md ~/.claude/rules/core/BOUNDARIES.md
 ln -s <tack>/rules/core/OPERATION.md ~/.claude/rules/core/OPERATION.md
 ln -s <tack>/rules/core/PREFLIGHT.md ~/.claude/rules/core/PREFLIGHT.md

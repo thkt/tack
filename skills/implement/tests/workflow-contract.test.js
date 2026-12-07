@@ -65,7 +65,7 @@ test("scoping confirms a bug's root cause in the code before agreeing on a fix",
     assert.match(item, pattern, `${path.join("/")} lost the ${name} point of the root-cause item`);
 });
 
-test("Reuse Ordering adds a maintained library by a human's choice before writing new code, and scoping checks a new dependency before agreeing", () => {
+test("global/AGENTS.md leaves adding an external library to a human, and scoping checks a new dependency before agreeing", () => {
   const sectionOf = (relative, from) => {
     const text = readFileSync(join(root, relative), "utf8");
     const start = text.indexOf(from);
@@ -75,13 +75,10 @@ test("Reuse Ordering adds a maintained library by a human's choice before writin
   };
   const numbered = (section) => section.split("\n").filter((line) => /^\d+\. /.test(line));
 
-  const steps = numbered(sectionOf("rules/core/BOUNDARIES.md", "## Reuse Ordering"));
-  assert.equal(steps.length, 7, "Reuse Ordering does not have 7 steps");
-  assert.ok(steps[4].startsWith("5. 既存依存を使う"), "step 5 is not the existing-dependency step");
-  assert.ok(steps[5].startsWith("6. 保守されている外部のライブラリを足す"), "step 6 is not the external-library step");
-  assert.ok(steps[6].startsWith("7. 上で埋まらないときだけ新規実装する"), "step 7 is not the new-implementation step");
-  for (const phrase of ["足すかは人が決める", "記憶から書かず"])
-    assert.ok(steps[5].includes(phrase), `step 6 lost ${phrase}`);
+  const libraryItems = sectionOf("global/AGENTS.md", "## 実装方針")
+    .split("\n")
+    .filter((line) => line.startsWith("- ") && line.includes("足すかは人が決める") && line.includes("記憶から書かず"));
+  assert.equal(libraryItems.length, 1, "§ 実装方針 does not have exactly one item that leaves adding a library to a human");
 
   const policy = numbered(sectionOf("skills/scoping/references/sufficiency.md", "## 根拠と方針の整理"))
     .find((line) => line.includes("既存部品・標準 API・導入済みライブラリ"));

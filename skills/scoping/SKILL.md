@@ -24,7 +24,7 @@ description: 要求・完了条件・検証方法を整理し、合意した範�
 
 ## Phase 3: 成果物
 
-目的・範囲・完了条件・検証方法、合意と未解決事項を Issue または下書きにまとめる。再利用する根拠や長い検証結果が必要な場合だけ、[references/session.md](references/session.md) の保存と引き継ぎを行う。判断が固まったら [DOCUMENTS.md](../../rules/conventions/DOCUMENTS.md) § 読む・残すで `rules/` への影響を確かめる。判断記録が要るなら `/dr` の MADR テンプレートを使う。
+目的・範囲・完了条件・検証方法、合意と未解決事項を Issue または下書きにまとめる。再利用する根拠や長い検証結果が必要な場合だけ、[references/session.md](references/session.md) の保存と引き継ぎを行う。判断が固まったら [DOCUMENTS.md](../../rules/conventions/DOCUMENTS.md) § 読む・残すで `rules/` への影響を確かめる。
 
 要求の抜け・矛盾・曖昧さと、合意・根拠との一致を確認する。矛盾か偏りが残るときはこの作業に関わっていない agent による独立評価を行い、結果の通知を待ってから成果物を確定する。Phase 2 で独立評価を済ませた下書きは、その後に設計を変えていなければ、ここでもう一度評価しない。行わなかったときは未実施と記録する。
 

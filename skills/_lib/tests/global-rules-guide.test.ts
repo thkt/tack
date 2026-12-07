@@ -64,13 +64,12 @@ test("global/AGENTS.md lists every .md under rules/ exactly once, and each liste
   assert.deepEqual(guideViolations(REPO_ROOT), []);
 });
 
-test("global/AGENTS.md lists PRINCIPLES.md and the four core rules", () => {
+test("global/AGENTS.md lists PRINCIPLES.md and the three core rules", () => {
   const guided = guidedRules(REPO_ROOT);
   for (const rule of [
     "PRINCIPLES.md",
     "core/BOUNDARIES.md",
     "core/OPERATION.md",
-    "core/OUTCOME.md",
     "core/PREFLIGHT.md",
   ]) {
     assert.ok(guided.includes(rule), `${rule} is not listed`);

@@ -8,6 +8,7 @@ import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitOntoOf
 import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePrompt, earlierParagraph, recheckedParagraph, INDEPENDENT_JUDGING_SCHEMA, INDEPENDENT_REVIEW_SCHEMA, independentOpening, type IssueText, JUDGE_EARLIER, JUDGING_SCHEMA, notAcceptedPrompt, notCapturedParagraph, checkFailedPrompt, commitMessageOf, promptFor, PUBLISHED_FIELDS, repairPrompt, replyParagraph, rereadPrompt, resumePrompt, REVIEW_SCHEMA, REVIEW_TOOLS, reviewPrompt, ROLES, selfOpening, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkTurn, failedCheckOf } from "./check.ts";
 import { capture, captureDecisionOf, captureLocationOf, captureStateOf, filesOf, hasPlaywrightConfig, lastPassedOf, MEDIA_DIR } from "./capture.ts";
+import { type Scope, scopeOf } from "./scope.ts";
 import { basisOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
 import { type Recheck, recheckAll, sortEarlier, suppressionOf } from "./rechecks.ts";
 
@@ -444,8 +445,8 @@ const earlierRequired = (records: unknown[]): Record<string, unknown>[] | null =
   return Array.isArray(required) && required.length > 0 ? required.map((entry) => objectOf(entry) ?? {}) : null;
 };
 
-const earlierLine = ({ key, side, location, condition, problem, action, basis, quote, proof, state }: Record<string, unknown>): string =>
-  JSON.stringify({ key, side, location, condition, problem, action, basis, quote, proof, state });
+const earlierLine = ({ key, side, location, condition, problem, action, basis, quote, proof, in_scope, state }: Record<string, unknown>): string =>
+  JSON.stringify({ key, side, location, condition, problem, action, basis, quote, proof, in_scope, state });
 
 const repairAnswering = (stored: Record<string, unknown>, reviewRound: unknown): Record<string, unknown> | null => {
   const repairs = listOf(stored, "repairs");
@@ -473,11 +474,12 @@ const requiredAfter = (
   });
   const reported = SIDES.flatMap((side) =>
     reviews[side].findings.flatMap(({ location, condition, problem, action, quote, proof }, index) => {
-      const { treatment, current, base } = treated[side][index];
+      const { treatment, current, base, in_scope, out_of_scope } = treated[side][index];
       const basis = basisOf(treatment);
       if (basis === null) return [];
       const key = `${round}-${side}-${index + 1}`;
-      return [{ key, side, location, condition, problem, action, reopened: [], basis, quote, proof, current, base }];
+      const scoped = basis === "in-scope" ? { in_scope, out_of_scope } : {};
+      return [{ key, side, location, condition, problem, action, reopened: [], basis, quote, proof, current, base, ...scoped }];
     }),
   );
   return [...carried, ...reported];
@@ -505,8 +507,10 @@ const changeDuringReviews = (tree: string | null, after: string | null, launch: 
 
 const treatAll = async (root: string, tree: string, base: string, body: string, reviews: Record<Side, Review>): Promise<Record<Side, Treated[]>> => {
   const treated: Record<Side, Treated[]> = { self: [], independent: [] };
+  let changed: Promise<Scope> | null = null;
+  const scope = () => (changed ??= scopeOf(root, base, tree));
   for (const side of SIDES) {
-    for (const finding of reviews[side].findings) treated[side].push(await treat(root, tree, base, body, finding));
+    for (const finding of reviews[side].findings) treated[side].push(await treat(root, tree, base, body, finding, scope));
   }
   return treated;
 };
@@ -641,8 +645,8 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
 };
 
 const repairLine = (entry: unknown): string => {
-  const { key, side, location, condition, problem, action, reopened, basis, quote, proof } = objectOf(entry) ?? {};
-  return JSON.stringify({ key, side, location, condition, problem, action, reopened, basis, quote, proof });
+  const { key, side, location, condition, problem, action, reopened, basis, quote, proof, in_scope } = objectOf(entry) ?? {};
+  return JSON.stringify({ key, side, location, condition, problem, action, reopened, basis, quote, proof, in_scope });
 };
 
 type ResumedRound =

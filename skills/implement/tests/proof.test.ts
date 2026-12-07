@@ -215,7 +215,7 @@ test("an ast-grep proof that matches is judged fails with the matches when LAUNC
     const { repo, commit } = repoWith(root, { "a.ts": "console.log(1)\n" });
     const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "ast-grep", rule: CONSOLE_RULE }, { LAUNCH_AST_GREP: undefined, PATH: "/usr/bin:/bin" });
     assert.equal(judged.verdict, "fails", judged.output);
-    assert.deepEqual("matches" in judged && judged.matches, [{ file: "a.ts", text: "console.log(1)" }]);
+    assert.deepEqual("matches" in judged && judged.matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
   });
 });
 
@@ -224,7 +224,7 @@ test("an ast-grep proof that matches is judged fails with the matches, one that 
     const { repo, commit } = repoWith(root, { "a.ts": "console.log(1)\n", "b.ts": "const x = 1;\n" });
     const matched = await judgedLeavingNoTrace(root, repo, commit, { kind: "ast-grep", rule: CONSOLE_RULE });
     assert.equal(matched.verdict, "fails", matched.output);
-    assert.deepEqual("matches" in matched && matched.matches, [{ file: "a.ts", text: "console.log(1)" }]);
+    assert.deepEqual("matches" in matched && matched.matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
     const none = await judgedLeavingNoTrace(root, repo, commit, { kind: "ast-grep", rule: CONSOLE_RULE.replace("console.log", "alert") });
     assert.deepEqual([none.verdict, "matches" in none && none.matches], ["passes", []]);
     const broken = await judgedLeavingNoTrace(root, repo, commit, { kind: "ast-grep", rule: "not: [valid\n" });
@@ -289,16 +289,25 @@ test("ast-grep matches present in the current tree beyond those in the base are 
       return judged.verdict === "fails" ? (judged.matches ?? []) : [];
     };
     const baseMatches = await matchesAt(base);
-    assert.deepEqual(introducedMatches(baseMatches, await matchesAt(added)), [{ file: "b.ts", text: "console.log(1)" }]);
+    assert.deepEqual(introducedMatches(baseMatches, await matchesAt(added)), [{ file: "b.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
     assert.deepEqual(introducedMatches(baseMatches, await matchesAt(shifted)), []);
   });
 });
 
-test("a file and text pair counted more times in the current list than in the base is returned for the surplus only", () => {
-  const pair = { file: "a.ts", text: "console.log(1)" };
-  assert.deepEqual(introducedMatches([pair], [pair, pair]), [pair]);
-  assert.deepEqual(introducedMatches([pair, pair], [pair, pair]), []);
-  assert.deepEqual(introducedMatches([{ file: "b.ts", text: pair.text }], [pair]), [pair]);
+test("a file and text pair counted more times in the current list than in the base is returned for the surplus only, whatever lines the matches are on", () => {
+  const pair = { file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 };
+  const moved = { ...pair, line: 5, end_line: 5 };
+  assert.deepEqual(introducedMatches([pair], [moved, moved]), [moved]);
+  assert.deepEqual(introducedMatches([pair, pair], [moved, pair]), []);
+  assert.deepEqual(introducedMatches([{ ...pair, file: "b.ts" }], [pair]), [pair]);
+});
+
+test("an ast-grep match spanning several lines carries its first and last lines counted from 1", async () => {
+  await withRoot(async (root) => {
+    const { repo, commit } = repoWith(root, { "a.ts": "const x = 0;\nconsole.log(\n  1,\n);\n" });
+    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "ast-grep", rule: CONSOLE_RULE });
+    assert.deepEqual(judged.verdict === "fails" && judged.matches, [{ file: "a.ts", text: "console.log(\n  1,\n)", line: 2, end_line: 4 }], judged.output);
+  });
 });
 
 test("a failing and a passing test proof run at the same time on the same repo each return their own verdict", async () => {

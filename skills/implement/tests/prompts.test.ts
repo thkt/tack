@@ -123,6 +123,25 @@ test("the repair prompt and the earlier-findings paragraph explain basis, quote,
   }
 });
 
+test("the repair prompt and the earlier-findings paragraph explain the in-scope basis, its in_scope matches, and that out_of_scope matches need not be fixed", () => {
+  for (const prompt of [repairPrompt(ISSUE, BASE, "{}"), earlierParagraph("{}")]) {
+    for (const word of ["`in-scope`", "`in_scope`", "`out_of_scope`", "innermost function", "you do not have to fix them"]) assert.ok(prompt.includes(word), `${word} in ${prompt}`);
+  }
+});
+
+test("the repair prompt says an in-scope finding is fixed once no in_scope match and no match the base lacks remains, whatever remains out of scope", () => {
+  const prompt = repairPrompt(ISSUE, BASE, "{}");
+  assert.ok(prompt.includes("A finding whose `basis` is `in-scope` is fixed when no match of its `in_scope` remains on the current tree"), prompt);
+  assert.ok(prompt.includes("a match that remains outside (`out_of_scope`) does not keep it open"), prompt);
+});
+
+test("the review prompt puts the in-scope row after the proven ast-grep row and before the preexisting row", () => {
+  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  const at = (word: string) => prompt.indexOf(word);
+  assert.ok(at("6. An `ast-grep` proof matches") < at("7. An `ast-grep` proof also matches on the base commit"), prompt);
+  assert.ok(at("(`in-scope`)") < at("8. The proof also fails on the base commit: not required (`preexisting`)"), prompt);
+});
+
 test("the self-review prompt carries the Issue between the markers", () => {
   assert.ok(selfOpening(ISSUE, TEXT, BASE).includes(`\nISSUE_TEXT_BEGIN\n${TEXT.title}\n\n${TEXT.body}\nISSUE_TEXT_END`));
 });
@@ -132,7 +151,7 @@ test("the review prompt asks for quote and proof instead of required, names the 
   assert.ok(!prompt.includes("`required`"), prompt);
   const words = ["`quote`", "`proof`", "`範囲`", "`完了条件`", "`不変条件`", "`状態と遷移`", "`範囲外`", "`bun test ./<path>`", "`ast-grep scan --rule`", "$TMPDIR"];
   for (const word of words) assert.ok(prompt.includes(word), word);
-  for (const treatment of ["unproven", "not-shown", "current-unrunnable", "proven", "preexisting", "base-unrunnable"]) assert.ok(prompt.includes(`\`${treatment}\``), treatment);
+  for (const treatment of ["unproven", "not-shown", "current-unrunnable", "proven", "in-scope", "preexisting", "base-unrunnable"]) assert.ok(prompt.includes(`\`${treatment}\``), treatment);
 });
 
 test("the published fields ask for the condition, problem, and action of each finding, not only of the findings that are not required", () => {

@@ -32,6 +32,7 @@ import {
   accepted,
   review,
   REVIEW_SCHEMA,
+  rewriteLaunch,
   reviewOut,
   run,
   runLaunch,
@@ -369,3 +370,48 @@ test("a rerun proof that writes into the worktree stops the review with tree-cha
   assert.equal((launchRecord(worktreeOf(f)) as Stored).reviews.length, 1);
 });
 
+
+const SCOPED_RULE = "id: scoped\nlanguage: TypeScript\nrule:\n  any:\n    - pattern: n * 2\n    - pattern: console.log(1)\n";
+const SCOPED = { kind: "ast-grep", path: "", content: "", rule: SCOPED_RULE };
+const CALC_MATCH = { file: "calc.ts", text: "n * 2", line: 1, end_line: 1 };
+const A_MATCH = { file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 };
+
+test("an in-scope finding keeps in_scope and out_of_scope in launch.json, passes in_scope to the repair, and is fixed in the next round when only the out-of-scope match remains", () => {
+  const f = proofImplemented();
+  const [first] = firstRound(f, [finding("", SCOPED)]).required;
+  assert.equal(first.basis, "in-scope");
+  assert.deepEqual([first.in_scope, first.out_of_scope], [[CALC_MATCH], [A_MATCH]]);
+  assert.deepEqual(lastReview(f).required[0], first);
+  repaired(f, "printf 'export const double = (n: number): number => n + n;\\n' > calc.ts\n");
+  const repairPromptLine = readFileSync(join(f.logs, "repair-stdin"), "utf8").split("\n").find((line) => line.includes('"key":"1-self-1"'));
+  assert.ok(repairPromptLine?.includes(`"in_scope":${JSON.stringify([CALC_MATCH])}`), repairPromptLine);
+  assert.ok(!repairPromptLine?.includes("out_of_scope"), repairPromptLine);
+  const out = nextRound(f);
+  assert.deepEqual(out.rechecks.map(({ key, state }) => [key, state]), [["1-self-1", "fixed"]]);
+  assert.deepEqual(out.required, []);
+  const rechecked = callOf(f, "self").stdin.split("\n").find((line) => line.includes('"key":"1-self-1"'));
+  assert.ok(rechecked?.includes(`"in_scope":${JSON.stringify([CALC_MATCH])}`), rechecked);
+});
+
+test("an in-scope finding whose in-scope match the repair left is open, stays required, and is shown to the reviews with its in_scope", () => {
+  const f = proofImplemented();
+  firstRound(f, [finding("", SCOPED)]);
+  repaired(f, UNRELATED_EDIT);
+  const out = nextRound(f);
+  assert.equal(out.rechecks[0].state, "open");
+  assert.ok(out.rechecks[0].reason.includes('calc.ts:1: "n * 2"'), out.rechecks[0].reason);
+  assert.deepEqual(out.required.map((entry) => [entry.key, entry.in_scope]), [["1-self-1", [CALC_MATCH]]]);
+});
+
+test("the out_of_scope read back from launch.json is subtracted in the next round, so a recorded out-of-scope match of the same file and text keeps the finding from staying open", () => {
+  const f = proofImplemented();
+  firstRound(f, [finding("", SCOPED)]);
+  rewriteLaunch(f, (stored) => {
+    const reviews = stored.reviews as Record<string, unknown>[];
+    const last = reviews[reviews.length - 1];
+    const required = (last.required as Record<string, unknown>[]).map((entry) => ({ ...entry, out_of_scope: [{ ...CALC_MATCH, line: 9, end_line: 9 }] }));
+    return { ...stored, reviews: [...reviews.slice(0, -1), { ...last, required }] };
+  });
+  repaired(f, UNRELATED_EDIT);
+  assert.deepEqual(nextRound(f).rechecks.map(({ key, state }) => [key, state]), [["1-self-1", "fixed"]]);
+});

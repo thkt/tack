@@ -12,6 +12,8 @@ export type Proof = { kind: "test"; path: string; content: string } | { kind: "a
 export interface Match {
   file: string;
   text: string;
+  line: number;
+  end_line: number;
 }
 
 export type UnrunnableReason = "expand" | "path" | "not-bun" | "install" | "timeout" | "no-testcase" | "no-ast-grep" | "rule" | "error";
@@ -198,13 +200,20 @@ const judgeTest = async (work: string, root: string, path: string, content: stri
   return unrunnable("no-testcase", ran.output);
 };
 
+type ScannedMatch = { file?: unknown; text?: unknown; range?: { start?: { line?: unknown }; end?: { line?: unknown } } } | null;
+
+const matchOf = (entry: ScannedMatch): Match | null => {
+  const start = entry?.range?.start?.line;
+  const end = entry?.range?.end?.line;
+  if (typeof entry?.file !== "string" || typeof entry.text !== "string" || typeof start !== "number" || typeof end !== "number") return null;
+  return { file: entry.file, text: entry.text, line: start + 1, end_line: end + 1 };
+};
+
 const matchesOf = (stdout: string): Match[] | null => {
   try {
     const parsed: unknown = JSON.parse(stdout);
     if (!Array.isArray(parsed)) return null;
-    const matches = parsed.map((entry: { file?: unknown; text?: unknown } | null) =>
-      typeof entry?.file === "string" && typeof entry.text === "string" ? { file: entry.file, text: entry.text } : null,
-    );
+    const matches = parsed.map(matchOf);
     return matches.every((match) => match !== null) ? (matches as Match[]) : null;
   } catch {
     return null;
@@ -228,10 +237,11 @@ const astGrepCommand = (): string[] => {
   return startsWithShebang(bundled) ? [process.execPath, bundled] : [bundled];
 };
 
-const judgeAstGrep = async (work: string, root: string, rule: string): Promise<Judgment> => {
+const judgeAstGrep = async (work: string, root: string, rule: string, paths: string[] = []): Promise<Judgment> => {
   const yml = join(work, "rule.yml");
   writeFileSync(yml, rule);
-  const ran = await runGroup([...astGrepCommand(), "scan", "--rule", yml, "--json=compact"], root, msFromEnv("LAUNCH_PROOF_TIMEOUT_MS", DEFAULT_TIMEOUT_MS), true);
+  const only = paths.length === 0 ? [] : ["--", ...paths];
+  const ran = await runGroup([...astGrepCommand(), "scan", "--rule", yml, "--json=compact", ...only], root, msFromEnv("LAUNCH_PROOF_TIMEOUT_MS", DEFAULT_TIMEOUT_MS), true);
   if ("error" in ran) return unrunnable("no-ast-grep", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const matches = ran.code === 0 ? matchesOf(ran.stdout) : null;
@@ -239,8 +249,7 @@ const judgeAstGrep = async (work: string, root: string, rule: string): Promise<J
   return { verdict: matches.length > 0 ? "fails" : "passes", output: ran.output, matches };
 };
 
-export const runProof = async (repo: string, tree: string, proof: Proof): Promise<Judgment> => {
-  if (proof.kind === "test" && !isProofPath(proof.path)) return unrunnable("path", "");
+const judgeInTree = async (repo: string, tree: string, judge: (work: string, root: string) => Promise<Judgment>): Promise<Judgment> => {
   let work: string;
   try {
     work = mkdtempSync(join(process.env.LAUNCH_PROOF_DIR || tmpdir(), "launch-proof-"));
@@ -251,8 +260,7 @@ export const runProof = async (repo: string, tree: string, proof: Proof): Promis
   try {
     const failed = expandTree(repo, tree, work);
     if (failed !== null) return unrunnable("expand", failed);
-    const root = join(work, "tree");
-    return proof.kind === "test" ? await judgeTest(work, root, proof.path, proof.content) : await judgeAstGrep(work, root, proof.rule);
+    return await judge(work, join(work, "tree"));
   } catch (error) {
     return unrunnable("error", tailOf((error as Error).message));
   } finally {
@@ -263,6 +271,16 @@ export const runProof = async (repo: string, tree: string, proof: Proof): Promis
     proofDirs.delete(work);
   }
 };
+
+export const runProof = async (repo: string, tree: string, proof: Proof): Promise<Judgment> => {
+  if (proof.kind === "test" && !isProofPath(proof.path)) return unrunnable("path", "");
+  return judgeInTree(repo, tree, (work, root) =>
+    proof.kind === "test" ? judgeTest(work, root, proof.path, proof.content) : judgeAstGrep(work, root, proof.rule),
+  );
+};
+
+export const scanTree = (repo: string, tree: string, rule: string, paths: string[]): Promise<Judgment> =>
+  judgeInTree(repo, tree, (work, root) => judgeAstGrep(work, root, rule, paths));
 
 export const introducedMatches = (base: Match[], current: Match[]): Match[] => {
   const remaining = new Map<string, number>();

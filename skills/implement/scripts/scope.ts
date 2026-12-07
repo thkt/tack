@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
+import { outputOf } from "./launch-state.ts";
 import { type Match, scanTree } from "./proof.ts";
 
 export interface Lines {
@@ -13,6 +14,8 @@ interface Changed {
 }
 
 export type Scope = Map<string, Lines[]>;
+
+export type Found = { scope: Scope } | { failed: string };
 
 const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
 const DIFF_BUFFER = 256 * 1024 * 1024;
@@ -66,14 +69,17 @@ const innermost = (functions: Lines[], from: number, to: number): Lines[] => {
   return [containing.reduce((narrowest, next) => (next.end_line - next.line < narrowest.end_line - narrowest.line ? next : narrowest))];
 };
 
-export const scopeOf = async (repo: string, base: string, tree: string): Promise<Scope> => {
+export const scopeOf = async (repo: string, base: string, tree: string): Promise<Found> => {
   const args = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, tree];
   const diff = spawnSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: DIFF_BUFFER });
-  if (diff.status !== 0) return new Map();
+  if (diff.status !== 0) return { failed: `git diff from ${base} to ${tree} did not exit with 0: ${outputOf(diff)}` };
   const changed = changedIn(diff.stdout);
   const sources = [...changed.keys()].filter((path) => FUNCTION_SOURCE.test(path));
   const scanned = sources.length === 0 ? null : await scanTree(repo, tree, FUNCTION_RULE, sources);
-  const functions = scanned?.verdict === "fails" ? (scanned.matches ?? []) : [];
+  if (scanned?.verdict === "unrunnable") {
+    return { failed: `ast-grep scan of the functions in ${tree} could not run (${scanned.reason}): ${scanned.output}` };
+  }
+  const functions = scanned?.matches ?? [];
   const scope: Scope = new Map();
   for (const [path, { lines, gaps }] of changed) {
     const own = functions.filter((found) => found.file === path);
@@ -83,7 +89,7 @@ export const scopeOf = async (repo: string, base: string, tree: string): Promise
       ...gaps.flatMap((gap) => innermost(own, gap, gap + 1)),
     ]);
   }
-  return scope;
+  return { scope };
 };
 
 export const isInScope = (scope: Scope, { file, line, end_line }: Match): boolean =>

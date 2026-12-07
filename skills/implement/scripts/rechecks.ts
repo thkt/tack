@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { objectOf, outputOf, type Problem } from "./launch-state.ts";
 import { introducedMatches, type Judgment, type Match, runProof } from "./proof.ts";
-import { pathOfHeader } from "./scope.ts";
+import { type Found, isInScope, pathOfHeader } from "./scope.ts";
 import { type ProofField, proofOf } from "./treatments.ts";
 
 export type RecheckState = "fixed" | "open" | "unrunnable";
@@ -12,6 +12,8 @@ export interface Recheck {
   state: RecheckState;
   current: Judgment;
   reason: string;
+  in_scope?: Match[];
+  out_of_scope?: Match[];
 }
 
 const IGNORE_MARK = "ast-grep-ignore";
@@ -125,41 +127,27 @@ const IN_SCOPE_GONE = "The matches of the proof on the changed lines and in the 
 const inScopeSentence = (remaining: Match[]): string =>
   `The ast-grep proof that made the finding required still has ${remaining.length} match${remaining.length === 1 ? "" : "es"} on the changed lines or in the functions that contain them, or that the base commit did not have, on the current tree: ${remaining.map(({ file, line, text }) => `${file}:${line}: ${JSON.stringify(text)}`).join("; ")}.`;
 
-const matchKey = ({ file, text }: Match): string => JSON.stringify([file, text]);
-
-const countsOf = (matches: Match[]): Map<string, number> => {
-  const counts = new Map<string, number>();
-  for (const match of matches) counts.set(matchKey(match), (counts.get(matchKey(match)) ?? 0) + 1);
-  return counts;
+const inScopeRecheck = (key: string, entry: Record<string, unknown>, now: Judgment, found: Found): Recheck => {
+  if ("failed" in found) {
+    return { key, state: "unrunnable", current: now, reason: `launch.ts could not find the changed lines and the functions that contain them: ${found.failed}` };
+  }
+  const matches = now.verdict === "fails" ? (now.matches ?? []) : [];
+  const inScope = matches.filter((match) => isInScope(found.scope, match));
+  const introduced = new Set(introducedMatches(baseMatchesOf(entry.base), matches));
+  const remaining = matches.filter((match) => introduced.has(match) || inScope.includes(match));
+  const split = { in_scope: inScope, out_of_scope: matches.filter((match) => !inScope.includes(match)) };
+  if (remaining.length === 0) return { key, state: "fixed", current: now, reason: IN_SCOPE_GONE, ...split };
+  return { key, state: "open", current: now, reason: inScopeSentence(remaining), ...split };
 };
 
-const remainingInScope = (entry: Record<string, unknown>, inScope: Match[], now: Match[]): Match[] => {
-  const scoped = countsOf(inScope);
-  const outside = countsOf(Array.isArray(entry.out_of_scope) ? (entry.out_of_scope as Match[]) : []);
-  const present = countsOf(now);
-  const kept = new Map([...scoped].map(([key, count]) => [key, Math.min(Math.max((present.get(key) ?? 0) - (outside.get(key) ?? 0), 0), count)]));
-  const remaining = new Set(
-    now.filter((match) => {
-      const left = kept.get(matchKey(match)) ?? 0;
-      if (left === 0) return false;
-      kept.set(matchKey(match), left - 1);
-      return true;
-    }),
-  );
-  for (const match of introducedMatches(baseMatchesOf(entry.base), now)) remaining.add(match);
-  return now.filter((match) => remaining.has(match));
-};
+const isScoped = (entry: Record<string, unknown>): boolean => entry.basis === "in-scope" && Array.isArray(entry.in_scope);
 
-export const recheckOf = (entry: Record<string, unknown>, now: Judgment): Recheck => {
+export const recheckOf = async (entry: Record<string, unknown>, now: Judgment, scope: () => Promise<Found>): Promise<Recheck> => {
   const key = String(entry.key);
   if (now.verdict === "unrunnable") return { key, state: "unrunnable", current: now, reason: now.reason };
-  if (now.verdict === "passes") return { key, state: "fixed", current: now, reason: PASSES_NOW };
+  if (now.verdict === "passes") return { key, state: "fixed", current: now, reason: PASSES_NOW, ...(isScoped(entry) ? { out_of_scope: [] } : {}) };
   if (objectOf(entry.proof)?.kind === "test") return { key, state: "open", current: now, reason: TEST_FAILS_NOW };
-  if (entry.basis === "in-scope" && Array.isArray(entry.in_scope)) {
-    const remaining = remainingInScope(entry, entry.in_scope as Match[], now.matches ?? []);
-    if (remaining.length === 0) return { key, state: "fixed", current: now, reason: IN_SCOPE_GONE };
-    return { key, state: "open", current: now, reason: inScopeSentence(remaining) };
-  }
+  if (isScoped(entry)) return inScopeRecheck(key, entry, now, await scope());
   const base = baseMatchesOf(entry.base);
   const madeRequired = introducedMatches(base, matchesOf(entry.current)).length > 0;
   const remaining = madeRequired ? introducedMatches(base, now.matches ?? []) : (now.matches ?? []);
@@ -167,11 +155,11 @@ export const recheckOf = (entry: Record<string, unknown>, now: Judgment): Rechec
   return { key, state: "open", current: now, reason: remainingSentence(remaining) };
 };
 
-export const recheckAll = async (root: string, tree: string, entries: Record<string, unknown>[]): Promise<Recheck[]> => {
+export const recheckAll = async (root: string, tree: string, entries: Record<string, unknown>[], scope: () => Promise<Found>): Promise<Recheck[]> => {
   const rechecks: Recheck[] = [];
   for (const entry of entries) {
     const now = await runProof(root, tree, proofOf(entry.proof as ProofField));
-    rechecks.push(recheckOf(entry, now));
+    rechecks.push(await recheckOf(entry, now, scope));
   }
   return rechecks;
 };

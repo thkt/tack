@@ -8,7 +8,7 @@ import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitOntoOf
 import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePrompt, earlierParagraph, recheckedParagraph, INDEPENDENT_JUDGING_SCHEMA, INDEPENDENT_REVIEW_SCHEMA, independentOpening, type IssueText, JUDGE_EARLIER, JUDGING_SCHEMA, notAcceptedPrompt, notCapturedParagraph, checkFailedPrompt, commitMessageOf, promptFor, PUBLISHED_FIELDS, repairPrompt, replyParagraph, rereadPrompt, resumePrompt, REVIEW_SCHEMA, REVIEW_TOOLS, reviewPrompt, ROLES, selfOpening, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkTurn, failedCheckOf } from "./check.ts";
 import { capture, captureDecisionOf, captureLocationOf, captureStateOf, filesOf, hasPlaywrightConfig, lastPassedOf, MEDIA_DIR } from "./capture.ts";
-import { type Scope, scopeOf } from "./scope.ts";
+import { type Found, scopeOf } from "./scope.ts";
 import { basisOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
 import { type Recheck, recheckAll, sortEarlier, suppressionOf } from "./rechecks.ts";
 
@@ -464,7 +464,12 @@ const requiredAfter = (
 ) => {
   const carried = earlier.flatMap((entry): Record<string, unknown>[] => {
     const rechecked = settled.find((recheck) => recheck.key === entry.key);
-    if (rechecked !== undefined) return rechecked.state === "open" ? [{ ...entry, reopened: [{ side: "launch", reason: rechecked.reason }] }] : [];
+    if (rechecked !== undefined) {
+      if (rechecked.state !== "open") return [];
+      const { in_scope, out_of_scope } = rechecked;
+      const scoped = in_scope === undefined ? {} : { in_scope, out_of_scope };
+      return [{ ...entry, reopened: [{ side: "launch", reason: rechecked.reason }], ...scoped }];
+    }
     const reopened = SIDES.flatMap((judge) =>
       reviews[judge].previous
         .filter((judgment) => judgment.key === entry.key && judgment.state === "open")
@@ -505,10 +510,10 @@ const treeChanged = (tree: string | null, after: string | null, what: string): P
 const changeDuringReviews = (tree: string | null, after: string | null, launch: Launch, worktree: string): Problem | null =>
   treeChanged(tree, after, "them") ?? issueChange(launch, worktree);
 
-const treatAll = async (root: string, tree: string, base: string, body: string, reviews: Record<Side, Review>): Promise<Record<Side, Treated[]>> => {
+const treatAll = async (
+  root: string, tree: string, base: string, body: string, reviews: Record<Side, Review>, scope: () => Promise<Found>,
+): Promise<Record<Side, Treated[]>> => {
   const treated: Record<Side, Treated[]> = { self: [], independent: [] };
-  let changed: Promise<Scope> | null = null;
-  const scope = () => (changed ??= scopeOf(root, base, tree));
   for (const side of SIDES) {
     for (const finding of reviews[side].findings) treated[side].push(await treat(root, tree, base, body, finding, scope));
   }
@@ -566,7 +571,9 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     if (suppressed !== null) return stop(suppressed.reason, suppressed.detail);
   }
   const sorted = sortEarlier(required, last?.issue_digest !== launch.issue_digest);
-  const rerun = await recheckAll(gate.root, tree as string, sorted.byProof);
+  let found: Promise<Found> | null = null;
+  const scope = () => (found ??= scopeOf(gate.root, launch.base, tree as string));
+  const rerun = await recheckAll(gate.root, tree as string, sorted.byProof, scope);
   const changedByRechecks = headMoved(head, headOf(gate.root)) ?? treeChanged(tree, treeHash(gate.root), "the proofs ran again");
   if (changedByRechecks !== null) return stop(changedByRechecks.reason, changedByRechecks.detail, { rechecks: rerun });
   const settled = rerun.filter((recheck) => recheck.state !== "unrunnable");
@@ -618,7 +625,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const changedAfter = changeDuringReviews(tree, treeHash(gate.root), launch, worktree);
   if (changedAfter !== null) return stop(changedAfter.reason, changedAfter.detail, { reviews: readable });
 
-  const treated = await treatAll(gate.root, tree as string, launch.base, body, reviews);
+  const treated = await treatAll(gate.root, tree as string, launch.base, body, reviews, scope);
   const treatedReviews: Record<Side, Review> = {
     self: { ...reviews.self, treatments: treated.self },
     independent: { ...reviews.independent, treatments: treated.independent },

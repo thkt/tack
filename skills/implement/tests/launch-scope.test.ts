@@ -26,6 +26,8 @@ const BASE_FILES: Record<string, string> = {
   "nine.ts": "export function f() {\n  const a = 1;\n  six(0);\n  return a;\n}\nexport function g() {\n  six(0);\n}\n",
   "ten.ts": "export function f() {\n  const a = 1;\n  seven(0);\n  return a;\n}\n",
   "only.ts": "eight(1);\n",
+  "twelve.ts": "export function f() {\n  const a = 1;\n  nine(0);\n  return a;\n}\nexport function g() {\n  nine(0);\n}\n",
+  "thirteen.ts": "export function f() {\n  const a = 1;\n  ten(0);\n  return a;\n}\nexport function g() {\n  ten(0);\n}\n",
 };
 
 const CHANGED_FILES: Record<string, string> = {
@@ -38,12 +40,16 @@ const CHANGED_FILES: Record<string, string> = {
   "nine.ts": BASE_FILES["nine.ts"].replace("const a = 1", "const a = 2"),
   "ten.ts": BASE_FILES["ten.ts"].replace("const a = 1", "const a = 2"),
   "only.ts": "eight(1);\nconst later = 0;\n",
+  "twelve.ts": BASE_FILES["twelve.ts"].replace("const a = 1", "const a = 2"),
+  "thirteen.ts": BASE_FILES["thirteen.ts"].replace("const a = 1", "const a = 2"),
 };
 
 const REPAIRED_FILES: Record<string, string> = {
   "one.ts": CHANGED_FILES["one.ts"].replace("  one(n);\n", ""),
   "nine.ts": CHANGED_FILES["nine.ts"].replace("  six(0);\n  return a;", "  return a;"),
   "ten.ts": CHANGED_FILES["ten.ts"].replace("seven(0)", "seven(1)"),
+  "twelve.ts": CHANGED_FILES["twelve.ts"].replace("  nine(0);\n}", "}"),
+  "thirteen.ts": CHANGED_FILES["thirteen.ts"].replace("  ten(0);\n  return a;", "  return a;").replace("export function g() {\n", "export function g() {\n  const b = 1;\n"),
 };
 
 const root = mkdtempSync(join(tmpdir(), "launch-scope-"));
@@ -147,11 +153,11 @@ test("an ast-grep proof matching what the change added is proven and does not as
   assert.equal(scopeCalls, before);
 });
 
-const recheckAfterRepair = async (rule: string, tree: string) => {
+const recheckAfterRepair = async (rule: string, tree: string, scopeBase = base) => {
   const treated = await treatedBy(rule);
   assert.equal(treated.treatment, "in-scope");
   const entry = { key: "1-self-1", proof: findingOf(rule).proof, basis: "in-scope", ...treated };
-  return recheckOf(JSON.parse(JSON.stringify(entry)), await runProof(repo, tree, { kind: "ast-grep", rule }));
+  return recheckOf(JSON.parse(JSON.stringify(entry)), await runProof(repo, tree, { kind: "ast-grep", rule }), () => scopeOf(repo, scopeBase, tree));
 };
 
 test("a repair that removes the in-scope match and leaves the out-of-scope match is fixed", async () => {
@@ -175,4 +181,54 @@ test("a repair that rewrites the text of the in-scope match into another match o
   const recheck = await recheckAfterRepair(callRule("seven"), repaired);
   assert.equal(recheck.state, "open");
   assert.ok(recheck.reason.includes('ten.ts:3: "seven(1)"'), recheck.reason);
+});
+
+test("a repair that removes only the match in the unchanged function leaves the match of the changed function, so the finding stays open", async () => {
+  const recheck = await recheckAfterRepair(callRule("nine"), repaired);
+  assert.equal(recheck.state, "open");
+  assert.ok(recheck.reason.includes('twelve.ts:3: "nine(0)"'), recheck.reason);
+});
+
+test("a repair that changes another function holding an out-of-scope match brings that match into scope, so the finding is open and its in_scope holds that match", async () => {
+  const recheck = await recheckAfterRepair(callRule("ten"), repaired);
+  assert.equal(recheck.state, "open");
+  assert.deepEqual(recheck.in_scope, [{ file: "thirteen.ts", text: "ten(0)", line: 7, end_line: 7 }]);
+  assert.deepEqual(recheck.out_of_scope, []);
+});
+
+test("the recheck of an in-scope finding splits the matches of the current tree by the scope found again, and holds the outside ones as out_of_scope", async () => {
+  const recheck = await recheckAfterRepair(callRule("one"), repaired);
+  assert.deepEqual([recheck.in_scope, recheck.out_of_scope], [[], [{ file: "other.ts", text: "one(9)", line: 1, end_line: 1 }]]);
+});
+
+test("the recheck of an in-scope finding is unrunnable, not fixed, when git diff cannot find the changed lines, and the reason names git diff", async () => {
+  const recheck = await recheckAfterRepair(callRule("one"), repaired, "0123456789abcdef0123456789abcdef01234567");
+  assert.equal(recheck.state, "unrunnable");
+  assert.ok(recheck.reason.includes("could not find the changed lines") && recheck.reason.includes("git diff"), recheck.reason);
+});
+
+test("the recheck of an in-scope finding is unrunnable when ast-grep cannot scan the functions", async () => {
+  const saved = process.env.LAUNCH_AST_GREP;
+  const rule = callRule("one");
+  const treated = await treatedBy(rule);
+  const now = await runProof(repo, repaired, { kind: "ast-grep", rule });
+  process.env.LAUNCH_AST_GREP = join(root, "no-such-ast-grep");
+  try {
+    const recheck = await recheckOf({ key: "k", proof: findingOf(rule).proof, basis: "in-scope", ...treated }, now, () => scopeOf(repo, base, repaired));
+    assert.equal(recheck.state, "unrunnable");
+    assert.ok(recheck.reason.includes("ast-grep scan of the functions"), recheck.reason);
+  } finally {
+    if (saved === undefined) delete process.env.LAUNCH_AST_GREP;
+    else process.env.LAUNCH_AST_GREP = saved;
+  }
+});
+
+test("the recheck of an in-scope finding whose proof now passes is fixed with an empty out_of_scope and does not find the scope", async () => {
+  let asked = 0;
+  const entry = { key: "k", proof: findingOf(callRule("one")).proof, basis: "in-scope", in_scope: [], out_of_scope: [] };
+  const recheck = await recheckOf(entry, { verdict: "passes", output: "" }, () => {
+    asked += 1;
+    return scopeOf(repo, base, repaired);
+  });
+  assert.deepEqual([recheck.state, recheck.out_of_scope, asked], ["fixed", [], 0]);
 });

@@ -129,10 +129,11 @@ test("the repair prompt and the earlier-findings paragraph explain the in-scope 
   }
 });
 
-test("the repair prompt says an in-scope finding is fixed once no in_scope match and no match the base lacks remains, whatever remains out of scope", () => {
+test("the repair prompt says an in-scope finding is judged by the scope found again, whatever remains out of scope", () => {
   const prompt = repairPrompt(ISSUE, BASE, "{}");
-  assert.ok(prompt.includes("A finding whose `basis` is `in-scope` is fixed when no match of its `in_scope` remains on the current tree"), prompt);
-  assert.ok(prompt.includes("a match that remains outside (`out_of_scope`) does not keep it open"), prompt);
+  for (const phrase of ["For a finding whose `basis` is `in-scope`, launch.ts finds again the lines the change added or changed", "Matches outside them (`out_of_scope`) do not change the judgment"]) {
+    assert.ok(prompt.includes(phrase), phrase);
+  }
 });
 
 test("the review prompt puts the in-scope row after the proven ast-grep row and before the preexisting row", () => {

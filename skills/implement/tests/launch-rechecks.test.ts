@@ -403,15 +403,63 @@ test("an in-scope finding whose in-scope match the repair left is open, stays re
   assert.deepEqual(out.required.map((entry) => [entry.key, entry.in_scope]), [["1-self-1", [CALC_MATCH]]]);
 });
 
-test("the out_of_scope read back from launch.json is subtracted in the next round, so a recorded out-of-scope match of the same file and text keeps the finding from staying open", () => {
-  const f = proofImplemented();
-  firstRound(f, [finding("", SCOPED)]);
+const BUNDLED_AST_GREP = join(import.meta.dirname, "..", "..", "..", "node_modules", "@ast-grep", "cli", "ast-grep");
+
+const countingAstGrep = (f: Fixture): { path: string; log: string } => {
+  const path = join(f.root, "counting-ast-grep");
+  const log = join(f.logs, "function-scans");
+  const runner = readFileSync(BUNDLED_AST_GREP).subarray(0, 2).toString("latin1") === "#!" ? `"${process.execPath}" "${BUNDLED_AST_GREP}"` : `"${BUNDLED_AST_GREP}"`;
+  writeFileSync(path, `#!/bin/sh\nif /usr/bin/grep -q "id: function-TypeScript" "$3"; then echo scan >> "${log}"; fi\nexec ${runner} "$@"\n`, { mode: 0o755 });
+  return { path, log };
+};
+
+const withRequired = (f: Fixture, change: (entry: Record<string, unknown>) => Record<string, unknown>): void =>
   rewriteLaunch(f, (stored) => {
     const reviews = stored.reviews as Record<string, unknown>[];
     const last = reviews[reviews.length - 1];
-    const required = (last.required as Record<string, unknown>[]).map((entry) => ({ ...entry, out_of_scope: [{ ...CALC_MATCH, line: 9, end_line: 9 }] }));
-    return { ...stored, reviews: [...reviews.slice(0, -1), { ...last, required }] };
+    return { ...stored, reviews: [...reviews.slice(0, -1), { ...last, required: (last.required as Record<string, unknown>[]).map(change) }] };
   });
+
+test("after launch.json is read again, the next round judges an in-scope finding by its basis, its base, and the scope found again, not by the recorded in_scope and out_of_scope", () => {
+  const f = proofImplemented();
+  firstRound(f, [finding("", SCOPED)]);
+  withRequired(f, (entry) => ({ ...entry, in_scope: [], out_of_scope: [CALC_MATCH, A_MATCH] }));
   repaired(f, UNRELATED_EDIT);
-  assert.deepEqual(nextRound(f).rechecks.map(({ key, state }) => [key, state]), [["1-self-1", "fixed"]]);
+  const out = nextRound(f);
+  assert.equal(out.rechecks[0].state, "open");
+  assert.deepEqual(out.required.map((entry) => [entry.in_scope, entry.out_of_scope]), [[[CALC_MATCH], [A_MATCH]]]);
+});
+
+test("in one round the rechecks and the treatments share one scope, so launch.ts scans the functions once", () => {
+  const f = proofImplemented();
+  firstRound(f, [finding("", SCOPED)]);
+  repaired(f, UNRELATED_EDIT);
+  const { path, log } = countingAstGrep(f);
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-2", [finding("", SCOPED, "c2")]) } });
+  const result = run(f, ["review", "--worktree", worktreeOf(f)], { LAUNCH_AST_GREP: path });
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  const out = outputOf(result) as unknown as Out;
+  assert.deepEqual(out.rechecks.map(({ state }) => state), ["open"]);
+  assert.deepEqual(out.required.map((entry) => [entry.key, entry.basis]), [["1-self-1", "in-scope"], ["2-self-1", "in-scope"]]);
+  assert.deepEqual(readFileSync(log, "utf8").split("\n").filter(Boolean), ["scan"]);
+});
+
+test("a repair that changes the line of an out-of-scope match brings it into scope, so the finding is open and the next required in_scope holds that match", () => {
+  const f = proofImplemented();
+  firstRound(f, [finding("", SCOPED)]);
+  repaired(f, "printf 'export const double = (n: number): number => n + n;\\n' > calc.ts\nprintf 'console.log(1); void 0;\\n' > a.ts\n");
+  const out = nextRound(f);
+  assert.equal(out.rechecks[0].state, "open");
+  assert.ok(out.rechecks[0].reason.includes('a.ts:1: "console.log(1)"'), out.rechecks[0].reason);
+  assert.deepEqual(out.required.map((entry) => [entry.in_scope, entry.out_of_scope]), [[[A_MATCH], []]]);
+});
+
+test("a repair that adds a line above an out-of-scope match records the match at its new line in the out_of_scope of the recheck", () => {
+  const f = proofImplemented();
+  firstRound(f, [finding("", SCOPED)]);
+  repaired(f, "printf 'export const double = (n: number): number => n + n;\\n' > calc.ts\nprintf 'const z = 0;\\nconsole.log(1);\\n' > a.ts\n");
+  const out = nextRound(f) as Out & { rechecks: (Recheck & { out_of_scope?: unknown })[] };
+  assert.equal(out.rechecks[0].state, "fixed");
+  assert.deepEqual(out.rechecks[0].out_of_scope, [{ ...A_MATCH, line: 2, end_line: 2 }]);
+  assert.deepEqual(lastReview(f).rechecks, out.rechecks);
 });

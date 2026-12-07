@@ -232,10 +232,10 @@ export const INDEPENDENT_JUDGING_SCHEMA = requiredObject({ ...JUDGING_SCHEMA.pro
 const REVIEW_POINTS = `Assess four separate things:
 1. Code: correctness at the input boundaries, state written to disk, behavior when something fails, and concrete redundancy (the same file read or the same judgment computed twice).
 2. Requirements and scope: every item the Issue scopes is present and behaves as the Issue's tables say, and nothing the Issue lists as out of scope changed. Check each sentence the Issue says to insert verbatim against the Issue mechanically.
-3. Tests: each done condition in the Issue has a test that would fail if the behavior were removed. Run the targeted tests. For at least two tests, break the code in a temporary copy to show the test fails, and say what you broke.
+3. Tests: each done condition in the Issue has a test that would fail if the behavior were removed. Run the targeted tests.
 4. Documentation and repository rules that apply to the changed files. Read the repository's instruction files, such as CLAUDE.md and AGENTS.md and the rules they point to, to find them.`;
 
-const reviewClosing = (scratch: string): string => `Do not edit any file in this worktree. Do not commit. Scratch files go under ${scratch}, a directory launch.ts made for this review alone.
+const REVIEW_CLOSING = `Do not edit any file in this worktree. Do not commit. Do not copy this worktree or write files outside it to try a proof. launch.ts runs every proof itself.
 
 Give the result through the structured output. \`findings\` lists every finding. \`location\` is \`file:line\`, or an empty string when no line applies. \`condition\` is the input or state that triggers the finding, \`problem\` is what goes wrong, and \`action\` is what to do. \`verified\` says what you checked and how. An empty \`findings\` is a valid result.
 
@@ -257,7 +257,7 @@ launch.ts runs each proof on the current tree, and on the base commit only when 
 9. The proof also fails on the base commit: not required (\`preexisting\`).
 10. The proof cannot run on the base commit: not required (\`base-unrunnable\`).
 
-A proof can also show a mistake in behavior the change added. Such a proof fails on the base commit too, so cite the line of the Issue in \`quote\` for it. When you can write files and run commands, confirm in a copy under ${scratch}, before you give the result, that each proof fails on the current tree.`;
+A proof can also show a mistake in behavior the change added. Such a proof fails on the base commit too, so cite the line of the Issue in \`quote\` for it.`;
 
 export const PUBLISHED_FIELDS = `The pull request body publishes these fields of your result: \`assessments\`, \`documents\`, \`handoff\`, the \`reason\` of each judgment in \`previous\`, and \`condition\`, \`problem\`, and \`action\` of each finding. Write all of them in the language the Issue body is written in.
 
@@ -315,5 +315,5 @@ export const capturedParagraph = (mediaDir: string, files: unknown, changedAfter
 export const notCapturedParagraph = (mediaDir: string, base: string): string =>
   `launch.ts did not capture this change, because the change touches no capture-related file (a screen file, the capture spec, a Playwright config file, or a file under ${mediaDir}/). Any media under ${mediaDir}/ are unchanged from commit ${base}.`;
 
-export const reviewPrompt = (opening: string, captured: string[], judging: string[], published: string[], scratch: string): string =>
-  [opening, ...captured, ...judging, REVIEW_POINTS, ...published, reviewClosing(scratch)].join("\n\n");
+export const reviewPrompt = (opening: string, captured: string[], judging: string[], published: string[]): string =>
+  [opening, ...captured, ...judging, REVIEW_POINTS, ...published, REVIEW_CLOSING].join("\n\n");

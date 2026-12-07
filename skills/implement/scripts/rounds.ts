@@ -1,7 +1,5 @@
 /// <reference types="node" />
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { git, LAUNCH_FILE, readJson, treeHash } from "../../../hooks/_lib/gate_record.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
@@ -427,30 +425,6 @@ const runReview = async (provider: Provider, run: ChildRun, { keys, published, b
   return answered;
 };
 
-const scratchDirs = new Set<string>();
-
-export const removeScratchDirs = (): void => {
-  for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
-  scratchDirs.clear();
-};
-
-const reviewScratchDir = (): string => {
-  const parent = process.env.LAUNCH_SCRATCH_PARENT || `/tmp/claude/claude-${userInfo().uid}`;
-  mkdirSync(parent, { recursive: true });
-  const dir = mkdtempSync(join(parent, "launch-review-"));
-  scratchDirs.add(dir);
-  return dir;
-};
-
-const runReviewIn = async (scratch: string, ...args: Parameters<typeof runReview>): Promise<Review | string> => {
-  try {
-    return await runReview(...args);
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-    scratchDirs.delete(scratch);
-  }
-};
-
 const shownReviewOf = ({ thread_usage: _recorded, ...shown }: Review) => shown;
 
 const recordOf = ({ session_id, findings, treatments, previous, verified, assessments, documents, handoff, usage, thread_usage }: Review) => ({
@@ -619,22 +593,18 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const common = { model, effort, cwd: worktree, timeoutMs: CHILD_TIMEOUT_MS, tools: REVIEW_TOOLS };
   const selfSchema = keys === null ? REVIEW_SCHEMA : JUDGING_SCHEMA;
   const independentSchema = keys === null ? INDEPENDENT_REVIEW_SCHEMA : INDEPENDENT_JUDGING_SCHEMA;
-  const selfScratch = reviewScratchDir();
-  const independentScratch = reviewScratchDir();
-  const selfPrompt = reviewPrompt(selfOpening(launch.issue, issueText, launch.base), capturedParagraphs, [...judging, ...closing], [], selfScratch);
+  const selfPrompt = reviewPrompt(selfOpening(launch.issue, issueText, launch.base), capturedParagraphs, [...judging, ...closing], []);
   const independentJudging = [...judging, ...(reply === null ? [] : [replyParagraph(reply)]), ...closing];
   const independentOpened = independentOpening(launch.issue, launch.repository, issueText, launch.base);
-  const independentPrompt = reviewPrompt(independentOpened, capturedParagraphs, independentJudging, [PUBLISHED_FIELDS], independentScratch);
+  const independentPrompt = reviewPrompt(independentOpened, capturedParagraphs, independentJudging, [PUBLISHED_FIELDS]);
   const { body } = issueText;
   const [self, independent] = await Promise.all([
-    runReviewIn(
-      selfScratch,
+    runReview(
       provider,
       { ...common, schema: selfSchema, prompt: selfPrompt, resume: implemented, fork: true },
       { keys, published: null, body, launchPath, baseline: baselineOf(stored, implemented) },
     ),
-    runReviewIn(
-      independentScratch,
+    runReview(
       provider,
       { ...common, schema: independentSchema, prompt: independentPrompt },
       { keys, published: publishedCheck(gate.root, tree), body, launchPath, baseline: NO_USAGE },

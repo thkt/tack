@@ -24,7 +24,6 @@ import {
   waitFor,
   worktreeOf,
   removeCreatedRootsAfterAll,
-  scratchParentOf,
 } from "./_launch-fixture.ts";
 
 import { assertGrandchildEnded, cleanGrandchild, isAlive, skipIfPsUnavailable, spawnGrandchild, waitForChildExit } from "./_session-fixture.ts";
@@ -169,7 +168,7 @@ const endHanging = (f: Fixture): void => {
 };
 
 const launchEnvOf = (f: Fixture, extra: Record<string, string> = {}) =>
-  isolatedEnv({ PATH: `${f.bin}:${process.env.PATH}`, LOGS: f.logs, NODE: process.execPath, LAUNCH_CAPTURE_ADAPTER: join(f.bin, FAKE_ADAPTER), LAUNCH_SCRATCH_PARENT: scratchParentOf(f), ...extra });
+  isolatedEnv({ PATH: `${f.bin}:${process.env.PATH}`, LOGS: f.logs, NODE: process.execPath, LAUNCH_CAPTURE_ADAPTER: join(f.bin, FAKE_ADAPTER), ...extra });
 
 const IMPLEMENTED: CodexTurn = { thread: "t-impl", change: true, message: "implemented the change" };
 
@@ -640,7 +639,7 @@ test("launch.ts passes -m to codex only when --model is given", () => {
   assert.equal(args[args.indexOf("-m") + 1], "gpt-5.5");
 });
 
-test("after launch.ts is ended by SIGTERM while both review codex runs wait, its TMPDIR holds no launch-codex-schema- directory, its scratch parent holds no launch-review- directory, and both codex runs end", async () => {
+test("after launch.ts is ended by SIGTERM while both review codex runs wait, its TMPDIR holds no launch-codex-schema- directory and both codex runs end", async () => {
   const f = codexImplemented();
   const temp = join(f.root, "launch-tmp");
   mkdirSync(temp);
@@ -648,15 +647,12 @@ test("after launch.ts is ended by SIGTERM while both review codex runs wait, its
   const child = spawn(SCRIPT, ["review", "--worktree", worktreeOf(f)], { stdio: ["ignore", "ignore", "ignore"], env: launchEnvOf(f, { TMPDIR: temp }) });
   const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
   const schemaDirs = () => readdirSync(temp).filter((name) => name.startsWith("launch-codex-schema-"));
-  const scratchDirs = () => readdirSync(scratchParentOf(f)).filter((name) => name.startsWith("launch-review-"));
   try {
     assert.ok(await waitFor(() => hangingPids(f).length === 2, 20_000), "both review codex runs started");
     assert.equal(schemaDirs().length, 2, "the schema directory of each review exists before the signal");
-    assert.equal(scratchDirs().length, 2, "the scratch directory of each review exists before the signal");
     child.kill("SIGTERM");
     assert.equal(await closed, 143);
     assert.deepEqual(schemaDirs(), []);
-    assert.deepEqual(scratchDirs(), []);
     assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "both codex runs end within 5 seconds");
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");

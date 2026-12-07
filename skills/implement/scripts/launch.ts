@@ -12,7 +12,7 @@ import { isMainModule } from "../../_lib/entry-point.ts";
 import { digestOf, gateAt, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { capture, endCapture } from "./capture.ts";
 import { endProofs } from "./proof.ts";
-import { agree, continueWork, implement, removeScratchDirs, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
+import { agree, continueWork, implement, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
 import { body, publish, publishable, published } from "./publish.ts";
 import { sweepAgeOf, sweepPlacesOf, sweepTempDirs } from "./sweep-temp-dirs.ts";
 
@@ -186,12 +186,12 @@ interface HeldAction {
 
 const HELD_ACTIONS: Record<string, HeldAction> = {
   implement: { flags: CHILD_FLAGS, switches: ["--fresh"], act: implement, end: [endAll, endCapture] },
-  review: { flags: CHILD_FLAGS, act: review, end: [endAll, removeSchemaDirs, removeScratchDirs, endProofs] },
+  review: { flags: CHILD_FLAGS, act: review, end: [endAll, removeSchemaDirs, endProofs] },
   repair: { flags: CHILD_FLAGS, act: repair, end: [endAll, endCapture] },
   agree: { flags: WORKTREE_FLAGS, act: agree },
   reread: { flags: CHILD_FLAGS, act: reread, end: [endAll, endCapture] },
   continue: { flags: CHILD_FLAGS, act: continueWork, end: [endAll, endCapture] },
-  run: { flags: CHILD_FLAGS, act: runRounds, end: [endAll, removeSchemaDirs, removeScratchDirs, endCapture, endProofs] },
+  run: { flags: CHILD_FLAGS, act: runRounds, end: [endAll, removeSchemaDirs, endCapture, endProofs] },
   publishable: { flags: WORKTREE_FLAGS, act: publishable },
   published: { flags: WORKTREE_FLAGS, act: published, end: [endProofs] },
   body: { flags: WORKTREE_FLAGS, act: body },

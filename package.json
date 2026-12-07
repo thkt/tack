@@ -11,10 +11,12 @@
     "check:affected": "bun scripts/rein/runtime.mjs affected",
     "check:classification": "bun scripts/rein/runtime.mjs classification",
     "check:feedback": "bun run lint && bun run check:affected",
-    "check": "bun run lint && bun run check:classification && bun run test"
+    "check": "bun run lint && bun run check:classification && bun run test",
+    "mutation": "bun scripts/rein/runtime.mjs mutation"
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.3",
+    "@mizchi/mutator": "0.5.7",
     "@types/node": "24.19.4",
     "oxlint": "1.95.0"
   }

@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git } from "../../../hooks/_lib/gate_record.ts";
-import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { fileDefects, type Filing } from "./filing.ts";
 import { MEDIA_FILE } from "../harness/scripts/shared/media.ts";
 import { captureDecisionOf, lastPassedOf, MEDIA_DIR } from "./capture.ts";
 import { NO_PLAYWRIGHT_NOTE } from "./prompts.ts";
@@ -307,14 +308,22 @@ const publishedPullOf = (
   return { pull, body: pull.body as string };
 };
 
-export const published = ({ worktree }: WorktreeCall): Result => {
+const filingOf = (worktree: string, facts: PublishFacts, pr: unknown): Filing => ({
+  worktree,
+  pr: String(pr),
+  commit: String(facts.head),
+  publicText: publicTextOf([worktree, ...repoRootOf(worktree)]),
+});
+
+export const published = async ({ worktree }: WorktreeCall): Promise<Result> => {
   const stop = ({ reason, detail }: Problem) => stopped("published", reason, detail);
 
   const facts = publishFactsOf(worktree);
   if ("reason" in facts) return stop(facts);
   const found = publishedPullOf(worktree, facts);
   if ("reason" in found) return stop(found);
-  return recordPublication("published", facts, found.pull, found.body);
+  const result = recordPublication("published", facts, found.pull, found.body);
+  return { ...result, filed: await fileDefects(filingOf(worktree, facts, result.url)) };
 };
 
 const recordPublication = (action: "publish" | "published", facts: PublishFacts, pull: Record<string, unknown>, publicBody: string) => {
@@ -344,13 +353,9 @@ const recordPublication = (action: "publish" | "published", facts: PublishFacts,
 
 const PUBLISHED_INSTEAD = "If this launch opened the pull request, call launch.ts published.";
 const PUBLISHED_AFTER_FIX = "After fixing it on GitHub, call launch.ts published.";
-const STDERR_LIMIT = 500;
 const PR_NUMBER = /^[1-9]\d*$/;
 
 const withSentence = ({ reason, detail }: Problem, sentence: string): Problem => ({ reason, detail: `${detail} ${sentence}` });
-
-const stderrOf = (run: SpawnSyncReturns<string>): string =>
-  oneLine(`${run.stderr ?? ""} ${run.error?.message ?? ""}`).slice(0, STDERR_LIMIT);
 
 const commandFailure = (reason: string, command: string, run: SpawnSyncReturns<string>): Problem => ({
   reason,
@@ -422,12 +427,15 @@ const sharePull = (worktree: string, facts: PublishFacts, { title, bodyFile, bui
   return editPull(worktree, pull.number, repository, bodyFile, media) ?? { created: false, attached: media.length > 0 };
 };
 
-export const publish = ({ worktree }: WorktreeCall): Result => {
+export const publish = async ({ worktree }: WorktreeCall): Promise<Result> => {
   const stop = ({ reason, detail }: Problem) => stopped("publish", reason, detail);
 
   const facts = publishFactsOf(worktree);
   if ("reason" in facts) return stop(facts);
   const ready = publishableAt(worktree, facts);
+  if ("reason" in ready && ready.reason === "already-published" && facts.last !== null) {
+    return { ...stop(ready), filed: await fileDefects(filingOf(worktree, facts, facts.last.url)) };
+  }
   if ("reason" in ready && ready.reason !== "already-pushed") {
     return stop(ready.reason === "branch-pr-exists" ? withSentence(ready, PUBLISHED_INSTEAD) : ready);
   }
@@ -454,7 +462,8 @@ export const publish = ({ worktree }: WorktreeCall): Result => {
   const confirmed = publishedPullOf(worktree, facts, commit);
   if ("reason" in confirmed) return stop(withSentence(confirmed, PUBLISHED_AFTER_FIX));
   const result = recordPublication("publish", facts, confirmed.pull, confirmed.body);
-  return { ...result, pushed, created: shared.created, attached: shared.attached };
+  const filed = await fileDefects(filingOf(worktree, facts, result.url));
+  return { ...result, pushed, created: shared.created, attached: shared.attached, filed };
 };
 
 const BODY_FILE = "pr-body.md";

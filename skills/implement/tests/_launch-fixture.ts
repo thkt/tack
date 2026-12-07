@@ -141,7 +141,7 @@ function copyOf(template: Fixture): Fixture {
   return copy;
 }
 
-function reused<A extends unknown[]>(name: string, build: (...args: A) => Fixture): (...args: A) => Fixture {
+export function reused<A extends unknown[]>(name: string, build: (...args: A) => Fixture): (...args: A) => Fixture {
   return (...args: A): Fixture => {
     const key = `${name}${JSON.stringify(args)}`;
     let template = templates.get(key);
@@ -1235,7 +1235,7 @@ export const LIST = "capture-media/list.png";
 
 export const bothAttached = (text: string): string => videoAttached(imageAttached(text, LIST, ASSET_A), CLIP, ASSET_B);
 
-export type GhCall = "issue" | "pulls" | "create" | "edit";
+export type GhCall = "issue" | "pulls" | "create" | "edit" | "issue-create" | "search";
 
 export type PullsReply = "live" | { live: Record<string, unknown> } | unknown[];
 
@@ -1248,6 +1248,10 @@ export interface PublishGh {
   createStdout?: string;
   failEdit?: number[];
   during?: { call: GhCall; index: number; shell: string };
+  searches?: unknown[];
+  failSearch?: number[];
+  failIssueCreate?: number[];
+  issueCreateStdout?: string;
 }
 
 export interface RecordedGh {
@@ -1294,6 +1298,8 @@ const call =
   : args[0] === "repo" && args[1] === "view" ? "repo"
   : args[0] === "pr" && args[1] === "create" ? "create"
   : args[0] === "pr" && args[1] === "edit" ? "edit"
+  : args[0] === "issue" && args[1] === "create" ? "issue-create"
+  : args[0] === "api" && args[1] === "search/issues" ? "search"
   : "unknown";
 const index = (state.counts[call] || 0) + 1;
 state.counts[call] = index;
@@ -1360,6 +1366,14 @@ if (call === "issue") {
     state.pr = { ...state.pr, body: stored(text) };
     save();
   }
+} else if (call === "search") {
+  record(null);
+  if ((plan.failSearch || []).includes(index)) fail();
+  process.stdout.write(JSON.stringify((plan.searches || [])[index - 1] || { total_count: 0, items: [] }));
+} else if (call === "issue-create") {
+  record(fs.readFileSync(bodyFile, "utf8"));
+  if ((plan.failIssueCreate || []).includes(index)) fail();
+  process.stdout.write(plan.issueCreateStdout === undefined ? "https://github.com/owner/repo/issues/" + (100 + index) + "\\n" : plan.issueCreateStdout);
 } else {
   process.stderr.write("unknown gh call\\n");
   process.exit(1);

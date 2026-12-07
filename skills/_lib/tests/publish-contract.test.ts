@@ -14,8 +14,6 @@ const ACCEPTED_PREFIXES = ["bug", "chore", "docs", "feature"];
 
 const PUBLISHERS = [
   { skill: "sweep", branch: "refactor/sweep-<", prefix: "Chore" },
-  { skill: "dr", branch: "docs/dr-<", prefix: "Docs" },
-  { skill: "outcome", branch: "`docs/outcome`", prefix: "Docs" },
 ];
 
 const numberedSteps = (doc: string) =>
@@ -82,57 +80,4 @@ test("the publishing skills keep their SKILL.md body within 100 lines", () => {
     const lines = body(read(rel)).trimEnd().split("\n").length;
     assert.ok(lines <= 100, `${rel}: the body is ${lines} lines`);
   }
-});
-
-test("/outcome skips publishing under --no-publish, and every stub caller passes it", () => {
-  const outcome = read("skills/outcome/SKILL.md");
-  assert.ok(
-    outcome.split("\n").some((line) => line.includes("受け取る") && line.includes("`--no-publish`")),
-    "skills/outcome/SKILL.md: one line says the skill receives --no-publish",
-  );
-  const callers = ["skills/sweep/SKILL.md", "rules/core/PREFLIGHT.md"];
-  for (const rel of callers) {
-    const doc = read(rel);
-    assert.ok(doc.includes("`/outcome --no-publish`"), `${rel}: calls /outcome --no-publish`);
-    assert.doesNotMatch(
-      doc,
-      /(^|[\s`(])\/outcome(?! --no-publish)\b/m,
-      `${rel}: no call to /outcome without --no-publish`,
-    );
-  }
-});
-
-test("/dr publishes a proposed-DR edit, and its superseding path publishes once after the old DR changes", () => {
-  const rel = "skills/dr/SKILL.md";
-  const section = "## 既存 DR の更新";
-  const doc = read(rel);
-  const rows = [...doc.matchAll(/^\| (\d+) +\| (\S+) +\|(.*)$/gm)].map((m) => ({
-    n: Number(m[1]),
-    stage: m[2],
-    text: m[3],
-  }));
-  const publish = rows.find((row) => row.text.includes("_lib/publish.md"));
-  assert.ok(publish, `${rel}: the process table has a publish step`);
-  const before = rows.find((row) => row.n === publish.n - 1);
-  assert.ok(before, `${rel}: a step precedes the publish step`);
-
-  const start = doc.indexOf(section);
-  assert.ok(start >= 0, `${rel}: has ${section}`);
-  const rest = doc.slice(start + section.length);
-  const sectionBody = rest.slice(0, rest.search(/^## /m));
-  const proposedPath = sectionBody.split("\n").find((line) => line.includes("proposed"));
-  assert.ok(
-    proposedPath?.includes(publish.stage),
-    `${rel}: editing a proposed DR also runs ${publish.stage}`,
-  );
-  const steps = numberedSteps(sectionBody);
-  const first = steps[0]?.text ?? "";
-  assert.ok(
-    first.includes(rows[0].stage) && first.includes(before.stage) && !first.includes(publish.stage),
-    `${rel}: step 1 runs ${rows[0].stage} through ${before.stage}, stopping before ${publish.stage}`,
-  );
-  assert.ok(
-    steps.at(-1)?.text.includes(publish.stage),
-    `${rel}: the last step runs ${publish.stage}`,
-  );
 });

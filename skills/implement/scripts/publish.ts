@@ -558,10 +558,13 @@ const outOfScopeLines = (firsts: Map<string, Record<string, unknown>>, latest: M
 
 const UNRUNNABLE_AT: Record<string, "current" | "base"> = { "current-unrunnable": "current", "base-unrunnable": "base" };
 
-const concernLabelOf = (treated: Record<string, unknown> | null): string | null => {
+const concernLabelOf = (treated: Record<string, unknown> | null, publicText: (value: string) => string): string | null => {
   if (treated === null) return "unproven";
   const treatment = String(treated.treatment);
   if (basisOf(treatment as Treatment) !== null) return null;
+  if (treatment === "scope-unrunnable" && typeof treated.scope_reason === "string") {
+    return `${treatment} (${publicText(treated.scope_reason.replace(/\s*\n\s*/g, " ").trim())})`;
+  }
   const at = UNRUNNABLE_AT[treatment];
   const reason = at === undefined ? undefined : objectOf(treated[at])?.reason;
   return typeof reason === "string" ? `${treatment} (${reason})` : treatment;
@@ -571,7 +574,7 @@ const concernLines = (findings: unknown[], treatments: unknown[] | null, publicT
   findings.flatMap((entry, index) => {
     const finding = objectOf(entry);
     if (finding === null || (treatments === null && finding.required === true)) return [];
-    const label = concernLabelOf(treatments === null ? null : objectOf(treatments[index]));
+    const label = concernLabelOf(treatments === null ? null : objectOf(treatments[index]), publicText);
     if (label === null) return [];
     const { condition, problem, action } = finding;
     return [`- concern / ${label}: ${publicText(textOf(condition))} Problem: ${publicText(textOf(problem))} Suggested action: ${publicText(textOf(action))}`];

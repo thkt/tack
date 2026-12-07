@@ -140,7 +140,14 @@ test("the review prompt puts the in-scope row after the proven ast-grep row and 
   const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
   const at = (word: string) => prompt.indexOf(word);
   assert.ok(at("6. An `ast-grep` proof matches") < at("7. An `ast-grep` proof also matches on the base commit"), prompt);
-  assert.ok(at("(`in-scope`)") < at("8. The proof also fails on the base commit: not required (`preexisting`)"), prompt);
+  assert.ok(at("(`in-scope`)") < at("9. The proof also fails on the base commit: not required (`preexisting`)"), prompt);
+});
+
+test("the review prompt puts the scope-unrunnable row after the proven ast-grep row and before the in-scope row", () => {
+  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  const at = (word: string) => prompt.indexOf(word);
+  assert.ok(at("6. An `ast-grep` proof matches") < at("(`scope-unrunnable`)"), prompt);
+  assert.ok(at("(`scope-unrunnable`)") < at("(`in-scope`)"), prompt);
 });
 
 test("the self-review prompt carries the Issue between the markers", () => {
@@ -152,7 +159,7 @@ test("the review prompt asks for quote and proof instead of required, names the 
   assert.ok(!prompt.includes("`required`"), prompt);
   const words = ["`quote`", "`proof`", "`範囲`", "`完了条件`", "`不変条件`", "`状態と遷移`", "`範囲外`", "`bun test ./<path>`", "`ast-grep scan --rule`", "$TMPDIR"];
   for (const word of words) assert.ok(prompt.includes(word), word);
-  for (const treatment of ["unproven", "not-shown", "current-unrunnable", "proven", "in-scope", "preexisting", "base-unrunnable"]) assert.ok(prompt.includes(`\`${treatment}\``), treatment);
+  for (const treatment of ["unproven", "not-shown", "current-unrunnable", "proven", "scope-unrunnable", "in-scope", "preexisting", "base-unrunnable"]) assert.ok(prompt.includes(`\`${treatment}\``), treatment);
 });
 
 test("the published fields ask for the condition, problem, and action of each finding, not only of the findings that are not required", () => {

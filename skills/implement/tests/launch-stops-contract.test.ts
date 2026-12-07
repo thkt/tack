@@ -37,6 +37,7 @@ const NOT_REASONS = [
   "current-unrunnable",
   "base-unrunnable",
   "in-scope",
+  "scope-unrunnable",
 ];
 const UNHYPHENATED_REASONS = ["busy", "disagreement"];
 

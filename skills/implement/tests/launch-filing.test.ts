@@ -175,7 +175,7 @@ test("publish runs a test proof found only by the first round's self review agai
   const out = publishWith(f);
   assert.deepEqual(filedOf(out).map(({ state }) => state), ["created"]);
   const [issueBody] = createdBodies(f);
-  assert.ok(issueBody.includes("bun test ./absolute.test.ts"), issueBody);
+  assert.match(issueBody, /bun test \.\/absolute\.test\.ts --timeout=120000\n/);
   assert.ok(issueBody.includes(`\`\`\`ts\n${BOTH_FAIL.content}\`\`\``), issueBody);
   assert.ok(!issueBody.includes("## Matches"), issueBody);
   assert.equal(lineCount(issueBody, `tack-proof: ${fingerprintOf(BOTH_FAIL)}`), 1);

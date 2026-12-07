@@ -42,6 +42,13 @@ export const stderrOf = (run: SpawnSyncReturns<string>): string =>
 export const runQuiet = (file: string, args: string[], cwd: string): SpawnSyncReturns<string> =>
   spawnSync(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
+export const msFromEnv = (name: string, fallback: number): number => {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+
+export const proofTimeoutMs = (): number => msFromEnv("LAUNCH_PROOF_TIMEOUT_MS", 120_000);
+
 export const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 
 export const objectOf = (value: unknown): Record<string, unknown> | null =>

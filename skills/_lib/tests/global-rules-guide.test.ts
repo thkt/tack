@@ -64,10 +64,10 @@ test("global/AGENTS.md lists every .md under rules/ exactly once, and each liste
   assert.deepEqual(guideViolations(REPO_ROOT), []);
 });
 
-test("global/AGENTS.md lists PRINCIPLES.md and the three core rules", () => {
+test("global/AGENTS.md lists the three core rules, and rules/PRINCIPLES.md does not exist", () => {
   const guided = guidedRules(REPO_ROOT);
+  assert.ok(!existsSync(join(REPO_ROOT, "rules", "PRINCIPLES.md")), "rules/PRINCIPLES.md exists");
   for (const rule of [
-    "PRINCIPLES.md",
     "core/BOUNDARIES.md",
     "core/OPERATION.md",
     "core/PREFLIGHT.md",

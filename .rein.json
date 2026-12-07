@@ -43,7 +43,7 @@
         "skills/scoping/references/issue.md",
         "skills/scoping/references/dependencies.md",
         "skills/scoping/scripts/find-prior-research.ts",
-        "rules/core/BOUNDARIES.md",
+        "global/AGENTS.md",
         "skills/implement/scripts/launch.ts"
       ],
       "tests": ["skills/implement/tests/workflow-contract.test.js"]

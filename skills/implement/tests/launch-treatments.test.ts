@@ -132,9 +132,9 @@ test("a proof that cannot run on the current tree is required as quoted with a v
 test("an ast-grep proof matching what the change added is required as proven with the base match of a.ts, and one matching only what the base had is preexisting", () => {
   const added = selfTreated(7);
   assert.equal(added.treatment, "proven");
-  assert.deepEqual(added.base?.matches, [{ file: "a.ts", text: "console.log(1)" }]);
+  assert.deepEqual(added.base?.matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
   assert.equal(requiredOf("1-self-7")?.basis, "proven");
-  assert.deepEqual((requiredOf("1-self-7")?.base as Record<string, unknown>).matches, [{ file: "a.ts", text: "console.log(1)" }]);
+  assert.deepEqual((requiredOf("1-self-7")?.base as Record<string, unknown>).matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
   assert.equal(selfTreated(8).treatment, "preexisting");
   assert.equal(requiredOf("1-self-8"), undefined);
 });

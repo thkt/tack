@@ -228,6 +228,61 @@ test("body labels a required finding of a record without basis as review", () =>
   );
 });
 
+test("body adds a preexisting out-of-scope concern after the required findings for an in-scope finding the self review reported and a later round fixed, naming each out-of-scope match", () => {
+  const f = acceptedAfterRepair();
+  const outOfScope = [
+    { file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 },
+    { file: "ü/é.ts", text: "console.log(1)", line: 4, end_line: 4 },
+  ];
+  rewriteLaunch(f, (stored) => {
+    const [first, ...rest] = stored.reviews as Record<string, unknown>[];
+    const required = (first.required as Record<string, unknown>[]).map((entry) =>
+      entry.key === "1-self-1" ? { ...entry, basis: "in-scope", in_scope: [{ file: "b.ts", text: "console.log(1)", line: 2, end_line: 2 }], out_of_scope: outOfScope } : entry,
+    );
+    return { ...stored, reviews: [{ ...first, required }, ...rest] };
+  });
+  assert.equal(
+    bodyText(f),
+    expectedBody({
+      commit: headOf(f),
+      findings: [
+        "- reported by self / in-scope / fixed: ind-2 saw 1-self-1 fixed",
+        "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
+        '- concern / preexisting (out of scope): p1 The proof also has 2 matches outside the changed lines and the functions that contain them, which this change leaves as they were: a.ts:1: "console.log(1)"; ü/é.ts:4: "console.log(1)".',
+      ],
+    }),
+  );
+});
+
+test("body takes the out-of-scope matches of an in-scope finding from the recheck of the last round that judged it, so a match a repair moved shows its new line", () => {
+  const f = acceptedAfterRepair();
+  rewriteLaunch(f, (stored) => {
+    const [first, second, ...rest] = stored.reviews as Record<string, unknown>[];
+    const required = (first.required as Record<string, unknown>[]).map((entry) =>
+      entry.key === "1-self-1" ? { ...entry, basis: "in-scope", in_scope: [], out_of_scope: [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }] } : entry,
+    );
+    const rechecks = [
+      { key: "1-self-1", state: "fixed", current: { verdict: "fails", output: "" }, reason: "gone.", in_scope: [], out_of_scope: [{ file: "a.ts", text: "console.log(1)", line: 3, end_line: 3 }] },
+    ];
+    return { ...stored, reviews: [{ ...first, required }, { ...second, rechecks }, ...rest] };
+  });
+  const text = bodyText(f);
+  assert.ok(text.includes('- concern / preexisting (out of scope): p1 The proof also has 1 match outside the changed lines and the functions that contain them, which this change leaves as they were: a.ts:3: "console.log(1)".'), text);
+  assert.ok(!text.includes("a.ts:1:"), text);
+});
+
+test("body adds no out-of-scope concern for an in-scope finding whose out_of_scope is empty", () => {
+  const f = acceptedAfterRepair();
+  rewriteLaunch(f, (stored) => {
+    const [first, ...rest] = stored.reviews as Record<string, unknown>[];
+    const required = (first.required as Record<string, unknown>[]).map((entry) =>
+      entry.key === "1-self-1" ? { ...entry, basis: "in-scope", in_scope: [{ file: "b.ts", text: "x", line: 2, end_line: 2 }], out_of_scope: [] } : entry,
+    );
+    return { ...stored, reviews: [{ ...first, required }, ...rest] };
+  });
+  assert.ok(!bodyText(f).includes("out of scope"));
+});
+
 test("body uses the problem of a required finding whose judgment reason is only whitespace", () => {
   const f = acceptedAfterRepair();
   rewriteLastIndependent(f, (independent) => ({

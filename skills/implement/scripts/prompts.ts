@@ -81,7 +81,7 @@ ${laterReply("for each finding, its `key` and what you changed, or why you chang
 `;
 
 const PROOF_RERUN =
-  "For a finding whose `proof` has the `kind` `test` or `ast-grep`, launch.ts runs the recorded `proof` again on the current tree in the next review round, and decides from the result whether the finding is fixed or open. Rewriting the file at the `path` of the proof does not change what launch.ts runs again. Keep the test of a `test` proof in the repository at the same `path` as a regression test; you may rewrite it for lint or formatting. Do not keep the rule of an `ast-grep` proof in the repository.";
+  "For a finding whose `proof` has the `kind` `test` or `ast-grep`, launch.ts runs the recorded `proof` again on the current tree in the next review round, and decides from the result whether the finding is fixed or open. For a finding whose `basis` is `in-scope`, launch.ts finds again the lines the change added or changed since the base commit and the innermost functions that contain them, and judges the finding fixed when no match of the proof on the current tree lies on those lines or in those functions and the proof has no match that the base commit did not have. Matches outside them (`out_of_scope`) do not change the judgment, whether they remain or are gone. Changing another function that holds a match of the proof brings that match into scope. Rewriting the file at the `path` of the proof does not change what launch.ts runs again. Keep the test of a `test` proof in the repository at the same `path` as a regression test; you may rewrite it for lint or formatting. Do not keep the rule of an `ast-grep` proof in the repository.";
 
 export const rereadPrompt = (issue: number, repository: string, issueText: IssueText, base: string): string =>
   `GitHub Issue #${issue} of ${repository} changed after you last read it. The Issue as it is now is the agreed requirement.
@@ -172,7 +172,7 @@ ${laterReply("why the check failed; what you changed")}
 `;
 
 const FINDING_BASIS =
-  "`basis` is why launch.ts made the finding required: `quoted` for a finding that cites a line of the Issue, and `proven` for a finding whose `test` proof fails on the current tree and passes on the base commit, or whose `ast-grep` proof has on the current tree a match that the base commit does not have. `quote` is the line of the Issue the review cited, or an empty string. `proof` is the proof the review gave to show the finding.";
+  "`basis` is why launch.ts made the finding required: `quoted` for a finding that cites a line of the Issue, `proven` for a finding whose `test` proof fails on the current tree and passes on the base commit, or whose `ast-grep` proof has on the current tree a match that the base commit does not have, and `in-scope` for a finding whose `ast-grep` proof also matches on the base commit and has at least one match on the current tree on a line the change added or changed, or inside the innermost function that contains such a line. `in_scope` lists those matches of an `in-scope` finding, each with its `file`, its `text`, and its first and last lines (`line` and `end_line`, counted from 1); fix every match in `in_scope`. The other matches of the proof, outside the changed lines and their functions (`out_of_scope`), were there before the change, and you do not have to fix them. `quote` is the line of the Issue the review cited, or an empty string. `proof` is the proof the review gave to show the finding.";
 
 export const REVIEW_TOOLS = "Read,Glob,Grep,LS";
 
@@ -252,8 +252,9 @@ launch.ts runs each proof on the current tree, and on the base commit only when 
 4. The proof fails on the current tree and \`quote\` is valid: required, whatever the base commit shows.
 5. A \`test\` proof fails on the current tree and passes on the base commit: required (\`proven\`).
 6. An \`ast-grep\` proof matches on the current tree at least one match that the base commit does not have: required (\`proven\`).
-7. The proof also fails on the base commit: not required (\`preexisting\`).
-8. The proof cannot run on the base commit: not required (\`base-unrunnable\`).
+7. An \`ast-grep\` proof also matches on the base commit, and at least one of its matches on the current tree is on a changed line or inside the innermost function that contains a changed line: required (\`in-scope\`).
+8. The proof also fails on the base commit: not required (\`preexisting\`).
+9. The proof cannot run on the base commit: not required (\`base-unrunnable\`).
 
 A proof can also show a mistake in behavior the change added. Such a proof fails on the base commit too, so cite the line of the Issue in \`quote\` for it. When you can write files and run commands, confirm in a copy under $TMPDIR, before you give the result, that each proof fails on the current tree.`;
 

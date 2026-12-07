@@ -8,6 +8,7 @@ import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty,
 import { MEDIA_FILE } from "../harness/scripts/shared/media.ts";
 import { captureDecisionOf, lastPassedOf, MEDIA_DIR } from "./capture.ts";
 import { NO_PLAYWRIGHT_NOTE } from "./prompts.ts";
+import { type Match } from "./proof.ts";
 import { currentReviewOf, nextOf, publishedFieldsOf } from "./rounds.ts";
 import { basisOf, type Treatment } from "./treatments.ts";
 
@@ -511,11 +512,13 @@ const textOf = (value: unknown): string => (typeof value === "string" ? value : 
 const requiredLines = (stored: Record<string, unknown>, publicText: (value: string) => string): string[] => {
   const firsts = new Map<string, Record<string, unknown>>();
   const judgments = new Map<string, Record<string, unknown>>();
+  const outOfScope = new Map<string, unknown>();
   for (const review of listOf(stored, "reviews")) {
     const record = objectOf(review) ?? {};
     for (const entry of listOf(record, "required")) {
       const finding = objectOf(entry);
       if (typeof finding?.key === "string" && !firsts.has(finding.key)) firsts.set(finding.key, finding);
+      if (typeof finding?.key === "string" && Array.isArray(finding.out_of_scope)) outOfScope.set(finding.key, finding.out_of_scope);
     }
     const previous = listOf(objectOf(record.independent) ?? {}, "previous");
     for (let i = previous.length - 1; i >= 0; i--) {
@@ -526,10 +529,11 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
       const recheck = objectOf(entry);
       if (typeof recheck?.key === "string" && (recheck.state === "fixed" || recheck.state === "open")) {
         judgments.set(recheck.key, { ...recheck, rechecked: true });
+        if (Array.isArray(recheck.out_of_scope)) outOfScope.set(recheck.key, recheck.out_of_scope);
       }
     }
   }
-  return [...firsts].map(([key, { side, problem, basis }]) => {
+  const lines = [...firsts].map(([key, { side, problem, basis }]) => {
     const judgment = judgments.get(key);
     const state = judgment === undefined ? "unjudged" : String(judgment.state);
     const reason =
@@ -540,7 +544,17 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
           : textOf(problem);
     return `- reported by ${String(side)} / ${typeof basis === "string" ? basis : "review"} / ${state}: ${publicText(reason)}`;
   });
+  return [...lines, ...outOfScopeLines(firsts, outOfScope, publicText)];
 };
+
+const outOfScopeLines = (firsts: Map<string, Record<string, unknown>>, latest: Map<string, unknown>, publicText: (value: string) => string): string[] =>
+  [...firsts].flatMap(([key, { basis, problem }]) => {
+    const out_of_scope = latest.get(key);
+    if (basis !== "in-scope" || !Array.isArray(out_of_scope) || out_of_scope.length === 0) return [];
+    const places = (out_of_scope as Match[]).map(({ file, line, text }) => `${file}:${line}: ${JSON.stringify(text)}`).join("; ");
+    const count = `${out_of_scope.length} match${out_of_scope.length === 1 ? "" : "es"}`;
+    return [`- concern / preexisting (out of scope): ${publicText(textOf(problem))} The proof also has ${count} outside the changed lines and the functions that contain them, which this change leaves as they were: ${publicText(places)}.`];
+  });
 
 const UNRUNNABLE_AT: Record<string, "current" | "base"> = { "current-unrunnable": "current", "base-unrunnable": "base" };
 

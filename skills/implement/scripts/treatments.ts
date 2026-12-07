@@ -1,11 +1,12 @@
 /// <reference types="node" />
 import { objectOf } from "./launch-state.ts";
 import { PROOF_KINDS } from "./prompts.ts";
-import { introducedMatches, isProofPath, type Judgment, type Proof, runProof } from "./proof.ts";
+import { introducedMatches, isProofPath, type Judgment, type Match, type Proof, runProof } from "./proof.ts";
+import { type Found, isInScope } from "./scope.ts";
 
-export type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "preexisting";
+export type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "preexisting" | "in-scope";
 
-export type Basis = Extract<Treatment, "quoted" | "proven">;
+export type Basis = Extract<Treatment, "quoted" | "proven" | "in-scope">;
 
 export interface ProofField {
   kind: string;
@@ -28,6 +29,8 @@ export interface Treated {
   quote_valid: boolean;
   current: Judgment | null;
   base: Judgment | null;
+  in_scope?: Match[];
+  out_of_scope?: Match[];
 }
 
 export const FINDINGS_UNACCEPTED =
@@ -122,7 +125,9 @@ export const findingsOf = (value: unknown, body: string): Finding[] | { unaccept
 
 export const proofOf = ({ kind, path, content, rule }: ProofField): Proof => (kind === "test" ? { kind, path, content } : { kind: "ast-grep", rule });
 
-export const treat = async (repo: string, tree: string, base: string, body: string, { quote, proof }: Finding): Promise<Treated> => {
+export const treat = async (
+  repo: string, tree: string, base: string, body: string, { quote, proof }: Finding, scope: () => Promise<Found>,
+): Promise<Treated> => {
   const quoteValid = quoteValidIn(body, quote);
   const as = (treatment: Treatment, current: Judgment | null = null, atBase: Judgment | null = null): Treated => ({
     treatment,
@@ -138,9 +143,16 @@ export const treat = async (repo: string, tree: string, base: string, body: stri
   const atBase = await runProof(repo, base, runnable);
   if (quoteValid) return as("quoted", current, atBase);
   if (atBase.verdict === "unrunnable") return as("base-unrunnable", current, atBase);
-  const introduced =
-    runnable.kind === "test" ? atBase.verdict === "passes" : introducedMatches(atBase.matches ?? [], current.matches ?? []).length > 0;
-  return as(introduced ? "proven" : "preexisting", current, atBase);
+  if (runnable.kind === "test") return as(atBase.verdict === "passes" ? "proven" : "preexisting", current, atBase);
+  const matches = current.matches ?? [];
+  if (introducedMatches(atBase.matches ?? [], matches).length > 0) return as("proven", current, atBase);
+  const found = await scope();
+  if ("failed" in found) return as("preexisting", current, atBase);
+  const changed = found.scope;
+  const inScope = matches.filter((match) => isInScope(changed, match));
+  if (inScope.length === 0) return as("preexisting", current, atBase);
+  return { ...as("in-scope", current, atBase), in_scope: inScope, out_of_scope: matches.filter((match) => !isInScope(changed, match)) };
 };
 
-export const basisOf = (treatment: Treatment): Basis | null => (treatment === "quoted" || treatment === "proven" ? treatment : null);
+export const basisOf = (treatment: Treatment): Basis | null =>
+  treatment === "quoted" || treatment === "proven" || treatment === "in-scope" ? treatment : null;

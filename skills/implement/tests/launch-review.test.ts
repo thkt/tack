@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { GIVE_REPLY } from "../scripts/claude-child.ts";
@@ -64,6 +64,7 @@ import {
   assertIncludesAll,
   assertIssueInPrompt,
   removeCreatedRootsAfterAll,
+  scratchParentOf,
 } from "./_launch-fixture.ts";
 
 removeCreatedRootsAfterAll();
@@ -714,4 +715,59 @@ test("the next round's independent review gets the repair's replies of both turn
   const independent = callOf(f, "independent").stdin;
   assertIndependentPrompt(independent, baseOf(f), true);
   assert.ok(replyIn(independent, JOINED_REPLY), independent);
+});
+
+const scratchIn = (stdin: string): string => {
+  const found = /Scratch files go under (\S+), a directory/.exec(stdin);
+  assert.ok(found !== null, stdin);
+  return found[1];
+};
+
+const leftScratch = (f: Fixture): string[] =>
+  existsSync(scratchParentOf(f)) ? readdirSync(scratchParentOf(f)).filter((name) => name.startsWith("launch-review-")) : [];
+
+test("the self and independent reviews each receive in their prompt a different launch-review- directory under the scratch parent, which exists while they run, and no $TMPDIR", () => {
+  const f = implemented();
+  fakeReviewer(f, CLEAN);
+  assert.equal(review(f).status, 0);
+  const paths = ["self", "independent"].map((side) => {
+    const call = callOf(f, side);
+    const path = scratchIn(call.stdin);
+    assert.match(path, new RegExp(`^${scratchParentOf(f)}/launch-review-[A-Za-z0-9]{6}$`), side);
+    assert.ok(call.stdin.includes(`confirm in a copy under ${path},`), side);
+    assert.ok(!call.stdin.includes("$TMPDIR"), side);
+    assert.ok(call.scratch.includes(path), side);
+    return path;
+  });
+  assert.notEqual(paths[0], paths[1]);
+});
+
+test("after review returns, no launch-review- directory is left, whether both reviews succeed or a review child fails", () => {
+  const plans: [string, Record<string, Step>][] = [
+    ["both succeed", CLEAN],
+    ["the independent child exits non-zero", { self: CLEAN.self, independent: { exit: 3 } }],
+    ["both children print no JSON", { self: { reply: "not json" }, independent: { reply: "not json" } }],
+  ];
+  for (const [label, plan] of plans) {
+    const f = implemented();
+    fakeReviewer(f, plan);
+    review(f);
+    assert.equal(callOf(f, "independent").scratch.length, 2, label);
+    assert.deepEqual(leftScratch(f), [], label);
+  }
+});
+
+test("a review asked once more in its own session finds the directory from its first prompt still in place, and none is left after review returns", () => {
+  const f = implemented();
+  fakeReviewer(f, {
+    self: CLEAN.self,
+    independent: { reply: { session_id: "ind-1", result: "prose" } },
+    "again-ind-1": { reply: shaped("ind-1") },
+  });
+  assert.equal(review(f).status, 0);
+  const first = scratchIn(callOf(f, "independent").stdin);
+  const again = callOf(f, "again-ind-1");
+  assert.equal(again.stdin, GIVE_REPLY);
+  assert.ok(again.scratch.includes(first), JSON.stringify(again.scratch));
+  assert.deepEqual(leftScratch(f), []);
 });

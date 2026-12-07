@@ -258,12 +258,15 @@ export const SESSION_CHANGE = "echo change >> CHANGE.md\n";
 
 export const FAKE_ADAPTER = "fake-adapter.mjs";
 
+export const scratchParentOf = (f: Fixture): string => join(f.root, "scratch");
+
 const launchEnv = (f: Fixture, extra: Record<string, string> = {}): NodeJS.ProcessEnv =>
   isolatedEnv({
     PATH: `${f.bin}:${process.env.PATH}`,
     LOGS: f.logs,
     NODE: process.execPath,
     LAUNCH_CAPTURE_ADAPTER: join(f.bin, FAKE_ADAPTER),
+    LAUNCH_SCRATCH_PARENT: scratchParentOf(f),
     ...extra,
   });
 
@@ -374,7 +377,9 @@ const stdin = fs.readFileSync(0, "utf8");
 const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : null;
 const name = resumed === null ? "independent" : args.includes("--fork-session") ? "self" : "again-" + resumed;
 fs.appendFileSync(logs + "/calls", name + "\\n");
-fs.writeFileSync(logs + "/" + name + ".json", JSON.stringify({ cwd: process.cwd(), args, stdin }));
+const scratchParent = process.env.LAUNCH_SCRATCH_PARENT;
+const scratch = fs.existsSync(scratchParent) ? fs.readdirSync(scratchParent).map((entry) => scratchParent + "/" + entry) : [];
+fs.writeFileSync(logs + "/" + name + ".json", JSON.stringify({ cwd: process.cwd(), args, stdin, scratch }));
 if (name === "self" || name === "independent") {
   fs.writeFileSync(logs + "/started-" + name, "");
   const other = logs + "/started-" + (name === "self" ? "independent" : "self");
@@ -428,7 +433,7 @@ export const proofImplemented = reused("proofImplemented", (): Fixture => {
 
 export const review = (f: Fixture, ...extra: string[]) => run(f, ["review", "--worktree", worktreeOf(f), ...extra]);
 
-export const callOf = (f: Fixture, name: string): { cwd: string; args: string[]; stdin: string } =>
+export const callOf = (f: Fixture, name: string): { cwd: string; args: string[]; stdin: string; scratch: string[] } =>
   JSON.parse(readFileSync(join(f.logs, `${name}.json`), "utf8"));
 
 export const flagValue = (args: string[], flag: string): string => args[args.indexOf(flag) + 1];

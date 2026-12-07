@@ -20,6 +20,7 @@ import {
 const ISSUE = 7;
 const BASE = "b".repeat(40);
 const NOT_DONE = "HEAD of the worktree /w is 1234567, which is neither the commit to stack the change on nor a single commit on top of it.";
+const SCRATCH = "/tmp/claude/claude-501/launch-review-Ab12Cd";
 const TEXT = { title: "[Feature] Add it's flag", body: "Body." };
 const LOCATION = { spec: "apps/web/e2e/capture.spec.ts", config: "apps/web/playwright.config.ts" };
 const CAPTURE_TOKENS = ["capture.spec", "CAPTURE_OUTPUT", "capture-media"];
@@ -81,7 +82,7 @@ test("the check prompt names the command and the exit code and puts the output t
 
 test("the self-review and independent-review prompts forbid the commit and carry no commit command", () => {
   for (const opening of [selfOpening(ISSUE, TEXT, BASE), independentOpening(ISSUE, "o/r", TEXT, BASE)]) {
-    const prompt = reviewPrompt(opening, [], [], []);
+    const prompt = reviewPrompt(opening, [], [], [], SCRATCH);
     assert.ok(prompt.includes("Do not commit."), prompt);
     assert.ok(!prompt.includes("git commit"), prompt);
   }
@@ -137,14 +138,14 @@ test("the repair prompt says an in-scope finding is judged by the scope found ag
 });
 
 test("the review prompt puts the in-scope row after the proven ast-grep row and before the preexisting row", () => {
-  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], [], SCRATCH);
   const at = (word: string) => prompt.indexOf(word);
   assert.ok(at("6. An `ast-grep` proof matches") < at("7. An `ast-grep` proof also matches on the base commit"), prompt);
   assert.ok(at("(`in-scope`)") < at("9. The proof also fails on the base commit: not required (`preexisting`)"), prompt);
 });
 
 test("the review prompt puts the scope-unrunnable row after the proven ast-grep row and before the in-scope row", () => {
-  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], [], SCRATCH);
   const at = (word: string) => prompt.indexOf(word);
   assert.ok(at("6. An `ast-grep` proof matches") < at("(`scope-unrunnable`)"), prompt);
   assert.ok(at("(`scope-unrunnable`)") < at("(`in-scope`)"), prompt);
@@ -155,15 +156,22 @@ test("the self-review prompt carries the Issue between the markers", () => {
 });
 
 test("the review prompt asks for quote and proof instead of required, names the citable headings, and names each treatment", () => {
-  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], [], SCRATCH);
   assert.ok(!prompt.includes("`required`"), prompt);
-  const words = ["`quote`", "`proof`", "`範囲`", "`完了条件`", "`不変条件`", "`状態と遷移`", "`範囲外`", "`bun test ./<path>`", "`ast-grep scan --rule`", "$TMPDIR"];
+  const words = ["`quote`", "`proof`", "`範囲`", "`完了条件`", "`不変条件`", "`状態と遷移`", "`範囲外`", "`bun test ./<path>`", "`ast-grep scan --rule`"];
   for (const word of words) assert.ok(prompt.includes(word), word);
   for (const treatment of ["unproven", "not-shown", "current-unrunnable", "proven", "scope-unrunnable", "in-scope", "preexisting", "base-unrunnable"]) assert.ok(prompt.includes(`\`${treatment}\``), treatment);
 });
 
+test("the review prompt names the scratch directory it is given for scratch files and for the proof copy, and does not name $TMPDIR", () => {
+  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], [], SCRATCH);
+  assert.ok(prompt.includes(`Scratch files go under ${SCRATCH},`), prompt);
+  assert.ok(prompt.includes(`confirm in a copy under ${SCRATCH},`), prompt);
+  assert.ok(!prompt.includes("$TMPDIR"), prompt);
+});
+
 test("the review prompt gives the --timeout of a test proof and says a proof past that limit is unrunnable for timeout", () => {
-  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], [], SCRATCH);
   assert.match(prompt, /`bun test \.\/<path>` with `--timeout=\d+`/);
   assert.match(prompt, /unrunnable.*`timeout`/);
 });

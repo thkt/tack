@@ -57,6 +57,17 @@
       "tests": ["skills/sweep/tests/lenses.test.ts"]
     },
     {
+      "inputs": [
+        "rules/conventions/PROSE.md",
+        "rules/conventions/MARKDOWN.md",
+        "global/AGENTS.md",
+        "skills/scoping/references/issue.md",
+        "skills/_lib/publish.md",
+        "skills/implement/references/publish.md"
+      ],
+      "tests": ["skills/_lib/tests/prose-on-demand.test.ts"]
+    },
+    {
       "inputs": ["README.md"],
       "tests": ["skills/_lib/tests/readme-counts.test.ts"]
     }

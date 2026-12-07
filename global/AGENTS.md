@@ -60,7 +60,7 @@
 | `~/.claude/rules/core/PREFLIGHT.md` | 常に読む |
 | `~/.claude/rules/conventions/DOCUMENTS.md` | `CLAUDE.md`、`.claude/CLAUDE.md`、`docs/research/` の下、`rules/` の下、`.claude/rules/` の下のファイルを読むか書くとき |
 | `~/.claude/rules/conventions/MARKDOWN.md` | `.claude/`、`.ja/`、`agents/`、`docs/`、`rules/`、`skills/` の下の `.md` か、`CLAUDE.md`、`README.md` を読むか書くとき |
-| `~/.claude/rules/conventions/PROSE.md` | 常に読む |
+| `~/.claude/rules/conventions/PROSE.md` | Issue、PR、commit message を書くときと、`rules/conventions/MARKDOWN.md` の行と同じファイルを読むか書くとき |
 | `~/.claude/rules/conventions/SKILLS.md` | `.claude/skills/`、`skills/`、`.ja/skills/` の下のファイルを読むか書くとき |
 | `~/.claude/rules/conventions/SKILL_REFACTOR.md` | `.claude/skills/`、`skills/`、`.ja/skills/` の下のファイルを読むか書くとき |
 | `~/.claude/rules/development/BUN.md` | 名前が `package.json`、`bunfig.toml`、`bun.lock` のファイルを読むか書くとき |

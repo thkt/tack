@@ -78,7 +78,7 @@ ln -s <tack>/global/AGENTS.md ~/.codex/AGENTS.md
 symlink を張るときは、次の 3 点に注意する。
 
 - symlink の先は、`<tack>` の作業 tree である。そのため、`<tack>` で branch を切り替えたり編集したりすると、その内容がすぐ skill として読まれる。
-- `scoping` と `implement` は、`rules/` の 3 つの文書（`DOCUMENTS.md`、`PROSE.md`、`SOURCING.md`）へ相対リンクを持つ。Claude Code は、このリンクを `~/.claude/rules/` の下の同じ名前のファイルとして読む。3 の symlink が、そのファイルを用意する。
+- `scoping`、`implement`、`_lib/publish.md` は、`rules/` の 3 つの文書（`DOCUMENTS.md`、`PROSE.md`、`SOURCING.md`）へ相対リンクを持つ。`scoping` は 3 つすべてへ、`implement` は `DOCUMENTS.md` と `PROSE.md` へ、`_lib/publish.md` は `PROSE.md` へリンクする。Claude Code は、このリンクを `~/.claude/rules/` の下の同じ名前のファイルとして読む。3 の symlink が、そのファイルを用意する。
 - `sweep` は、`../_lib/publish.md` へ相対リンクを持つ。このリンクを skill の symlink の置き場から辿っても読めるように、2 で `_lib/publish.md` の symlink を張る。
 
 ## 確かめた範囲

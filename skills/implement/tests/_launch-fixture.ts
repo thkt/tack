@@ -1235,7 +1235,7 @@ export const LIST = "capture-media/list.png";
 
 export const bothAttached = (text: string): string => videoAttached(imageAttached(text, LIST, ASSET_A), CLIP, ASSET_B);
 
-export type GhCall = "issue" | "pulls" | "create" | "edit" | "issue-create" | "search";
+export type GhCall = "issue" | "pulls" | "create" | "edit" | "issue-create" | "search" | "issue-list";
 
 export type PullsReply = "live" | { live: Record<string, unknown> } | unknown[];
 
@@ -1252,6 +1252,10 @@ export interface PublishGh {
   failSearch?: number[];
   failIssueCreate?: number[];
   issueCreateStdout?: string;
+  issueCreateStderr?: string;
+  issueLists?: unknown[][][];
+  failIssueList?: number[];
+  issueListStdout?: string;
 }
 
 export interface RecordedGh {
@@ -1300,6 +1304,7 @@ const call =
   : args[0] === "pr" && args[1] === "edit" ? "edit"
   : args[0] === "issue" && args[1] === "create" ? "issue-create"
   : args[0] === "api" && args[1] === "search/issues" ? "search"
+  : args[0] === "api" && args.includes("repos/owner/repo/issues") ? "issue-list"
   : "unknown";
 const index = (state.counts[call] || 0) + 1;
 state.counts[call] = index;
@@ -1370,9 +1375,33 @@ if (call === "issue") {
   record(null);
   if ((plan.failSearch || []).includes(index)) fail();
   process.stdout.write(JSON.stringify((plan.searches || [])[index - 1] || { total_count: 0, items: [] }));
+} else if (call === "issue-list") {
+  record(null);
+  if ((plan.failIssueList || []).includes(index)) fail();
+  if (plan.issueListStdout !== undefined) {
+    process.stdout.write(plan.issueListStdout);
+  } else {
+    const pages = (plan.issueLists || [])[index - 1] || [[]];
+    const shown = args.includes("--paginate") ? pages : pages.slice(0, 1);
+    const jq = flag("--jq");
+    if (jq === null) process.stdout.write(shown.map((page) => JSON.stringify(page)).join(""));
+    else if (jq === ".[] | select(.pull_request == null) | {html_url, body}") {
+      const own = shown.flat().filter((item) => item.pull_request == null);
+      process.stdout.write(own.map(({ html_url, body }) => JSON.stringify({ html_url, body }) + "\\n").join(""));
+    } else {
+      process.stderr.write("unsupported --jq\\n");
+      process.exit(1);
+    }
+  }
 } else if (call === "issue-create") {
   record(fs.readFileSync(bodyFile, "utf8"));
-  if ((plan.failIssueCreate || []).includes(index)) fail();
+  if ((plan.failIssueCreate || []).includes(index)) {
+    if (plan.issueCreateStderr !== undefined) {
+      process.stderr.write(plan.issueCreateStderr);
+      process.exit(1);
+    }
+    fail();
+  }
   process.stdout.write(plan.issueCreateStdout === undefined ? "https://github.com/owner/repo/issues/" + (100 + index) + "\\n" : plan.issueCreateStdout);
 } else {
   process.stderr.write("unknown gh call\\n");

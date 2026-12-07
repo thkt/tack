@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git } from "../../../hooks/_lib/gate_record.ts";
 import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
-import { fileDefects, type Filing } from "./filing.ts";
+import { fileDefects, type Filing, quoteReferences } from "./filing.ts";
 import { MEDIA_FILE } from "../harness/scripts/shared/media.ts";
 import { captureDecisionOf, lastPassedOf, MEDIA_DIR } from "./capture.ts";
 import { NO_PLAYWRIGHT_NOTE } from "./prompts.ts";
@@ -312,6 +312,7 @@ const filingOf = (worktree: string, facts: PublishFacts, pr: unknown): Filing =>
   worktree,
   pr: String(pr),
   commit: String(facts.head),
+  actor: facts.actor,
   publicText: publicTextOf([worktree, ...repoRootOf(worktree)]),
 });
 
@@ -633,7 +634,8 @@ const bodyTextOf = (worktree: string, facts: PublishFacts, mediaAt = "HEAD"): { 
     const detail = `The media path ${JSON.stringify(unsupported)} has a character that launch.ts does not write into a pull request body.`;
     return { reason: "media-path-unsupported", detail };
   }
-  const publicText = publicTextOf([worktree, ...repoRootOf(worktree)]);
+  const hidden = publicTextOf([worktree, ...repoRootOf(worktree)]);
+  const publicText = (value: string): string => quoteReferences(hidden(value));
   const findingLines = [...requiredLines(stored, publicText), ...concernLines(fields.findings, fields.treatments, publicText)];
   const commit = String(facts.head);
   const text = `${[

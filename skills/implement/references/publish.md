@@ -22,7 +22,7 @@ PR の本文は、`launch.ts` が記録から組み立てたものである。�
 | 2 | `run` の回数、巡の数、巡の判定、費用 |
 | 3 | 本文に載っていないこと。自己レビューの必須でない指摘と、実装の session の返事のうち Issue に書いていない判断である |
 | 4 | Issue と違う所、本文の不備、確かめていないこと。人に確かめてほしいこととして書く |
-| 5 | 範囲外の欠陥の起票。`publish` か `published` の出力の `filed` から、`created` と `existing` の Issue の URL と、`pending`、`unrunnable`、`failed` の指紋と理由を書く。`pending` の指紋は、Issue が作られたかを人に確かめてほしいこととして書く |
+| 5 | 範囲外の欠陥の起票。`publish` か `published` の出力の `filed` から、`created` と `existing` の Issue の URL と、`pending`、`unrunnable`、`failed` の指紋と理由を書く。`pending` の指紋は、Issue が作られたかを人に確かめてほしいこととして書く。レビューの文と `filed` の理由をこの comment に写すときは、`@名前` と `#数字` をコードの書式で囲む |
 | 6 | 残る作業 |
 
 ## 不備の戻し先

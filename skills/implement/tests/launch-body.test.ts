@@ -366,6 +366,28 @@ test("body replaces paths under the worktree and the repo root, file:///, ~/, an
   assert.equal(bodyText(f), expectedBody({ commit: headOf(f), code: expected }));
 });
 
+test("body quotes a mention, an Issue number, and a reference to an Issue of another repository from every review text as code, keeps the mention inside a URL and an email address, and leaves the Closes line as it is", () => {
+  const f = committed();
+  const said = (label: string) => `${label} pings @someone about #7 and thkt/tack#83, see https://www.npmjs.com/package/@types/node and user@example.com.`;
+  const quoted = (label: string) => `${label} pings \`@someone\` about \`#7\` and \`thkt/tack#83\`, see https://www.npmjs.com/package/@types/node and user@example.com.`;
+  rewriteLastIndependent(f, (independent) => ({
+    ...independent,
+    assessments: { code: said("code"), requirements: said("requirements"), tests: said("tests"), documentation: said("documentation") },
+    documents: [{ path: "README.md", role: "proposal", reason: said("reason") }],
+    handoff: [said("step")],
+    findings: [{ ...UNQUOTED, ...CONCERN, condition: said("condition"), problem: said("problem"), action: said("action") }],
+    treatments: null,
+  }));
+  const head = headOf(f);
+  const text = bodyText(f);
+  const parts = text.split("\n\n");
+  assert.equal(parts[0], "Closes #42");
+  for (const label of ["code", "requirements", "tests", "documentation"]) assert.ok(parts.includes(quoted(label)), `${label} in:\n${text}`);
+  assert.ok(parts.includes(`- [README.md](https://github.com/owner/repo/blob/${head}/README.md) (proposal): ${quoted("reason")}`), text);
+  assert.ok(parts.includes(`- ${quoted("step")}`), text);
+  assert.ok(parts.includes(`- concern / unproven: ${quoted("condition")} Problem: ${quoted("problem")} Suggested action: ${quoted("action")}`), text);
+});
+
 test("body writes the NUL escape of a review text as the caret notation GitHub stores, and leaves no NUL escape", () => {
   const f = committed();
   rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code: "keeps \\u0000list as is" } }));

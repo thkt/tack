@@ -173,7 +173,7 @@ const FLAG_USAGE: Record<string, string> = {
   "--worktree": "--worktree <abs path>",
   "--model": "[--model <name>]",
   "--effort": "[--effort <level>]",
-  "--provider": "[--provider claude|codex]",
+  "--provider": "[--provider claude|codex|agy]",
   "--fresh": "[--fresh]",
 };
 

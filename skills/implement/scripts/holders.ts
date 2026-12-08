@@ -2,6 +2,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LAUNCH_FILE } from "../../_lib/gate_record.ts";
+import { isProvider } from "./launch-state.ts";
 
 export const HOLDERS_DIR = "launch-holders";
 const RECORD_NAME = /^[1-9][0-9]*\.json$/;
@@ -83,7 +84,7 @@ const judge = (dir: string, name: string): Judged | null => {
 const providerNameOf = (gateDir: string): string => {
   const stored = readJson(join(gateDir, LAUNCH_FILE));
   const record = typeof stored === "object" && stored !== null ? (stored as Record<string, unknown>) : {};
-  return record.provider === "codex" ? "codex" : "claude";
+  return isProvider(record.provider) ? record.provider : "claude";
 };
 
 const detailOf = (kind: StopKind, holder: Record<string, unknown>, worktree: string, gateDir: string): string => {

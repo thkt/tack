@@ -29,7 +29,7 @@ export const codexArgv = (run: ChildRun, schemaFile: string | null): string[] =>
   return ["exec", "--json", "-s", sandbox, "-C", run.cwd, ...output, ...commonOf(run)];
 };
 
-const eventsOf = (text: string): Record<string, unknown>[] =>
+export const eventsOf = (text: string): Record<string, unknown>[] =>
   text.split("\n").map(parseObject).filter((event): event is Record<string, unknown> => event !== null);
 
 const threadIdOf = (event: Record<string, unknown>): string | null =>
@@ -83,7 +83,12 @@ interface SessionWatch {
   error: () => string | undefined;
 }
 
-const sessionWatcher = (onSession: ((id: string) => void) | undefined, pidOf: () => number): SessionWatch => {
+export const sessionWatcher = (
+  onSession: ((id: string) => void) | undefined,
+  pidOf: () => number,
+  idOf: (event: Record<string, unknown>) => string | null,
+  noun: string,
+): SessionWatch => {
   let pending = "";
   let seen = onSession === undefined;
   let error: string | undefined;
@@ -94,13 +99,13 @@ const sessionWatcher = (onSession: ((id: string) => void) | undefined, pidOf: ()
     pending = lines.pop() ?? "";
     for (const line of lines) {
       const event = parseObject(line);
-      const id = event === null ? null : threadIdOf(event);
+      const id = event === null ? null : idOf(event);
       if (id === null) continue;
       seen = true;
       try {
         onSession?.(id);
       } catch (err) {
-        error = `launch.ts could not write the thread id ${id} to launch.json: ${(err as Error).message}`;
+        error = `launch.ts could not write the ${noun} ${id} to launch.json: ${(err as Error).message}`;
         const pid = pidOf();
         if (pid) endSessions([pid], "SIGKILL");
       }
@@ -122,7 +127,7 @@ export const runCodexOnce = async (run: ChildRun): Promise<ChildOutcome> => {
   if (dir !== null) schemaDirs.add(dir);
   const schemaFile = dir === null ? null : join(dir, "schema.json");
   let pid = 0;
-  const watch = sessionWatcher(run.onSession, () => pid);
+  const watch = sessionWatcher(run.onSession, () => pid, threadIdOf, "thread id");
   const started = (child: number) => {
     pid = child;
     run.onStart?.(child);

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { endAll, runClaudeOnce } from "../scripts/claude-child.ts";
 import { runCodexOnce } from "../scripts/codex-child.ts";
+import { runAgyOnce } from "../scripts/agy-child.ts";
 import { waitFor } from "./_launch-fixture.ts";
 
 export const skipIfPsUnavailable = (context: TestContext): boolean => {
@@ -59,7 +60,7 @@ export async function waitForChildExit<T>(result: Promise<T>, command: string): 
   }
 }
 
-export const checkSessionStop = async (context: TestContext, command: "claude" | "codex", stop: "timeout" | "endAll") => {
+export const checkSessionStop = async (context: TestContext, command: "claude" | "codex" | "agy", stop: "timeout" | "endAll") => {
   if (skipIfPsUnavailable(context)) return;
   const dir = mkdtempSync(join(tmpdir(), "session-stop-"));
   const file = join(dir, "grandchild");
@@ -68,7 +69,7 @@ export const checkSessionStop = async (context: TestContext, command: "claude" |
   try {
     writeFileSync(join(dir, command), "#!/usr/bin/env bun\n" + spawnGrandchild(file) + "setTimeout(() => {}, 30000);", { mode: 0o755 });
     process.env.PATH = `${dir}:${before}`;
-    const run = command === "claude" ? runClaudeOnce : runCodexOnce;
+    const run = { claude: runClaudeOnce, codex: runCodexOnce, agy: runAgyOnce }[command];
     const result = run({
       prompt: "p", model: undefined, effort: undefined, schema: undefined, cwd: dir,
       timeoutMs: stop === "timeout" ? 1000 : 30000,

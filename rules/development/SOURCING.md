@@ -16,7 +16,7 @@ paths:
 
 framework/library の API を書くとき、学習データの記憶は固定バージョンとずれることがある。固定バージョンの公式 docs を権威ある出典とし、記憶ではなく docs に従って書く。非自明な API には出典を残す。
 
-これは CLAUDE.md の Verify ルール「事実は出典を引用」を、framework コード生成の場面に具体化したもの。
+これは `global/AGENTS.md` の「検証」の行「事実は出典を引用」を、framework コード生成の場面に具体化したもの。
 
 ## 適用対象
 

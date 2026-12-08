@@ -34,6 +34,10 @@ On module first contact, reach for `--file`. It narrows to the sessions that tou
 | Incremental index | `recall index`                                              |
 | Full rebuild      | `recall rebuild`                                            |
 
+## Sandbox
+
+Run `search`, `show`, and `status` outside the sandbox. In Codex, call the command alone through `exec_command` with `sandbox_permissions="require_escalated"`, put the subcommand right after the command name, and call search explicitly as `recall search`. `index`, `rebuild`, `classify`, `doctor --fix`, and `model download` are not part of this exception.
+
 ## Pitfalls
 
 Write bilingual queries upfront (e.g. `recall search "認証 auth"`). FTS5 trigram tokenization cannot match JA terms of 2 chars or fewer; 認証 and 依存 hit 0. Embeddings do not bridge EN⇄JA (thkt/recall#51). Including both languages covers each search path.

@@ -82,6 +82,12 @@ ln -s <tack>/global/AGENTS.md ~/.claude/rules/global.md
 ln -s <tack>/global/AGENTS.md ~/.codex/AGENTS.md
 ```
 
+Claude Code だけが読む指示は、`~/.claude/CLAUDE.md` を `<tack>/global/CLAUDE.md` への symlink にして読ませる。
+
+```sh
+ln -s <tack>/global/CLAUDE.md ~/.claude/CLAUDE.md
+```
+
 symlink を張るときは、次の 3 点に注意する。
 
 - symlink の先は、`<tack>` の作業 tree である。そのため、`<tack>` で branch を切り替えたり編集したりすると、その内容がすぐ skill として読まれる。

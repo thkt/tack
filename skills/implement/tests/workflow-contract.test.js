@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TYPE_BY_PREFIX } from "../scripts/launch.ts";
@@ -50,7 +51,7 @@ test("scoping confirms a bug's root cause in the code before agreeing on a fix",
     place: /症状が出る場所と原因の場所が違うときは、原因の場所を書く/,
     unidentified: /根本原因を特定できないときは、修正を合意しない/,
     scope: /原因の調査をその Issue の範囲にする/,
-    report: /調査の結果を対象 repo の `docs\/research\/` に書くことを、その Issue の範囲に書く/,
+    report: /調査の結果を PR の本文に書くことを、その Issue の範囲に書く/,
     done: /結果が根本原因を[^。]*として述べているかは、`check` が確かめないので完了条件に入れない/,
     handover: /「担当を決めて引き継ぐ」で、PR をレビューする人への引き継ぎとして書く/,
   };
@@ -104,17 +105,18 @@ test("global/AGENTS.md leaves adding an external library to a human, and scoping
     assert.ok(lead.includes(phrase), `dependencies.md lost ${phrase} before its checks`);
 });
 
-test("the Phase 2 guide names the runtime search script and its verification rules", () => {
+test("the Phase 2 guide traces the commit behind an existing behavior through git log -S or git blame, and names its verification rules", () => {
   const sweepTrigger = /既存のコードが要求と違う結果を返すことを直す要求で根本原因を確かめたとき/;
   const sections = ["## Cross-method 検証", "## 一次ソース検証", "## 0 件の解釈", "## Same-origin sweep"];
-  assert.ok(existsSync(join(root, "skills/scoping/scripts/find-prior-research.ts")));
   const skillDir = join(root, "skills", "scoping");
   const doc = readFileSync(join(skillDir, "SKILL.md"), "utf8");
   const phase2 = /^## Phase 2[^\n]*\n([\s\S]*?)(?=^## )/m.exec(doc)?.[1];
   assert.ok(phase2, "scoping lost Phase 2");
-  for (const ref of ["`scripts/find-prior-research.ts", "](references/verification.md)"]) {
-    assert.ok(phase2.includes(ref), `Phase 2 does not name ${ref}`);
-  }
+  assert.ok(phase2.includes("](references/verification.md)"), "Phase 2 does not link references/verification.md");
+  const traceStep = phase2.split("\n").find((line) => /^\d+\. /.test(line) && line.includes("既にある振る舞いを変えるか消す要求"));
+  assert.ok(traceStep, "no Phase 2 step handles a request that changes or removes an existing behavior");
+  assert.match(traceStep, /`git log -S` か `git blame` で見つけ/, "the step does not trace the commit with git log -S or git blame");
+  assert.match(traceStep, /その commit の PR と Issue を読む/, "the step does not read the PR and Issue of the commit");
   const sweepStep = phase2.split("\n").find((line) => /^\d+\. /.test(line) && line.includes("](references/verification.md) § Same-origin sweep"));
   assert.ok(sweepStep, "no Phase 2 step sends work to § Same-origin sweep");
   assert.match(sweepStep, sweepTrigger, "the Same-origin sweep step lost its root-cause trigger");
@@ -201,4 +203,18 @@ test("scoping asks a seventh question on the need and names three kinds of evide
     assert.ok(text.includes(count), `${label}/${name} does not say "${count}"`);
     assert.ok(!text.includes(staleCount), `${label}/${name} still says "${staleCount}"`);
   }
+});
+
+test("no tracked file in the repo refers to the removed research folder, its search script, or the session guide", () => {
+  const removedNames = [["docs", "research"].join("/"), ["find", "prior", "research"].join("-"), ["session", "md"].join(".")];
+  const run = spawnSync("git", ["grep", "-n", "-F", ...removedNames.flatMap((name) => ["-e", name])], { cwd: root, encoding: "utf8" });
+  assert.equal(run.stdout, "", `files still refer to ${removedNames.join(", ")}`);
+  assert.equal(run.status, 1, `git grep failed: ${run.stderr}`);
+});
+
+test("issue.md ends its publishing steps with a paragraph that only reports the Issue URL and the agreed scope", () => {
+  const text = readFileSync(join(root, "skills", "scoping", "references", "issue.md"), "utf8");
+  const steps = text.slice(0, text.indexOf("\n## "));
+  const paragraphs = steps.trim().split(/\n\n+/);
+  assert.equal(paragraphs.at(-1), "Issue URL と合意範囲を報告する。");
 });

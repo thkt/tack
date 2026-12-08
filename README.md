@@ -63,7 +63,6 @@ mkdir -p ~/.claude/rules/core ~/.claude/rules/conventions ~/.claude/rules/develo
 ln -s <tack>/rules/core/BOUNDARIES.md ~/.claude/rules/core/BOUNDARIES.md
 ln -s <tack>/rules/core/OPERATION.md ~/.claude/rules/core/OPERATION.md
 ln -s <tack>/rules/core/PREFLIGHT.md ~/.claude/rules/core/PREFLIGHT.md
-ln -s <tack>/rules/conventions/DOCUMENTS.md ~/.claude/rules/conventions/DOCUMENTS.md
 ln -s <tack>/rules/conventions/PROSE.md ~/.claude/rules/conventions/PROSE.md
 ln -s <tack>/rules/development/SOURCING.md ~/.claude/rules/development/SOURCING.md
 ```
@@ -78,7 +77,7 @@ ln -s <tack>/global/AGENTS.md ~/.codex/AGENTS.md
 symlink を張るときは、次の 3 点に注意する。
 
 - symlink の先は、`<tack>` の作業 tree である。そのため、`<tack>` で branch を切り替えたり編集したりすると、その内容がすぐ skill として読まれる。
-- `scoping`、`implement`、`_lib/publish.md` は、`rules/` の 3 つの文書（`DOCUMENTS.md`、`PROSE.md`、`SOURCING.md`）へ相対リンクを持つ。`scoping` は 3 つすべてへ、`implement` は `DOCUMENTS.md` と `PROSE.md` へ、`_lib/publish.md` は `PROSE.md` へリンクする。Claude Code は、このリンクを `~/.claude/rules/` の下の同じ名前のファイルとして読む。3 の symlink が、そのファイルを用意する。
+- `scoping`、`implement`、`_lib/publish.md` は、`rules/` の 2 つの文書（`PROSE.md`、`SOURCING.md`）へ相対リンクを持つ。`scoping` は 2 つすべてへ、`implement` は `PROSE.md` へ、`_lib/publish.md` は `PROSE.md` へリンクする。Claude Code は、このリンクを `~/.claude/rules/` の下の同じ名前のファイルとして読む。3 の symlink が、そのファイルを用意する。
 - `sweep` は、`../_lib/publish.md` へ相対リンクを持つ。このリンクを skill の symlink の置き場から辿っても読めるように、2 で `_lib/publish.md` の symlink を張る。
 
 ## 確かめた範囲

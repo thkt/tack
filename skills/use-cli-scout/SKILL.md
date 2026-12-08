@@ -57,6 +57,10 @@ For `search` and `research`, write the goal in `--objective` and pass two or thr
 | -------------------- | ------------------------------------------------- |
 | `GITHUB_TOKEN`       | The GitHub rate limit drops; fetching still works |
 
+## Sandbox
+
+Run `search`, `fetch`, `research`, `repo-tree`, `repo-read`, and `repo-overview` outside the sandbox. In Codex, call the command alone through `exec_command` with `sandbox_permissions="require_escalated"`, and put the subcommand right after the command name.
+
 ## Pitfalls
 
 `fetch` exits 0 even when the body never arrives. Read [references/fetch-failures.md](references/fetch-failures.md) when any of these shows up in the returned Markdown. The body is short. The table separator rows are gone. Headings run into the body text. Line numbers do not line up. The way around crates.io, builder.aws.com, zenn.dev, GitHub wikis, GitLab, the docs.rs source viewer, and x.com is there too.

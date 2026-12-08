@@ -24,10 +24,6 @@ Bash のエラー文言と出力は真の原因を隠すことがある。権限
 | 事象                                                                                         | 対処                                                                                                                              |
 | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | bun が `PermissionDenied` で終わる                                                           | sandbox の外で、`TMPDIR=/tmp` を前に付けて走らせる                                                                                |
-| バックグラウンドで走らせたコマンドの出力ファイルが 0 バイトのまま残る                        | `tail` へのパイプを外し、直接出力させる                                                                                           |
 | `bun outdated` が表を出さない                                                                | 依存が最新。引き直さない。lockfile 不在だけ exit 1 なので exit code で分ける                                                      |
 | macOS で `mktemp` が `$TMPDIR` を無視する                                                    | `mktemp -d "${TMPDIR:-/tmp}/name-XXXXXX"` とテンプレートを渡す                                                                    |
-| sandbox の中で見つけた項目を sandbox の外から `$TMPDIR` で指定すると、別の場所を指す         | sandbox の中と外をまたぐときは `$TMPDIR` を使わず、項目を見つけたときの絶対パスを書く                                             |
 | `git stash push <pathspec>` や `git log --since=<date>` が絞れているように見えて絞れていない | pathspec 外のステージ済み変更も stash され、時刻のない日付は実行時刻に落ちる。`--name-only` か時刻付きの `--since` で突き合わせる |
-| シェルの `timeout <cmd>` が `command not found` になる                                       | macOS の zsh に `timeout` はない。Bash ツール自身の `timeout` (ms) 引数を渡す                                                     |
-| `rm`, `rmdir`, `unlink`, `shred`, `find -delete` が権限ルールで拒否される                    | 削除はゴミ箱へ移す。`trash <path>` を使う                                                                                         |

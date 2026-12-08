@@ -157,8 +157,11 @@ test("the self-review prompt carries the Issue between the markers", () => {
 test("the review prompt asks for quote and proof instead of required, names the citable headings, and names each treatment", () => {
   const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
   assert.ok(!prompt.includes("`required`"), prompt);
-  const words = ["`quote`", "`proof`", "`範囲`", "`完了条件`", "`不変条件`", "`状態と遷移`", "`範囲外`", "`bun test ./<path>`", "`ast-grep scan --rule`", "$TMPDIR"];
+  const words = ["`quote`", "`proof`", "`範囲`", "`完了条件`", "`不変条件`", "`状態と遷移`", "`範囲外`", "`bun test ./<path>`", "`ast-grep scan --rule`"];
   for (const word of words) assert.ok(prompt.includes(word), word);
+  assert.ok(!prompt.includes("$TMPDIR"), prompt);
+  assert.ok(prompt.includes("launch.ts runs every proof itself."), prompt);
+  assert.ok(!prompt.includes("temporary copy"), prompt);
   for (const treatment of ["unproven", "not-shown", "current-unrunnable", "proven", "scope-unrunnable", "in-scope", "preexisting", "base-unrunnable"]) assert.ok(prompt.includes(`\`${treatment}\``), treatment);
 });
 

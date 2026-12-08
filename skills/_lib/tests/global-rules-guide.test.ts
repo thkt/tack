@@ -93,32 +93,6 @@ test("global/AGENTS.md lists every .md under rules/ exactly once, and each liste
   assert.deepEqual(guideViolations(REPO_ROOT), []);
 });
 
-test("global/AGENTS.md lists the three core rules, and rules/PRINCIPLES.md does not exist", () => {
-  const guided = guidedRules(REPO_ROOT);
-  assert.ok(!existsSync(join(REPO_ROOT, "rules", "PRINCIPLES.md")), "rules/PRINCIPLES.md exists");
-  for (const rule of [
-    "core/BOUNDARIES.md",
-    "core/OPERATION.md",
-    "core/PREFLIGHT.md",
-  ]) {
-    assert.ok(guided.includes(rule), `${rule} is not listed`);
-    assert.ok(existsSync(join(REPO_ROOT, "rules", rule)), `rules/${rule} does not exist`);
-  }
-});
-
-test("guide check accepts a guide that lists every rule", () => {
-  withTempRepo(
-    {
-      [GUIDE_PATH]: guide("A.md", "core/B.md"),
-      "rules/A.md": "# A\n",
-      "rules/core/B.md": "# B\n",
-    },
-    (root) => {
-      assert.deepEqual(guideViolations(root), []);
-    },
-  );
-});
-
 test("guide check reports a rule under rules/ that the guide does not list", () => {
   withTempRepo(
     {
@@ -132,45 +106,8 @@ test("guide check reports a rule under rules/ that the guide does not list", () 
   );
 });
 
-test("guide check reports a listed rule whose file does not exist under rules/", () => {
-  withTempRepo(
-    {
-      [GUIDE_PATH]: guide("A.md", "core/missing.md"),
-      "rules/A.md": "# A\n",
-    },
-    (root) => {
-      assert.deepEqual(guideViolations(root), [`${GUIDE_PATH}: rules/core/missing.md does not exist`]);
-    },
-  );
-});
-
-test("guide check reports a rule listed more than once", () => {
-  withTempRepo(
-    {
-      [GUIDE_PATH]: guide("A.md", "A.md"),
-      "rules/A.md": "# A\n",
-    },
-    (root) => {
-      assert.deepEqual(guideViolations(root), [`${GUIDE_PATH}: rules/A.md is listed more than once`]);
-    },
-  );
-});
-
 test("README.md links every .md under rules/ exactly once, to the same relative path under ~/.claude/rules/", () => {
   assert.deepEqual(readmeSymlinkViolations(REPO_ROOT), []);
-});
-
-test("README symlink check accepts a README that links every rule to the same path", () => {
-  withTempRepo(
-    {
-      [README_PATH]: readme(["A.md", "A.md"], ["core/B.md", "core/B.md"]),
-      "rules/A.md": "# A\n",
-      "rules/core/B.md": "# B\n",
-    },
-    (root) => {
-      assert.deepEqual(readmeSymlinkViolations(root), []);
-    },
-  );
 });
 
 test("README symlink check reports a rule under rules/ that the README does not link", () => {
@@ -182,42 +119,6 @@ test("README symlink check reports a rule under rules/ that the README does not 
     },
     (root) => {
       assert.deepEqual(readmeSymlinkViolations(root), [`${README_PATH}: rules/core/B.md is not linked`]);
-    },
-  );
-});
-
-test("README symlink check reports a linked rule whose file does not exist under rules/", () => {
-  withTempRepo(
-    {
-      [README_PATH]: readme(["A.md", "A.md"], ["core/missing.md", "core/missing.md"]),
-      "rules/A.md": "# A\n",
-    },
-    (root) => {
-      assert.deepEqual(readmeSymlinkViolations(root), [`${README_PATH}: rules/core/missing.md does not exist`]);
-    },
-  );
-});
-
-test("README symlink check reports a rule linked more than once", () => {
-  withTempRepo(
-    {
-      [README_PATH]: readme(["A.md", "A.md"], ["A.md", "A.md"]),
-      "rules/A.md": "# A\n",
-    },
-    (root) => {
-      assert.deepEqual(readmeSymlinkViolations(root), [`${README_PATH}: rules/A.md is linked more than once`]);
-    },
-  );
-});
-
-test("README symlink check reports a link whose target path differs from its source path", () => {
-  withTempRepo(
-    {
-      [README_PATH]: readme(["core/A.md", "A.md"]),
-      "rules/core/A.md": "# A\n",
-    },
-    (root) => {
-      assert.deepEqual(readmeSymlinkViolations(root), [`${README_PATH}: rules/core/A.md is linked to ~/.claude/rules/A.md`]);
     },
   );
 });

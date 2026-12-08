@@ -57,7 +57,7 @@ frontmatter には `name` と `description` だけを、この順で書く。ほ
 | `references/foo.md`                | 常用         | `SKILL.md` と同じディレクトリの下を指す                                                                                       |
 | `../../rules/<path>`               | ルール参照   | skill と同じ版の rules を読む。`references/` 内のファイルからは `../../../rules/<path>` になる                                |
 | `../<dir>/foo.md`                  | クロススキル | skills 横断の `_lib/` 共有に使う                                                                                              |
-| `~/.claude/rules/<path>`           | 不可         | 開発ツリーを指す。plugin インストールでは別の複製を読むか、何も読めない。`~/.claude/settings.json` は実行側の参照なので対象外 |
+| `~/.claude/rules/<path>`           | 不可         | repo の外を指すので、skill と同じ版の rules を読むとは限らない。`~/.claude/settings.json` は実行側の参照なので対象外          |
 | バッククォートだけで囲んだパス     | 不可         | リンクにならず、リンク先の存在をテストで確かめられない                                                                        |
 
 ## サイズ制限

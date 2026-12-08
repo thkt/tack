@@ -205,8 +205,8 @@ test("scoping asks a seventh question on the need and names three kinds of evide
   }
 });
 
-test("no tracked file in the repo refers to the removed research folder, its search script, the session guide, the documents rule, or the Japanese mirror folder", () => {
-  const removedNames = [["docs", "research"].join("/"), ["find", "prior", "research"].join("-"), ["session", "md"].join("."), ["DOCUMENTS", "md"].join("."), [".ja", ""].join("/")];
+test("no tracked file in the repo refers to the removed research folder, its search script, the session guide, the documents rule, the Japanese mirror folder, or the removed hooks library folder", () => {
+  const removedNames = [["docs", "research"].join("/"), ["find", "prior", "research"].join("-"), ["session", "md"].join("."), ["DOCUMENTS", "md"].join("."), [".ja", ""].join("/"), ["hooks", "_lib"].join("/")];
   const run = spawnSync("git", ["grep", "-n", "-F", ...removedNames.flatMap((name) => ["-e", name])], { cwd: root, encoding: "utf8" });
   assert.equal(run.stdout, "", `files still refer to ${removedNames.join(", ")}`);
   assert.equal(run.status, 1, `git grep failed: ${run.stderr}`);

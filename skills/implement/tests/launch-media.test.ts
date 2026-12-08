@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { treeHash } from "../../../hooks/_lib/gate_record.ts";
+import { treeHash } from "../../_lib/gate_record.ts";
 import {
   ASSET_A,
   ASSET_B,

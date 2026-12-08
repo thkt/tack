@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { LAUNCH_FILE } from "../../../hooks/_lib/gate_record.ts";
+import { LAUNCH_FILE } from "../../_lib/gate_record.ts";
 
 export const HOLDERS_DIR = "launch-holders";
 const RECORD_NAME = /^[1-9][0-9]*\.json$/;

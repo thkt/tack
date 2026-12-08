@@ -3,7 +3,7 @@ import { type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { git } from "../../../hooks/_lib/gate_record.ts";
+import { git } from "../../_lib/gate_record.ts";
 import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { fileDefects, type Filing, quoteReferences } from "./filing.ts";
 import { MEDIA_FILE } from "../harness/scripts/shared/media.ts";

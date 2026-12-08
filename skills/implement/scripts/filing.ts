@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readJson } from "../../../hooks/_lib/gate_record.ts";
+import { readJson } from "../../_lib/gate_record.ts";
 import { listOf, nonEmpty, objectOf, oneLine, parseObject, preparedAt, proofTimeoutMs, runQuiet, STDERR_LIMIT, stderrOf, writeLaunch } from "./launch-state.ts";
 import { type Judgment, type Match, runProof } from "./proof.ts";
 import { type Finding, type ProofField, proofOf, type Treated } from "./treatments.ts";

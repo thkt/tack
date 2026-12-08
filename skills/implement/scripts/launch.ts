@@ -4,7 +4,7 @@ import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { gateLocation, git, LAUNCH_FILE } from "../../../hooks/_lib/gate_record.ts";
+import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
 import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";

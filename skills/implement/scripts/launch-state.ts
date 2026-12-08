@@ -3,7 +3,7 @@ import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type GateLocation, gateLocation, LAUNCH_FILE, readJson } from "../../../hooks/_lib/gate_record.ts";
+import { type GateLocation, gateLocation, LAUNCH_FILE, readJson } from "../../_lib/gate_record.ts";
 import { type Holding } from "./holders.ts";
 
 const DIGEST = /^[0-9a-f]{64}$/;

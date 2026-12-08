@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { readJson, treeHash } from "../../../hooks/_lib/gate_record.ts";
+import { readJson, treeHash } from "../../_lib/gate_record.ts";
 import { logTailOf, runInGroup } from "./capture.ts";
 import { listOf, objectOf, type Problem } from "./launch-state.ts";
 

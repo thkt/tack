@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import test from "node:test";
-import { treeHash } from "../../../hooks/_lib/gate_record.ts";
+import { treeHash } from "../../_lib/gate_record.ts";
 import {
   BOTH_OPEN,
   CLEAN,

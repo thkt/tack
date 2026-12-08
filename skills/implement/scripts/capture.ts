@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { lstatSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { treeHash } from "../../../hooks/_lib/gate_record.ts";
+import { treeHash } from "../../_lib/gate_record.ts";
 import { endGroup } from "./claude-child.ts";
 import { agreedIssueOf, commitOntoOf, implementedAt, isPositiveInteger, type Launch, listOf, notDoneOf, objectOf, outputOf, parseObject, type Prepared, type Problem, type Result, runQuiet, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { commitMessageOf, NO_PLAYWRIGHT_NOTE } from "./prompts.ts";

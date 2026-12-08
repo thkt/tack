@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-この文書は、Claude Code だけが読む指示を置く。Claude Code と Codex の両方が読む指示は、`global/AGENTS.md` に書く。
+この文書は、Claude Code だけが読む指示を置く。Claude Code、Codex、agy のすべてが読む指示は、`global/AGENTS.md` に書く。
 
 ## コマンド実行
 

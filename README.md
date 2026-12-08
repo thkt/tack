@@ -56,7 +56,21 @@ ln -s <tack>/skills/_lib/publish.md ~/.agents/skills/_lib/publish.md
 ln -s <tack>/rules ~/.agents/rules
 ```
 
-3. tack の `rules/` の各ファイルの symlink を、`~/.claude/rules/` の同じ相対 path に張る。`global/AGENTS.md` の rules の案内は、rules を `~/.claude/rules/` の path で指すので、Codex だけを使う環境でもこの symlink を張る。
+agy（Antigravity CLI）では、次の 9 行を実行する。
+
+```sh
+ln -s <tack>/skills/scoping ~/.gemini/config/skills/scoping
+ln -s <tack>/skills/implement ~/.gemini/config/skills/implement
+ln -s <tack>/skills/use-cli-scout ~/.gemini/config/skills/use-cli-scout
+ln -s <tack>/skills/use-cli-recall ~/.gemini/config/skills/use-cli-recall
+ln -s <tack>/skills/check-concurrency ~/.gemini/config/skills/check-concurrency
+ln -s <tack>/skills/sweep ~/.gemini/config/skills/sweep
+mkdir -p ~/.gemini/config/skills/_lib
+ln -s <tack>/skills/_lib/publish.md ~/.gemini/config/skills/_lib/publish.md
+ln -s <tack>/rules ~/.gemini/config/rules
+```
+
+3. tack の `rules/` の各ファイルの symlink を、`~/.claude/rules/` の同じ相対 path に張る。`global/AGENTS.md` の rules の案内は、rules を `~/.claude/rules/` の path で指すので、Claude Code を使わず Codex や agy だけを使う環境でも、この symlink を張る。
 
 ```sh
 mkdir -p ~/.claude/rules/core ~/.claude/rules/conventions ~/.claude/rules/development
@@ -75,11 +89,12 @@ ln -s <tack>/rules/development/TIDYINGS.md ~/.claude/rules/development/TIDYINGS.
 ln -s <tack>/rules/development/TOOLS.md ~/.claude/rules/development/TOOLS.md
 ```
 
-4. 両方の agent が読む全体の指示を、`<tack>/global/AGENTS.md` への symlink にする。Claude Code は `~/.claude/rules/global.md` を、Codex は `~/.codex/AGENTS.md` を読む。
+4. 3 つの agent が読む全体の指示を、`<tack>/global/AGENTS.md` への symlink にする。Claude Code は `~/.claude/rules/global.md` を、Codex は `~/.codex/AGENTS.md` を、agy は `~/.gemini/AGENTS.md` を読む。
 
 ```sh
 ln -s <tack>/global/AGENTS.md ~/.claude/rules/global.md
 ln -s <tack>/global/AGENTS.md ~/.codex/AGENTS.md
+ln -s <tack>/global/AGENTS.md ~/.gemini/AGENTS.md
 ```
 
 Claude Code だけが読む指示は、`~/.claude/CLAUDE.md` を `<tack>/global/CLAUDE.md` への symlink にして読ませる。
@@ -91,13 +106,14 @@ ln -s <tack>/global/CLAUDE.md ~/.claude/CLAUDE.md
 symlink を張るときは、次の 3 点に注意する。
 
 - symlink の先は、`<tack>` の作業 tree である。そのため、`<tack>` で branch を切り替えたり編集したりすると、その内容がすぐ skill として読まれる。
-- `scoping`、`implement`、`_lib/publish.md` は、`rules/` の 2 つの文書（`PROSE.md`、`SOURCING.md`）へ相対リンクを持つ。`scoping` は 2 つすべてへ、`implement` は `PROSE.md` へ、`_lib/publish.md` は `PROSE.md` へリンクする。Claude Code は、このリンクを `~/.claude/rules/` の下の同じ名前のファイルとして読む。3 の symlink が、そのファイルを用意する。
+- `scoping`、`implement`、`_lib/publish.md` は、`rules/` の 2 つの文書（`PROSE.md`、`SOURCING.md`）へ相対リンクを持つ。`scoping` は 2 つすべてへ、`implement` は `PROSE.md` へ、`_lib/publish.md` は `PROSE.md` へリンクする。Claude Code は、このリンクを `~/.claude/rules/` の下の同じ名前のファイルとして読む。3 の symlink が、そのファイルを用意する。agy はこのリンクを `~/.gemini/config/rules/` の下の同じ名前のファイルとして読む。2 の agy の rules の symlink が、そのファイルを用意する。
 - `sweep` は、`../_lib/publish.md` へ相対リンクを持つ。このリンクを skill の symlink の置き場から辿っても読めるように、2 で `_lib/publish.md` の symlink を張る。
 
 ## 確かめた範囲
 
 - 2 の `scoping` と `implement` の symlink は、macOS の Claude Code 2.1.334 と codex-cli 0.173.0 で確かめた。
-- 2 のほかの 4 つの skill の symlink と、3 と 4 の手順は、どちらの agent でも確かめていない。
+- 2 のほかの 4 つの skill の symlink と、3 と 4 の手順は、Claude Code と Codex のどちらでも確かめていない。
+- 2 の agy の 6 つの skill と `_lib/publish.md` と rules の symlink、4 の `~/.gemini/AGENTS.md` の symlink は、macOS の agy 1.5.25 で確かめた。
 - pi と Cantle は、確かめていない。
 
 ## 開発

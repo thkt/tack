@@ -1,9 +1,12 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { treeHash } from "../../_lib/gate_record.ts";
+import { gateLocation, git as recordGit, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts";
+import { GIT_ENV, withTempRepo } from "../../_lib/tests/_git-repo.ts";
 import {
   ASSET_A,
   ASSET_B,
@@ -263,4 +266,107 @@ test("when the target commit changes a screen file and the repository has no Pla
 test("a body whose target commit changes no screen file has no paragraph about a missing Playwright config file", () => {
   const f = committed();
   assert.ok(!bodyText(f).includes(NO_PLAYWRIGHT_MARKER));
+});
+
+function repoGit(repo: string, ...args: string[]): string {
+  const result = spawnSync("git", args, { cwd: repo, env: GIT_ENV, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+function commitEverything(repo: string, message: string): string {
+  repoGit(repo, "add", "-A");
+  repoGit(repo, "commit", "-q", "--allow-empty", "-m", message);
+  return repoGit(repo, "rev-parse", "HEAD^{tree}");
+}
+
+function commitTrackedButIgnored(repo: string, ...names: string[]): void {
+  writeFileSync(join(repo, ".gitignore"), "*.log\n");
+  for (const name of names) {
+    writeFileSync(join(repo, name), "before\n");
+    repoGit(repo, "add", "-f", name);
+  }
+  commitEverything(repo, "first");
+}
+
+test("git returns null when the command fails", () => {
+  withTempRepo((repo) => {
+    assert.equal(recordGit(["rev-parse", "--verify", "missing"], repo), null);
+  });
+});
+
+test("git drops only the final newline of multi-line output", () => {
+  withTempRepo((repo) => {
+    commitEverything(repo, "first");
+    commitEverything(repo, "second");
+    assert.equal(recordGit(["log", "--format=%s"], repo), "second\nfirst");
+  });
+});
+
+test("gateLocation places the launch record at agent-gate/launch.json inside the git directory", () => {
+  withTempRepo((repo) => {
+    mkdirSync(join(repo, "sub"));
+    const location = gateLocation(join(repo, "sub"));
+    assert.ok(location);
+    assert.equal(location.root, realpathSync(repo));
+    assert.equal(join(location.dir, LAUNCH_FILE), join(realpathSync(repo), ".git", "agent-gate", "launch.json"));
+  });
+});
+
+test("treeHash equals the tree that committing the worktree would produce, including tracked but ignored files, and leaves the real index alone", () => {
+  withTempRepo((repo) => {
+    commitTrackedButIgnored(repo, "kept.log", "other.log", "gone.log");
+    writeFileSync(join(repo, "kept.log"), "after\n");
+    writeFileSync(join(repo, "other.log"), "after\n");
+    writeFileSync(join(repo, "new.txt"), "new\n");
+    rmSync(join(repo, "gone.log"));
+    const hash = treeHash(repo);
+    assert.equal(repoGit(repo, "diff", "--cached", "--name-only"), "");
+    assert.equal(hash, commitEverything(repo, "second"));
+  });
+});
+
+test("treeHash leaves no scratch index behind in the temporary directory", () => {
+  withTempRepo((repo) => {
+    const scratchParent = mkdtempSync(join(tmpdir(), "tree-hash-tmp-"));
+    const previous = process.env.TMPDIR;
+    process.env.TMPDIR = scratchParent;
+    try {
+      assert.ok(treeHash(repo));
+      assert.deepEqual(readdirSync(scratchParent), []);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.TMPDIR;
+      } else {
+        process.env.TMPDIR = previous;
+      }
+      rmSync(scratchParent, { recursive: true, force: true });
+    }
+  });
+});
+
+test("treeHash returns null when an untracked file cannot be read", () => {
+  withTempRepo((repo) => {
+    writeFileSync(join(repo, "locked.txt"), "secret\n");
+    chmodSync(join(repo, "locked.txt"), 0o000);
+    assert.equal(treeHash(repo), null);
+  });
+});
+
+test("treeHash returns null when a tracked but ignored file cannot be read", () => {
+  withTempRepo((repo) => {
+    commitTrackedButIgnored(repo, "locked.log");
+    chmodSync(join(repo, "locked.log"), 0o000);
+    assert.equal(treeHash(repo), null);
+  });
+});
+
+test("readJson returns the parsed value, and undefined for a missing or malformed file", () => {
+  withTempRepo((repo) => {
+    writeFileSync(join(repo, "good.json"), '{"issue":42}');
+    writeFileSync(join(repo, "bad.json"), "{");
+    assert.deepEqual(readJson(join(repo, "good.json")), { issue: 42 });
+    assert.equal(readJson(join(repo, "bad.json")), undefined);
+    assert.equal(readJson(join(repo, "absent.json")), undefined);
+  });
 });

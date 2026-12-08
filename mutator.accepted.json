@@ -1,0 +1,9 @@
+{
+  "17c4o1paf0o": { "reason": "scratch は直前の mkdtempSync が作るので、削除の時点で必ず存在する。force の有無で結果が変わらない" },
+  "1klggspvj6": { "reason": "一時ディレクトリの接頭辞は treeHash の終了時に消えるので、呼び出す側から観測できない" },
+  "m56ewst7mr": { "reason": "残る空文字列は git update-index が Ignoring path として無視するので、tree も戻り値も変わらない" },
+  "ylkvovxtdb": { "reason": "空文字列が残るだけで、git update-index が無視するので、tree も戻り値も変わらない" },
+  "1e14dvynpp6": { "reason": "present が空のとき update-index に渡るのは空のパス1件で、git が無視して成功する" },
+  "194cbzrc4wb": { "reason": "present が空のとき update-index に渡るのは空のパス1件で、git が無視して成功する" },
+  "20wmwidvhns": { "reason": "catch を空にしても関数の末尾に達して undefined を返すので、戻り値が変わらない" }
+}

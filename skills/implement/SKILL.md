@@ -11,7 +11,7 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 確認できる事実は調査し、ユーザーにしか分からない事実や未確定の意図は早めに質問する。指示文を理由に確認や停止が必要な場合は、実際に読んだ文書のパスと該当文を示し、明示された条件と自分の解釈を区別する。
 
-`launch.ts` は、`scripts/launch.ts` にある。path は、この `SKILL.md` のある directory からの相対である。`launch.ts` と、worktree への `git` の commit は、sandbox の外で呼ぶ。sandbox の中では、`launch.ts` は自分の記録を書けず、撮影の browser も始まらない。Codex の sandbox の中では、`codex exec` も起動できない。sandbox を外す許可が下りなければ、中で呼び直さずに止め、人に伝える。`launch.ts` は、stdout に 1 行の JSON を書く。止まったときの扱いは、§ 停止条件にある。
+`launch.ts` は、`scripts/launch.ts` にある。path は、この `SKILL.md` のある directory からの相対である。`launch.ts` と、worktree への `git` の commit は、sandbox の外で呼ぶ。sandbox の中では、`launch.ts` は自分の記録を書けず、撮影の browser も始まらない。Codex の sandbox の中では、`codex exec` も起動できない。`launch.ts` は、agy の子を `--sandbox` 付きで起動し、外部と通信させない。sandbox を外す許可が下りなければ、中で呼び直さずに止め、人に伝える。`launch.ts` は、stdout に 1 行の JSON を書く。止まったときの扱いは、§ 停止条件にある。
 
 ## Phase 1: 起動前の照合
 
@@ -23,23 +23,24 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 ## Phase 2: 実装とレビュー
 
-`launch.ts` が起動する session が実行できるのは、利用者自身の permission の規則で許可されたコマンドだけである。Codex の子は、コマンドを sandbox の中で走らせ、network に出ず、sandbox の外でのやり直しをしない。`launch.ts` は、実装と修正の session の turn が終わるたびに、対象 repo の `check:feedback` を走らせ、通った変更を commit する。対象 repo が `check:feedback` を持たなければ、検査を走らせずに commit する。公開の後の CI も、変更を確かめる。検査が 2 回続けて落ちると、`run` は `check-failed` で止まる。
+`launch.ts` が起動する session が実行できるのは、利用者自身の permission の規則で許可されたコマンドだけである。Codex の子は、コマンドを sandbox の中で走らせ、network に出ず、sandbox の外でのやり直しをしない。agy の子は、`--sandbox` の flag と `proceed-in-sandbox` の設定により、コマンドを sandbox の中で走らせ、外部と通信しない。`launch.ts` は、実装と修正の session の turn が終わるたびに、対象 repo の `check:feedback` を走らせ、通った変更を commit する。対象 repo が `check:feedback` を持たなければ、検査を走らせずに commit する。公開の後の CI も、変更を確かめる。検査が 2 回続けて落ちると、`run` は `check-failed` で止まる。
 
-子を起動する CLI（provider）は、`claude` か `codex` である。`launch.ts` は、次の表の上の行から順に当てはめて決める。
+子を起動する CLI（provider）は、`claude`、`codex`、`agy` のどれかである。`launch.ts` は、次の表の上の行から順に当てはめて決める。
 
 | 条件 | provider |
 | --- | --- |
 | worktree の `launch.json` が provider を記録している | 記録した provider。`--provider` が記録と違うと、`provider-mismatch` で止まる |
-| `--provider claude` か `--provider codex` が付いている | flag の値 |
+| `--provider claude`、`--provider codex`、`--provider agy` のどれかが付いている | flag の値 |
 | 環境変数 `CODEX_THREAD_ID` が空でない | `codex` |
+| 環境変数 `ANTIGRAVITY_CONVERSATION_ID` が空でない | `agy` |
 | 上のどれにも当たらない | `claude` |
 
-`implement --fresh` は、記録を見ずに下の 3 行で決め、記録を書き直す。
+`implement --fresh` は、記録を見ずに下の 4 行で決め、記録を書き直す。
 
 1. `launch.ts prepare --repo "<絶対パス>" --issue <番号>` を呼ぶ。Issue の題が英語の語を 2 つ以上持たない場合は、`--description <小文字の英語の 2 語から 4 語を - でつないだもの>` を足す。出力の `worktree` と `branch` を控える。worktree は、対象 repo の `.claude/worktrees/implement-<番号>` である。`prepare` は `/private/tmp` と `/private/tmp/claude/claude-<uid>` の直下から、作成から 24 時間を超えた一時ディレクトリを消す。
 2. `launch.ts run --worktree "<worktree>" > "<結果の file>"` を background で呼ぶ。時間の上限は 2 時間にする。`run` は、結果の JSON を stdout に 1 行で書き、step ごとの行を stderr に書く。
 3. 完了の通知を待つ。完了まで状態を polling せず、worktree を編集しない。
-4. 結果の file の JSON を読む。`action` が `run` で、`ok` が true で、`verdict` が `accepted` なら、Phase 3 へ進む。`rounds` と `cost_usd` を控えておく。Codex の子のときは、`cost_usd` の代わりに `usage` を控える。file が空の場合は、`run` が signal か時間切れで止まっている。手順 2 から呼び直す。他の場合は、§ 停止条件で扱う。
+4. 結果の file の JSON を読む。`action` が `run` で、`ok` が true で、`verdict` が `accepted` なら、Phase 3 へ進む。`rounds` と `cost_usd` を控えておく。Codex か agy の子のときは、`cost_usd` の代わりに `usage` を控える。file が空の場合は、`run` が signal か時間切れで止まっている。手順 2 から呼び直す。他の場合は、§ 停止条件で扱う。
 
 ## Phase 3: commit と公開
 

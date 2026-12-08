@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts";
+import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
 import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitOntoOf, digestOf, implementedAt, gateAt, headShapeOf, holding, implementStateOf, isStackedOn, type Launch, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, stopped, uncommittedOf, viewIssue, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
@@ -82,11 +83,16 @@ const alreadyImplemented = (worktree: string): string =>
 
 type Outcome = ChildOutcome & { provider: Provider };
 
-const NO_SESSION: Record<Provider, string> = { claude: "No conversation found with session ID", codex: NO_ROLLOUT };
+const NO_SESSION: Record<Exclude<Provider, "agy">, string> = { claude: "No conversation found with session ID", codex: NO_ROLLOUT };
 
-const COMMAND: Record<Provider, string> = { claude: "claude -p", codex: "codex exec" };
+const COMMAND: Record<Provider, string> = { claude: "claude -p", codex: "codex exec", agy: "agy" };
 
-const noSessionOf = (outcome: Outcome): boolean => outcome.code !== 0 && outcome.stderr.includes(NO_SESSION[outcome.provider]);
+const noSessionOf = (outcome: Outcome, expectedId: string): boolean =>
+  outcome.provider === "agy"
+    ? agyConversationLost(outcome, expectedId)
+    : outcome.code !== 0 && outcome.stderr.includes(NO_SESSION[outcome.provider]);
+
+const countsTokens = (provider: Provider): boolean => provider !== "claude";
 
 const tailOf = (outcome: ChildOutcome): string => oneLine(outcome.stderr.split("\n").slice(-3).join(" "));
 
@@ -103,9 +109,18 @@ const codexReply = (outcome: Outcome): Record<string, unknown> | string => {
   return typeof reply === "string" ? `${reply} ${tailOf(outcome)}` : { ...reply, duration_ms: outcome.durationMs };
 };
 
-const replyOf = (outcome: Outcome): Record<string, unknown> | string =>
-  failureOf(outcome) ??
-  (outcome.provider === "codex" ? codexReply(outcome) : parseObject(outcome.stdout) ?? `claude -p printed no JSON object. ${tailOf(outcome)}`);
+const agyReply = (outcome: Outcome, expectSchema: boolean): Record<string, unknown> | string => {
+  const reply = agyReplyOf(outcome.stdout, expectSchema);
+  return typeof reply === "string" ? `${reply} ${tailOf(outcome)}` : { ...reply, duration_ms: outcome.durationMs };
+};
+
+const replyOf = (outcome: Outcome): Record<string, unknown> | string => {
+  const failure = failureOf(outcome);
+  if (failure !== null) return failure;
+  if (outcome.provider === "codex") return codexReply(outcome);
+  if (outcome.provider === "agy") return agyReply(outcome, true);
+  return parseObject(outcome.stdout) ?? `claude -p printed no JSON object. ${tailOf(outcome)}`;
+};
 
 const turnResultsOf = (stdout: string): Record<string, unknown>[] =>
   stdout
@@ -117,6 +132,7 @@ const everyTurnReplyOf = (outcome: Outcome): Record<string, unknown> | string =>
   const failure = failureOf(outcome);
   if (failure !== null) return failure;
   if (outcome.provider === "codex") return codexReply(outcome);
+  if (outcome.provider === "agy") return agyReply(outcome, false);
   const turns = turnResultsOf(outcome.stdout);
   if (turns.length === 0) return `claude -p printed no result event. ${tailOf(outcome)}`;
   const said = turns.map((turn) => turn.result).filter(nonEmpty);
@@ -131,13 +147,13 @@ const sessionReplyOf = (outcome: Outcome): (Record<string, unknown> & { session_
 };
 
 const spentOf = (provider: Provider, reply: Record<string, unknown>) =>
-  provider === "codex" ? { usage: reply.usage } : { cost_usd: reply.total_cost_usd };
+  countsTokens(provider) ? { usage: reply.usage } : { cost_usd: reply.total_cost_usd };
 
 const recordedUsageOf = (provider: Provider, reply: Record<string, unknown>) =>
-  provider === "codex" ? { usage: reply.usage, thread_usage: reply.thread_usage } : {};
+  countsTokens(provider) ? { usage: reply.usage, thread_usage: reply.thread_usage } : {};
 
 const sinceBaseline = <T extends Record<string, unknown>>(provider: Provider, reply: T, baseline: Usage): T =>
-  provider === "codex" ? { ...reply, usage: usageSince(reply.usage, baseline), thread_usage: addUsage(NO_USAGE, reply.usage) } : reply;
+  countsTokens(provider) ? { ...reply, usage: usageSince(reply.usage, baseline), thread_usage: addUsage(NO_USAGE, reply.usage) } : reply;
 
 const RECORD_LISTS = ["repairs", "rereads", "continues"];
 
@@ -180,8 +196,8 @@ const childCallOf = (call: WorktreeCall, stored: Record<string, unknown>): Child
   return typeof provider === "string" ? { ...call, provider } : provider;
 };
 
-const noteThreadUsage = (launchPath: string, stdout: string): void => {
-  const reply = codexReplyOf(stdout);
+const noteThreadUsage = (provider: Provider, launchPath: string, stdout: string): void => {
+  const reply = provider === "agy" ? agyReplyOf(stdout, false) : codexReplyOf(stdout);
   const current = objectOf(readJson(launchPath));
   if (typeof reply === "string" || current === null) return;
   const threads = objectOf(current.thread_usage) ?? {};
@@ -190,10 +206,10 @@ const noteThreadUsage = (launchPath: string, stdout: string): void => {
 };
 
 const runChild = async (provider: Provider, run: ChildRun, launchPath: string): Promise<Outcome> => {
-  const once = provider === "codex" ? runCodexOnce : runClaudeOnce;
+  const once = { claude: runClaudeOnce, codex: runCodexOnce, agy: runAgyOnce }[provider];
   const outcome = await once({ ...run, onStart: (pid) => holding?.started(pid) });
   holding?.ended();
-  if (provider === "codex") noteThreadUsage(launchPath, outcome.stdout);
+  if (countsTokens(provider)) noteThreadUsage(provider, launchPath, outcome.stdout);
   return { ...outcome, provider };
 };
 
@@ -241,7 +257,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const prompt = resumePrompt(launch.issue, launch.repository, issueText, launch.base);
     const baseline = baselineOf(stored, earlier.session_id);
     const outcome = await resumeImplementing(call, prompt, earlier.session_id as string, launchPath);
-    return noSessionOf(outcome) ? startNew() : { outcome, resumed: true, issueDigest: earlier.issue_digest, base: stored, baseline };
+    return noSessionOf(outcome, earlier.session_id as string) ? startNew() : { outcome, resumed: true, issueDigest: earlier.issue_digest, base: stored, baseline };
   };
   const child = state === "unfinished" && !fresh ? await resume() : await startNew();
   const replied = sessionReplyOf(child.outcome);
@@ -946,7 +962,7 @@ export const nextOf = (worktree: string, previous: StepAction | null = null): Ne
 
 const reviewSpentOf = (provider: Provider, reviews: Record<string, unknown>) => {
   const sides = SIDES.map((side) => objectOf(reviews[side]));
-  return provider === "codex"
+  return countsTokens(provider)
     ? { usage: sides.reduce<Usage>((sum, side) => addUsage(sum, side?.usage), NO_USAGE) }
     : { cost_usd: sides.reduce((sum, side) => sum + amountOf(side?.cost_usd), 0) };
 };
@@ -971,7 +987,7 @@ const launchFileOf = (worktree: string): string | null => {
 
 const totalOf = (provider: Provider, steps: Record<string, unknown>[]) => {
   const cost = steps.reduce((sum, step) => sum + amountOf(step.cost_usd), 0);
-  return provider === "codex"
+  return countsTokens(provider)
     ? { usage: steps.reduce<Usage>((sum, step) => addUsage(sum, step.usage), NO_USAGE), cost_usd: cost }
     : { cost_usd: cost };
 };
@@ -1001,7 +1017,7 @@ const runOutput = (worktree: string, steps: Record<string, unknown>[], provider:
 
 const progressOf = (provider: Provider, step: Record<string, unknown>, steps: Record<string, unknown>[]): Record<string, unknown> => {
   const total = totalOf(provider, steps);
-  return provider === "codex" ? { ...step, total_usage: total.usage } : { ...step, total_cost_usd: total.cost_usd };
+  return countsTokens(provider) ? { ...step, total_usage: total.usage } : { ...step, total_cost_usd: total.cost_usd };
 };
 
 export const runRounds = async (call: WorktreeCall): Promise<Result> => {

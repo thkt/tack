@@ -226,7 +226,7 @@ test("--provider overrides CODEX_THREAD_ID in both directions", () => {
   assert.deepEqual(codexCalls(toCodex).map(({ role }) => role), ["implement"]);
 });
 
-test("a --provider value other than claude or codex prints the usage and exits 2 on each of the six actions", () => {
+test("a --provider value other than claude, codex, or agy prints the usage and exits 2 on each of the six actions", () => {
   const f = prepared();
   for (const action of ["implement", "review", "repair", "reread", "continue", "run"]) {
     const result = run(f, [action, "--worktree", worktreeOf(f), "--provider", "gpt"]);

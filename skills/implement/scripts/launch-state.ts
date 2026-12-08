@@ -224,9 +224,9 @@ const launchOf = (value: unknown): Launch | null => {
   return { issue: issue as number, repository, branch, base, base_branch, issue_digest };
 };
 
-export type Provider = "claude" | "codex";
+export type Provider = "claude" | "codex" | "agy";
 
-export const PROVIDERS: readonly Provider[] = ["claude", "codex"];
+export const PROVIDERS: readonly Provider[] = ["claude", "codex", "agy"];
 
 export const isProvider = (value: unknown): value is Provider => PROVIDERS.includes(value as Provider);
 
@@ -278,8 +278,12 @@ export const recordedProviderOf = (stored: Record<string, unknown>): Provider | 
   return nonEmpty(objectOf(stored.implement)?.session_id) ? "claude" : null;
 };
 
-export const chosenProviderOf = (given: Provider | undefined): Provider =>
-  given ?? ((process.env.CODEX_THREAD_ID ?? "") !== "" ? "codex" : "claude");
+const providerFromEnv = (): Provider => {
+  if ((process.env.CODEX_THREAD_ID ?? "") !== "") return "codex";
+  return (process.env.ANTIGRAVITY_CONVERSATION_ID ?? "") !== "" ? "agy" : "claude";
+};
+
+export const chosenProviderOf = (given: Provider | undefined): Provider => given ?? providerFromEnv();
 
 export const providerOf = (call: WorktreeCall, stored: Record<string, unknown>): Provider | Problem => {
   const recorded = recordedProviderOf(stored);

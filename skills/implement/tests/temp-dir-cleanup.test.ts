@@ -51,6 +51,10 @@ test("bun test over claude-child.test.ts exits 0 and leaves no claude-* entry in
   assert.deepEqual(leftoversAfterBunTest(".", ["skills/implement/tests/claude-child.test.ts"], "claude-"), []);
 });
 
+test("bun test over agy-child.test.ts exits 0 and leaves no agy-* entry in its TMPDIR", () => {
+  assert.deepEqual(leftoversAfterBunTest(".", ["skills/implement/tests/agy-child.test.ts"], "agy-"), []);
+});
+
 test("bun test over codex-child.test.ts exits 0 and leaves no codex-* entry in its TMPDIR", () => {
   assert.deepEqual(leftoversAfterBunTest(".", ["skills/implement/tests/codex-child.test.ts"], "codex-"), []);
 });

@@ -21,6 +21,7 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 | `git` と、認証を済ませた `gh` | `scoping`、`implement`、`sweep` |
 | `claude`（Claude Code の CLI） | `implement` を Claude Code から呼ぶとき。`launch.ts` が、実装とレビューの session を `claude` で起動する |
 | `codex`（Codex の CLI） | `implement` を Codex から呼ぶとき。`launch.ts` が、実装とレビューの session を `codex` で起動する |
+| `agy`（Antigravity CLI） | `implement` を agy から呼ぶとき。`launch.ts` が、実装とレビューの session を `agy` で起動する |
 | `scout` | `use-cli-scout` と、`scoping` の出典の確認 |
 | `recall` | `use-cli-recall` |
 
@@ -114,6 +115,7 @@ symlink を張るときは、次の 3 点に注意する。
 - 2 の `scoping` と `implement` の symlink は、macOS の Claude Code 2.1.334 と codex-cli 0.173.0 で確かめた。
 - 2 のほかの 4 つの skill の symlink と、3 と 4 の手順は、Claude Code と Codex のどちらでも確かめていない。
 - 2 の agy の 6 つの skill と `_lib/publish.md` と rules の symlink、4 の `~/.gemini/AGENTS.md` の symlink は、macOS の agy 1.5.25 で確かめた。
+- `implement` の `launch.ts` が起動する `agy` について、CLI のオプション、git worktree の中での sandbox、2 つのレビューを並列に起動できることは、macOS の agy 1.5.25 で確かめた。実物の `agy` で `launch.ts` を 1 巡させることは、確かめていない。
 - pi と Cantle は、確かめていない。
 
 ## 開発

@@ -63,8 +63,16 @@ mkdir -p ~/.claude/rules/core ~/.claude/rules/conventions ~/.claude/rules/develo
 ln -s <tack>/rules/core/BOUNDARIES.md ~/.claude/rules/core/BOUNDARIES.md
 ln -s <tack>/rules/core/OPERATION.md ~/.claude/rules/core/OPERATION.md
 ln -s <tack>/rules/core/PREFLIGHT.md ~/.claude/rules/core/PREFLIGHT.md
+ln -s <tack>/rules/conventions/MARKDOWN.md ~/.claude/rules/conventions/MARKDOWN.md
 ln -s <tack>/rules/conventions/PROSE.md ~/.claude/rules/conventions/PROSE.md
+ln -s <tack>/rules/conventions/SKILLS.md ~/.claude/rules/conventions/SKILLS.md
+ln -s <tack>/rules/conventions/SKILL_REFACTOR.md ~/.claude/rules/conventions/SKILL_REFACTOR.md
+ln -s <tack>/rules/development/BUN.md ~/.claude/rules/development/BUN.md
+ln -s <tack>/rules/development/E2E.md ~/.claude/rules/development/E2E.md
 ln -s <tack>/rules/development/SOURCING.md ~/.claude/rules/development/SOURCING.md
+ln -s <tack>/rules/development/TESTING.md ~/.claude/rules/development/TESTING.md
+ln -s <tack>/rules/development/TIDYINGS.md ~/.claude/rules/development/TIDYINGS.md
+ln -s <tack>/rules/development/TOOLS.md ~/.claude/rules/development/TOOLS.md
 ```
 
 4. 両方の agent が読む全体の指示を、`<tack>/global/AGENTS.md` への symlink にする。Claude Code は `~/.claude/rules/global.md` を、Codex は `~/.codex/AGENTS.md` を読む。

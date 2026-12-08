@@ -10,7 +10,7 @@
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
     },
     {
-      "inputs": ["global/**/*.md", "rules/**/*.md"],
+      "inputs": ["global/**/*.md", "rules/**/*.md", "README.md"],
       "tests": ["skills/_lib/tests/global-rules-guide.test.ts"]
     },
     {
@@ -43,7 +43,9 @@
         "skills/scoping/references/issue.md",
         "skills/scoping/references/dependencies.md",
         "global/AGENTS.md",
-        "skills/implement/scripts/launch.ts"
+        "skills/implement/scripts/launch.ts",
+        "rules/**/*.md",
+        "README.md"
       ],
       "tests": ["skills/implement/tests/workflow-contract.test.js"]
     },

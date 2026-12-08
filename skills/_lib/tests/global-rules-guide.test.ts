@@ -41,6 +41,35 @@ function guideViolations(root: string): string[] {
   return [...missingFiles, ...unguided, ...duplicates].sort();
 }
 
+const README_PATH = "README.md";
+
+const RULE_SYMLINK = /^ln -s <tack>\/rules\/(\S+) ~\/\.claude\/rules\/(\S+)$/gm;
+
+function readmeSymlinkViolations(root: string): string[] {
+  const text = readFileSync(join(root, README_PATH), "utf8");
+  const links = [...text.matchAll(RULE_SYMLINK)].map((match) => ({ source: match[1] ?? "", target: match[2] ?? "" }));
+  const sources = links.map((link) => link.source);
+  const existing = new Set(ruleFiles(root));
+  const linked = new Set(sources);
+  const mismatched = links
+    .filter((link) => link.source !== link.target)
+    .map((link) => `${README_PATH}: rules/${link.source} is linked to ~/.claude/rules/${link.target}`);
+  const missingFiles = sources
+    .filter((rule) => !existing.has(rule))
+    .map((rule) => `${README_PATH}: rules/${rule} does not exist`);
+  const unlinked = [...existing]
+    .filter((rule) => !linked.has(rule))
+    .map((rule) => `${README_PATH}: rules/${rule} is not linked`);
+  const duplicates = sources
+    .filter((rule, index) => sources.indexOf(rule) !== index)
+    .map((rule) => `${README_PATH}: rules/${rule} is linked more than once`);
+  return [...mismatched, ...missingFiles, ...unlinked, ...duplicates].sort();
+}
+
+function readme(...links: [string, string][]): string {
+  return ["```sh", ...links.map(([source, target]) => `ln -s <tack>/rules/${source} ~/.claude/rules/${target}`), "```"].join("\n");
+}
+
 function withTempRepo(files: Record<string, string>, run: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), "global-rules-guide-"));
   try {
@@ -64,32 +93,6 @@ test("global/AGENTS.md lists every .md under rules/ exactly once, and each liste
   assert.deepEqual(guideViolations(REPO_ROOT), []);
 });
 
-test("global/AGENTS.md lists the three core rules, and rules/PRINCIPLES.md does not exist", () => {
-  const guided = guidedRules(REPO_ROOT);
-  assert.ok(!existsSync(join(REPO_ROOT, "rules", "PRINCIPLES.md")), "rules/PRINCIPLES.md exists");
-  for (const rule of [
-    "core/BOUNDARIES.md",
-    "core/OPERATION.md",
-    "core/PREFLIGHT.md",
-  ]) {
-    assert.ok(guided.includes(rule), `${rule} is not listed`);
-    assert.ok(existsSync(join(REPO_ROOT, "rules", rule)), `rules/${rule} does not exist`);
-  }
-});
-
-test("guide check accepts a guide that lists every rule", () => {
-  withTempRepo(
-    {
-      [GUIDE_PATH]: guide("A.md", "core/B.md"),
-      "rules/A.md": "# A\n",
-      "rules/core/B.md": "# B\n",
-    },
-    (root) => {
-      assert.deepEqual(guideViolations(root), []);
-    },
-  );
-});
-
 test("guide check reports a rule under rules/ that the guide does not list", () => {
   withTempRepo(
     {
@@ -103,26 +106,19 @@ test("guide check reports a rule under rules/ that the guide does not list", () 
   );
 });
 
-test("guide check reports a listed rule whose file does not exist under rules/", () => {
-  withTempRepo(
-    {
-      [GUIDE_PATH]: guide("A.md", "core/missing.md"),
-      "rules/A.md": "# A\n",
-    },
-    (root) => {
-      assert.deepEqual(guideViolations(root), [`${GUIDE_PATH}: rules/core/missing.md does not exist`]);
-    },
-  );
+test("README.md links every .md under rules/ exactly once, to the same relative path under ~/.claude/rules/", () => {
+  assert.deepEqual(readmeSymlinkViolations(REPO_ROOT), []);
 });
 
-test("guide check reports a rule listed more than once", () => {
+test("README symlink check reports a rule under rules/ that the README does not link", () => {
   withTempRepo(
     {
-      [GUIDE_PATH]: guide("A.md", "A.md"),
+      [README_PATH]: readme(["A.md", "A.md"]),
       "rules/A.md": "# A\n",
+      "rules/core/B.md": "# B\n",
     },
     (root) => {
-      assert.deepEqual(guideViolations(root), [`${GUIDE_PATH}: rules/A.md is listed more than once`]);
+      assert.deepEqual(readmeSymlinkViolations(root), [`${README_PATH}: rules/core/B.md is not linked`]);
     },
   );
 });

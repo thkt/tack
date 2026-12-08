@@ -58,10 +58,10 @@
 | `~/.claude/rules/core/BOUNDARIES.md` | 常に読む |
 | `~/.claude/rules/core/OPERATION.md` | 常に読む |
 | `~/.claude/rules/core/PREFLIGHT.md` | 常に読む |
-| `~/.claude/rules/conventions/MARKDOWN.md` | `.claude/`、`.ja/`、`agents/`、`docs/`、`rules/`、`skills/` の下の `.md` か、`CLAUDE.md`、`README.md` を読むか書くとき |
+| `~/.claude/rules/conventions/MARKDOWN.md` | `.claude/`、`agents/`、`docs/`、`rules/`、`skills/` の下の `.md` か、`CLAUDE.md`、`README.md` を読むか書くとき |
 | `~/.claude/rules/conventions/PROSE.md` | Issue、PR、commit message を書くときと、`rules/conventions/MARKDOWN.md` の行と同じファイルを読むか書くとき |
-| `~/.claude/rules/conventions/SKILLS.md` | `.claude/skills/`、`skills/`、`.ja/skills/` の下のファイルを読むか書くとき |
-| `~/.claude/rules/conventions/SKILL_REFACTOR.md` | `.claude/skills/`、`skills/`、`.ja/skills/` の下のファイルを読むか書くとき |
+| `~/.claude/rules/conventions/SKILLS.md` | `.claude/skills/`、`skills/` の下のファイルを読むか書くとき |
+| `~/.claude/rules/conventions/SKILL_REFACTOR.md` | `.claude/skills/`、`skills/` の下のファイルを読むか書くとき |
 | `~/.claude/rules/development/BUN.md` | 名前が `package.json`、`bunfig.toml`、`bun.lock` のファイルを読むか書くとき |
 | `~/.claude/rules/development/E2E.md` | `e2e/` の下のファイル、名前に `.e2e.` を含むファイル、`tests/` の下の `.spec.ts` と `.spec.tsx`、名前が `playwright.config.` で始まるファイルを読むか書くとき |
 | `~/.claude/rules/development/SOURCING.md` | 拡張子が `.ts`、`.tsx`、`.js`、`.jsx`、`.mjs`、`.cjs`、`.rs`、`.py`、`.go`、`.swift` のファイルを読むか書くとき |

@@ -1,7 +1,6 @@
 ---
 paths:
   - ".claude/**/*.md"
-  - ".ja/**/*.md"
   - "CLAUDE.md"
   - "README.md"
   - "agents/**/*.md"

@@ -1,6 +1,6 @@
 {
   "17c4o1paf0o": { "reason": "scratch は直前の mkdtempSync が作るので、削除の時点で必ず存在する。force の有無で結果が変わらない" },
-  "1klggspvj6": { "reason": "一時ディレクトリの接頭辞は treeHash の終了時に消えるので、呼び出す側から観測できない" },
+  "1klggspvj6": { "reason": "接頭辞が空だと scratch は一時ディレクトリの親に作られるが、終了時に消えるので戻り値と残るファイルは変わらない。差が出るのは親に書き込めない環境だけである" },
   "m56ewst7mr": { "reason": "残る空文字列は git update-index が Ignoring path として無視するので、tree も戻り値も変わらない" },
   "ylkvovxtdb": { "reason": "空文字列が残るだけで、git update-index が無視するので、tree も戻り値も変わらない" },
   "1e14dvynpp6": { "reason": "present が空のとき update-index に渡るのは空のパス1件で、git が無視して成功する" },

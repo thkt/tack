@@ -81,7 +81,7 @@ const issueChange = (launch: Launch, worktree: string): Problem | null => {
 const alreadyImplemented = (worktree: string): string =>
   `The implementing session of ${worktree} has finished. Call implement with --fresh to discard its records and start a new session.`;
 
-type Outcome = ChildOutcome & { provider: Provider };
+type Outcome = ChildOutcome & ({ provider: "claude" } | { provider: Exclude<Provider, "claude">; reply: Record<string, unknown> | string });
 
 const NO_SESSION: Record<Exclude<Provider, "agy">, string> = { claude: "No conversation found with session ID", codex: NO_ROLLOUT };
 
@@ -92,7 +92,7 @@ const noSessionOf = (outcome: Outcome, expectedId: string): boolean =>
     ? agyConversationLost(outcome, expectedId)
     : outcome.code !== 0 && outcome.stderr.includes(NO_SESSION[outcome.provider]);
 
-const countsTokens = (provider: Provider): boolean => provider !== "claude";
+const countsTokens = (provider: Provider): provider is Exclude<Provider, "claude"> => provider !== "claude";
 
 const tailOf = (outcome: ChildOutcome): string => oneLine(outcome.stderr.split("\n").slice(-3).join(" "));
 
@@ -104,21 +104,10 @@ const failureOf = (outcome: Outcome): string | null => {
   return null;
 };
 
-const codexReply = (outcome: Outcome): Record<string, unknown> | string => {
-  const reply = codexReplyOf(outcome.stdout);
-  return typeof reply === "string" ? `${reply} ${tailOf(outcome)}` : { ...reply, duration_ms: outcome.durationMs };
-};
-
-const agyReply = (outcome: Outcome, expectSchema: boolean): Record<string, unknown> | string => {
-  const reply = agyReplyOf(outcome.stdout, expectSchema);
-  return typeof reply === "string" ? `${reply} ${tailOf(outcome)}` : { ...reply, duration_ms: outcome.durationMs };
-};
-
 const replyOf = (outcome: Outcome): Record<string, unknown> | string => {
   const failure = failureOf(outcome);
   if (failure !== null) return failure;
-  if (outcome.provider === "codex") return codexReply(outcome);
-  if (outcome.provider === "agy") return agyReply(outcome, true);
+  if (outcome.provider !== "claude") return outcome.reply;
   return parseObject(outcome.stdout) ?? `claude -p printed no JSON object. ${tailOf(outcome)}`;
 };
 
@@ -131,8 +120,7 @@ const turnResultsOf = (stdout: string): Record<string, unknown>[] =>
 const everyTurnReplyOf = (outcome: Outcome): Record<string, unknown> | string => {
   const failure = failureOf(outcome);
   if (failure !== null) return failure;
-  if (outcome.provider === "codex") return codexReply(outcome);
-  if (outcome.provider === "agy") return agyReply(outcome, false);
+  if (outcome.provider !== "claude") return outcome.reply;
   const turns = turnResultsOf(outcome.stdout);
   if (turns.length === 0) return `claude -p printed no result event. ${tailOf(outcome)}`;
   const said = turns.map((turn) => turn.result).filter(nonEmpty);
@@ -196,10 +184,9 @@ const childCallOf = (call: WorktreeCall, stored: Record<string, unknown>): Child
   return typeof provider === "string" ? { ...call, provider } : provider;
 };
 
-const noteThreadUsage = (provider: Provider, launchPath: string, stdout: string): void => {
-  const reply = provider === "agy" ? agyReplyOf(stdout, false) : codexReplyOf(stdout);
+const noteThreadUsage = (launchPath: string, reply: Record<string, unknown>): void => {
   const current = objectOf(readJson(launchPath));
-  if (typeof reply === "string" || current === null) return;
+  if (current === null) return;
   const threads = objectOf(current.thread_usage) ?? {};
   const thread = String(reply.session_id);
   writeLaunch(launchPath, { ...current, thread_usage: { ...threads, [thread]: maxUsage(addUsage(NO_USAGE, threads[thread]), reply.usage) } });
@@ -209,8 +196,11 @@ const runChild = async (provider: Provider, run: ChildRun, launchPath: string): 
   const once = { claude: runClaudeOnce, codex: runCodexOnce, agy: runAgyOnce }[provider];
   const outcome = await once({ ...run, onStart: (pid) => holding?.started(pid) });
   holding?.ended();
-  if (countsTokens(provider)) noteThreadUsage(provider, launchPath, outcome.stdout);
-  return { ...outcome, provider };
+  if (!countsTokens(provider)) return { ...outcome, provider };
+  const parsed = provider === "agy" ? agyReplyOf(outcome.stdout, run.schema !== undefined) : codexReplyOf(outcome.stdout);
+  if (typeof parsed !== "string") noteThreadUsage(launchPath, parsed);
+  const reply = typeof parsed === "string" ? `${parsed} ${tailOf(outcome)}` : { ...parsed, duration_ms: outcome.durationMs };
+  return { ...outcome, provider, reply };
 };
 
 const implementingRun = ({ worktree, model, effort }: WorktreeCall) =>

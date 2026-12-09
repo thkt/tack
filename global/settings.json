@@ -5,7 +5,11 @@
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
     "CLAUDE_CODE_TMPDIR": "/tmp/claude"
   },
-  "attribution": false,
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
   "permissions": {
     "deny": [
       "Bash(git stash clear *)",
@@ -79,8 +83,20 @@
     "defaultMode": "auto"
   },
   "model": "fable",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/rm-to-trash.ts"
+          }
+        ]
+      }
+    ]
+  },
   "enabledPlugins": {
-    "agent-browser@agent-browser": true,
     "rust-analyzer-lsp@claude-plugins-official": true,
     "typescript-lsp@claude-plugins-official": true,
     "html@skills": true,
@@ -95,12 +111,6 @@
     "setup-rein@rein": true
   },
   "extraKnownMarketplaces": {
-    "agent-browser": {
-      "source": {
-        "source": "git",
-        "url": "https://github.com/vercel-labs/agent-browser.git"
-      }
-    },
     "skills": {
       "source": {
         "source": "github",
@@ -161,10 +171,10 @@
         "~/GitHub/personal/cantle-home/.git/modules"
       ]
     },
+    "enableWeakerNetworkIsolation": true,
     "excludedCommands": [
       "scout"
-    ],
-    "enableWeakerNetworkIsolation": true
+    ]
   },
   "effortLevel": "high",
   "modelSettings": {
@@ -174,6 +184,10 @@
   },
   "advisorModel": "fable",
   "promptSuggestionEnabled": false,
+  "tui": "fullscreen",
+  "voice": {
+    "enabled": true
+  },
   "autoMemoryEnabled": false,
   "showThinkingSummaries": true,
   "preferredNotifChannel": "notifications_disabled",
@@ -184,22 +198,5 @@
   "autoMode": {
     "classifyAllShell": true
   },
-  "disableDeepLinkRegistration": "disable",
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.claude/hooks/rm-to-trash.ts"
-          }
-        ]
-      }
-    ]
-  },
-  "tui": "fullscreen",
-  "voice": {
-    "enabled": true
-  }
+  "disableDeepLinkRegistration": "disable"
 }

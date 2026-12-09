@@ -34,7 +34,7 @@ framework/library の public API に依存するコードを書く局面で適�
 
 1. 固定バージョンを lockfile/manifest (package.json、Cargo.toml 等) で確認し、そのバージョンの公式 docs を `scout fetch <url>` で引く。
 2. docs の signature に従って書く。記憶と docs が食い違ったら docs を正とする。
-3. 出典 URL をコメントまたはコミットに残す。動作を左右する非自明な API に限り、自明なものへの付与は過剰。URL は docs のトップでなく該当 API のセクション/行アンカーに deep-link する。
+3. 出典 URL をコミットに残す。動作を左右する非自明な API に限り、自明なものへの付与は過剰。URL は docs のトップでなく該当 API のセクション/行アンカーに deep-link する。
 
 ## docs が引けないとき
 

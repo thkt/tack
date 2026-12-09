@@ -3,46 +3,10 @@
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
-    "CLAUDE_CODE_TMPDIR": "/tmp/claude",
-    "DR_HOME": "/Users/thkt/GitHub/decisions"
+    "CLAUDE_CODE_TMPDIR": "/tmp/claude"
   },
-  "attribution": {
-    "commit": "",
-    "pr": ""
-  },
+  "attribution": false,
   "permissions": {
-    "allow": [
-      "ExitPlanMode(*)",
-      "Bash(gh *)",
-      "Bash(git *)",
-      "Bash(claude --print *)",
-      "Bash(bun *)",
-      "Bash(npm *)",
-      "Bash(pnpm *)",
-      "Bash(na *)",
-      "Bash(nci *)",
-      "Bash(ni *)",
-      "Bash(nlx *)",
-      "Bash(nr *)",
-      "Bash(nun *)",
-      "Bash(nup *)",
-      "Bash(kubectl describe *)",
-      "Bash(kubectl get *)",
-      "Bash(agent-browser *)",
-      "Bash(agy *)",
-      "Bash(ast-grep *)",
-      "Bash(bfs *)",
-      "Bash(cargo *)",
-      "Bash(codex review *)",
-      "Bash(recall *)",
-      "Bash(sae get *)",
-      "Bash(sae search *)",
-      "Bash(sae status *)",
-      "Bash(scout *)",
-      "Bash(ugrep *)",
-      "Bash(xr *)",
-      "Bash(trash *)"
-    ],
     "deny": [
       "Bash(git stash clear *)",
       "Bash(git stash drop *)",
@@ -203,11 +167,10 @@
         "~/GitHub/personal/cantle-home/.git/modules"
       ]
     },
-    "enableWeakerNetworkIsolation": true,
     "excludedCommands": [
-      "afplay",
       "scout"
-    ]
+    ],
+    "enableWeakerNetworkIsolation": true
   },
   "effortLevel": "high",
   "modelSettings": {
@@ -215,10 +178,9 @@
       "effortLevel": "medium"
     }
   },
-  "advisorModel": "opus",
+  "advisorModel": "fable",
   "promptSuggestionEnabled": false,
   "autoUpdatesChannel": "latest",
-  "plansDirectory": "./.claude/workspace/planning",
   "autoMemoryEnabled": false,
   "showThinkingSummaries": true,
   "theme": "dark",

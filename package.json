@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "bun check --no-script -p tsconfig.json",
     "lint": "oxlint && bun run typecheck",
-    "test": "bun test --parallel=4 ./skills",
+    "test": "bun test --parallel=4 ./skills ./hooks",
     "check:affected": "bun scripts/rein/runtime.mjs affected",
     "check:classification": "bun scripts/rein/runtime.mjs classification",
     "check:feedback": "bun run lint && bun run check:affected",

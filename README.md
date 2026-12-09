@@ -94,13 +94,12 @@ ln -s <tack>/global/AGENTS.md ~/.codex/AGENTS.md
 ln -s <tack>/global/AGENTS.md ~/.gemini/AGENTS.md
 ```
 
-5. Claude Code の設定と、その設定が呼ぶ hook を、tack への symlink にする。`<tack>/global/settings.json` は、hook を `~/.claude/hooks/` の path で呼ぶ。次の 4 行を実行する。
+5. Claude Code の設定と、その設定が呼ぶ hook を、tack への symlink にする。`<tack>/global/settings.json` は、hook を `~/.claude/hooks/` の path で呼ぶ。次の 3 行を実行する。
 
 ```sh
 ln -sf <tack>/global/settings.json ~/.claude/settings.json
-mkdir -p ~/.claude/hooks/security ~/.claude/hooks/lifecycle
+mkdir -p ~/.claude/hooks/security
 ln -sf <tack>/hooks/security/rm_to_trash.ts ~/.claude/hooks/security/rm_to_trash.ts
-ln -sf <tack>/hooks/lifecycle/statusline.sh ~/.claude/hooks/lifecycle/statusline.sh
 ```
 
 symlink を張るときは、次の 3 点に注意する。

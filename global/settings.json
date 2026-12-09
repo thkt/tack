@@ -121,11 +121,6 @@
     "defaultMode": "auto"
   },
   "model": "fable",
-  "statusLine": {
-    "type": "command",
-    "command": "~/.claude/hooks/lifecycle/statusline.sh",
-    "refreshInterval": 60
-  },
   "enabledPlugins": {
     "agent-browser@agent-browser": true,
     "rust-analyzer-lsp@claude-plugins-official": true,

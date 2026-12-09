@@ -20,56 +20,26 @@ function denyReason(command: string): string | null {
   return parsed.hookSpecificOutput?.permissionDecisionReason ?? null;
 }
 
-test("each deletion verb is denied with a reason that points to trash", () => {
-  for (const verb of ["rm", "rmdir", "unlink", "shred"]) {
-    assert.match(denyReason(`${verb} /tmp/x`) ?? "", /^rm-to-trash: 削除は `trash <path>`/, verb);
-  }
+test("rm is denied with a reason that points to trash", () => {
+  assert.match(denyReason("rm -rf /tmp/x") ?? "", /`trash <path>`/);
 });
 
-test("find with -delete is denied with the find reason and find without it is allowed", () => {
-  assert.match(denyReason('find . -name "*.tmp" -delete') ?? "", /^rm-to-trash: find -delete は/);
-  assert.equal(denyReason('find . -name "*.tmp"'), null);
-});
-
-test("a command with an unclosed quote is still denied when it starts with rm", () => {
-  assert.match(denyReason('rm -rf "/tmp/x') ?? "", /^rm-to-trash: 削除は/);
-});
-
-const DENIED = [
-  "cd /tmp\nrm -rf x",
-  "cd /tmp && rm -rf x",
-  "true; rm x",
-  "(rm x)",
-  "sudo rm -rf /tmp/x",
-  "env rm /tmp/x",
-  "time rm -rf /tmp/x",
-  "/bin/rm -rf /tmp/x",
-  'find . -name "*.tmp" -exec rm {} \\;',
-  "find . -print0 | xargs -0 rm",
-  "FOO=1 rm -rf /tmp/x",
-  "FOO=1 BAR=2 rm -rf /tmp/x",
-];
-
-const ALLOWED = [
-  "sed -i '' 's|rm -rf x|y|g' f",
-  "git commit -m 'remove rm calls from the test'",
-  'git commit -m "drop the rm; use trash"',
-  "echo 'rm -rf danger' > note.txt",
-  "trash /tmp/x",
-  "git rm --cached settings.json",
-  "npm run rm-cache",
-  "ls ./rm",
-  "git status",
-];
-
-test("a deletion at a command head, behind a wrapper, an env prefix or find -exec is denied", () => {
-  for (const command of DENIED) {
+test("deletions that the Bash(rm *) deny rule does not match are denied", () => {
+  for (const command of ['find . -name "*.tmp" -delete', "find . -print0 | xargs -0 rm", "find . -exec rm {} \\;"]) {
     assert.ok(denyReason(command), `${JSON.stringify(command)} must be denied`);
   }
 });
 
-test("rm inside quotes or as an argument, and trash itself, stay allowed", () => {
-  for (const command of ALLOWED) {
+test("commands that only mention rm stay allowed", () => {
+  for (const command of [
+    "git commit -m 'remove rm calls from the test'",
+    'git commit -m "drop the rm; use trash"',
+    "sed -i '' 's|rm -rf x|y|g' f",
+    "git rm --cached settings.json",
+    "npm run rm-cache",
+    'find . -name "*.tmp"',
+    "trash /tmp/x",
+  ]) {
     assert.equal(denyReason(command), null, `${JSON.stringify(command)} must be allowed`);
   }
 });

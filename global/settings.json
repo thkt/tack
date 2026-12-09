@@ -2,11 +2,8 @@
   "cleanupPeriodDays": 9999,
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1",
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
-    "CLAUDE_CODE_NO_FLICKER": "1",
     "CLAUDE_CODE_TMPDIR": "/tmp/claude",
-    "ENABLE_TOOL_SEARCH": "true",
     "DR_HOME": "/Users/thkt/GitHub/decisions"
   },
   "attribution": {
@@ -16,9 +13,6 @@
   "permissions": {
     "allow": [
       "ExitPlanMode(*)",
-      "ListMcpResourcesTool(*)",
-      "ReadMcpResourceTool(*)",
-      "TaskStop(*)",
       "Bash(gh *)",
       "Bash(git *)",
       "Bash(claude --print *)",
@@ -237,7 +231,6 @@
     "classifyAllShell": true
   },
   "disableDeepLinkRegistration": "disable",
-  "voiceEnabled": true,
   "hooks": {
     "PreToolUse": [
       {
@@ -250,5 +243,9 @@
         ]
       }
     ]
+  },
+  "tui": "fullscreen",
+  "voice": {
+    "enabled": true
   }
 }

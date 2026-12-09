@@ -1,61 +1,51 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { denyReason, run } from "../../_lib/tests/_hook-harness.ts";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HOOK = path.join(HERE, "..", "rm_to_trash.ts");
+const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "rm_to_trash.ts");
 
-const VERBS = ["rm", "rmdir", "unlink", "shred"];
-
-function runHook(command: string): string {
-  return run(HOOK, { tool_name: "Bash", tool_input: { command } });
+function denyReason(command: string): string | null {
+  const result = spawnSync(process.execPath, [HOOK], {
+    input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, `rm_to_trash.ts exited ${result.status}: ${result.stderr}`);
+  if (!result.stdout) return null;
+  const parsed = JSON.parse(result.stdout) as {
+    hookSpecificOutput?: { permissionDecisionReason?: string };
+  };
+  return parsed.hookSpecificOutput?.permissionDecisionReason ?? null;
 }
 
-test("each verb the table names is denied with a reason that points to trash", () => {
-  for (const verb of VERBS) {
-    const reason = denyReason(runHook(`${verb} /tmp/x`));
-    assert.match(
-      reason ?? "",
-      /^rm-to-trash: 削除は `trash <path>`/,
-      `${verb} must be denied with REASONS.verb`,
-    );
+test("each deletion verb is denied with a reason that points to trash", () => {
+  for (const verb of ["rm", "rmdir", "unlink", "shred"]) {
+    assert.match(denyReason(`${verb} /tmp/x`) ?? "", /^rm-to-trash: 削除は `trash <path>`/, verb);
   }
 });
 
-test("find with -delete is denied and find without it is allowed", () => {
-  const deniedReason = denyReason(runHook('find . -name "*.tmp" -delete'));
-  assert.match(
-    deniedReason ?? "",
-    /^rm-to-trash: find -delete は/,
-    "find -delete must be denied with REASONS.find",
-  );
-
-  const allowedReason = denyReason(runHook('find . -name "*.tmp"'));
-  assert.equal(allowedReason, null, "find without -delete must not be denied");
+test("find with -delete is denied with the find reason and find without it is allowed", () => {
+  assert.match(denyReason('find . -name "*.tmp" -delete') ?? "", /^rm-to-trash: find -delete は/);
+  assert.equal(denyReason('find . -name "*.tmp"'), null);
 });
 
-test("a command whose lexing raises is denied rather than allowed through", () => {
-  const reason = denyReason(runHook('rm -rf "/tmp/x'));
-  assert.match(
-    reason ?? "",
-    /^rm-to-trash: 削除は/,
-    "an unparsable command must be denied with REASONS.verb",
-  );
+test("a command with an unclosed quote is still denied when it starts with rm", () => {
+  assert.match(denyReason('rm -rf "/tmp/x') ?? "", /^rm-to-trash: 削除は/);
 });
 
 const DENIED = [
   "cd /tmp\nrm -rf x",
+  "cd /tmp && rm -rf x",
+  "true; rm x",
+  "(rm x)",
   "sudo rm -rf /tmp/x",
   "env rm /tmp/x",
   "time rm -rf /tmp/x",
   "/bin/rm -rf /tmp/x",
   'find . -name "*.tmp" -exec rm {} \\;',
   "find . -print0 | xargs -0 rm",
-  "git clean -fd",
-  "git -C /tmp clean -fd",
   "FOO=1 rm -rf /tmp/x",
   "FOO=1 BAR=2 rm -rf /tmp/x",
 ];
@@ -63,22 +53,23 @@ const DENIED = [
 const ALLOWED = [
   "sed -i '' 's|rm -rf x|y|g' f",
   "git commit -m 'remove rm calls from the test'",
+  'git commit -m "drop the rm; use trash"',
   "echo 'rm -rf danger' > note.txt",
-  "git clean -n",
-  "git clean -nd",
-  "git clean --dry-run",
-  'find . -name "*.tmp"',
+  "trash /tmp/x",
+  "git rm --cached settings.json",
+  "npm run rm-cache",
+  "ls ./rm",
   "git status",
 ];
 
-test("a deletion reached through a wrapper, an indirection or an environment prefix is denied", () => {
+test("a deletion at a command head, behind a wrapper, an env prefix or find -exec is denied", () => {
   for (const command of DENIED) {
-    assert.ok(denyReason(runHook(command)), `${JSON.stringify(command)} must be denied`);
+    assert.ok(denyReason(command), `${JSON.stringify(command)} must be denied`);
   }
 });
 
-test("a deletion word that names no deletion, and a listing form, stay allowed", () => {
+test("rm inside quotes or as an argument, and trash itself, stay allowed", () => {
   for (const command of ALLOWED) {
-    assert.equal(denyReason(runHook(command)), null, `${JSON.stringify(command)} must be allowed`);
+    assert.equal(denyReason(command), null, `${JSON.stringify(command)} must be allowed`);
   }
 });

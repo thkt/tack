@@ -39,10 +39,10 @@ import {
   shaped,
   worktreeOf,
   assertIncludesAll,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const assertCapturePrompt = (stdin: string, base: string, how: string, logTail: string, location = [`\`${SPEC}\``, `\`${CONFIG}\``]): void => {
   assertIncludesAll(stdin, [

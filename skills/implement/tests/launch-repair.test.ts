@@ -49,10 +49,10 @@ import {
   JOINED_REPLY,
   printing,
   assertIncludesAll,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF };
 

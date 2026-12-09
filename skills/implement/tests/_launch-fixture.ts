@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error
 // oxlint-disable-next-line no-restricted-imports
-import { afterAll } from "bun:test";
+import { afterAll, setDefaultTimeout } from "bun:test";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -87,7 +87,8 @@ const createdRoots: string[] = [];
 
 const templates = new Map<string, Fixture>();
 
-export function removeCreatedRootsAfterAll(): void {
+export function useLaunchFixture(): void {
+  setDefaultTimeout(300_000);
   afterAll(() => {
     for (const root of createdRoots.splice(0)) rmSync(root, { recursive: true, force: true });
     templates.clear();

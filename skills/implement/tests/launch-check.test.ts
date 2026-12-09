@@ -37,10 +37,10 @@ import {
   shaped,
   type Turn,
   worktreeOf,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const MANIFEST = `${JSON.stringify({ name: "target", private: true, scripts: { "check:feedback": "echo checked" } })}\n`;
 

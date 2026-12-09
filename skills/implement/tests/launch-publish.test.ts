@@ -49,10 +49,10 @@ import {
   twoMedia,
   withMedia,
   worktreeOf,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const PUBLISHED_INSTEAD = "If this launch opened the pull request, call launch.ts published.";
 

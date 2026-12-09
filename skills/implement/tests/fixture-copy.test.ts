@@ -15,10 +15,10 @@ import {
   publishedOnce,
   withMedia,
   worktreeOf,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const ROOT_PATTERN = new RegExp(`${realpathSync(tmpdir()).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/launch-[A-Za-z0-9]{6}`, "g");
 

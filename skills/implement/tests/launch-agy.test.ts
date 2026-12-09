@@ -23,12 +23,12 @@ import {
   SCRIPT,
   waitFor,
   worktreeOf,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
 import { assertGrandchildEnded, cleanGrandchild, isAlive, skipIfPsUnavailable, waitForChildExit } from "./_session-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 interface AgyTurn {
   conv?: string;

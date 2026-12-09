@@ -23,12 +23,12 @@ import {
   SCRIPT,
   waitFor,
   worktreeOf,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
 import { assertGrandchildEnded, cleanGrandchild, isAlive, skipIfPsUnavailable, spawnGrandchild, waitForChildExit } from "./_session-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 interface CodexTurn {
   grandchild?: boolean;

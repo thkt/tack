@@ -1,9 +1,9 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLEAN, commitFile, fakeClaude, fakePublishGh, fakeReviewer, fixture, git, outputOf, prepare, publish, removeCreatedRootsAfterAll, review, rewriteLaunch, run, SESSION_REPLY, sha256, worktreeOf } from "./_launch-fixture.ts";
+import { CLEAN, commitFile, fakeClaude, fakePublishGh, fakeReviewer, fixture, git, outputOf, prepare, publish, useLaunchFixture, review, rewriteLaunch, run, SESSION_REPLY, sha256, worktreeOf } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const RULE = "id: console\nlanguage: TypeScript\nrule:\n  pattern: console.log(3)\n";
 

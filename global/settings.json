@@ -113,7 +113,6 @@
         "api.github.com",
         "raw.githubusercontent.com",
         "github.com",
-        "code.claude.com",
         "registry.npmjs.org",
         "index.crates.io",
         "static.crates.io"

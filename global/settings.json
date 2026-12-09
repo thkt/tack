@@ -99,10 +99,6 @@
   "enabledPlugins": {
     "rust-analyzer-lsp@claude-plugins-official": true,
     "typescript-lsp@claude-plugins-official": true,
-    "html@skills": true,
-    "typesafe@typesafe-ai": true,
-    "redact@thkt-mods": true,
-    "yomiyasu@yomiyasu": true,
     "design@synced": false,
     "data@synced": false,
     "engineering@synced": false,
@@ -111,30 +107,6 @@
     "setup-rein@rein": true
   },
   "extraKnownMarketplaces": {
-    "skills": {
-      "source": {
-        "source": "github",
-        "repo": "mathbullet/skills"
-      }
-    },
-    "typesafe-ai": {
-      "source": {
-        "source": "github",
-        "repo": "typesafe-ai/skills"
-      }
-    },
-    "thkt-mods": {
-      "source": {
-        "source": "directory",
-        "path": "/Users/thkt/.claude/mods"
-      }
-    },
-    "yomiyasu": {
-      "source": {
-        "source": "github",
-        "repo": "nanaism/yomiyasu"
-      }
-    },
     "rein": {
       "source": {
         "source": "github",

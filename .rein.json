@@ -1,6 +1,6 @@
 {
   "runner": "bun",
-  "testGlobs": ["skills/**/*.test.ts", "skills/**/*.test.js"],
+  "testGlobs": ["skills/**/*.test.ts", "skills/**/*.test.js", "hooks/**/*.test.ts"],
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
   "dependencies": [
     {

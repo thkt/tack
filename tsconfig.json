@@ -8,5 +8,5 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
-  "include": ["skills/**/*.ts"]
+  "include": ["skills/**/*.ts", "hooks/**/*.ts"]
 }

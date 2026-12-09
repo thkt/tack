@@ -94,10 +94,11 @@ ln -s <tack>/global/AGENTS.md ~/.codex/AGENTS.md
 ln -s <tack>/global/AGENTS.md ~/.gemini/AGENTS.md
 ```
 
-Claude Code だけが読む指示は、`~/.claude/CLAUDE.md` を `<tack>/global/CLAUDE.md` への symlink にして読ませる。
+5. Claude Code の設定と、その設定が呼ぶ hook を、tack への symlink にする。`<tack>/global/settings.json` は、hook を `~/.claude/hooks/` の path で呼ぶ。次の 2 行を実行する。
 
 ```sh
-ln -s <tack>/global/CLAUDE.md ~/.claude/CLAUDE.md
+ln -sf <tack>/global/settings.json ~/.claude/settings.json
+ln -s <tack>/hooks ~/.claude/hooks
 ```
 
 symlink を張るときは、次の 3 点に注意する。

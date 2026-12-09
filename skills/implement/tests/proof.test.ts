@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { introducedMatches, type Judgment, type Proof, runProof } from "../scripts/proof.ts";
-import { git, isolatedEnv, removeCreatedRootsAfterAll } from "./_launch-fixture.ts";
+import { git, isolatedEnv, useLaunchFixture } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const BUN_MANIFEST = JSON.stringify({ name: "fixture", packageManager: "bun@1.4.5" });
 

@@ -1,9 +1,7 @@
 {
   "runner": "bun",
   "testGlobs": ["skills/**/*.test.ts", "skills/**/*.test.js"],
-  "testArgs": ["--timeout", "300000"],
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
-  "ignoredChanges": ["AGENTS.md"],
   "dependencies": [
     {
       "inputs": ["skills/**/*.md", "rules/**/*.md", "global/**/*.md"],

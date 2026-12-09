@@ -47,10 +47,10 @@ import {
   run,
   worktreeOf,
   assertIncludesAll,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const STOPPED_AFTER_START = ["action", "ok", "tree", "n", "output", "exit_code", "log_tail", "reason", "detail"];
 

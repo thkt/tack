@@ -50,10 +50,10 @@ import {
   headOf,
   bodyText,
   rewriteLastIndependent,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 test("body on an accepted and committed worktree writes the body to pr-body.md in the gate directory, returns the eleven fields in order, starts no claude, and keeps launch.json and HEAD", () => {
   const f = committed();

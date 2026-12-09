@@ -8,9 +8,9 @@ import { type Match, runProof } from "../scripts/proof.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
 import { scopeOf } from "../scripts/scope.ts";
 import { type Finding, treat, type Treated } from "../scripts/treatments.ts";
-import { git, removeCreatedRootsAfterAll } from "./_launch-fixture.ts";
+import { git, useLaunchFixture } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const callRule = (callee: string, language = "TypeScript"): string => `id: ${callee}\nlanguage: ${language}\nrule:\n  pattern: ${callee}($$$A)\n`;
 

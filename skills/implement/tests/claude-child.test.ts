@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { waitFor, removeCreatedRootsAfterAll } from "./_launch-fixture.ts";
+import { waitFor, useLaunchFixture } from "./_launch-fixture.ts";
 import { checkSessionStop, cleanGrandchild, isAlive } from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { endAll, runClaudeOnce, sessionGroups } from "../scripts/claude-child.ts";
 import type { ChildRun } from "../scripts/claude-child.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const argvOfOnce = async (extra: Partial<ChildRun>): Promise<string[]> => {
   const dir = mkdtempSync(join(tmpdir(), "claude-run-once-"));

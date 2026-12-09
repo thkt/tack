@@ -63,10 +63,10 @@ import {
   git,
   assertIncludesAll,
   assertIssueInPrompt,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const PUBLISHED_PROPERTIES = {
   assessments: {

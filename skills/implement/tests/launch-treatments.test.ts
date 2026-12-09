@@ -18,7 +18,7 @@ import {
   NO_PROOF,
   proofImplemented,
   QUOTED,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
   review,
   reviewOut,
   SCOPE_LINE,
@@ -28,7 +28,7 @@ import {
   worktreeOf,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const FINDING = { location: "calc.ts:1", condition: "c", problem: "p", action: "a" };
 

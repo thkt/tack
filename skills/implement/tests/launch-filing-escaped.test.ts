@@ -1,9 +1,9 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLEAN, commitFile, fakeClaude, fakePublishGh, fakeReviewer, fixture, ghCallsOf, git, outputOf, prepare, publish, review, rewriteLaunch, run, SESSION_REPLY, worktreeOf, removeCreatedRootsAfterAll } from "./_launch-fixture.ts";
+import { CLEAN, commitFile, fakeClaude, fakePublishGh, fakeReviewer, fixture, ghCallsOf, git, outputOf, prepare, publish, review, rewriteLaunch, run, SESSION_REPLY, worktreeOf, useLaunchFixture } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const textOutsideCodeSpans = (text: string): string => {
   let plain = "";

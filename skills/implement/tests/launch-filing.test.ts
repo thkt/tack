@@ -21,7 +21,7 @@ import {
   publish,
   published,
   type PublishGh,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
   review,
   reused,
   rewriteLaunch,
@@ -31,7 +31,7 @@ import {
   worktreeOf,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const CALC_TEST = `import { expect, test } from "bun:test";
 import { double } from "./calc.ts";

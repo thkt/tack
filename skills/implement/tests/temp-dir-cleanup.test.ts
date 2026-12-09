@@ -27,34 +27,34 @@ const leftoversAfterBunTest = (cwd: string, files: string[], prefix: string): st
   }
 };
 
-test("one bun test without --parallel over two test files that use _launch-fixture.ts exits 0 and leaves no launch-* entry in its TMPDIR", () => {
+test("one bun test without --parallel over two test files that use _launch-fixture.ts exits 0 and leaves no launch-* entry in its TMPDIR", { timeout: 300_000 }, () => {
   const files = ["skills/implement/tests/launch-agree.test.ts", "skills/implement/tests/launch-body.test.ts"];
   assert.deepEqual(leftoversAfterBunTest(".", files, "launch-"), []);
 });
 
-test("one bun test without --parallel from skills/implement over two test files that use _launch-fixture.ts exits 0 and leaves no launch-* entry in its TMPDIR", () => {
+test("one bun test without --parallel from skills/implement over two test files that use _launch-fixture.ts exits 0 and leaves no launch-* entry in its TMPDIR", { timeout: 300_000 }, () => {
   const files = ["tests/launch-agree.test.ts", "tests/launch-body.test.ts"];
   assert.deepEqual(leftoversAfterBunTest("skills/implement", files, "launch-"), []);
 });
 
-test("every test file under skills that imports _launch-fixture.ts calls removeCreatedRootsAfterAll at its top level", () => {
+test("every test file under skills that imports _launch-fixture.ts calls useLaunchFixture at its top level", () => {
   const importers = readdirSync(join(REPO_ROOT, "skills"), { recursive: true, encoding: "utf8" })
     .filter((path) => /\.test\.[jt]s$/.test(path))
     .map((path) => join(REPO_ROOT, "skills", path))
     .filter((path) => /from "[^"]*_launch-fixture\.ts"/.test(readFileSync(path, "utf8")));
   assert.ok(importers.length > 0, "no test file imports _launch-fixture.ts");
-  const missing = importers.filter((path) => !/^removeCreatedRootsAfterAll\(\);$/m.test(readFileSync(path, "utf8")));
+  const missing = importers.filter((path) => !/^useLaunchFixture\(\);$/m.test(readFileSync(path, "utf8")));
   assert.deepEqual(missing.map((path) => relative(REPO_ROOT, path)), []);
 });
 
-test("bun test over claude-child.test.ts exits 0 and leaves no claude-* entry in its TMPDIR", () => {
+test("bun test over claude-child.test.ts exits 0 and leaves no claude-* entry in its TMPDIR", { timeout: 300_000 }, () => {
   assert.deepEqual(leftoversAfterBunTest(".", ["skills/implement/tests/claude-child.test.ts"], "claude-"), []);
 });
 
-test("bun test over agy-child.test.ts exits 0 and leaves no agy-* entry in its TMPDIR", () => {
+test("bun test over agy-child.test.ts exits 0 and leaves no agy-* entry in its TMPDIR", { timeout: 300_000 }, () => {
   assert.deepEqual(leftoversAfterBunTest(".", ["skills/implement/tests/agy-child.test.ts"], "agy-"), []);
 });
 
-test("bun test over codex-child.test.ts exits 0 and leaves no codex-* entry in its TMPDIR", () => {
+test("bun test over codex-child.test.ts exits 0 and leaves no codex-* entry in its TMPDIR", { timeout: 300_000 }, () => {
   assert.deepEqual(leftoversAfterBunTest(".", ["skills/implement/tests/codex-child.test.ts"], "codex-"), []);
 });

@@ -26,7 +26,7 @@ import {
   outputOf,
   proofImplemented,
   rejected,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
   repair,
   REPAIR_REPLY,
   accepted,
@@ -43,7 +43,7 @@ import {
   worktreeOf,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const FINDING = { location: "calc.ts:1", condition: "c", problem: "p", action: "a" };
 

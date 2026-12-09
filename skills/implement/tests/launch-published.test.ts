@@ -52,10 +52,10 @@ import {
   bodyText,
   rewriteLastIndependent,
   sha256,
-  removeCreatedRootsAfterAll,
+  useLaunchFixture,
 } from "./_launch-fixture.ts";
 
-removeCreatedRootsAfterAll();
+useLaunchFixture();
 
 const forkPull = (f: Fixture): Record<string, unknown> =>
   matchingPull(f, {

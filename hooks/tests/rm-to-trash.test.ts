@@ -5,14 +5,14 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "rm_to_trash.ts");
+const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "rm-to-trash.ts");
 
 function denyReason(command: string): string | null {
   const result = spawnSync(process.execPath, [HOOK], {
     input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
     encoding: "utf8",
   });
-  assert.equal(result.status, 0, `rm_to_trash.ts exited ${result.status}: ${result.stderr}`);
+  assert.equal(result.status, 0, `rm-to-trash.ts exited ${result.status}: ${result.stderr}`);
   if (!result.stdout) return null;
   const parsed = JSON.parse(result.stdout) as {
     hookSpecificOutput?: { permissionDecisionReason?: string };

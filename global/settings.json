@@ -270,7 +270,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/security/rm_to_trash.ts"
+            "command": "~/.claude/hooks/rm-to-trash.ts"
           }
         ]
       }

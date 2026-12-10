@@ -2,7 +2,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LAUNCH_FILE } from "../../_lib/gate_record.ts";
-import { isProvider } from "./launch-state.ts";
+import { isProvider, objectOf } from "./launch-state.ts";
 
 export const HOLDERS_DIR = "launch-holders";
 const RECORD_NAME = /^[1-9][0-9]*\.json$/;
@@ -51,8 +51,7 @@ const readJson = (path: string): unknown => {
 };
 
 const recordOf = (value: unknown, n: number): { pid: number; action: string; at: string } | null => {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const { pid, action, at } = value as Record<string, unknown>;
+  const { pid, action, at } = objectOf(value) ?? {};
   return pid === n && typeof action === "string" && typeof at === "string" ? { pid, action, at } : null;
 };
 
@@ -82,9 +81,8 @@ const judge = (dir: string, name: string): Judged | null => {
 };
 
 const providerNameOf = (gateDir: string): string => {
-  const stored = readJson(join(gateDir, LAUNCH_FILE));
-  const record = typeof stored === "object" && stored !== null ? (stored as Record<string, unknown>) : {};
-  return isProvider(record.provider) ? record.provider : "claude";
+  const recorded = objectOf(readJson(join(gateDir, LAUNCH_FILE)))?.provider;
+  return isProvider(recorded) ? recorded : "claude";
 };
 
 const detailOf = (kind: StopKind, holder: Record<string, unknown>, worktree: string, gateDir: string): string => {

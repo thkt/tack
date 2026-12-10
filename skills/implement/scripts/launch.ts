@@ -9,7 +9,7 @@ import { endAll } from "./claude-child.ts";
 import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import { isMainModule } from "../../_lib/entry-point.ts";
-import { digestOf, gateAt, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { digestOf, gateAt, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, runnerOf, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { capture, endCapture } from "./capture.ts";
 import { endProofs } from "./proof.ts";
 import { agree, continueWork, implement, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
@@ -58,17 +58,11 @@ const fetchSubmodules = (worktree: string): string | null => {
   return run.status === 0 ? null : `git submodule update --init --recursive ${exitOf(run)}`;
 };
 
-const INSTALL_BY_LOCKFILE: [string, string, string[]][] = [
-  ["bun.lock", "bun", ["install", "--frozen-lockfile", "--ignore-scripts"]],
-  ["package-lock.json", "npm", ["ci", "--ignore-scripts"]],
-];
-
 const installDependencies = (worktree: string): string | null => {
-  const found = INSTALL_BY_LOCKFILE.find(([lockfile]) => existsSync(join(worktree, lockfile)));
-  if (found === undefined) return null;
-  const [, file, args] = found;
-  const run = runShown(file, args, worktree);
-  return run.status === 0 ? null : `${[file, ...args].join(" ")} ${exitOf(run)}`;
+  const runner = runnerOf(worktree);
+  if (runner === null) return null;
+  const run = runShown(runner.file, runner.install, worktree);
+  return run.status === 0 ? null : `${[runner.file, ...runner.install].join(" ")} ${exitOf(run)}`;
 };
 
 interface PrepareCall {
@@ -181,22 +175,24 @@ interface HeldAction {
   flags: readonly string[];
   switches?: readonly string[];
   act: (call: WorktreeCall) => Result | Promise<Result>;
-  end?: (() => void)[];
+  starts?: true;
 }
 
+const ENDS = [endAll, removeSchemaDirs, endCapture, endProofs];
+
 const HELD_ACTIONS: Record<string, HeldAction> = {
-  implement: { flags: CHILD_FLAGS, switches: ["--fresh"], act: implement, end: [endAll, endCapture] },
-  review: { flags: CHILD_FLAGS, act: review, end: [endAll, removeSchemaDirs, endProofs] },
-  repair: { flags: CHILD_FLAGS, act: repair, end: [endAll, endCapture] },
+  implement: { flags: CHILD_FLAGS, switches: ["--fresh"], act: implement, starts: true },
+  review: { flags: CHILD_FLAGS, act: review, starts: true },
+  repair: { flags: CHILD_FLAGS, act: repair, starts: true },
   agree: { flags: WORKTREE_FLAGS, act: agree },
-  reread: { flags: CHILD_FLAGS, act: reread, end: [endAll, endCapture] },
-  continue: { flags: CHILD_FLAGS, act: continueWork, end: [endAll, endCapture] },
-  run: { flags: CHILD_FLAGS, act: runRounds, end: [endAll, removeSchemaDirs, endCapture, endProofs] },
+  reread: { flags: CHILD_FLAGS, act: reread, starts: true },
+  continue: { flags: CHILD_FLAGS, act: continueWork, starts: true },
+  run: { flags: CHILD_FLAGS, act: runRounds, starts: true },
   publishable: { flags: WORKTREE_FLAGS, act: publishable },
-  published: { flags: WORKTREE_FLAGS, act: published, end: [endProofs] },
+  published: { flags: WORKTREE_FLAGS, act: published, starts: true },
   body: { flags: WORKTREE_FLAGS, act: body },
-  capture: { flags: WORKTREE_FLAGS, act: capture, end: [endCapture] },
-  publish: { flags: WORKTREE_FLAGS, act: publish, end: [endProofs] },
+  capture: { flags: WORKTREE_FLAGS, act: capture, starts: true },
+  publish: { flags: WORKTREE_FLAGS, act: publish, starts: true },
 };
 
 const USAGE = "usage: launch.ts prepare --repo <abs path> --issue <number> [--description <words>]\n" +
@@ -244,10 +240,9 @@ const actOn = async (action: string, argv: string[]): Promise<Result | null> => 
 
 export async function launch(argv: string[]): Promise<number> {
   const [action, ...rest] = argv;
-  const ends = Object.hasOwn(HELD_ACTIONS, action) ? HELD_ACTIONS[action].end : undefined;
-  if (ends) {
+  if (Object.hasOwn(HELD_ACTIONS, action) && HELD_ACTIONS[action].starts) {
     const handler = () => {
-      for (const end of ends) end();
+      for (const end of ENDS) end();
       process.exit(143);
     };
     for (const name of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(name, handler);

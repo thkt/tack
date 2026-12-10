@@ -259,7 +259,7 @@ export const SESSION_CHANGE = "echo change >> CHANGE.md\n";
 
 export const FAKE_ADAPTER = "fake-adapter.mjs";
 
-const launchEnv = (f: Fixture, extra: Record<string, string> = {}): NodeJS.ProcessEnv =>
+export const launchEnv = (f: Fixture, extra: Record<string, string> = {}): NodeJS.ProcessEnv =>
   isolatedEnv({
     PATH: `${f.bin}:${process.env.PATH}`,
     LOGS: f.logs,
@@ -1435,4 +1435,65 @@ export const publish = (f: Fixture, env: Record<string, string> = {}) => run(f, 
 
 export function assertIncludesAll(text: string, parts: string[], label = ""): void {
   for (const part of parts) assert.ok(text.includes(part), `${label} expected ${JSON.stringify(part)} in:\n${text}`);
+}
+
+export const textOutsideCodeSpans = (text: string): string => {
+  let plain = "";
+  let at = 0;
+  while (at < text.length) {
+    if (text[at] === "\\" && text[at + 1] === "`") {
+      at += 2;
+      continue;
+    }
+    if (text[at] !== "`") {
+      plain += text[at];
+      at += 1;
+      continue;
+    }
+    let end = at;
+    while (text[end] === "`") end += 1;
+    let close = -1;
+    for (let next = text.indexOf("`", end); next !== -1; ) {
+      let stop = next;
+      while (text[stop] === "`") stop += 1;
+      if (stop - next === end - at) {
+        close = stop;
+        break;
+      }
+      next = text.indexOf("`", stop);
+    }
+    if (close === -1) {
+      at = end;
+      continue;
+    }
+    plain += " ";
+    at = close;
+  }
+  return plain;
+};
+
+export const FINDING = { location: "calc.ts:1", condition: "c", problem: "p", action: "a" };
+
+export const testProof = (path: string, body: string) => ({
+  kind: "test",
+  path,
+  content: `import { expect, test } from "bun:test";\nimport { double } from "./calc.ts";\n${body}\n`,
+  rule: "",
+});
+
+export const astGrepProof = (pattern: string) => ({
+  kind: "ast-grep",
+  path: "",
+  content: "",
+  rule: `id: console\nlanguage: TypeScript\nrule:\n  pattern: ${pattern}\n`,
+});
+
+export const USAGE = { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 };
+
+export function answeringClaude(f: Fixture): void {
+  writeFileSync(
+    join(f.bin, "claude"),
+    `#!/bin/sh\necho called >> "$LOGS/claude-calls"\ncat > /dev/null\necho change >> CHANGE.md\necho '{"type":"result","session_id":"s-1","result":"finished","total_cost_usd":0.5,"duration_ms":1200}'\n`,
+    { mode: 0o755 },
+  );
 }

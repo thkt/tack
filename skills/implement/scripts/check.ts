@@ -1,25 +1,19 @@
 /// <reference types="node" />
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, treeHash } from "../../_lib/gate_record.ts";
 import { logTailOf, runInGroup } from "./capture.ts";
-import { listOf, objectOf, type Problem } from "./launch-state.ts";
+import { listOf, objectOf, type Problem, runnerOf } from "./launch-state.ts";
 
 const CHECK_SCRIPT = "check:feedback";
 const CHECK_TIMEOUT_MS = 600_000;
-
-const RUNNER_BY_LOCKFILE: [string, string][] = [
-  ["bun.lock", "bun"],
-  ["package-lock.json", "npm"],
-];
 
 export type CheckRecord = Record<string, unknown> & { n: number; outcome: string; exit_code: number | null; log_tail: string };
 
 export const checkCommandOf = (worktree: string): string[] | null => {
   const scripts = objectOf(objectOf(readJson(join(worktree, "package.json")))?.scripts);
   if (typeof scripts?.[CHECK_SCRIPT] !== "string") return null;
-  const found = RUNNER_BY_LOCKFILE.find(([lockfile]) => existsSync(join(worktree, lockfile)));
-  return found === undefined ? null : [found[1], "run", CHECK_SCRIPT];
+  const runner = runnerOf(worktree);
+  return runner === null ? null : [runner.file, "run", CHECK_SCRIPT];
 };
 
 const lastCheckOf = (stored: Record<string, unknown>): Record<string, unknown> | null => {

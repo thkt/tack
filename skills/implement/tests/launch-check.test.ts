@@ -44,12 +44,14 @@ useLaunchFixture();
 
 const MANIFEST = `${JSON.stringify({ name: "target", private: true, scripts: { "check:feedback": "echo checked" } })}\n`;
 
-const fakeNpm = (f: Fixture): void => {
+const INSTALL = { npm: "ci", bun: "install" };
+
+const fakeRunner = (f: Fixture, runner: keyof typeof INSTALL): void => {
   writeFileSync(
-    join(f.bin, "npm"),
+    join(f.bin, runner),
     `#!/bin/sh
-[ "$1" = "ci" ] && exit 0
-pwd -P > "$LOGS/check-cwd"
+[ "$1" = "${INSTALL[runner]}" ] && exit 0
+${runner === "bun" ? `[ "$1" = "run" ] || exec '${process.execPath}' "$@"\n` : ""}pwd -P > "$LOGS/check-cwd"
 printf '%s\\n' "$*" >> "$LOGS/check-calls"
 n=$(wc -l < "$LOGS/check-calls" | tr -d ' ')
 code=$( [ -f "$LOGS/check-exits" ] && sed -n "\${n}p" "$LOGS/check-exits")
@@ -66,10 +68,10 @@ const checkExits = (f: Fixture, codes: number[]): void => writeFileSync(join(f.l
 const checkCalls = (f: Fixture): string[] =>
   existsSync(join(f.logs, "check-calls")) ? readFileSync(join(f.logs, "check-calls"), "utf8").split("\n").filter(Boolean) : [];
 
-const checking = (files: Record<string, string> = { "package.json": MANIFEST, "package-lock.json": "{}\n" }): Fixture => {
+const checking = (files: Record<string, string> = { "package.json": MANIFEST, "package-lock.json": "{}\n" }, runner: keyof typeof INSTALL = "npm"): Fixture => {
   const f = fixture();
   commitToBase(f, files);
-  fakeNpm(f);
+  fakeRunner(f, runner);
   assert.equal(prepare(f).status, 0);
   return f;
 };
@@ -100,6 +102,16 @@ test("after a session that does not commit, launch.ts runs check:feedback with n
   assert.equal(check.outcome, "passed");
   assert.equal(check.exit_code, 0);
   assert.equal(check.tree, outputOf(result).tree);
+});
+
+test("in a repository with bun.lock, launch.ts runs check:feedback with bun in the worktree and records a passed check", () => {
+  const f = checking({ "package.json": MANIFEST, "bun.lock": "{}\n" }, "bun");
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+  const result = implementAt(f);
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(checkCalls(f), ["run check:feedback"]);
+  assert.equal(readFileSync(join(f.logs, "check-cwd"), "utf8").trim(), git(worktreeOf(f), "rev-parse", "--show-toplevel"));
+  assert.equal(checksOf(f)[0].outcome, "passed");
 });
 
 test("when check:feedback exits non-zero, implement stops with check-failed, commits nothing, and records a failed check with the output tail", () => {

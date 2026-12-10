@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readJson } from "../../_lib/gate_record.ts";
-import { listOf, nonEmpty, objectOf, oneLine, parseObject, preparedAt, proofTimeoutMs, runQuiet, STDERR_LIMIT, stderrOf, writeLaunch } from "./launch-state.ts";
+import { listOf, nonEmpty, objectOf, oneLine, parseObject, preparedAt, proofTimeoutMs, runQuiet, SIDES, STDERR_LIMIT, stderrOf, writeLaunch } from "./launch-state.ts";
 import { type Judgment, type Match, runProof } from "./proof.ts";
 import { type Finding, type ProofField, proofOf, type Treated } from "./treatments.ts";
 
@@ -33,7 +33,6 @@ interface Candidate {
   latest: boolean;
 }
 
-const SIDES = ["self", "independent"] as const;
 const FILED_TREATMENTS = ["preexisting", "scope-unrunnable"];
 const PROVEN_KINDS = ["ast-grep", "test"];
 const ISSUE_BODY_FILE = "issue-body.md";
@@ -228,13 +227,15 @@ const searchFor = (worktree: string, repository: string, fingerprint: string): S
   if (!Array.isArray(items)) {
     return { failed: `gh api search/issues printed no items: ${oneLine(searched.stdout).slice(0, STDERR_LIMIT)}` };
   }
-  const same = items.map(objectOf).find((item) => hasFingerprintLine(item?.body, fingerprint));
+  return sameIssueOf(items.map(objectOf), fingerprint);
+};
+
+const sameIssueOf = (items: (Record<string, unknown> | null)[], fingerprint: string): Searched => {
+  const line = fingerprintLine(fingerprint);
+  const same = items.find((item) => typeof item?.body === "string" && item.body.split(/\r?\n/).includes(line));
   if (same === undefined) return { url: null };
   return { url: nonEmpty(same?.html_url) ? same.html_url : "unknown" };
 };
-
-const hasFingerprintLine = (body: unknown, fingerprint: string): boolean =>
-  typeof body === "string" && body.split(/\r?\n/).includes(fingerprintLine(fingerprint));
 
 const listFor = (worktree: string, repository: string, actor: string, fingerprint: string, pendingSince: string): Searched => {
   const pendingAt = Date.parse(pendingSince);
@@ -248,9 +249,7 @@ const listFor = (worktree: string, repository: string, actor: string, fingerprin
   if (items.includes(null)) {
     return { failed: `gh api repos/${repository}/issues printed a line that is not a JSON object: ${oneLine(listed.stdout).slice(0, STDERR_LIMIT)}` };
   }
-  const same = items.find((item) => hasFingerprintLine(item?.body, fingerprint));
-  if (same === undefined) return { url: null };
-  return { url: nonEmpty(same?.html_url) ? same.html_url : "unknown" };
+  return sameIssueOf(items, fingerprint);
 };
 
 const createdUrlOf = (stdout: string): string | null => {

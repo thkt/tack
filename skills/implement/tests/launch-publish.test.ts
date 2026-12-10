@@ -14,6 +14,7 @@ import {
   REPO_REPLY,
   type Fixture,
   ISSUE,
+  UNQUOTED,
   LIST,
   PR_URL,
   assertStopped,
@@ -430,4 +431,18 @@ test("publish leaves no file under launch-holders after it succeeds", () => {
   fakePublishGh(f);
   succeeded(f);
   assert.deepEqual(existsSync(holdersOf(f)) ? readdirSync(holdersOf(f)) : [], []);
+});
+
+test("publish writes a body whose finding keeps someone#7, a/#7, and @someone@other inside code spans", () => {
+  const f = committed();
+  const said = "see someone#7 and a/#7 for @someone@other";
+  rewriteLastIndependent(f, (independent) => ({
+    ...independent,
+    findings: [{ ...UNQUOTED, location: "", condition: said, problem: "p7", action: "a7" }],
+    treatments: null,
+  }));
+  fakePublishGh(f);
+  succeeded(f);
+  const body = readFileSync(bodyFileOf(f), "utf8");
+  assert.ok(body.includes("see `someone#7` and `a/#7` for `@someone@other`"), body);
 });

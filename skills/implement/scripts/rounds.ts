@@ -829,7 +829,8 @@ const CHECKED_TURNS: readonly StepAction[] = ["implement", "repair", "reread"];
 
 const advancesAfterStop = (action: StepAction, result: Result): boolean =>
   (action === "capture" && CAPTURE_STOPS_FIXED_BY_CONTINUE.includes(String(result.reason))) ||
-  (CHECKED_TURNS.includes(action) && result.reason === "check-failed");
+  (CHECKED_TURNS.includes(action) && result.reason === "check-failed") ||
+  (action === "continue" && result.reason === "nothing-to-continue");
 
 export const currentReviewOf = (stored: Record<string, unknown>): (Record<string, unknown> & { required: unknown[] }) | null => {
   const reviews = listOf(stored, "reviews");

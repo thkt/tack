@@ -6,6 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   commitChange,
+  commitFile,
+  baseOf,
   git,
   fixture,
   fakeGh,
@@ -617,6 +619,24 @@ test("run on an accepted worktree edited outside run without a commit starts wit
   const result = runLaunch(f);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(runOut(result).steps[0].action, "continue");
+});
+
+test("run on a finished worktree with two commits on the base squashes them in continue and goes on to review without starting a continue session", () => {
+  const f = implemented();
+  const worktree = worktreeOf(f);
+  commitFile(worktree, "SECOND.md", "second commit\n");
+  assert.equal(git(worktree, "rev-list", "--count", `${baseOf(f)}..HEAD`), "2");
+  const tree = git(worktree, "rev-parse", "HEAD^{tree}");
+  fakeRounds(f, { continue: [CONTINUED], self: [{ reply: shaped("self-1") }], independent: [{ reply: shaped("ind-1") }] });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const out = runOut(result);
+  assert.equal(out.ok, true);
+  assert.deepEqual(actionsOf(out), ["continue", "review"]);
+  assert.deepEqual(out.steps[0], { action: "continue", ok: false, reason: "nothing-to-continue" });
+  assert.equal(git(worktree, "rev-parse", "HEAD^"), baseOf(f));
+  assert.equal(git(worktree, "rev-parse", "HEAD^{tree}"), tree);
+  assert.ok(!roundCalls(f).some((call) => call.role === "continue"));
 });
 
 test("run after agree on a worktree whose change is not committed starts with reread and does not continue", () => {

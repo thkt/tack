@@ -76,10 +76,10 @@ test("global/AGENTS.md leaves adding an external library to a human, and scoping
   };
   const numbered = (section) => section.split("\n").filter((line) => /^\d+\. /.test(line));
 
-  const libraryItems = sectionOf("global/AGENTS.md", "## 実装方針")
+  const libraryItems = sectionOf("global/AGENTS.md", "### コードの書き方")
     .split("\n")
     .filter((line) => line.startsWith("- ") && line.includes("足すかは人が決める") && line.includes("記憶から書かず"));
-  assert.equal(libraryItems.length, 1, "§ 実装方針 does not have exactly one item that leaves adding a library to a human");
+  assert.equal(libraryItems.length, 1, "§ コードの書き方 does not have exactly one item that leaves adding a library to a human");
 
   const policy = numbered(sectionOf("skills/scoping/references/sufficiency.md", "## 根拠と方針の整理"))
     .find((line) => line.includes("既存部品・標準 API・導入済みライブラリ"));

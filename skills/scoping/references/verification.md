@@ -2,7 +2,7 @@
 
 `/scoping` の Phase 2 から参照する手順を定義する。
 
-どれを使うかは Issue に書く主張の種類で決まる。網羅性を述べる主張には Cross-method 検証、外部システムの挙動に関する主張には一次ソース検証を構造的に適用し、自己判断による主張の除外は認めない。ライブラリ API 挙動の検証は [SOURCING.md](../../../rules/development/SOURCING.md) を適用する。
+どれを使うかは Issue に書く主張の種類で決まる。網羅性を述べる主張には Cross-method 検証、外部システムの挙動に関する主張には一次ソース検証を構造的に適用し、自己判断による主張の除外は認めない。
 
 ## Cross-method 検証
 
@@ -13,7 +13,7 @@
 外部挙動の claim を一次ソースで検証する。
 
 1. 出典が、このセッションで実行していない外部システムの振る舞いを参照する Issue に書く主張を抽出する。hook 発火タイミング、action や parser の要求 schema、ライブラリ API 挙動、引用文献の主張が典型。Issue の範囲と完了条件のいずれかがその claim の正しさへ依存するものに限る
-2. 抽出した claim を一括で一次ソースと突合する。web docs は `scout fetch <公式 docs URL>`、GitHub 上のソースは `scout repo-read` か `scout repo-overview` を使う。コマンドの正典は use-cli-scout
+2. 抽出した claim を一括で一次ソースと突合する。web docs は `scout fetch <公式 docs URL>`、GitHub 上のソースは `scout repo-read` か `scout repo-overview` を使う。コマンドの正典は use-cli-scout。ライブラリの API は、対象 repo の lockfile か設定ファイルで固定バージョンを確かめ、その版の公式文書と突合する
 3. paywall、docs 不在、fetch 失敗、scout 未導入などで一次ソースが辿れない場合は主張を残して `unverified external claim` とマークし、Issue の範囲と完了条件の前提には使わない
 
 リポジトリの README は未リリースの main を反映するので、公開版の機能の一次ソースにはならない。公開版が何を受けるかは `npx <pkg>@latest <cmd> --help` と実行で確かめる。

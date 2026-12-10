@@ -19,14 +19,14 @@ const HOST_SPECIFIC_TERMS = [
 const ALLOWED_FRONTMATTER_KEYS = ["name", "description"];
 
 function markdownFiles(root: string): string[] {
-  const files = ["skills", "rules", "global"].flatMap((top) => {
+  const files = ["skills", "global"].flatMap((top) => {
     const dir = join(root, top);
     if (!existsSync(dir)) return [];
     return readdirSync(dir, { recursive: true, encoding: "utf8" })
       .filter((path) => path.endsWith(".md"))
       .map((path) => join(dir, path));
   });
-  assert.ok(files.length > 0, `no .md files under skills/, rules/, or global/ in ${root}`);
+  assert.ok(files.length > 0, `no .md files under skills/ or global/ in ${root}`);
   return files.sort();
 }
 
@@ -83,6 +83,32 @@ function brokenLinkViolations(root: string): string[] {
   });
 }
 
+function lineLimitViolations(root: string): string[] {
+  return markdownFiles(root)
+    .filter((file) => file.startsWith(join(root, "skills")))
+    .flatMap((file) => {
+      const lines = readFileSync(file, "utf8")
+        .replace(/^---\n[\s\S]*?\n---\n/, "")
+        .trim()
+        .split("\n").length;
+      return lines > 100 ? [`${relative(root, file)}: ${lines} lines`] : [];
+    });
+}
+
+function boldViolations(root: string): string[] {
+  const readme = join(root, "README.md");
+  return [...markdownFiles(root), ...(existsSync(readme) ? [readme] : [])].flatMap((file) => {
+    let fenced = false;
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .flatMap((raw, index) => {
+        if (/^\s*(```|~~~)/.test(raw)) fenced = !fenced;
+        if (fenced) return [];
+        return /\*\*[^*]+\*\*/.test(raw.replace(/`[^`]*`/g, "")) ? [`${relative(root, file)}:${index + 1}: contains bold`] : [];
+      });
+  });
+}
+
 function withTempRepo(files: Record<string, string>, run: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), "skill-conventions-"));
   try {
@@ -102,11 +128,11 @@ test("every SKILL.md frontmatter holds only name and description, and name equal
   assert.deepEqual(frontmatterViolations(REPO_ROOT), []);
 });
 
-test("no skill or rule document contains a host-specific term", () => {
+test("no skill or global document contains a host-specific term", () => {
   assert.deepEqual(hostSpecificTermViolations(REPO_ROOT), []);
 });
 
-test("every relative link in skill and rule documents points to an existing file", () => {
+test("every relative link in skill and global documents points to an existing file", () => {
   assert.deepEqual(brokenLinkViolations(REPO_ROOT), []);
 });
 
@@ -147,12 +173,12 @@ test("frontmatter check reports a SKILL.md without frontmatter", () => {
 });
 
 test("frontmatter check fails when no SKILL.md exists", () => {
-  withTempRepo({ "rules/a.md": "# a\n" }, (root) => {
+  withTempRepo({ "global/a.md": "# a\n" }, (root) => {
     assert.throws(() => frontmatterViolations(root), /no skills\/\*\/SKILL\.md/);
   });
 });
 
-test("term check reports each host-specific term in skills, rules, and global", () => {
+test("term check reports each host-specific term in skills and global", () => {
   const documents = [
     "Read `${CLAUDE_SKILL_DIR}/references/a.md`.",
     "Ask with AskUserQuestion.",
@@ -161,7 +187,7 @@ test("term check reports each host-specific term in skills, rules, and global", 
     "Set run_in_background.",
   ];
   for (const [index, body] of documents.entries()) {
-    for (const path of ["skills/sample/references/a.md", "rules/conventions/a.md", "global/AGENTS.md"]) {
+    for (const path of ["skills/sample/references/a.md", "global/AGENTS.md"]) {
       withTempRepo({ [path]: `# a\n\n${body}\n` }, (root) => {
         assert.equal(hostSpecificTermViolations(root).length, 1, `document ${index} at ${path}`);
       });
@@ -181,11 +207,33 @@ test("term check fails when no markdown file exists", () => {
   });
 });
 
+test("every skill document is within 100 lines, not counting frontmatter", () => {
+  assert.deepEqual(lineLimitViolations(REPO_ROOT), []);
+});
+
+test("line check reports a SKILL.md body and a reference of 101 lines, and accepts 100 lines after the frontmatter", () => {
+  const lines = (count: number) => Array.from({ length: count }, (_, index) => `line ${index + 1}`).join("\n");
+  withTempRepo(
+    {
+      "skills/long/SKILL.md": `---\nname: long\ndescription: A sample skill.\n---\n\n${lines(101)}\n`,
+      "skills/long/references/a.md": `${lines(101)}\n`,
+      "skills/short/SKILL.md": `---\nname: short\ndescription: A sample skill.\n---\n\n${lines(100)}\n`,
+      "global/AGENTS.md": `${lines(101)}\n`,
+    },
+    (root) => {
+      assert.deepEqual(lineLimitViolations(root), [
+        "skills/long/SKILL.md: 101 lines",
+        "skills/long/references/a.md: 101 lines",
+      ]);
+    },
+  );
+});
+
 test("link check reports a relative link whose target is missing", () => {
   withTempRepo(
     {
       "skills/sample/SKILL.md": `${CLEAN_SKILL}\nSee [missing.md](references/missing.md).\n`,
-      "rules/conventions/a.md": "See [b.md](../development/b.md#section).\n",
+      "global/AGENTS.md": "See [b.md](../development/b.md#section).\n",
     },
     (root) => {
       assert.equal(brokenLinkViolations(root).length, 2);
@@ -196,9 +244,9 @@ test("link check reports a relative link whose target is missing", () => {
 test("link check accepts existing relative targets and skips web and anchor links", () => {
   withTempRepo(
     {
-      "skills/sample/SKILL.md": `${CLEAN_SKILL}\nSee [a.md](references/a.md), [rule](../../rules/b.md#x), [web](https://example.com/x), [http](http://example.com/y), and [top](#sample).\n`,
+      "skills/sample/SKILL.md": `${CLEAN_SKILL}\nSee [a.md](references/a.md), [global](../../global/b.md#x), [web](https://example.com/x), [http](http://example.com/y), and [top](#sample).\n`,
       "skills/sample/references/a.md": "# a\n",
-      "rules/b.md": "# b\n",
+      "global/b.md": "# b\n",
     },
     (root) => {
       assert.deepEqual(brokenLinkViolations(root), []);
@@ -210,4 +258,36 @@ test("link check fails when no markdown file exists", () => {
   withTempRepo({}, (root) => {
     assert.throws(() => brokenLinkViolations(root), /no \.md files/);
   });
+});
+
+test("no skill, global, or README document contains bold", () => {
+  assert.deepEqual(boldViolations(REPO_ROOT), []);
+});
+
+test("bold check reports bold in skills, global, and README.md with the line it is on", () => {
+  withTempRepo(
+    {
+      "skills/sample/SKILL.md": `${CLEAN_SKILL}\n**Note** this.\n`,
+      "global/AGENTS.md": "# a\n\nRead **this** first.\n",
+      "README.md": "# tack\n\n**Note** this.\n",
+    },
+    (root) => {
+      assert.deepEqual(boldViolations(root), [
+        "global/AGENTS.md:3: contains bold",
+        "skills/sample/SKILL.md:8: contains bold",
+        "README.md:3: contains bold",
+      ]);
+    },
+  );
+});
+
+test("bold check skips fenced blocks and inline code, and accepts a lone asterisk pair", () => {
+  withTempRepo(
+    {
+      "skills/sample/SKILL.md": `${CLEAN_SKILL}\nWrite \`**bold**\` as code.\n\n\`\`\`md\n**C**\n\`\`\`\n\n~~~\n**D**\n~~~\n\na * b * c.\n`,
+    },
+    (root) => {
+      assert.deepEqual(boldViolations(root), []);
+    },
+  );
 });

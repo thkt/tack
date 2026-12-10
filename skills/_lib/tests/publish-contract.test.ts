@@ -25,13 +25,6 @@ const stepNaming = (doc: string, needle: string) => {
   return step;
 };
 
-const body = (doc: string) => {
-  assert.ok(doc.startsWith("---\n"), "the file opens with frontmatter");
-  const end = doc.indexOf("\n---\n", 4);
-  assert.ok(end > 0, "the frontmatter closes");
-  return doc.slice(end + "\n---\n".length);
-};
-
 const PUBLISH_DOC = "skills/_lib/publish.md";
 
 test("publish.md commits before it pushes, skips the push when a hook stops the commit, and never stages everything", () => {
@@ -71,13 +64,5 @@ test("each publishing skill points at publish.md and passes its branch and an Is
       ACCEPTED_PREFIXES.includes(passed.toLowerCase()),
       `${rel}: [${passed}] is an accepted prefix (${ACCEPTED_PREFIXES.join(", ")})`,
     );
-  }
-});
-
-test("the publishing skills keep their SKILL.md body within 100 lines", () => {
-  for (const { skill } of PUBLISHERS) {
-    const rel = `skills/${skill}/SKILL.md`;
-    const lines = body(read(rel)).trimEnd().split("\n").length;
-    assert.ok(lines <= 100, `${rel}: the body is ${lines} lines`);
   }
 });

@@ -4,12 +4,8 @@
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
   "dependencies": [
     {
-      "inputs": ["skills/**/*.md", "rules/**/*.md", "global/**/*.md"],
+      "inputs": ["skills/**/*.md", "global/**/*.md", "README.md"],
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
-    },
-    {
-      "inputs": ["global/**/*.md", "rules/**/*.md", "README.md"],
-      "tests": ["skills/_lib/tests/global-rules-guide.test.ts"]
     },
     {
       "inputs": ["skills/implement/harness/scripts/**"],
@@ -42,7 +38,6 @@
         "skills/scoping/references/dependencies.md",
         "global/AGENTS.md",
         "skills/implement/scripts/launch.ts",
-        "rules/**/*.md",
         "README.md"
       ],
       "tests": ["skills/implement/tests/workflow-contract.test.js"]
@@ -57,14 +52,13 @@
     },
     {
       "inputs": [
-        "rules/conventions/PROSE.md",
-        "rules/conventions/MARKDOWN.md",
-        "global/AGENTS.md",
+        "skills/_lib/*.md",
+        "README.md",
         "skills/scoping/references/issue.md",
         "skills/_lib/publish.md",
         "skills/implement/references/publish.md"
       ],
-      "tests": ["skills/_lib/tests/prose-on-demand.test.ts"]
+      "tests": ["skills/_lib/tests/lib-docs.test.ts"]
     },
     {
       "inputs": ["README.md"],

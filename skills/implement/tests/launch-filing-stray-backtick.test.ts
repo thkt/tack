@@ -1,44 +1,9 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLEAN, commitFile, fakeClaude, fakePublishGh, fakeReviewer, fixture, ghCallsOf, git, outputOf, prepare, publish, review, rewriteLaunch, run, SESSION_REPLY, worktreeOf, useLaunchFixture } from "./_launch-fixture.ts";
+import { CLEAN, commitFile, fakeClaude, fakePublishGh, fakeReviewer, fixture, ghCallsOf, git, outputOf, prepare, publish, review, rewriteLaunch, run, SESSION_REPLY, worktreeOf, useLaunchFixture, textOutsideCodeSpans } from "./_launch-fixture.ts";
 
 useLaunchFixture();
-
-const textOutsideCodeSpans = (text: string): string => {
-  let plain = "";
-  let at = 0;
-  while (at < text.length) {
-    if (text[at] === "\\" && text[at + 1] === "`") {
-      at += 2;
-      continue;
-    }
-    if (text[at] !== "`") {
-      plain += text[at];
-      at += 1;
-      continue;
-    }
-    let end = at;
-    while (text[end] === "`") end += 1;
-    let close = -1;
-    for (let next = text.indexOf("`", end); next !== -1; ) {
-      let stop = next;
-      while (text[stop] === "`") stop += 1;
-      if (stop - next === end - at) {
-        close = stop;
-        break;
-      }
-      next = text.indexOf("`", stop);
-    }
-    if (close === -1) {
-      at = end;
-      continue;
-    }
-    plain += " ";
-    at = close;
-  }
-  return plain;
-};
 
 test("a mention and an Issue number after a stray backtick in the condition stay inside code spans when the Issue body is rendered", () => {
   const f = fixture();

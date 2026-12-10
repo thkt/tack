@@ -39,7 +39,7 @@ export const USAGE_KEYS = ["input_tokens", "cached_input_tokens", "output_tokens
 
 export type Usage = Record<(typeof USAGE_KEYS)[number], number>;
 
-const countOf = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+export const countOf = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
 export const addUsage = (sum: Usage, value: unknown): Usage => {
   const usage = objectOf(value) ?? {};

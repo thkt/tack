@@ -26,25 +26,12 @@ import {
   signalWhileCommandWaits,
   UNQUOTED,
   worktreeOf,
+  FINDING,
+  testProof,
+  astGrepProof,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
-
-const FINDING = { location: "calc.ts:1", condition: "c", problem: "p", action: "a" };
-
-const testProof = (path: string, body: string) => ({
-  kind: "test",
-  path,
-  content: `import { expect, test } from "bun:test";\nimport { double } from "./calc.ts";\n${body}\n`,
-  rule: "",
-});
-
-const astGrepProof = (pattern: string) => ({
-  kind: "ast-grep",
-  path: "",
-  content: "",
-  rule: `id: console\nlanguage: TypeScript\nrule:\n  pattern: ${pattern}\n`,
-});
 
 const BASE_PASSES = testProof("negative.test.ts", 'test("doubles a negative number", () => expect(double(-1)).toBe(-2));');
 const BOTH_FAIL = testProof("absolute.test.ts", 'test("doubles the absolute value of a negative number", () => expect(double(-1)).toBe(2));');

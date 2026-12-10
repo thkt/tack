@@ -41,25 +41,12 @@ import {
   type Stored,
   type Turn,
   worktreeOf,
+  FINDING,
+  testProof,
+  astGrepProof,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
-
-const FINDING = { location: "calc.ts:1", condition: "c", problem: "p", action: "a" };
-
-const testProof = (path: string, body: string) => ({
-  kind: "test",
-  path,
-  content: `import { expect, test } from "bun:test";\nimport { double } from "./calc.ts";\n${body}\n`,
-  rule: "",
-});
-
-const astGrepProof = (pattern: string) => ({
-  kind: "ast-grep",
-  path: "",
-  content: "",
-  rule: `id: console\nlanguage: TypeScript\nrule:\n  pattern: ${pattern}\n`,
-});
 
 const spinsWhile = (marker: string, path: string, name: string, assertion: string) => ({
   kind: "test",

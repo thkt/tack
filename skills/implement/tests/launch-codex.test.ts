@@ -7,23 +7,24 @@ import test from "node:test";
 import {
   agreedAfterChange,
   assertStopped,
-  FAKE_ADAPTER,
   type Fixture,
   holderFile,
   holdersOf,
   implementRecordOf,
-  isolatedEnv,
   launchPathOf,
   launchRecord,
   outputOf,
   prepared,
   PUBLISHED,
-  QUOTED,
   run,
   SCRIPT,
   waitFor,
   worktreeOf,
   useLaunchFixture,
+  USAGE,
+  answeringClaude,
+  SELF_REQUIRED,
+  launchEnv,
 } from "./_launch-fixture.ts";
 
 import { assertGrandchildEnded, cleanGrandchild, isAlive, skipIfPsUnavailable, spawnGrandchild, waitForChildExit } from "./_session-fixture.ts";
@@ -46,8 +47,6 @@ interface CodexTurn {
 type CodexRole = "implement" | "resume" | "self" | "independent" | "again";
 
 type CodexPlan = Partial<Record<CodexRole, CodexTurn[]>>;
-
-const USAGE = { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 };
 
 function fakeCodex(f: Fixture, plan: CodexPlan): void {
   writeFileSync(join(f.logs, "codex-plan.json"), JSON.stringify(plan));
@@ -113,14 +112,6 @@ function refusingClaude(f: Fixture): void {
   writeFileSync(join(f.bin, "claude"), `#!/bin/sh\necho called >> "$LOGS/claude-calls"\nexit 9\n`, { mode: 0o755 });
 }
 
-function answeringClaude(f: Fixture): void {
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/bin/sh\necho called >> "$LOGS/claude-calls"\ncat > /dev/null\necho change >> CHANGE.md\necho '{"type":"result","session_id":"s-1","result":"finished","total_cost_usd":0.5,"duration_ms":1200}'\n`,
-    { mode: 0o755 },
-  );
-}
-
 type Usage = typeof USAGE;
 
 interface CodexCall {
@@ -167,9 +158,6 @@ const endHanging = (f: Fixture): void => {
   }
 };
 
-const launchEnvOf = (f: Fixture, extra: Record<string, string> = {}) =>
-  isolatedEnv({ PATH: `${f.bin}:${process.env.PATH}`, LOGS: f.logs, NODE: process.execPath, LAUNCH_CAPTURE_ADAPTER: join(f.bin, FAKE_ADAPTER), ...extra });
-
 const IMPLEMENTED: CodexTurn = { thread: "t-impl", change: true, message: "implemented the change" };
 
 const findingsOf = (findings: Record<string, unknown>[], extra: Record<string, unknown> = {}) => ({
@@ -178,8 +166,6 @@ const findingsOf = (findings: Record<string, unknown>[], extra: Record<string, u
   ...PUBLISHED,
   ...extra,
 });
-
-const REQUIRED = { ...QUOTED, location: "a.ts:1", condition: "c1", problem: "p1", action: "a1" };
 
 const codexImplemented = (): Fixture => {
   const f = prepared();
@@ -283,7 +269,7 @@ for (const grandchild of [false, true]) {
     fakeCodex(f, { implement: [{ thread: "t-held", hang: true, grandchild }], resume: [{ thread: "t-held", change: true, message: "resumed" }] });
     const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "codex"], {
       stdio: ["ignore", "ignore", "ignore"],
-      env: launchEnvOf(f),
+      env: launchEnv(f),
     });
     const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
     try {
@@ -332,7 +318,7 @@ test("review reads findings from the last agent_message JSON, and asks a review 
   fakeCodex(f, {
     self: [{ thread: "t-self", message: "prose, not JSON" }],
     again: [{ thread: "t-self", message: findingsOf([]) }],
-    independent: [{ thread: "t-ind", message: findingsOf([REQUIRED]) }],
+    independent: [{ thread: "t-ind", message: findingsOf([SELF_REQUIRED]) }],
   });
   const result = run(f, ["review", "--worktree", worktreeOf(f)]);
   assert.equal(result.status, 0, result.stdout);
@@ -364,7 +350,7 @@ test("codex gets a review schema whose findings carry quote and proof and no req
   const f = codexImplemented();
   fakeCodex(f, {
     self: [{ thread: "t-self", message: findingsOf([]) }],
-    independent: [{ thread: "t-ind", message: findingsOf([REQUIRED]) }],
+    independent: [{ thread: "t-ind", message: findingsOf([SELF_REQUIRED]) }],
   });
   const result = run(f, ["review", "--worktree", worktreeOf(f)]);
   assert.equal(result.status, 0, result.stdout);
@@ -390,7 +376,7 @@ test("run on a worktree implemented with codex keeps using codex without a flag 
   fakeCodex(f, {
     self: [{ thread: "t-self-1", message: findingsOf([]) }, { thread: "t-self-2", message: findingsOf([], { previous: previous("fixed") }) }],
     independent: [
-      { thread: "t-ind-1", message: findingsOf([REQUIRED]) },
+      { thread: "t-ind-1", message: findingsOf([SELF_REQUIRED]) },
       { thread: "t-ind-2", message: findingsOf([], { previous: previous("fixed") }) },
     ],
     resume: [{ thread: "t-impl", change: true, message: "repaired" }],
@@ -440,7 +426,7 @@ test("a codex run that implements, reviews, repairs, and reviews again totals ex
   fakeCodex(f, {
     implement: [IMPLEMENTED],
     self: [{ thread: "t-self-1", message: findingsOf([]) }, { thread: "t-self-2", message: findingsOf([], { previous }) }],
-    independent: [{ thread: "t-ind-1", message: findingsOf([REQUIRED]) }, { thread: "t-ind-2", message: findingsOf([], { previous }) }],
+    independent: [{ thread: "t-ind-1", message: findingsOf([SELF_REQUIRED]) }, { thread: "t-ind-2", message: findingsOf([], { previous }) }],
     resume: [{ thread: "t-impl", change: true, message: "repaired" }],
   });
   const result = run(f, ["run", "--worktree", worktreeOf(f), "--provider", "codex"]);
@@ -490,7 +476,7 @@ test("a review whose self side is readable and whose independent side is not sho
 const rejectedReview = (f: Fixture): void => {
   fakeCodex(f, {
     self: [{ thread: "t-self", message: findingsOf([]) }],
-    independent: [{ thread: "t-ind", message: findingsOf([REQUIRED]) }],
+    independent: [{ thread: "t-ind", message: findingsOf([SELF_REQUIRED]) }],
     resume: [{ thread: "t-impl", change: true, message: "repaired" }],
   });
   assert.equal(run(f, ["review", "--worktree", worktreeOf(f)]).status, 0);
@@ -644,7 +630,7 @@ test("after launch.ts is ended by SIGTERM while both review codex runs wait, its
   const temp = join(f.root, "launch-tmp");
   mkdirSync(temp);
   fakeCodex(f, { self: [{ thread: "t-self", hang: true }], independent: [{ thread: "t-ind", hang: true }] });
-  const child = spawn(SCRIPT, ["review", "--worktree", worktreeOf(f)], { stdio: ["ignore", "ignore", "ignore"], env: launchEnvOf(f, { TMPDIR: temp }) });
+  const child = spawn(SCRIPT, ["review", "--worktree", worktreeOf(f)], { stdio: ["ignore", "ignore", "ignore"], env: launchEnv(f, { TMPDIR: temp }) });
   const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
   const schemaDirs = () => readdirSync(temp).filter((name) => name.startsWith("launch-codex-schema-"));
   try {
@@ -666,7 +652,7 @@ for (const grandchild of [false, true]) {
     if (grandchild && skipIfPsUnavailable(context)) return;
     const f = prepared();
     fakeCodex(f, { implement: [{ breakLaunch: launchPathOf(f), thread: "t-lost", hang: true, grandchild }] });
-    const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "codex"], { stdio: ["ignore", "pipe", "ignore"], env: launchEnvOf(f) });
+    const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "codex"], { stdio: ["ignore", "pipe", "ignore"], env: launchEnv(f) });
     let stdout = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;

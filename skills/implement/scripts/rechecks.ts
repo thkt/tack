@@ -88,25 +88,15 @@ export const suppressionOf = (root: string, earlier: unknown, now: string): Prob
   };
 };
 
-export interface Sorted {
-  byProof: Record<string, unknown>[];
-  byReviews: Record<string, unknown>[];
-}
-
 const RERUN_KINDS: readonly unknown[] = ["test", "ast-grep"];
 
-export const sortEarlier = (earlier: Record<string, unknown>[], issueChanged: boolean): Sorted => {
-  const byProof: Record<string, unknown>[] = [];
-  const byReviews: Record<string, unknown>[] = [];
-  for (const entry of earlier) {
-    const rerun =
+export const rerunByProof = (earlier: Record<string, unknown>[], issueChanged: boolean): Record<string, unknown>[] =>
+  earlier.filter(
+    (entry) =>
       RERUN_KINDS.includes(objectOf(entry.proof)?.kind) &&
       objectOf(entry.current)?.verdict === "fails" &&
-      !(issueChanged && typeof entry.quote === "string" && entry.quote !== "");
-    (rerun ? byProof : byReviews).push(entry);
-  }
-  return { byProof, byReviews };
-};
+      !(issueChanged && typeof entry.quote === "string" && entry.quote !== ""),
+  );
 
 const matchesOf = (judgment: unknown): Match[] => {
   const matches = objectOf(judgment)?.matches;

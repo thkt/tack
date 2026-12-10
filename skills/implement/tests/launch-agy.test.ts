@@ -7,23 +7,24 @@ import test from "node:test";
 import {
   agreedAfterChange,
   assertStopped,
-  FAKE_ADAPTER,
   type Fixture,
   holderFile,
   holdersOf,
   implementRecordOf,
-  isolatedEnv,
   launchPathOf,
   launchRecord,
   outputOf,
   prepared,
   PUBLISHED,
-  QUOTED,
   run,
   SCRIPT,
   waitFor,
   worktreeOf,
   useLaunchFixture,
+  USAGE,
+  answeringClaude,
+  SELF_REQUIRED,
+  launchEnv,
 } from "./_launch-fixture.ts";
 
 import { assertGrandchildEnded, cleanGrandchild, isAlive, skipIfPsUnavailable, waitForChildExit } from "./_session-fixture.ts";
@@ -46,8 +47,6 @@ interface AgyTurn {
 }
 
 type AgyPlan = Record<string, AgyTurn[]>;
-
-const USAGE = { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 };
 
 type Usage = typeof USAGE;
 
@@ -154,21 +153,10 @@ function refusing(f: Fixture, name: "claude" | "codex"): void {
   writeFileSync(join(f.bin, name), `#!/bin/sh\necho called >> "$LOGS/${name}-calls"\nexit 9\n`, { mode: 0o755 });
 }
 
-function answeringClaude(f: Fixture): void {
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/bin/sh\necho called >> "$LOGS/claude-calls"\ncat > /dev/null\necho change >> CHANGE.md\necho '{"type":"result","session_id":"s-1","result":"finished","total_cost_usd":0.5,"duration_ms":1200}'\n`,
-    { mode: 0o755 },
-  );
-}
-
 const callCount = (f: Fixture, name: "claude" | "codex"): number =>
   existsSync(join(f.logs, `${name}-calls`)) ? readFileSync(join(f.logs, `${name}-calls`), "utf8").split("\n").filter(Boolean).length : 0;
 
 const implementAt = (f: Fixture, args: string[] = [], env: Record<string, string> = {}) => run(f, ["implement", "--worktree", worktreeOf(f), ...args], env);
-
-const launchEnvOf = (f: Fixture, extra: Record<string, string> = {}) =>
-  isolatedEnv({ PATH: `${f.bin}:${process.env.PATH}`, LOGS: f.logs, NODE: process.execPath, LAUNCH_CAPTURE_ADAPTER: join(f.bin, FAKE_ADAPTER), ...extra });
 
 const hangingPids = (f: Fixture): number[] => {
   const file = join(f.logs, "agy-hanging");
@@ -186,8 +174,6 @@ const endHanging = (f: Fixture): void => {
 const IMPLEMENTED: AgyTurn = { conv: "c-impl", change: true, response: "implemented the change" };
 
 const findingsOf = (findings: Record<string, unknown>[], extra: Record<string, unknown> = {}) => ({ findings, verified: "checked", ...PUBLISHED, ...extra });
-
-const REQUIRED = { ...QUOTED, location: "a.ts:1", condition: "c1", problem: "p1", action: "a1" };
 
 const PREVIOUS_FIXED = [{ key: "1-independent-1", state: "fixed", reason: "seen fixed" }];
 
@@ -308,7 +294,7 @@ test("a run that implements, reviews, repairs, and reviews again with agy totals
   fakeAgy(f, {
     implement: [IMPLEMENTED],
     self: [{ response: findingsOf([]) }, { response: findingsOf([], { previous: PREVIOUS_FIXED }) }],
-    independent: [{ conv: "c-ind-1", response: findingsOf([REQUIRED]) }, { conv: "c-ind-2", response: findingsOf([], { previous: PREVIOUS_FIXED }) }],
+    independent: [{ conv: "c-ind-1", response: findingsOf([SELF_REQUIRED]) }, { conv: "c-ind-2", response: findingsOf([], { previous: PREVIOUS_FIXED }) }],
     resume: [{ change: true, response: "repaired" }],
   });
   const result = run(f, ["run", "--worktree", worktreeOf(f)], AGY_ENV);
@@ -358,7 +344,7 @@ test("a self review and an independent review asked once more each count both of
     self: [{ response: "prose, not JSON" }],
     "again:c-impl": [{ response: findingsOf([]) }],
     independent: [{ conv: "c-ind", response: "prose, not JSON" }],
-    "again:c-ind": [{ response: findingsOf([REQUIRED]) }],
+    "again:c-ind": [{ response: findingsOf([SELF_REQUIRED]) }],
     resume: [{ change: true, response: "repaired" }],
   });
   const result = run(f, ["review", "--worktree", worktreeOf(f)]);
@@ -422,7 +408,7 @@ test("a component of the agy total that is below the recorded total of the conve
   const f = agyImplemented();
   fakeAgy(f, {
     self: [{ response: findingsOf([]) }],
-    independent: [{ conv: "c-ind", response: findingsOf([REQUIRED]) }],
+    independent: [{ conv: "c-ind", response: findingsOf([SELF_REQUIRED]) }],
     resume: [{ change: true, response: "repaired" }],
   });
   assert.equal(run(f, ["review", "--worktree", worktreeOf(f)]).status, 0);
@@ -460,7 +446,7 @@ for (const grandchild of [false, true]) {
     if (grandchild && skipIfPsUnavailable(context)) return;
     const f = prepared();
     fakeAgy(f, { implement: [{ conv: "c-held", hang: true, grandchild }], resume: [{ change: true, response: "resumed" }] });
-    const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "agy"], { stdio: ["ignore", "ignore", "ignore"], env: launchEnvOf(f) });
+    const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "agy"], { stdio: ["ignore", "ignore", "ignore"], env: launchEnv(f) });
     const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
     try {
       const recorded = () => hangingPids(f).length === 1 && implementRecordOf(f).session_id === "c-held";
@@ -488,7 +474,7 @@ test("after launch.ts is ended by SIGTERM while both review agy runs wait, both 
   if (skipIfPsUnavailable(context)) return;
   const f = agyImplemented();
   fakeAgy(f, { self: [{ hang: true, grandchild: true }], independent: [{ conv: "c-ind", hang: true, grandchild: true }] });
-  const child = spawn(SCRIPT, ["review", "--worktree", worktreeOf(f)], { stdio: ["ignore", "ignore", "ignore"], env: launchEnvOf(f) });
+  const child = spawn(SCRIPT, ["review", "--worktree", worktreeOf(f)], { stdio: ["ignore", "ignore", "ignore"], env: launchEnv(f) });
   const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
   const grandchildren = ["self", "independent"].map((role) => join(f.logs, `grandchild-${role}`));
   try {
@@ -564,7 +550,7 @@ for (const grandchild of [false, true]) {
     if (grandchild && skipIfPsUnavailable(context)) return;
     const f = prepared();
     fakeAgy(f, { implement: [{ breakLaunch: launchPathOf(f), conv: "c-lost", hang: true, grandchild }] });
-    const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "agy"], { stdio: ["ignore", "pipe", "ignore"], env: launchEnvOf(f) });
+    const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "agy"], { stdio: ["ignore", "pipe", "ignore"], env: launchEnv(f) });
     let stdout = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;

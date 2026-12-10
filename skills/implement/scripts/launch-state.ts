@@ -10,6 +10,10 @@ const DIGEST = /^[0-9a-f]{64}$/;
 
 export const ASSESSED = ["code", "requirements", "tests", "documentation"] as const;
 
+export const SIDES = ["self", "independent"] as const;
+
+export type Side = (typeof SIDES)[number];
+
 export type Result = Record<string, unknown> & { ok: boolean };
 
 export interface Launch {
@@ -45,6 +49,16 @@ export const runQuiet = (file: string, args: string[], cwd: string): SpawnSyncRe
 export const msFromEnv = (name: string, fallback: number): number => {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+
+const INSTALL_BY_LOCKFILE: [string, string, string[]][] = [
+  ["bun.lock", "bun", ["install", "--frozen-lockfile", "--ignore-scripts"]],
+  ["package-lock.json", "npm", ["ci", "--ignore-scripts"]],
+];
+
+export const runnerOf = (worktree: string): { file: string; install: string[] } | null => {
+  const found = INSTALL_BY_LOCKFILE.find(([lockfile]) => existsSync(join(worktree, lockfile)));
+  return found === undefined ? null : { file: found[1], install: found[2] };
 };
 
 export const proofTimeoutMs = (): number => msFromEnv("LAUNCH_PROOF_TIMEOUT_MS", 120_000);
@@ -118,6 +132,18 @@ export const uncommittedOf = (worktree: string): string | { unreadable: string }
   const status = runQuiet("git", ["status", "--porcelain"], worktree);
   if (status.status !== 0) return { unreadable: outputOf(status) };
   return status.stdout.trim();
+};
+
+export const commitAll = (worktree: string, onto: string, message: () => string | Problem): Problem | null => {
+  const head = runQuiet("git", ["rev-parse", "HEAD"], worktree);
+  if (head.status !== 0) return { reason: "commit-failed", detail: outputOf(head) };
+  const said = head.stdout.trim() === onto ? message() : null;
+  if (said !== null && typeof said !== "string") return said;
+  for (const args of [["add", "-A"], said === null ? ["commit", "--amend", "--no-edit"] : ["commit", "-m", said]]) {
+    const ran = runQuiet("git", args, worktree);
+    if (ran.status !== 0) return { reason: "commit-failed", detail: outputOf(ran) };
+  }
+  return null;
 };
 
 export type WorktreeState = { done: true } | { done: false; unreadable: boolean; detail: string };

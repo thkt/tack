@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { treeHash } from "../../_lib/gate_record.ts";
 import { endGroup } from "./claude-child.ts";
-import { agreedIssueOf, commitOntoOf, implementedAt, isPositiveInteger, type Launch, listOf, notDoneOf, objectOf, outputOf, parseObject, type Prepared, type Problem, type Result, runQuiet, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { agreedIssueOf, commitAll, commitOntoOf, implementedAt, isPositiveInteger, type Launch, listOf, notDoneOf, objectOf, parseObject, type Prepared, type Problem, type Result, runQuiet, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { commitMessageOf, NO_PLAYWRIGHT_NOTE } from "./prompts.ts";
 
 export const MEDIA_DIR = "capture-media";
@@ -206,24 +206,11 @@ const installMedia = (output: string, worktree: string): { files: unknown[] } | 
   return { outcome: "invalid_media", stop: { reason: "invalid-capture", detail: `The capture output ${output} was not installed: ${reason}` } };
 };
 
-const commitArgsOf = (worktree: string, launch: Launch, stored: Record<string, unknown>): string[] | Problem => {
-  const head = runQuiet("git", ["rev-parse", "HEAD"], worktree);
-  if (head.status !== 0) return { reason: "commit-failed", detail: outputOf(head) };
-  if (head.stdout.trim() !== commitOntoOf(stored, launch)) return ["commit", "--amend", "--no-edit"];
-  const agreed = agreedIssueOf(launch, worktree);
-  if (!("found" in agreed)) return agreed;
-  return ["commit", "-m", commitMessageOf(launch.issue, agreed.found.title)];
-};
-
-const commitMedia = (worktree: string, launch: Launch, stored: Record<string, unknown>): Problem | null => {
-  const commitArgs = commitArgsOf(worktree, launch, stored);
-  if ("reason" in commitArgs) return commitArgs;
-  for (const args of [["add", "-A"], commitArgs]) {
-    const ran = runQuiet("git", args, worktree);
-    if (ran.status !== 0) return { reason: "commit-failed", detail: outputOf(ran) };
-  }
-  return null;
-};
+const commitMedia = (worktree: string, launch: Launch, stored: Record<string, unknown>): Problem | null =>
+  commitAll(worktree, commitOntoOf(stored, launch), () => {
+    const agreed = agreedIssueOf(launch, worktree);
+    return "found" in agreed ? commitMessageOf(launch.issue, agreed.found.title) : agreed;
+  });
 
 const takeShot = async (worktree: string, { spec, config }: CaptureLocation, output: string, timeoutMs: number): Promise<Shot | { error: string }> => {
   const adapter = adapterOf();

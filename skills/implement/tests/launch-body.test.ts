@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -54,6 +54,8 @@ import {
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
+
+const homeOf = (f: Fixture): string => mkdtempSync(join(f.root, "home-"));
 
 test("body on an accepted and committed worktree writes the body to pr-body.md in the gate directory, returns the eleven fields in order, starts no claude, and keeps launch.json and HEAD", () => {
   const f = committed();
@@ -363,7 +365,46 @@ test("body replaces paths under the worktree and the repo root, file:///, ~/, an
   ].join(" ");
   rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
   const expected = [omitted, omitted, omitted, omitted, omitted, `${f.repo}-other/x`, "a~/b", "xC:\\dir\\x"].join(" ");
-  assert.equal(bodyText(f), expectedBody({ commit: headOf(f), code: expected }));
+  assert.equal(bodyText(f, { HOME: homeOf(f) }), expectedBody({ commit: headOf(f), code: expected }));
+});
+
+test("body replaces the worktree and the repo root after a colon, a letter, and a slash with the omission text", () => {
+  const f = committed();
+  const worktree = worktreeOf(f);
+  const code = [
+    `PATH=/usr/bin:${worktree}/bin`,
+    `cwd:${f.repo}/a.ts`,
+    `file:${worktree}/a.ts`,
+    `file://${worktree}/a.ts`,
+    `vscode://file${worktree}/a.ts`,
+  ].join(" ");
+  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
+  const expected = [
+    "PATH=/usr/bin:(internal path omitted)",
+    "cwd:(internal path omitted)",
+    "file:(internal path omitted)",
+    "file://(internal path omitted)",
+    "vscode://file(internal path omitted)",
+  ].join(" ");
+  const text = bodyText(f, { HOME: homeOf(f) });
+  assert.equal(text, expectedBody({ commit: headOf(f), code: expected }));
+  assert.ok(!text.includes(f.repo), text);
+});
+
+test("body replaces a path under HOME at the start and after a colon, and keeps one that only shares a prefix or follows a letter", () => {
+  const f = committed();
+  const home = homeOf(f);
+  const code = [`${home}/.claude/skills/x.md`, `see:${home}/.bun/cache`, `${home}-other/x`, `app${home}/layout.tsx`, `https://example.com${home}/x`].join(" ");
+  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
+  const expected = ["(internal path omitted)", "see:(internal path omitted)", `${home}-other/x`, `app${home}/layout.tsx`, `https://example.com${home}/x`].join(" ");
+  assert.equal(bodyText(f, { HOME: home }), expectedBody({ commit: headOf(f), code: expected }));
+});
+
+test("body replaces a path under HOME that ends with a slash", () => {
+  const f = committed();
+  const home = homeOf(f);
+  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code: `${home}/.claude/skills/x.md` } }));
+  assert.equal(bodyText(f, { HOME: `${home}/` }), expectedBody({ commit: headOf(f), code: "(internal path omitted)" }));
 });
 
 test("body quotes a mention, an Issue number, and a reference to an Issue of another repository from every review text as code, keeps the mention inside a URL and an email address, and leaves the Closes line as it is", () => {

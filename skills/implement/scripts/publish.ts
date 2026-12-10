@@ -2,6 +2,7 @@
 import { type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
 import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
@@ -474,15 +475,13 @@ const HOME_OR_DRIVE = new RegExp(`(?<![\\w/:])(?:file:///|~/|[A-Za-z]:\\\\)${PAT
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const publicTextOf =
-  (roots: string[]) =>
-  (value: string): string =>
-    roots
-      .reduce(
-        (text, root) => text.replace(new RegExp(`(?<![\\w/:])${escapeRegExp(root)}(?![\\w.-])${PATH_SUFFIX}`, "g"), OMITTED),
-        value,
-      )
-      .replace(HOME_OR_DRIVE, OMITTED);
+const rootPattern = (root: string, before = ""): RegExp => new RegExp(`${before}${escapeRegExp(root)}(?![\\w.-])${PATH_SUFFIX}`, "g");
+
+const publicTextOf = (roots: string[]) => {
+  const home = homedir().replace(/\/+$/, "");
+  const patterns = [...roots.map((root) => rootPattern(root)), ...(home === "" ? [] : [rootPattern(home, "(?<![\\w/])")])];
+  return (value: string): string => patterns.reduce((text, pattern) => text.replace(pattern, OMITTED), value).replace(HOME_OR_DRIVE, OMITTED);
+};
 
 const repoRootOf = (worktree: string): string[] => {
   const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], worktree);

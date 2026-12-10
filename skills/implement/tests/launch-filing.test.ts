@@ -1,5 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import {
   bodyText,
@@ -126,9 +128,9 @@ const inEarlierRound = (f: Fixture, side: "self" | "independent", entries: Repor
     return { ...stored, reviews: [earlier, ...(stored.reviews as unknown[])] };
   });
 
-const publishWith = (f: Fixture, plan: PublishGh = {}): Record<string, unknown> => {
+const publishWith = (f: Fixture, plan: PublishGh = {}, env: Record<string, string> = {}): Record<string, unknown> => {
   fakePublishGh(f, plan);
-  const result = publish(f);
+  const result = publish(f, env);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   return outputOf(result);
 };
@@ -464,6 +466,17 @@ test("the reason of a failing gh issue create omits the worktree's absolute path
   assert.equal(entry.state, "failed");
   assert.equal(entry.reason, "gh issue create exited 1: (internal path omitted) `@someone` has no access");
   assert.equal(storedFiled(f)[0].reason, entry.reason);
+});
+
+test("the reason of a failing gh issue create omits a path under HOME", () => {
+  const f = accepted();
+  const home = mkdtempSync(join(f.root, "home-"));
+  inLastRound(f, "independent", [reported(NOWHERE, "preexisting")]);
+  const out = publishWith(f, { failIssueCreate: [1], issueCreateStderr: `${home}/.config/gh/hosts.yml: unreadable\n` }, { HOME: home });
+  const [entry] = filedOf(out);
+  assert.equal(entry.state, "failed");
+  assert.ok(!String(entry.reason).includes(`${home}/.config/gh/hosts.yml`), String(entry.reason));
+  assert.ok(String(entry.reason).includes("(internal path omitted)"), String(entry.reason));
 });
 
 test("a failing gh issue create marks the fingerprint failed with its stderr, while publish stays ok and the pull request is published", () => {

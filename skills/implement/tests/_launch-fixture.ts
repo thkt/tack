@@ -1071,7 +1071,7 @@ export const printing = (f: Fixture, lines: string[]): string => {
   return `cat "$LOGS/turns.out"\n`;
 };
 
-export const writeBody = (f: Fixture, worktree = worktreeOf(f)) => run(f, ["body", "--worktree", worktree]);
+export const writeBody = (f: Fixture, worktree = worktreeOf(f), env: Record<string, string> = {}) => run(f, ["body", "--worktree", worktree], env);
 
 export const bodyFileOf = (f: Fixture): string => join(dirname(launchPathOf(f)), "pr-body.md");
 
@@ -1108,8 +1108,8 @@ export const expectedBody = ({ commit, code = "code reason", findings = [], docu
 
 export const headOf = (f: Fixture): string => git(worktreeOf(f), "rev-parse", "HEAD");
 
-export function bodyText(f: Fixture): string {
-  const result = writeBody(f);
+export function bodyText(f: Fixture, env: Record<string, string> = {}): string {
+  const result = writeBody(f, worktreeOf(f), env);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   assert.equal(outputOf(result).commit, headOf(f));
   return readFileSync(bodyFileOf(f), "utf8");

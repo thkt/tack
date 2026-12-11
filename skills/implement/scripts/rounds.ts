@@ -10,7 +10,7 @@ import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePro
 import { checkCommandOf, checkFailure, checkTurn, failedCheckOf } from "./check.ts";
 import { capture, captureDecisionOf, captureLocationOf, captureStateOf, filesOf, hasPlaywrightConfig, lastPassedOf, MEDIA_DIR } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
-import { basisOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
+import { basisOf, citedTextOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
 import { type Recheck, recheckAll, rerunByProof, suppressionOf } from "./rechecks.ts";
 
 const CHILD_TIMEOUT_MS = 3_600_000;
@@ -850,17 +850,38 @@ const reopenedAgain = (entry: unknown): boolean => {
   return Array.isArray(reopened) && reopened.length > 0;
 };
 
+type Counterexample = { line: string; key: string };
+
+const counterexamplesOf = (record: Record<string, unknown> | null): Counterexample[] => {
+  const required = record?.required;
+  if (!Array.isArray(required)) return [];
+  return required.flatMap((value): Counterexample[] => {
+    const entry = objectOf(value);
+    if (entry === null || reopenedAgain(entry) || entry.basis !== "quoted") return [];
+    if (typeof entry.quote !== "string" || entry.quote.trim() === "") return [];
+    if (objectOf(entry.proof)?.kind !== "test" || objectOf(entry.base)?.verdict !== "fails") return [];
+    return [{ line: citedTextOf(entry.quote), key: String(entry.key) }];
+  });
+};
+
 const settlingStop = (reviews: unknown[]): Next | null => {
-  if (reviews.length < 4) return null;
-  const [first, ...rest] = reviews.slice(-4).map(objectOf);
-  if (rest.some((record) => record?.issue_digest !== first?.issue_digest)) return null;
-  const required = rest.map((record) => record?.required);
-  if (!required.every((entries) => Array.isArray(entries) && entries.length > 0 && !entries.some(reopenedAgain))) return null;
-  const entries = required.flat().map(objectOf);
-  const failing = entries.filter((entry) => objectOf(entry?.base)?.verdict === "fails").length;
-  const keys = entries.map((entry) => String(entry?.key)).join(", ");
-  const detail = `Each of the last 3 review rounds left none of the earlier required findings open and reported new ones: ${keys}. The proof of ${failing} of these ${entries.length} findings also fails on the base commit.`;
-  return { kind: "stop", reason: "not-settling", detail };
+  const records = reviews.map(objectOf);
+  const digest = records[records.length - 1]?.issue_digest;
+  if (typeof digest !== "string" || digest === "") return null;
+  const rounds = records
+    .filter((record) => record?.issue_digest === digest)
+    .map((record) => ({ round: String(record?.round), found: counterexamplesOf(record) }));
+  for (const { line } of rounds[rounds.length - 1].found) {
+    const hits = rounds.flatMap(({ round, found }) => {
+      const hit = found.find((counterexample) => counterexample.line === line);
+      return hit === undefined ? [] : [`round ${round} (${hit.key})`];
+    });
+    if (hits.length >= 3) {
+      const detail = `${hits.length} review rounds reported a new required finding that quotes the specification line ${JSON.stringify(line)} with a test proof that fails on the base commit: ${hits.join(", ")}.`;
+      return { kind: "stop", reason: "not-settling", detail };
+    }
+  }
+  return null;
 };
 
 const convergenceStop = (stored: Record<string, unknown>, current: { required: unknown[] }): Next | null => {

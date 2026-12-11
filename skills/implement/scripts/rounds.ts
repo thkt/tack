@@ -6,7 +6,7 @@ import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, countOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
 import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, digestOf, implementedAt, gateAt, headShapeOf, holding, implementStateOf, isStackedOn, type Launch, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, type Side, SIDES, stopped, uncommittedOf, viewIssue, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
-import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePrompt, earlierParagraph, recheckedParagraph, INDEPENDENT_JUDGING_SCHEMA, INDEPENDENT_REVIEW_SCHEMA, independentOpening, type IssueText, JUDGE_EARLIER, JUDGING_SCHEMA, notAcceptedPrompt, notCapturedParagraph, checkFailedPrompt, commitMessageOf, promptFor, PUBLISHED_FIELDS, repairPrompt, replyParagraph, rereadPrompt, resumePrompt, REVIEW_SCHEMA, REVIEW_TOOLS, reviewPrompt, ROLES, selfOpening, STATES } from "./prompts.ts";
+import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePrompt, earlierParagraph, recheckedParagraph, INDEPENDENT_JUDGING_SCHEMA, INDEPENDENT_REVIEW_SCHEMA, independentOpening, type IssueText, JUDGE_EARLIER, JUDGING_SCHEMA, notAcceptedPrompt, notCapturedParagraph, checkFailedPrompt, commitMessageOf, promptFor, PUBLISHED_FIELDS, repairPrompt, replyParagraph, reportOf, rereadPrompt, resumePrompt, REVIEW_SCHEMA, REVIEW_TOOLS, reviewPrompt, ROLES, selfOpening, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkTurn, failedCheckOf } from "./check.ts";
 import { capture, captureDecisionOf, captureLocationOf, captureStateOf, filesOf, hasPlaywrightConfig, lastPassedOf, MEDIA_DIR } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
@@ -448,7 +448,9 @@ const repairAnswering = (stored: Record<string, unknown>, reviewRound: unknown):
 
 const repairReplyTo = (stored: Record<string, unknown>, reviewRound: unknown): string | null => {
   const reply = repairAnswering(stored, reviewRound)?.reply;
-  return typeof reply === "string" && reply !== "" ? reply : null;
+  if (typeof reply !== "string") return null;
+  const toReview = reportOf(reply)?.outside ?? reply;
+  return toReview !== "" ? toReview : null;
 };
 
 const requiredAfter = (
@@ -948,6 +950,22 @@ const totalOf = (provider: Provider, steps: Record<string, unknown>[]) => {
 export const runProviderOf = (call: WorktreeCall): Provider =>
   recordedProviderOf(preparedAt(call.worktree)?.stored ?? {}) ?? chosenProviderOf(call.provider);
 
+const lastReplyOf = (stored: Record<string, unknown>): string | null => {
+  const records = [stored.implement, ...listOf(stored, "repairs"), ...listOf(stored, "rereads"), ...listOf(stored, "continues")];
+  const replies = records.flatMap((record) => {
+    const { reply, at } = objectOf(record) ?? {};
+    return typeof reply === "string" && reply !== "" ? [{ reply, at: String(at ?? "") }] : [];
+  });
+  return replies.reduce<{ reply: string; at: string } | null>((latest, entry) => (latest === null || entry.at >= latest.at ? entry : latest), null)?.reply ?? null;
+};
+
+const reportFieldOf = (stored: Record<string, unknown>): Record<string, string> | null => {
+  const reply = lastReplyOf(stored);
+  if (reply === null) return null;
+  const report = reportOf(reply);
+  return report === null ? { reply } : { cannot_reach: report.cannot_reach, better_approach: report.better_approach };
+};
+
 export const runFields = (
   worktree: string, steps: Record<string, unknown>[], provider: Provider, stored: Record<string, unknown> = preparedAt(worktree)?.stored ?? {},
 ): Record<string, unknown> => {
@@ -955,6 +973,7 @@ export const runFields = (
   return {
     verdict: current?.verdict ?? null,
     required: current?.required ?? [],
+    report: reportFieldOf(stored),
     rounds: listOf(stored, "reviews").length,
     steps,
     provider,

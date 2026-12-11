@@ -15,6 +15,7 @@ const sides = [
 const REVIEWS_FILTER = ".reviews[-1] | .self, .independent | {findings, verified}";
 const REPLY_FILTER = ".implement.reply";
 const ONTO_FILTER = ".publications[-1].commit // .base";
+const LAST_REPLY_FILTER = '[.implement, .repairs[]?, .rereads[]?, .continues[]?] | map(select((.reply // "") != "")) | max_by(.at) | .reply // empty';
 
 const section = (doc: string, heading: string): string => {
   const start = doc.indexOf(`\n${heading}`);
@@ -123,6 +124,35 @@ test("the two jq filters of Phase 3 return the findings and verified of both rev
     const reviews = execFileSync("jq", ["-c", REVIEWS_FILTER, file], { encoding: "utf8" }).trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(reviews, [review("last-self"), review("last-independent")]);
     assert.equal(execFileSync("jq", ["-r", REPLY_FILTER, file], { encoding: "utf8" }), "decided to keep the old name\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Phase 2 reads the last reply of the implementing session with the jq command when the result file is empty", () => {
+  for (const { name, skill } of sides) {
+    const command = `jq -r '${LAST_REPLY_FILTER}' "$(git -C "<worktree>" rev-parse --path-format=absolute --git-path agent-gate/launch.json)"`;
+    assert.ok(section(skill, "## Phase 2").includes(command), `${name}: Phase 2 does not carry ${command}`);
+  }
+});
+
+test("the jq filter of Phase 2 returns the latest non-empty reply across the records, and prints nothing for an empty record", () => {
+  const record = {
+    implement: { reply: "a", at: "2026-01-01T00:00:00.000Z" },
+    repairs: [
+      { reply: "b", at: "2026-01-01T00:01:00.000Z" },
+      { reply: "", at: "2026-01-01T00:05:00.000Z" },
+    ],
+    continues: [{ reply: "c", at: "2026-01-01T00:03:00.000Z" }],
+  };
+  const dir = mkdtempSync(join(tmpdir(), "skill-contract-jq-"));
+  try {
+    const file = join(dir, "launch.json");
+    writeFileSync(file, JSON.stringify(record));
+    assert.equal(execFileSync("jq", ["-r", LAST_REPLY_FILTER, file], { encoding: "utf8" }), "c\n");
+    const empty = join(dir, "empty.json");
+    writeFileSync(empty, "{}");
+    assert.equal(execFileSync("jq", ["-r", LAST_REPLY_FILTER, empty], { encoding: "utf8" }), "");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

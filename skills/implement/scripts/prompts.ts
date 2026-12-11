@@ -27,11 +27,34 @@ const STAY_IN_WORKTREE = `${LEAVE_COMMIT} Do not push or open a pull request. Do
 const NO_SUPPRESSION =
   "Do not silence a proof of a review finding. Do not add an `ast-grep-ignore` comment (on the line before a match or at the end of its line) to a file whose name contains neither `.test.` nor `.spec.` and that is not a `.md` file, do not add, change, or remove a line with `preload` in a `bunfig.toml`, and do not add, change, or delete a file named `.ignore`, `sgconfig.yml`, `sgconfig.yaml`, or `.gitattributes`. When launch.ts finds such a change in what changed after the last review round, it stops the run and hands it to a person. Do not add `.skip`, `.todo`, `.skipIf`, or `.todoIf` to a test to silence the test of a proof either.";
 
-const firstReply =
-  "When you are done, reply with: the files you changed, what `git status --short` and `git rev-parse HEAD` printed, each decision you made that the Issue does not state, and each step the Issue hands over to a named person.";
+const CANNOT_REACH_HEADING = "## What the Issue cannot reach";
+
+const BETTER_APPROACH_HEADING = "## A better approach";
+
+const REPORT_SECTIONS = `End the reply with two sections, under the exact headings \`${CANNOT_REACH_HEADING}\` and \`${BETTER_APPROACH_HEADING}\`. The first holds what you found that the Issue as written cannot reach. The second holds an approach that serves the Issue's purpose better than the method the Issue names. Before you put an item in either section, ask whether resolving it requires rewriting the Issue's purpose, premise, scope, completion conditions, or method. If it does, write the item: name the part of the Issue it concerns, and what you observed during this work that shows it. Leave out what you only suspect. If it can be decided inside the Issue, it does not belong in these sections; list it with the decisions the Issue does not state. Write anything of this kind only in these two sections, nowhere else in the reply. When a section has no item, write \`none\` under it. \`none\` is the usual answer.`;
+
+const firstReply = `When you are done, reply with: the files you changed, what \`git status --short\` and \`git rev-parse HEAD\` printed, each decision you made that the Issue does not state, and each step the Issue hands over to a named person. ${REPORT_SECTIONS}`;
 
 const laterReply = (opening: string): string =>
-  `When you are done, reply with: ${opening}; the files you changed; what \`git status --short\` and \`git rev-parse HEAD\` printed; each decision you made for this Issue that the Issue does not state, including the ones from your earlier turns and leaving out the ones you later undid; and each step the Issue hands over to a named person.`;
+  `When you are done, reply with: ${opening}; the files you changed; what \`git status --short\` and \`git rev-parse HEAD\` printed; each decision you made for this Issue that the Issue does not state, including the ones from your earlier turns and leaving out the ones you later undid; and each step the Issue hands over to a named person. ${REPORT_SECTIONS} Include the items from your earlier turns that still hold.`;
+
+interface Report {
+  cannot_reach: string;
+  better_approach: string;
+  outside: string;
+}
+
+export const reportOf = (reply: string): Report | null => {
+  const lines = reply.split("\n");
+  const headings = (heading: string): number[] => lines.flatMap((line, index) => (line.trim() === heading ? [index] : []));
+  const cannotReach = headings(CANNOT_REACH_HEADING);
+  const first = cannotReach[cannotReach.length - 1];
+  if (first === undefined) return null;
+  const second = headings(BETTER_APPROACH_HEADING).find((index) => index > first);
+  if (second === undefined) return null;
+  const joined = (from: number, to?: number): string => lines.slice(from, to).join("\n").trim();
+  return { cannot_reach: joined(first + 1, second), better_approach: joined(second + 1), outside: joined(0, cannotReach[0]) };
+};
 
 const SCREEN_EXTENSIONS = "`.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.css`, `.scss`, `.sass`, or `.less`";
 

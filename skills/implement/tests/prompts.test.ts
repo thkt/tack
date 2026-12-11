@@ -13,6 +13,7 @@ import {
   repairPrompt,
   rereadPrompt,
   resumePrompt,
+  reportOf,
   reviewPrompt,
   selfOpening,
 } from "../scripts/prompts.ts";
@@ -34,6 +35,48 @@ const changingPrompts: [string, string][] = [
   ["capture", captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "", location: LOCATION })],
   ["check", checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "npm run check:feedback", exitCode: 1, logTail: "" })],
 ];
+
+const REPORT_SECTIONS =
+  "End the reply with two sections, under the exact headings `## What the Issue cannot reach` and `## A better approach`. The first holds what you found that the Issue as written cannot reach. The second holds an approach that serves the Issue's purpose better than the method the Issue names. Before you put an item in either section, ask whether resolving it requires rewriting the Issue's purpose, premise, scope, completion conditions, or method. If it does, write the item: name the part of the Issue it concerns, and what you observed during this work that shows it. Leave out what you only suspect. If it can be decided inside the Issue, it does not belong in these sections; list it with the decisions the Issue does not state. Write anything of this kind only in these two sections, nowhere else in the reply. When a section has no item, write `none` under it. `none` is the usual answer.";
+
+const EARLIER_ITEMS = "Include the items from your earlier turns that still hold.";
+
+test("the implement and resume prompts ask for the two report sections without the earlier-turn sentence", () => {
+  for (const prompt of [promptFor(ISSUE, "o/r", TEXT, false), promptFor(ISSUE, "o/r", TEXT, true), resumePrompt(ISSUE, "o/r", TEXT, BASE)]) {
+    assert.ok(prompt.includes(REPORT_SECTIONS), prompt);
+    assert.ok(!prompt.includes(EARLIER_ITEMS), prompt);
+  }
+});
+
+test("the repair, reread, continue, capture, and check prompts ask for the two report sections followed by the earlier-turn sentence", () => {
+  for (const [name, prompt] of changingPrompts.filter(([name]) => !name.startsWith("implement") && name !== "resume")) {
+    assert.ok(prompt.includes(`${REPORT_SECTIONS} ${EARLIER_ITEMS}`), name);
+  }
+});
+
+test("reportOf reads the sections under the last pair of headings and the text before the first heading", () => {
+  const none = { cannot_reach: "none", better_approach: "none", outside: "done" };
+  assert.deepEqual(reportOf("done\n\n## What the Issue cannot reach\nnone\n\n## A better approach\nnone"), none);
+  assert.deepEqual(reportOf("done\r\n\r\n  ## What the Issue cannot reach  \r\nnone\r\n## A better approach\t\r\nnone\r\n"), none);
+  assert.deepEqual(
+    reportOf(
+      "first\n\n## What the Issue cannot reach\nold limit\n\n## A better approach\nold idea\n\nsecond\n\n## What the Issue cannot reach\nnew limit\n\n## A better approach\nnew idea\n\nlater turn",
+    ),
+    { cannot_reach: "new limit", better_approach: "new idea\n\nlater turn", outside: "first" },
+  );
+  assert.equal(reportOf("## What the Issue cannot reach\na\n\n## A better approach\nb")?.outside, "");
+});
+
+test("reportOf returns null when a heading is missing or the headings are in the wrong order", () => {
+  for (const reply of [
+    "## A better approach\nb\n\n## What the Issue cannot reach\na",
+    "done\n\n## What the Issue cannot reach\na",
+    "done\n\n## A better approach\nb",
+    "done",
+  ]) {
+    assert.equal(reportOf(reply), null, reply);
+  }
+});
 
 test("the commit message is the Issue title followed by the Issue number", () => {
   assert.equal(commitMessageOf(12, "Title"), "Title (#12)");

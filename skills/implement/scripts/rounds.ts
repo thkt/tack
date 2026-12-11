@@ -850,6 +850,19 @@ const reopenedAgain = (entry: unknown): boolean => {
   return Array.isArray(reopened) && reopened.length > 0;
 };
 
+const settlingStop = (reviews: unknown[]): Next | null => {
+  if (reviews.length < 4) return null;
+  const [first, ...rest] = reviews.slice(-4).map(objectOf);
+  if (rest.some((record) => record?.issue_digest !== first?.issue_digest)) return null;
+  const required = rest.map((record) => record?.required);
+  if (!required.every((entries) => Array.isArray(entries) && entries.length > 0 && !entries.some(reopenedAgain))) return null;
+  const entries = required.flat().map(objectOf);
+  const failing = entries.filter((entry) => objectOf(entry?.base)?.verdict === "fails").length;
+  const keys = entries.map((entry) => String(entry?.key)).join(", ");
+  const detail = `Each of the last 3 review rounds left none of the earlier required findings open and reported new ones: ${keys}. The proof of ${failing} of these ${entries.length} findings also fails on the base commit.`;
+  return { kind: "stop", reason: "not-settling", detail };
+};
+
 const convergenceStop = (stored: Record<string, unknown>, current: { required: unknown[] }): Next | null => {
   const reviews = listOf(stored, "reviews");
   const before = objectOf(reviews[reviews.length - 2]);
@@ -862,9 +875,11 @@ const convergenceStop = (stored: Record<string, unknown>, current: { required: u
   if (reviews.length < 3) return null;
   const [first, second, third] = reviews.slice(-3).map(requiredKeysOf);
   const stuck = third.filter((key) => typeof key === "string" && first.includes(key) && second.includes(key));
-  if (stuck.length === 0) return null;
-  const detail = `${stuck.join(", ")} stayed required in each of the last 3 review rounds.`;
-  return { kind: "stop", reason: "not-converging", detail };
+  if (stuck.length > 0) {
+    const detail = `${stuck.join(", ")} stayed required in each of the last 3 review rounds.`;
+    return { kind: "stop", reason: "not-converging", detail };
+  }
+  return settlingStop(reviews);
 };
 
 const reviewOrCapture = (worktree: string, prepared: Prepared, previous: StepAction | null): Next => {

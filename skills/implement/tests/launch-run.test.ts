@@ -73,6 +73,12 @@ import {
   startWaiting,
   endWaiting,
   useLaunchFixture,
+  proofImplemented,
+  testProof,
+  astGrepProof,
+  FINDING,
+  SCOPE_LINE,
+  type Fixture,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -275,6 +281,189 @@ test("run keeps repairing while each round reports a required finding under a ne
   assert.deepEqual(
     out.steps.filter((step) => step.action === "review").map((step) => step.required_keys),
     [["1-self-1"], ["2-self-1"], ["3-self-1"], []],
+  );
+});
+
+const newRequired = (condition: string): Record<string, unknown> => ({ ...SELF_REQUIRED, condition });
+
+const SETTLING_PREFIX = "Each of the last 3 review rounds left none of the earlier required findings open and reported new ones: ";
+
+const NEW_ONLY_SCRIPT: Script = {
+  implement: [IMPLEMENTED],
+  self: [
+    { reply: shaped("self-1", [SELF_REQUIRED]) },
+    judged("self-2", { "1-self-1": "fixed" }, [newRequired("c2")]),
+    judged("self-3", { "2-self-1": "fixed" }, [newRequired("c3")]),
+    judged("self-4", { "3-self-1": "fixed" }, [newRequired("c4")]),
+  ],
+  independent: [
+    { reply: shaped("ind-1") },
+    judged("ind-2", { "1-self-1": "fixed" }),
+    judged("ind-3", { "2-self-1": "fixed" }),
+    judged("ind-4", { "3-self-1": "fixed" }),
+  ],
+  repair: [REPAIRED, REPAIRED, REPAIRED],
+};
+
+const repairCount = (f: Fixture): number => roundCalls(f).filter((call) => call.role === "repair").length;
+
+const reviewKeysOf = (out: RunOut): unknown[] => out.steps.filter((step) => step.action === "review").map((step) => step.required_keys);
+
+test("run stops with not-settling after round 4 when each of the last 3 rejected rounds holds only new required findings, without repairing round 4", () => {
+  const f = prepared();
+  fakeRounds(f, NEW_ONLY_SCRIPT);
+  const out = assertStopped(runLaunch(f), "not-settling") as unknown as RunOut;
+  assert.equal(out.detail, `${SETTLING_PREFIX}2-self-1, 3-self-1, 4-self-1. The proof of 0 of these 3 findings also fails on the base commit.`);
+  assert.deepEqual(actionsOf(out), ["implement", "review", "repair", "review", "repair", "review", "repair", "review"]);
+  assert.equal(repairCount(f), 3);
+  assert.equal(out.rounds, 4);
+  assert.deepEqual(out.required.map((entry) => entry.key), ["4-self-1"]);
+});
+
+test("run stopped with not-settling stops again with the same reason and detail and starts no session when called again with nothing changed", () => {
+  const f = prepared();
+  fakeRounds(f, NEW_ONLY_SCRIPT);
+  const first = assertStopped(runLaunch(f), "not-settling");
+  const calls = roundCalls(f).length;
+  const again = assertStopped(runLaunch(f), "not-settling");
+  assert.equal(again.detail, first.detail);
+  assert.deepEqual(again.steps, []);
+  assert.equal(roundCalls(f).length, calls);
+});
+
+test("run repairs round 4 after the Issue digest of round 1 alone differs from rounds 2 to 4, and completes when round 5 accepts", () => {
+  const f = prepared();
+  fakeRounds(f, {
+    ...NEW_ONLY_SCRIPT,
+    self: [...(NEW_ONLY_SCRIPT.self as Turn[]), judged("self-5", { "4-self-1": "fixed" })],
+    independent: [...(NEW_ONLY_SCRIPT.independent as Turn[]), judged("ind-5", { "4-self-1": "fixed" })],
+    repair: [REPAIRED, REPAIRED, REPAIRED, REPAIRED],
+  });
+  assertStopped(runLaunch(f), "not-settling");
+  rewriteLaunch(f, (stored) => {
+    const [first, ...rest] = (stored as { reviews: Record<string, unknown>[] }).reviews;
+    return { ...stored, reviews: [{ ...first, issue_digest: "digest of an earlier body" }, ...rest] };
+  });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const out = runOut(result);
+  assert.deepEqual(actionsOf(out), ["repair", "review"]);
+  assert.equal(out.verdict, "accepted");
+  assert.equal(repairCount(f), 4);
+});
+
+test("run repairs round 3 when each of 3 rejected rounds holds only new required findings from both reviews", () => {
+  const f = prepared();
+  fakeRounds(f, {
+    ...REJECTED_SCRIPT,
+    self: [
+      REJECTED.self as Turn,
+      judged("self-2", allStates("fixed"), [newRequired("c2")]),
+      judged("self-3", { "2-self-1": "fixed", "2-independent-1": "fixed" }, [newRequired("c3")]),
+      judged("self-4", { "3-self-1": "fixed", "3-independent-1": "fixed" }),
+    ],
+    independent: [
+      REJECTED.independent as Turn,
+      judged("ind-2", allStates("fixed"), [newRequired("d2")]),
+      judged("ind-3", { "2-self-1": "fixed", "2-independent-1": "fixed" }, [newRequired("d3")]),
+      judged("ind-4", { "3-self-1": "fixed", "3-independent-1": "fixed" }),
+    ],
+    repair: [REPAIRED, REPAIRED, REPAIRED],
+  });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const out = runOut(result);
+  assert.deepEqual(reviewKeysOf(out), [EARLIER_KEYS, ["2-self-1", "2-independent-1"], ["3-self-1", "3-independent-1"], []]);
+  assert.deepEqual(actionsOf(out).slice(-2), ["repair", "review"]);
+  assert.equal(repairCount(f), 3);
+});
+
+test("run repairs round 4 when its required findings hold one carried from round 3 besides a new one", () => {
+  const f = prepared();
+  fakeRounds(f, {
+    ...NEW_ONLY_SCRIPT,
+    self: [
+      ...(NEW_ONLY_SCRIPT.self as Turn[]).slice(0, 3),
+      judged("self-4", { "3-self-1": "open" }, [newRequired("c4")]),
+      judged("self-5", { "3-self-1": "fixed", "4-self-1": "fixed" }),
+    ],
+    independent: [
+      ...(NEW_ONLY_SCRIPT.independent as Turn[]).slice(0, 3),
+      judged("ind-4", { "3-self-1": "fixed" }),
+      judged("ind-5", { "3-self-1": "fixed", "4-self-1": "fixed" }),
+    ],
+    repair: [REPAIRED, REPAIRED, REPAIRED, REPAIRED],
+  });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const out = runOut(result);
+  assert.deepEqual(reviewKeysOf(out), [["1-self-1"], ["2-self-1"], ["3-self-1"], ["3-self-1", "4-self-1"], []]);
+  assert.equal(repairCount(f), 4);
+  assert.equal(out.verdict, "accepted");
+});
+
+test("run repairs round 4 when only round 2 of the last 3 rounds carries a required finding from the round before", () => {
+  const f = prepared();
+  fakeRounds(f, {
+    implement: [IMPLEMENTED],
+    self: [
+      { reply: shaped("self-1", [SELF_REQUIRED]) },
+      judged("self-2", { "1-self-1": "open" }, [newRequired("c2")]),
+      judged("self-3", { "1-self-1": "fixed", "2-self-1": "fixed" }, [newRequired("c3")]),
+      judged("self-4", { "3-self-1": "fixed" }, [newRequired("c4")]),
+      judged("self-5", { "4-self-1": "fixed" }),
+    ],
+    independent: [
+      { reply: shaped("ind-1") },
+      judged("ind-2", { "1-self-1": "fixed" }),
+      judged("ind-3", { "1-self-1": "fixed", "2-self-1": "fixed" }),
+      judged("ind-4", { "3-self-1": "fixed" }),
+      judged("ind-5", { "4-self-1": "fixed" }),
+    ],
+    repair: [REPAIRED, REPAIRED, REPAIRED, REPAIRED],
+  });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const out = runOut(result);
+  assert.deepEqual(reviewKeysOf(out), [["1-self-1"], ["1-self-1", "2-self-1"], ["3-self-1"], ["4-self-1"], []]);
+  assert.equal(repairCount(f), 4);
+  assert.equal(out.verdict, "accepted");
+});
+
+test("run stopped with not-settling counts in its detail the new required findings whose proof also fails on the base commit", () => {
+  const f = proofImplemented();
+  const quoted = (condition: string, proof: Record<string, unknown>) => ({ ...FINDING, quote: SCOPE_LINE, proof, condition });
+  fakeRounds(f, {
+    self: [
+      { reply: shaped("self-1", [newRequired("c1")]) },
+      judged("self-2", { "1-self-1": "fixed" }, [newRequired("c2")]),
+      judged("self-3", { "2-self-1": "fixed" }, [newRequired("c3")]),
+      judged("self-4", { "3-self-1": "fixed" }, [
+        quoted("c4", testProof("absolute.test.ts", 'test("doubles the absolute value of a negative number", () => expect(double(-1)).toBe(2));')),
+        { ...FINDING, quote: "", proof: testProof("negative.test.ts", 'test("doubles a negative number", () => expect(double(-1)).toBe(-2));'), condition: "c5" },
+        quoted("c6", astGrepProof("console.log(1)")),
+      ]),
+    ],
+    independent: [
+      { reply: shaped("ind-1") },
+      judged("ind-2", { "1-self-1": "fixed" }),
+      judged("ind-3", { "2-self-1": "fixed" }),
+      judged("ind-4", { "3-self-1": "fixed" }),
+    ],
+    repair: [REPAIRED, REPAIRED, REPAIRED],
+  });
+  const out = assertStopped(runLaunch(f), "not-settling") as unknown as RunOut;
+  assert.deepEqual(
+    out.required.map((entry) => [entry.key, entry.basis, (entry.base as Record<string, unknown> | null)?.verdict]),
+    [
+      ["4-self-1", "quoted", "fails"],
+      ["4-self-2", "proven", "passes"],
+      ["4-self-3", "quoted", "fails"],
+    ],
+  );
+  assert.equal(
+    out.detail,
+    `${SETTLING_PREFIX}2-self-1, 3-self-1, 4-self-1, 4-self-2, 4-self-3. The proof of 2 of these 5 findings also fails on the base commit.`,
   );
 });
 

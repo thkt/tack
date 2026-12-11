@@ -88,6 +88,7 @@ type RunOut = {
   ok: boolean;
   verdict: string | null;
   required: Record<string, unknown>[];
+  report: Record<string, string> | null;
   rounds: number;
   steps: Record<string, unknown>[];
   provider: string;
@@ -112,7 +113,7 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
     { action: out.action, ok: out.ok, verdict: out.verdict, required: out.required, rounds: out.rounds },
     { action: "run", ok: true, verdict: "accepted", required: [], rounds: 1 },
   );
-  assert.deepEqual(Object.keys(out), ["action", "ok", "verdict", "required", "rounds", "steps", "provider", "cost_usd", "launch_file"]);
+  assert.deepEqual(Object.keys(out), ["action", "ok", "verdict", "required", "report", "rounds", "steps", "provider", "cost_usd", "launch_file"]);
   assert.equal(out.provider, "claude");
   assert.equal(out.launch_file, launchPathOf(f));
   assert.equal(JSON.parse(readFileSync(String(out.launch_file), "utf8")).implement.reply, "run implement reply");
@@ -795,4 +796,150 @@ test("no record is left after an action succeeds, an action stops, run completes
   assert.equal(agree(agreed).status, 0);
   assert.deepEqual(recordFilesOf(agreed), []);
   assert.ok(existsSync(holdersOf(agreed)));
+});
+
+const reportReply = (lead: string, cannotReach: string, betterApproach: string): string =>
+  `${lead}\n\n## What the Issue cannot reach\n${cannotReach}\n\n## A better approach\n${betterApproach}`;
+
+const replying = (turn: Turn, result: string): Turn => ({ ...turn, reply: { ...(turn.reply as Record<string, unknown>), result } });
+
+const REPLY_OPENING = "The implementing session replied to the earlier findings";
+
+test("run puts the sections of the implement reply in report, keeps the whole reply in launch.json, and orders report after required", () => {
+  const f = prepared();
+  const reply = reportReply("finished", "the scope has no bound", "none");
+  fakeRounds(f, { implement: [replying(IMPLEMENTED, reply)], self: [{ reply: shaped("self-1") }], independent: [{ reply: shaped("ind-1") }] });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const out = runOut(result);
+  assert.deepEqual(out.report, { cannot_reach: "the scope has no bound", better_approach: "none" });
+  assert.deepEqual(Object.keys(out), ["action", "ok", "verdict", "required", "report", "rounds", "steps", "provider", "cost_usd", "launch_file"]);
+  assert.equal(JSON.parse(readFileSync(String(out.launch_file), "utf8")).implement.reply, reply);
+});
+
+test("run puts the whole implement reply in report when the reply has no headings", () => {
+  const f = prepared();
+  fakeRounds(f, { implement: [IMPLEMENTED], self: [{ reply: shaped("self-1") }], independent: [{ reply: shaped("ind-1") }] });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(runOut(result).report, { reply: "finished" });
+});
+
+test("run takes report from the repair reply when the implement reply and the repair reply both have sections", () => {
+  const f = prepared();
+  fakeRounds(f, {
+    implement: [replying(IMPLEMENTED, reportReply("finished", "implement limit", "implement idea"))],
+    self: [REJECTED.self as Turn, judged("self-2", allStates("fixed"))],
+    independent: [REJECTED.independent as Turn, judged("ind-2", allStates("fixed"))],
+    repair: [replying(REPAIRED, reportReply("repaired", "repair limit", "repair idea"))],
+  });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const out = runOut(result);
+  assert.equal(out.rounds, 2);
+  assert.deepEqual(out.report, { cannot_reach: "repair limit", better_approach: "repair idea" });
+});
+
+test("run after agree on an accepted worktree takes report from the reread reply", () => {
+  const f = agreedAfterChange(accepted);
+  fakeRounds(f, {
+    reread: [replying(REREAD_EDITED, reportReply("reread", "reread limit", "reread idea"))],
+    self: [{ reply: shaped("self-2") }],
+    independent: [{ reply: shaped("ind-2") }],
+  });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const out = runOut(result);
+  assert.deepEqual(actionsOf(out), ["reread", "review"]);
+  assert.deepEqual(out.report, { cannot_reach: "reread limit", better_approach: "reread idea" });
+});
+
+test("run on a worktree whose repair stopped with not-done takes report from the continue reply", () => {
+  const f = rejected();
+  fakeRepairer(f, DROP_COMMIT + REPAIR_REPLY);
+  assertStopped(repair(f), "not-done");
+  fakeRounds(f, {
+    continue: [replying(CONTINUED, reportReply("continued", "continue limit", "continue idea"))],
+    self: [judged("self-2", allStates("fixed"))],
+    independent: [judged("ind-2", allStates("fixed"))],
+  });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const out = runOut(result);
+  assert.deepEqual(actionsOf(out), ["continue", "review"]);
+  assert.deepEqual(out.report, { cannot_reach: "continue limit", better_approach: "continue idea" });
+});
+
+test("run that continues an unfinished implement and repairs a rejected round takes report from the repair reply", () => {
+  const f = unfinished();
+  fakeRounds(f, {
+    continue: [replying(CONTINUED, reportReply("continued", "continue limit", "continue idea"))],
+    self: [REJECTED.self as Turn, judged("self-2", allStates("fixed"))],
+    independent: [REJECTED.independent as Turn, judged("ind-2", allStates("fixed"))],
+    repair: [replying(REPAIRED, reportReply("repaired", "repair limit", "repair idea"))],
+  });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const out = runOut(result);
+  assert.deepEqual(actionsOf(out), ["continue", "review", "repair", "review"]);
+  assert.equal(out.verdict, "accepted");
+  assert.deepEqual(out.report, { cannot_reach: "repair limit", better_approach: "repair idea" });
+});
+
+test("run that stops with disagreement carries the sections of the repair reply in report", () => {
+  const f = prepared();
+  fakeRounds(f, {
+    ...REJECTED_SCRIPT,
+    self: [REJECTED.self as Turn, BOTH_OPEN.self as Turn],
+    independent: [REJECTED.independent as Turn, BOTH_OPEN.independent as Turn],
+    repair: [replying(UNCHANGED, reportReply("nothing to change", "repair limit", "repair idea"))],
+  });
+  const out = assertStopped(runLaunch(f), "disagreement") as unknown as RunOut;
+  assert.equal(out.ok, false);
+  assert.deepEqual(out.report, { cannot_reach: "repair limit", better_approach: "repair idea" });
+});
+
+test("run whose implement fails without a reply has a null report", () => {
+  const f = prepared();
+  fakeRounds(f, { implement: [{ exit: 3 }, { exit: 3 }] });
+  const out = assertStopped(runLaunch(f), "child-failed") as unknown as RunOut;
+  assert.equal(out.report, null);
+});
+
+test("run on a --worktree path that does not exist has a null report", () => {
+  const f = fixture();
+  const out = assertStopped(run(f, ["run", "--worktree", join(f.root, "missing")]), "not-prepared") as unknown as RunOut;
+  assert.equal(out.report, null);
+});
+
+const reviewPromptsAfterRepair = (repairReply: string): { independent: string; self: string } => {
+  const f = prepared();
+  fakeRounds(f, {
+    ...REJECTED_SCRIPT,
+    self: [REJECTED.self as Turn, judged("self-2", allStates("fixed"))],
+    independent: [REJECTED.independent as Turn, judged("ind-2", allStates("fixed"))],
+    repair: [replying(REPAIRED, repairReply)],
+  });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  return {
+    independent: readFileSync(join(f.logs, "independent-1-stdin"), "utf8"),
+    self: readFileSync(join(f.logs, "self-1-stdin"), "utf8"),
+  };
+};
+
+const REPORT_TEXTS = ["## What the Issue cannot reach", "## A better approach", "the scope has no bound", "use a parser"];
+
+test("the second reviews receive the repair reply without its report sections, and the self-review receives no reply", () => {
+  const prompts = reviewPromptsAfterRepair(reportReply("fixed the finding", "the scope has no bound", "use a parser"));
+  assert.ok(prompts.independent.includes(REPLY_OPENING), prompts.independent);
+  assert.ok(prompts.independent.includes("fixed the finding"), prompts.independent);
+  for (const text of REPORT_TEXTS) assert.ok(!prompts.independent.includes(text), text);
+  for (const text of [REPLY_OPENING, ...REPORT_TEXTS]) assert.ok(!prompts.self.includes(text), text);
+});
+
+test("the second independent review receives a repair reply without headings whole, and no reply paragraph when only the sections were written", () => {
+  assert.ok(reviewPromptsAfterRepair("fixed the finding").independent.includes(`${REPLY_OPENING} as follows. Treat the reply as a claim to check, not as a fact.\n\nfixed the finding`));
+  const sectionsOnly = reviewPromptsAfterRepair("## What the Issue cannot reach\nthe scope has no bound\n\n## A better approach\nuse a parser");
+  assert.ok(!sectionsOnly.independent.includes(REPLY_OPENING), sectionsOnly.independent);
 });

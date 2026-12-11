@@ -40,18 +40,18 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 1. `launch.ts prepare --repo "<絶対パス>" --issue <番号>` を呼ぶ。Issue の題が英語の語を 2 つ以上持たない場合は、`--description <小文字の英語の 2 語から 4 語を - でつないだもの>` を足す。出力の `worktree` と `branch` を控える。worktree は、対象 repo の `.claude/worktrees/implement-<番号>` である。`prepare` は `/private/tmp` と `/private/tmp/claude/claude-<uid>` の直下から、作成から 24 時間を超えた一時ディレクトリを消す。
 2. `launch.ts run --worktree "<worktree>" > "<結果の file>"` を background で呼ぶ。時間の上限は 2 時間にする。`run` は、結果の JSON を stdout に 1 行で書き、step ごとの行を stderr に書く。
 3. 完了の通知を待つ。完了まで状態を polling せず、worktree を編集しない。
-4. 結果の file の JSON を読む。`action` が `run` で、`ok` が true で、`verdict` が `accepted` なら、Phase 3 へ進む。`rounds` と `cost_usd` を控えておく。Codex か agy の子のときは、`cost_usd` の代わりに `usage` を控える。file が空の場合は、`run` が signal か時間切れで止まっている。手順 2 から呼び直す。他の場合は、§ 停止条件で扱う。
+4. 結果の file の JSON を読む。`action` が `run` で、`ok` が true で、`verdict` が `accepted` なら、Phase 3 へ進む。`rounds`、`cost_usd`、`report` を控えておく。`report` は、実装の session の最後の返事から `launch.ts` が抜き出した報告である。Issue を書き換えないと解決しないことを、`cannot_reach` と `better_approach` に持つ。`reply` だけを持つときは、2 つの見出しを読み取れなかった。その全文から、同じ種類の記述を探す。Codex か agy の子のときは、`cost_usd` の代わりに `usage` を控える。file が空の場合は、`run` が signal か時間切れで止まっている。`jq -r '[.implement, .repairs[]?, .rereads[]?, .continues[]?] | map(select((.reply // "") != "")) | max_by(.at) | .reply // empty' "$(git -C "<worktree>" rev-parse --path-format=absolute --git-path agent-gate/launch.json)"` で、実装の session の最後の返事を読む。Issue を書き換えないと解決しないという記述があれば、呼び直さずに、その記述をユーザーに返す。呼び直すかは人が決める。無ければ、手順 2 から呼び直す。他の場合は、§ 停止条件で扱う。
 
 ## Phase 3: commit と公開
 
-`--no-publish` のときは、commit せずに、worktree、branch、`launch_file`、レビューの結果を返して終わる。
+`--no-publish` のときは、commit せずに、worktree、branch、`launch_file`、レビューの結果、`report` を返して終わる。
 
 1. `launch_file` の記録を読む。記録は、1 つの JSON である。最後の巡のレビューは、`reviews` の末尾の要素にある。その要素の `self` と `independent` が、自己レビューと独立したレビューで、それぞれ `findings` と `verified` を持つ。実装の session の返事は、`implement.reply` にある。`jq '.reviews[-1] | .self, .independent | {findings, verified}' "<launch_file>"` と、`jq -r '.implement.reply' "<launch_file>"` で読める。返事からは、Issue に書いていない判断を抜き出す。
 2. Phase 1 の手順 4 で控えた確認のうち、公開の前に行うものを行う。worktree の file は変えない。結果を控える。
 3. `git -C "<worktree>" status --porcelain` を呼ぶ。何も出なければ、実装と修正の session が commit を済ませている。commit を打たずに 4 へ進む。何か出たときだけ、`git -C "<worktree>" add -A` を呼ぶ。続けて、`git -C "<worktree>" rev-parse HEAD` の出力を、`jq -r '.publications[-1].commit // .base' "<launch_file>"` の出力と比べる。同じなら `git -C "<worktree>" commit -m "<Issue の題> (#<番号>)"` を呼ぶ。違えば `git -C "<worktree>" commit --amend --no-edit` を呼ぶ。`-C` を付けないと、対象 repo の checkout に commit する。`add -A` は、Phase 2 でレビューが受理した tree と同じ file を stage する。file を変えない。
 4. `launch.ts publish --worktree "<worktree>"` を呼ぶ。出力の `url` と `number` を控える。`publish` は、push と、draft の PR の作成と、media の添付を済ませる。その後に本文を確かめ、公開を記録する。`git push` と `gh pr create` を自分では打たない。`publish` と `published` は、PR で直さない変更の前からある欠陥を、証明ごとに 1 件の Issue に起こし、結果を出力の `filed` に載せる。
 5. [references/publish.md](references/publish.md) の手順に進む。本文を読み、確認の comment を書く。CI を確かめて、ready に切り替える。
-6. PR の URL、確認した結果、確かめていないこと、残る作業をユーザーに返す。残る作業は、main へ入った後に行う確認を含む。PR の本文が、Playwright の設定ファイルが無いので撮影していないと述べる場合は、撮影していないことと、Playwright を入れれば撮影されることも伝える。merge は人が決める。
+6. PR の URL、確認した結果、`report`、確かめていないこと、残る作業をユーザーに返す。残る作業は、main へ入った後に行う確認を含む。PR の本文が、Playwright の設定ファイルが無いので撮影していないと述べる場合は、撮影していないことと、Playwright を入れれば撮影されることも伝える。merge は人が決める。
 
 ## 既存 PR の修正
 
@@ -66,4 +66,4 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 ## 停止条件
 
-`launch.ts` が止まったら、[references/launch-stops.md](references/launch-stops.md) の表で扱いを決める。`reason` と `detail`、判明している worktree・commit・URL をユーザーに返す。止まった後に、条件や上限を変えて続行しない。
+`launch.ts` が止まったら、[references/launch-stops.md](references/launch-stops.md) の表で扱いを決める。`reason` と `detail`、`run` の結果の `report`、判明している worktree・commit・URL をユーザーに返す。止まった後に、条件や上限を変えて続行しない。

@@ -292,6 +292,59 @@ test("body takes the out-of-scope matches of an in-scope finding from the rechec
   assert.ok(!text.includes("a.ts:1:"), text);
 });
 
+test("body omits the worktree path of a required finding's judgment reason and quotes its mention and Issue number as code", () => {
+  const f = acceptedAfterRepair();
+  rewriteLastIndependent(f, (independent) => ({
+    ...independent,
+    previous: (independent.previous as Record<string, unknown>[]).map((judgment) =>
+      judgment.key === "1-self-1" ? { ...judgment, reason: `${worktreeOf(f)}/a.ts pings @someone about #7` } : judgment,
+    ),
+  }));
+  const text = bodyText(f);
+  assert.equal(
+    text,
+    expectedBody({
+      commit: headOf(f),
+      findings: [
+        "- reported by self / quoted / fixed: (internal path omitted) pings `@someone` about `#7`",
+        "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
+      ],
+    }),
+  );
+  assert.ok(!text.includes(worktreeOf(f)), text);
+});
+
+const withOutOfScope = (f: Fixture, change: Record<string, unknown>): void =>
+  rewriteLaunch(f, (stored) => {
+    const [first, ...rest] = stored.reviews as Record<string, unknown>[];
+    const required = (first.required as Record<string, unknown>[]).map((entry) =>
+      entry.key === "1-self-1" ? { ...entry, basis: "in-scope", in_scope: [], ...change } : entry,
+    );
+    return { ...stored, reviews: [{ ...first, required }, ...rest] };
+  });
+
+test("body omits the worktree path of an out-of-scope concern's problem and quotes the mentions and Issue numbers of its problem and its match as code", () => {
+  const f = acceptedAfterRepair();
+  withOutOfScope(f, {
+    problem: `${worktreeOf(f)}/a.ts pings @someone about #7.`,
+    out_of_scope: [{ file: "a.ts", text: "@someone #7", line: 1, end_line: 1 }],
+  });
+  const text = bodyText(f);
+  const line = text.split("\n").find((entry) => entry.startsWith("- concern / preexisting (out of scope):"));
+  assert.ok(line !== undefined, text);
+  assert.ok(line.includes("(internal path omitted) pings `@someone` about `#7`."), line);
+  assert.ok(line.includes('as they were: a.ts:1: "`@someone` `#7`".'), line);
+  assert.ok(!text.includes(worktreeOf(f)), text);
+});
+
+test("body omits the worktree path of an out-of-scope match's text", () => {
+  const f = acceptedAfterRepair();
+  withOutOfScope(f, { out_of_scope: [{ file: "a.ts", text: `load("${worktreeOf(f)}/a.ts")`, line: 1, end_line: 1 }] });
+  const text = bodyText(f);
+  assert.ok(text.split("\n").some((entry) => entry.startsWith("- concern / preexisting (out of scope):")), text);
+  assert.ok(!text.includes(worktreeOf(f)), text);
+});
+
 test("body adds no out-of-scope concern for an in-scope finding whose out_of_scope is empty", () => {
   const f = acceptedAfterRepair();
   rewriteLaunch(f, (stored) => {
@@ -398,6 +451,42 @@ test("body replaces a path under HOME at the start and after a colon, and keeps 
   rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
   const expected = ["(internal path omitted)", "see:(internal path omitted)", `${home}-other/x`, `app${home}/layout.tsx`, `https://example.com${home}/x`].join(" ");
   assert.equal(bodyText(f, { HOME: home }), expectedBody({ commit: headOf(f), code: expected }));
+});
+
+test("body keeps a path under HOME that follows a slash", () => {
+  const f = committed();
+  const home = homeOf(f);
+  const code = `https://example.com/${home}/x`;
+  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
+  assert.equal(bodyText(f, { HOME: home }), expectedBody({ commit: headOf(f), code }));
+});
+
+test("body keeps an absolute path when HOME is the root directory", () => {
+  const f = committed();
+  const code = "see /etc/hosts";
+  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
+  assert.equal(bodyText(f, { HOME: "/" }), expectedBody({ commit: headOf(f), code }));
+});
+
+test("body keeps ~/ and a drive path that follow a colon", () => {
+  const f = committed();
+  const code = "PATH=a:~/bin cwd:C:\\dir";
+  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
+  assert.equal(bodyText(f, { HOME: homeOf(f) }), expectedBody({ commit: headOf(f), code }));
+});
+
+test("body keeps a path that extends the repo root with a dot", () => {
+  const f = committed();
+  const code = `${f.repo}.bak/x`;
+  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
+  assert.equal(bodyText(f, { HOME: homeOf(f) }), expectedBody({ commit: headOf(f), code }));
+});
+
+test("body keeps a path that extends the repo root with a digit", () => {
+  const f = committed();
+  const code = `${f.repo}2/x`;
+  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
+  assert.equal(bodyText(f, { HOME: homeOf(f) }), expectedBody({ commit: headOf(f), code }));
 });
 
 test("body replaces a path under HOME that ends with a slash", () => {

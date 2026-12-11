@@ -43,3 +43,46 @@ test("commands that only mention rm stay allowed", () => {
     assert.equal(denyReason(command), null, `${JSON.stringify(command)} must be allowed`);
   }
 });
+
+test("rm passed to bash -c, sh -c, zsh -c or eval is denied with a reason that points to trash", () => {
+  for (const command of [
+    "bash -c 'rm x'",
+    'sh -c "rm -rf x"',
+    "zsh -c 'cd a && rm x'",
+    "bash -lc 'rmdir x'",
+    "eval rm x",
+    'eval "rm x"',
+    "eval 'unlink x'",
+    "cd a && bash -c 'rm x'",
+    "true; eval rm x",
+    "sudo bash -c 'rm x'",
+  ]) {
+    assert.match(denyReason(command) ?? "", /`trash <path>`/, `${JSON.stringify(command)} must be denied`);
+  }
+});
+
+test("find -delete passed to bash -c or eval is denied with a reason that points to find -delete", () => {
+  for (const command of ["bash -c 'find . -name \"*.tmp\" -delete'", "eval find . -name x -delete"]) {
+    assert.match(denyReason(command) ?? "", /find -delete/, `${JSON.stringify(command)} must be denied`);
+  }
+});
+
+test("shell -c and eval forms that do not delete, or that the hook does not look into, stay allowed", () => {
+  for (const command of [
+    "bash -c 'echo rm'",
+    "bash -c 'git rm --cached x'",
+    'sh -c "trash x"',
+    "eval echo rm",
+    "git commit -m \"hook が bash -c 'rm x' を拒否する\"",
+    "git commit -m 'eval rm x を拒否する'",
+    "echo \"bash -c 'rm x'\"",
+    "grep -n 'eval rm' hooks/rm-to-trash.ts",
+    "bash --norc -c 'rm x'",
+    "/bin/bash -c 'rm x'",
+    "eval -- rm x",
+    "bash -c 'eval rm x'",
+    "git commit -m \"$(cat <<'EOF'\nhook が `eval rm x` と `bash -c 'rm x'` を拒否する (#138)\nEOF\n)\"",
+  ]) {
+    assert.equal(denyReason(command), null, `${JSON.stringify(command)} must be allowed`);
+  }
+});

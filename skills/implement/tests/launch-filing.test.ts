@@ -575,3 +575,40 @@ test("a proof whose rule holds the worktree's absolute path is not filed and bec
   assert.deepEqual(ghCallsOf(f, "search"), []);
   assert.deepEqual(ghCallsOf(f, "issue-create"), []);
 });
+
+test("the Problem and Action lines of the Issue body hide the worktree path and quote mentions and Issue numbers as code", () => {
+  const f = accepted();
+  const worktree = worktreeOf(f);
+  const entry = reported(NOWHERE, "preexisting");
+  inLastRound(f, "independent", [
+    {
+      ...entry,
+      finding: { ...entry.finding, problem: `p ${worktree}/a.ts pings @someone about #12`, action: `a ${worktree}/a.ts pings @someone about #12` },
+    },
+  ]);
+  publishWith(f);
+  const [issueBody] = createdBodies(f);
+  const lines = issueBody.split("\n");
+  assert.ok(lines.includes("- Problem: p (internal path omitted) pings `@someone` about `#12`"), issueBody);
+  assert.ok(lines.includes("- Action: a (internal path omitted) pings `@someone` about `#12`"), issueBody);
+  assert.ok(!issueBody.includes(worktree), issueBody);
+});
+
+test("a match line of the Issue body quotes the mentions and Issue numbers of the recorded match text as code", () => {
+  const f = accepted();
+  const current = { verdict: "fails", output: "", matches: [{ file: "z.ts", text: "@someone #12", line: 7, end_line: 7 }] };
+  inLastRound(f, "independent", [reported(NOWHERE, "preexisting", { current })]);
+  publishWith(f);
+  const [issueBody] = createdBodies(f);
+  assert.ok(issueBody.split("\n").includes('- z.ts:7: "`@someone` `#12`"'), issueBody);
+});
+
+test("a proof whose test content holds the worktree's absolute path is not filed and becomes failed", () => {
+  const f = accepted();
+  const internal = unitTest("internal.test.ts", `test("reads", () => expect("${worktreeOf(f)}/a.ts").toBe(""));`);
+  inLastRound(f, "independent", [reported(internal, "preexisting")]);
+  const out = publishWith(f);
+  assert.deepEqual(filedOf(out).map(({ state, reason }) => [state, reason]), [["failed", "the proof contains an internal path"]]);
+  assert.deepEqual(ghCallsOf(f, "search"), []);
+  assert.deepEqual(ghCallsOf(f, "issue-create"), []);
+});

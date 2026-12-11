@@ -44,6 +44,7 @@
 | `check-failed` | `check:feedback` が 2 回続けて落ちた。`launch.json` の `checks` の末尾の `log_tail` を人に示す。`run` を呼び直すかは、人が決める |
 | `worktree-unreadable` | worktree の git の状態を読めない。`detail` を人に示す |
 | `disagreement` `not-converging` | 修理とレビューが、同じ指摘で進まない。`run` の `required` を人に示し、要求、範囲、権限についての判断を仰ぐ。判断は、`/scoping` の手順で Issue の本文へ書く。本文が変わったら、`agree` と `run` を呼ぶ。本文が変わった巡では、証明を持つ指摘のうち `quote` が空でないものも、レビュー役が判定する。`quote` が空の証明の指摘は、本文を変えても `launch.ts` が証明で判定し続ける。その指摘が残るときは、人が引き取るか、`implement --fresh` で始め直す |
+| `not-settling` | 最新のレビューと同じ Issue の本文で行った巡のうち、最新の巡を含む 3 巡以上で、同じ仕様行を引用し、`test` の証明が base の commit で落ちる新しい必須の指摘が出た。巡は続いていなくてもよい。`detail` が示す仕様行、巡、key と、`run` の `required` を人に示し、要求、範囲、方法を相談する。base でも証明が落ちることから、欠陥の原因を決めつけない。判断は、`/scoping` の手順で Issue の本文へ書く。本文が変わったら、`agree` と `run` を呼ぶ。本文を変えずに `run` を呼び直さない |
 | `proof-suppressed` | 前の巡のレビューの後の差分に、証明の結果を変えうる変更がある。`ast-grep-ignore` のコメント、`bunfig.toml` の `preload`、`.ignore` などである。`detail` を人に示し、抑制かどうかを人が決める。抑制なら、人が worktree で戻してから `run` を呼ぶ。抑制でなければ、`launch.ts` は続けられない。人が引き取るか、`implement --fresh` で始め直す |
 | `suppression-unchecked` | 前の巡のレビューの後の差分を、`launch.ts` が読めなかった。`detail` を人に示す。人が引き取るか、`implement --fresh` で始め直す |
 

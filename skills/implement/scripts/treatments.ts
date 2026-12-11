@@ -77,10 +77,12 @@ export const citableLines = (body: string): string[] => {
 
 const plainOf = (text: string): string => text.trim().replace(BULLET, "").trim();
 
+export const citedTextOf = (line: string): string => (isTableLine(line) ? line.trim() : plainOf(line));
+
 export const quoteValidIn = (body: string, quote: string): boolean => {
   const plain = plainOf(quote);
   if (plain === "") return false;
-  return citableLines(body).some((line) => (isTableLine(line) ? line.trim() === quote.trim() : plainOf(line) === plain));
+  return citableLines(body).some((line) => citedTextOf(line) === (isTableLine(line) ? quote.trim() : plain));
 };
 
 const isText = (value: unknown): value is string => typeof value === "string";

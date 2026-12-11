@@ -73,6 +73,11 @@ import {
   startWaiting,
   endWaiting,
   useLaunchFixture,
+  FINDING,
+  SCOPE_LINE,
+  proofImplemented,
+  type Fixture,
+  type Stored,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -275,6 +280,170 @@ test("run keeps repairing while each round reports a required finding under a ne
   assert.deepEqual(
     out.steps.filter((step) => step.action === "review").map((step) => step.required_keys),
     [["1-self-1"], ["2-self-1"], ["3-self-1"], []],
+  );
+});
+
+const readmeProof = (text: string): Record<string, unknown> => ({
+  kind: "test",
+  path: `readme-${text.replace(/\W+/g, "-")}.test.ts`,
+  content: `import { expect, test } from "bun:test";\nimport { readFileSync } from "node:fs";\ntest("README mentions ${text}", () => expect(readFileSync(new URL("./README.md", import.meta.url), "utf8")).toContain("${text}"));\n`,
+  rule: "",
+});
+
+const quotedCounterexample = (quote: string, text: string, condition: string): Record<string, unknown> => ({
+  ...FINDING,
+  quote,
+  proof: readmeProof(text),
+  condition,
+});
+
+test("run stops with not-settling after round 3 without repairing it when rounds 1 to 3 each report a new counterexample quoting the same line with different marks and spaces, and stops the same way again with no session", () => {
+  const f = proofImplemented();
+  fakeRounds(f, {
+    self: [
+      { reply: shaped("self-1", [quotedCounterexample(SCOPE_LINE, "repair 0", "c1")]) },
+      { reply: shaped("self-2", [quotedCounterexample(`- ${SCOPE_LINE}`, "repair 1", "c2")]) },
+      { reply: shaped("self-3", [quotedCounterexample(`  ${SCOPE_LINE}  `, "repair 2", "c3")]) },
+    ],
+    independent: [{ reply: shaped("ind-1") }, { reply: shaped("ind-2") }, { reply: shaped("ind-3") }],
+    repair: [REPAIRED, REPAIRED, REPAIRED],
+  });
+  const out = assertStopped(runLaunch(f), "not-settling") as unknown as RunOut;
+  assert.equal(
+    out.detail,
+    `3 review rounds reported a new required finding that quotes the specification line ${JSON.stringify(SCOPE_LINE)} with a test proof that fails on the base commit: round 1 (1-self-1), round 2 (2-self-1), round 3 (3-self-1).`,
+  );
+  assert.deepEqual(actionsOf(out), ["review", "repair", "review", "repair", "review"]);
+  assert.deepEqual(reviewKeysOf(out), [["1-self-1"], ["2-self-1"], ["3-self-1"]]);
+  assert.deepEqual(
+    out.required.map((entry) => [entry.key, entry.quote, entry.basis, (entry.base as Record<string, unknown>).verdict]),
+    [["3-self-1", `  ${SCOPE_LINE}  `, "quoted", "fails"]],
+  );
+  const calls = roundCalls(f).length;
+  const again = assertStopped(runLaunch(f), "not-settling") as unknown as RunOut;
+  assert.equal(again.detail, out.detail);
+  assert.deepEqual(again.steps, []);
+  assert.equal(roundCalls(f).length, calls);
+});
+
+const reviewKeysOf = (out: RunOut): unknown[] => out.steps.filter((step) => step.action === "review").map((step) => step.required_keys);
+
+const LINE = SCOPE_LINE;
+const OTHER_LINE = "publish_gate.ts は、関数の中の公開も止める。";
+const TABLE_LINE = "| `run` | 止まる |";
+
+type Entry = Record<string, unknown>;
+
+const counterexample = (key: string, quote = LINE, extra: Entry = {}): Entry => ({
+  key,
+  side: "self",
+  ...FINDING,
+  reopened: [],
+  basis: "quoted",
+  quote,
+  proof: { kind: "test", path: "p.test.ts", content: "c", rule: "" },
+  current: { verdict: "fails" },
+  base: { verdict: "fails" },
+  ...extra,
+});
+
+const carried = (key: string, quote = LINE): Entry => counterexample(key, quote, { reopened: [{ side: "launch", reason: "still fails" }] });
+
+const withHistory = (rounds: Entry[][], digests: (string | undefined)[] = []): Fixture => {
+  const f = rejected();
+  rewriteLaunch(f, (stored) => {
+    const last = (stored as Stored).reviews[0];
+    const reviews = rounds.map((required, index) => {
+      const digest = index < digests.length ? digests[index] : last.issue_digest;
+      const { issue_digest: _, ...rest } = last;
+      return { ...rest, ...(digest === undefined ? {} : { issue_digest: digest }), round: index + 1, required };
+    });
+    return { ...stored, reviews, repairs: [] };
+  });
+  fakeRounds(f, { repair: [{ exit: 3 }, { exit: 3 }] });
+  return f;
+};
+
+const assertRepairs = (f: Fixture): void => {
+  const out = runOut(runLaunch(f));
+  assert.equal(out.reason, "child-failed", JSON.stringify(out));
+  assert.deepEqual(actionsOf(out), ["repair"]);
+};
+
+const settlingDetail = (line: string, hits: string): string =>
+  `${hits.split(", ").length} review rounds reported a new required finding that quotes the specification line ${JSON.stringify(line)} with a test proof that fails on the base commit: ${hits}.`;
+
+test("run repairs when two counterexamples quoting the same line come from only 2 rounds", () => {
+  assertRepairs(withHistory([[counterexample("1-self-1")], [counterexample("2-self-1"), counterexample("2-independent-1", `- ${LINE}`)]]));
+});
+
+test("run stops with not-settling when a round quoting only another line comes between the rounds of the same line, naming the rounds of that line", () => {
+  const f = withHistory([[counterexample("1-self-1")], [counterexample("2-self-1", OTHER_LINE)], [counterexample("3-self-1")], [counterexample("4-self-1")]]);
+  const out = assertStopped(runLaunch(f), "not-settling") as unknown as RunOut;
+  assert.equal(out.detail, settlingDetail(LINE, "round 1 (1-self-1), round 3 (3-self-1), round 4 (4-self-1)"));
+  assert.deepEqual(out.required.map((entry) => entry.key), ["4-self-1"]);
+});
+
+test("run stops with not-settling when the latest round also carries an earlier finding besides the counterexample", () => {
+  const f = withHistory([[counterexample("1-self-1")], [counterexample("2-self-1")], [carried("2-independent-1", OTHER_LINE), counterexample("3-self-1")]]);
+  const out = assertStopped(runLaunch(f), "not-settling") as unknown as RunOut;
+  assert.equal(out.detail, settlingDetail(LINE, "round 1 (1-self-1), round 2 (2-self-1), round 3 (3-self-1)"));
+  assert.deepEqual(out.required.map((entry) => entry.key), ["2-independent-1", "3-self-1"]);
+});
+
+test("run stopped with not-settling on two lines at once names the line first in the latest required, with the first key of that line in each round", () => {
+  const f = withHistory([
+    [counterexample("1-self-1"), counterexample("1-self-2", OTHER_LINE)],
+    [counterexample("2-self-1", OTHER_LINE), counterexample("2-self-2"), counterexample("2-independent-1", `- ${OTHER_LINE}`)],
+    [counterexample("3-self-1", OTHER_LINE), counterexample("3-self-2")],
+  ]);
+  const out = assertStopped(runLaunch(f), "not-settling") as unknown as RunOut;
+  assert.equal(out.detail, settlingDetail(OTHER_LINE, "round 1 (1-self-2), round 2 (2-self-1), round 3 (3-self-1)"));
+});
+
+const NOT_A_THIRD: [string, Entry][] = [
+  ["quotes another line", counterexample("3-self-1", OTHER_LINE)],
+  ["is carried from an earlier round", carried("3-self-1")],
+  ["has an empty quote", counterexample("3-self-1", "")],
+  ["is required as proven, not quoted", counterexample("3-self-1", LINE, { basis: "proven" })],
+  ["has an ast-grep proof", counterexample("3-self-1", LINE, { proof: { kind: "ast-grep", path: "", content: "", rule: "r" } })],
+  ["has a proof that passes on the base commit", counterexample("3-self-1", LINE, { base: { verdict: "passes" } })],
+  ["has no base result", counterexample("3-self-1", LINE, { base: null })],
+];
+
+for (const [what, third] of NOT_A_THIRD) {
+  test(`run repairs when the third round's finding on the same line ${what}`, () => {
+    assertRepairs(withHistory([[counterexample("1-self-1")], [counterexample("2-self-1")], [third]]));
+  });
+}
+
+test("run repairs when 3 rounds each report a quoted test finding failing on the base commit whose quote is blank", () => {
+  assertRepairs(withHistory([[counterexample("1-self-1", " ")], [counterexample("2-self-1", " ")], [counterexample("3-self-1", " ")]]));
+});
+
+test("run repairs when a round of the same line has another Issue digest or none", () => {
+  assertRepairs(withHistory([[counterexample("1-self-1")], [counterexample("2-self-1")], [counterexample("3-self-1")]], ["another body"]));
+  assertRepairs(withHistory([[counterexample("1-self-1")], [counterexample("2-self-1")], [counterexample("3-self-1")]], [undefined]));
+});
+
+test("run repairs when 3 earlier rounds quote the same line but the latest round has no counterexample on it", () => {
+  assertRepairs(withHistory([[counterexample("1-self-1")], [counterexample("2-self-1")], [counterexample("3-self-1")], [counterexample("4-self-1", OTHER_LINE)]]));
+});
+
+test("run compares a quoted table line after trimming only the whole line, so other spacing inside it makes another line", () => {
+  const f = withHistory([[counterexample("1-self-1", TABLE_LINE)], [counterexample("2-self-1", `  ${TABLE_LINE}  `)], [counterexample("3-self-1", TABLE_LINE)]]);
+  assert.equal((assertStopped(runLaunch(f), "not-settling") as unknown as RunOut).detail, settlingDetail(TABLE_LINE, "round 1 (1-self-1), round 2 (2-self-1), round 3 (3-self-1)"));
+  assertRepairs(withHistory([[counterexample("1-self-1", TABLE_LINE)], [counterexample("2-self-1", TABLE_LINE)], [counterexample("3-self-1", "| `run` |  止まる |")]]));
+});
+
+test("run repairs when 4 rounds report only new required findings that quote no line in 3 rounds", () => {
+  assertRepairs(
+    withHistory([
+      [counterexample("1-self-1")],
+      [counterexample("2-self-1", OTHER_LINE)],
+      [counterexample("3-self-1", TABLE_LINE)],
+      [counterexample("4-self-1", "- 4 つ目の行")],
+    ]),
   );
 });
 

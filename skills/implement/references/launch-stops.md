@@ -4,7 +4,7 @@
 
 `reason` で、下の表の行を選ぶ。扱いは、行が決める。`detail` は人に示す。`detail` が command を述べていても、行がその command を使うと書いていない限り、使わない。`detail` の command には、push、PR を閉じること、process を止めること、記録を消すことがある。
 
-行が action で分けている場合は、JSON の `action` を見る。`run` が止まった場合、止まった step は、`steps` の末尾の要素である。
+行が action で分けている場合は、JSON の `action` を見る。`run` の `steps` は今回実行した操作を示す。検査失敗の判断待ちでは、`steps` が空の場合もある。検査ができなくなった場合、`detail` は最後に失敗した検査を示す。
 
 止まった後に、条件や上限を変えて続けない。worktree を自分で編集しない。「人が決める」とある行では、決まるまで待つ。「呼び直す」とある行で、同じ理由が 2 回続いた場合は、人に示す。
 
@@ -41,7 +41,7 @@
 | `requirements-changed` | 合意した版の後に、Issue の題、本文、state が変わった。人が合意した変更なら、`agree` を呼んでから `run` を呼ぶ。そうでなければ、`/scoping` へ戻す |
 | `child-failed` `review-failed` | 子の session が、結果を返さなかった。`detail` を人に示す。呼び直すかを、人が決める |
 | `not-done` | worktree に commit していない変更が残っているか、積む先の上に commit が無い。`detail` が `continue round` で始まる場合は、実装の session が、同じ tree のまま commit を済ませられなかった。人に示す。`publishable`、`publish`、`published`、`body` が返した場合も、人に示し、`run` を呼ばない。他の場合は、`run` を呼ぶ。`run` が、実装の session に続きを行わせ、その turn の後に `launch.ts` が変更を commit する |
-| `check-failed` | `check:feedback` が 2 回続けて落ちた。`launch.json` の `checks` の末尾の `log_tail` を人に示す。`run` を呼び直すかは、人が決める |
+| `check-failed` | 単独で呼んだ `implement`、`repair`、`reread` の検査が落ちたら、検査ができる状態で `run` を呼ぶ。`run` が `continue` で修正を試みる。`run` が止まった場合と、直接呼んだ `continue` が止まった場合、失敗後に検査ができなくなった場合は、`launch.json` の `checks` の末尾の `log_tail` を人に示し、判断があるまで再試行しない。検査の定義や lockfile が消えていたら、検査の復旧か要求の見直しを相談する。人が再試行を選んだら、検査ができる状態で `continue` を直接呼び、検査が通ってから `run` を呼ぶ |
 | `worktree-unreadable` | worktree の git の状態を読めない。`detail` を人に示す |
 | `disagreement` `not-converging` | 修理とレビューが、同じ指摘で進まない。`run` の `required` を人に示し、要求、範囲、権限についての判断を仰ぐ。判断は、`/scoping` の手順で Issue の本文へ書く。本文が変わったら、`agree` と `run` を呼ぶ。本文が変わった巡では、証明を持つ指摘のうち `quote` が空でないものも、レビュー役が判定する。`quote` が空の証明の指摘は、本文を変えても `launch.ts` が証明で判定し続ける。その指摘が残るときは、人が引き取るか、`implement --fresh` で始め直す |
 | `not-settling` | 最新のレビューと同じ Issue の本文で行った巡のうち、最新の巡を含む 3 巡以上で、同じ仕様行を引用し、`test` の証明が base の commit で落ちる新しい必須の指摘が出た。巡は続いていなくてもよい。`detail` が示す仕様行、巡、key と、`run` の `required` を人に示し、要求、範囲、方法を相談する。base でも証明が落ちることから、欠陥の原因を決めつけない。判断は、`/scoping` の手順で Issue の本文へ書く。本文が変わったら、`agree` と `run` を呼ぶ。本文を変えずに `run` を呼び直さない |

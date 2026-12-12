@@ -56,10 +56,14 @@ interface Settled {
   problem: Problem | null;
 }
 
-const settleTurn = async (worktree: string, root: string, stored: Record<string, unknown>, launch: Launch, commit: CommitTarget): Promise<Settled> => {
+const settleTurn = async (
+  worktree: string, root: string, stored: Record<string, unknown>, launch: Launch, commit: CommitTarget, action: "implement" | ResumedRound["action"],
+): Promise<Settled> => {
   const check = await checkTurn(worktree, root, stored);
+  if (check?.outcome === "failed") check.action = action;
   const checks = check === null ? {} : { checks: [...listOf(stored, "checks"), check] };
-  if (check?.outcome === "failed") return { checks, problem: checkFailure(worktree, check) };
+  const latest = check ?? failedCheckOf(stored);
+  if (latest?.outcome === "failed") return { checks, problem: checkFailure(worktree, latest) };
   return { checks, problem: commitUncommitted(worktree, commit) ?? restack(worktree, stored, launch) ?? notDoneOf(worktree, stored, launch) };
 };
 
@@ -248,7 +252,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   if (typeof replied === "string") return stop("child-failed", replied);
   const reply = sinceBaseline(provider, replied, child.baseline);
 
-  const { checks, problem: unsettled } = await settleTurn(worktree, gate.root, child.base, launch, commitTargetOf(child.base, launch, issueText));
+  const { checks, problem: unsettled } = await settleTurn(worktree, gate.root, child.base, launch, commitTargetOf(child.base, launch, issueText), "implement");
   const tree = treeHash(gate.root);
   const finished = {
     session_id: reply.session_id,
@@ -655,7 +659,7 @@ const resumeRound = async (
   if (typeof replied === "string") return stopped(action, "child-failed", replied);
   const reply = sinceBaseline(call.provider, replied, baseline);
 
-  const { checks, problem } = await settleTurn(call.worktree, gate.root, stored, launch, commit);
+  const { checks, problem } = await settleTurn(call.worktree, gate.root, stored, launch, commit, action);
   const tree = treeHash(gate.root);
   const key = `${action}s`;
   const earlier = listOf(stored, key);
@@ -765,7 +769,7 @@ const capturePromptOf = (worktree: string, { issue, repository, base }: Launch, 
   });
 };
 
-export const continueWork = async (call: WorktreeCall): Promise<Result> => {
+export const continueWork = async (call: WorktreeCall, source: "direct" | "run" = "direct"): Promise<Result> => {
   const { worktree } = call;
   const stop = stopped.bind(null, "continue");
 
@@ -778,22 +782,14 @@ export const continueWork = async (call: WorktreeCall): Promise<Result> => {
   if (!state.done && state.unreadable) return stop("worktree-unreadable", state.detail);
   const failedCheck = failedCheckOf(stored);
   const unrepaired = state.done && failedCheck === null ? (captureStateOf(worktree, prepared)?.failed ?? null) : null;
-  const prompt =
-    failedCheck !== null
-      ? checkFailedPrompt({
-          issue: launch.issue,
-          repository: launch.repository,
-          base: launch.base,
-          command: (checkCommandOf(worktree) ?? ["check:feedback"]).join(" "),
-          exitCode: failedCheck.exit_code,
-          logTail: failedCheck.log_tail,
-        })
-      : !state.done
-        ? continuePrompt(launch.issue, launch.repository, launch.base, state.detail)
-        : unrepaired !== null
-          ? capturePromptOf(worktree, launch, unrepaired)
-          : null;
-  if (prompt === null) {
+  const pending = failedCheck ?? (
+    !state.done
+      ? continuePrompt(launch.issue, launch.repository, launch.base, state.detail)
+      : unrepaired !== null
+        ? capturePromptOf(worktree, launch, unrepaired)
+        : null
+  );
+  if (pending === null) {
     return stop("nothing-to-continue", `The change in ${worktree} is already committed onto ${commitOntoOf(stored, launch)}, so no work is left to finish.`);
   }
   const issueText = agreedTextOf(launch, worktree);
@@ -801,6 +797,24 @@ export const continueWork = async (call: WorktreeCall): Promise<Result> => {
 
   const before = treeHash(gate.root);
   const commit = commitTargetOf(stored, launch, issueText);
+  let prompt: string;
+  if (typeof pending === "string") {
+    prompt = pending;
+  } else {
+    const command = checkCommandOf(worktree);
+    if (source === "run" && command === null) {
+      const failure = checkFailure(worktree, pending);
+      return stop(failure.reason, failure.detail);
+    }
+    prompt = checkFailedPrompt({
+      issue: launch.issue,
+      repository: launch.repository,
+      base: launch.base,
+      command: command?.join(" ") ?? "check:feedback",
+      exitCode: pending.exit_code,
+      logTail: pending.log_tail,
+    });
+  }
   return resumeRound(child, prepared, prompt, before, commit, { action: "continue", failed: unrepaired ?? undefined });
 };
 
@@ -812,7 +826,7 @@ const STEP_ACTIONS: Record<StepAction, (call: WorktreeCall) => Promise<Result>> 
   reread,
   review,
   repair,
-  continue: continueWork,
+  continue: (call) => continueWork(call, "run"),
   capture,
 };
 
@@ -931,14 +945,21 @@ const reviewOrContinue = (worktree: string, prepared: Prepared, previous: StepAc
   return { kind: "call", action: "continue" };
 };
 
-export const nextOf = (worktree: string, previous: StepAction | null = null): Next => {
+export const nextOf = (worktree: string, run?: { previous: StepAction | null }): Next => {
   const prepared = preparedAt(worktree);
   if (prepared === null) return { kind: "stop", reason: "not-prepared", detail: notPrepared(worktree) };
   const { gate, stored, launch } = prepared;
   if (implementStateOf(stored) !== "finished") return { kind: "call", action: "implement" };
   if (readDigestOf(stored) !== launch.issue_digest) return { kind: "call", action: "reread" };
-  if (failedCheckOf(stored) !== null) return { kind: "call", action: "continue" };
-  const toReview = () => reviewOrContinue(worktree, prepared, previous);
+  const failed = failedCheckOf(stored);
+  if (failed !== null) {
+    const unfinished = failed.action === undefined && objectOf(listOf(stored, "continues").at(-1))?.done === false;
+    if (run && (failed.action === "continue" || unfinished || checkCommandOf(worktree) === null)) {
+      return { kind: "stop", ...checkFailure(worktree, failed) };
+    }
+    return { kind: "call", action: "continue" };
+  }
+  const toReview = () => reviewOrContinue(worktree, prepared, run?.previous ?? null);
   const current = currentReviewOf(stored);
   if (current === null) return toReview();
   if (repairAnswering(stored, current.round) !== null) return toReview();
@@ -1037,7 +1058,7 @@ export const runRounds = async (call: WorktreeCall): Promise<Result> => {
   const steps: Record<string, unknown>[] = [];
   let previous: StepAction | null = null;
   for (;;) {
-    const next = nextOf(worktree, previous);
+    const next = nextOf(worktree, { previous });
     if (next.kind !== "call") return runOutput(worktree, steps, provider, next);
     if (next.action === previous) {
       const detail = `${previous} succeeded without advancing launch.json, and the next step would call ${previous} again.`;
@@ -1045,6 +1066,9 @@ export const runRounds = async (call: WorktreeCall): Promise<Result> => {
     }
     previous = next.action;
     const result = await STEP_ACTIONS[next.action](childCall);
+    if (next.action === "continue" && result.reason === "check-failed" && result.round === undefined) {
+      return runOutput(worktree, steps, provider, { kind: "stop", reason: result.reason, detail: String(result.detail) });
+    }
     const step = stepOf(provider, next.action, result);
     steps.push(step);
     process.stderr.write(`${JSON.stringify(progressOf(provider, step, steps))}\n`);

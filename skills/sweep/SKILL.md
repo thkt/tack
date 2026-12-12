@@ -43,13 +43,23 @@ description: コードベース全体を1つの観点で総点検し、確実な
 
 ## 手順
 
-1. `git status --porcelain` を実行し、結果を記録する。ここで変更のあるファイルは直さず、「見なかったもの」に入れる。人の未 commit の変更を PR に混ぜないため。
+`git sweep-status` を実行するときだけ、この SKILL.md から見た `scripts/` の絶対パスを PATH の先頭に置く。`scripts/git-sweep-status` は HEAD から一時 index を作り、更新日時とサイズが同じでも内容を照合する。どの検査でも警告や失敗で変更の有無を確認できなければ、修正も公開もしない。
+
+1. `git --no-replace-objects --no-optional-locks -c core.fileMode=true -c core.symlinks=true -c core.ignoreCase=false status --porcelain -uall --ignore-submodules=none` と `git sweep-status` を実行し、両方の結果を記録する。どちらかで変更のあるファイルは改名の両端も含めて対象から外し、「見なかったもの」に入れる。元の repo のルートで `git --no-optional-locks ls-files -v -z --full-name` も実行する。NUL 区切りの各項目で、先頭が小文字（assume-unchanged）または `S`（skip-worktree）なら、変更が表示されないことがあるため、そのパスも対象から外す。「見なかったもの」に理由とともに記録する。
 2. 観点の「探すもの」を、対象の全ファイルから探す。広い範囲は Explore の subagent に分ける。
 3. 候補ごとに「直すかの判断」を当てる。
-4. 直す候補があれば、最初の修正の前に対象 repo の `check:feedback` を実行する。`check:feedback` が無い repo では、テストを実行する。この検査が落ちたら、何も直さず、すべての候補を一覧に回し、直さなかった理由に、直す前の検査が落ちたことを書く。落ちなければ、直す候補を 1 つずつ直し、そのたびに同じ検査を実行する。落ちたら、その修正を戻して一覧に回す。
+4. 直す候補がなければ worktree を作らない。候補があれば、最初の修正の前に元の repo で `scripts/publish.ts start BRANCH` を実行する。返された repo が依頼先で、HEAD が origin の既定ブランチの先端（BASE）に一致することを確かめる。不明・不一致なら直さずに止める。
+   - TARGET、BASE と start が返した branch を控え、返された絶対パスに移動する。修正前の検査から公開まで専用 worktree だけで行う。元の対象を repo 相対パスで対応させ、候補を確認し直す。
+   - 対象 repo の手順で依存関係を用意する。元の index、未 commit の変更、秘密はコピーしない。準備後に `git branch --show-current` を実行し、結果が空（detached HEAD）または控えた branch と異なる場合は、修正も公開もしない。HEAD が BASE と一致することを確認し、`git sweep-status` と `git --no-replace-objects --no-optional-locks -c core.fileMode=true -c core.symlinks=true -c core.ignoreCase=false status --porcelain -uall --ignore-submodules=none` のどちらかで意図しない変更がある場合や、準備や検査ができない場合は、修正も公開もしない。
+   - 専用 worktree のルートで `git --no-optional-locks ls-files -v -z --full-name` を実行する。NUL 区切りの項目の先頭が小文字（assume-unchanged）または `S`（skip-worktree）なら、準備中の変更を見落とすおそれがあるため、修正も公開もしない。
+   - 対象 repo の `check:feedback` を実行する。`check:feedback` が無い repo では、テストを実行する。この検査が落ちたら、何も直さず、すべての候補を一覧に回し、直さなかった理由に、直す前の検査が落ちたことを書く。落ちなければ、直す候補を 1 つずつ直し、そのたびに同じ検査を実行する。落ちたら、自分のその修正だけを戻して一覧に回す。
 5. すべての候補が「直したもの」か「一覧」のどちらかに入ったら、出力の形で結果をまとめる。
 6. 直したものが 0 件なら、公開せずに出力を返して終える。
-7. 1 件以上なら [publish.md](../_lib/publish.md) を読み、§ 公開の値を渡して draft PR にする。出力と PR の URL を返して終える。
+7. 1 件以上なら [scripts/publish.ts](scripts/publish.ts) で新しい draft PR を作り、手元の出力と PR の URL を返す。
+
+script の場所はこの文書からの相対パス。対象 repo 内で実行し、引数のパスは cwd を基準にする。停止したら自動で再送せず、理由、到達段階、判明した worktree・branch・commit・URL と残った変更を利用者に示す。人の変更や hook の副作用は戻さない。
+
+成功・停止・修正 0 件のいずれでも、作成した worktree と branch は残し、絶対パスと実際のブランチ名を報告する。元の作業ツリーに修正を反映しない。公開成功時に `remoteBranch` があれば、専用 worktree の `branch` と PR の `remoteBranch` を区別して示す。
 
 ## 出力
 
@@ -61,14 +71,16 @@ description: コードベース全体を1つの観点で総点検し、確実な
 
 ## 公開の値
 
-手順 7 で publish.md に渡す値は下表のとおり。
-
 | 値 | 中身 |
 | --- | --- |
-| branch | `refactor/sweep-<観点>` |
-| 件名 | `[Chore] <題>`。題は観点の名前と直した件数 |
-| 本文 | 出力の 3 節 (直したもの、一覧、見なかったもの) |
-| ファイル | 直したファイル |
+| branch | `refactor/sweep-<観点>` を BRANCH として渡す。使用中なら script が連番を付ける |
+| 件名 | `[Chore] <題>`。題は観点の名前と直した件数。`~/.claude/settings.json` の `language` で書き、未設定なら英語で書く |
+| 本文 | 手元の 3 節と分け、修正内容、実行した検査と結果、結果の解釈に必要な制約だけを書く |
+| FILE... | 自分が直したファイルだけ。追加・削除を含め、改名は旧パスと新パスを両方指定する |
+
+- 最終検査の直前と直後に同じ `scripts/publish.ts tree TARGET BASE FILE...` を実行する。最後の修正後の検査を兼ねてよい。検査に通り、前後の TREE が一致したときだけ先へ進む。指定外の変更があれば送信しない。
+- 件名と本文は [prose.md](../_lib/prose.md) に従う。未採用の問題、除外した人のファイル名と理由、未確認の提案は転記しない。伏せると結果を誤認させる場合は公開せず、利用者に示す。
+- 本文を repo 外の BODY_FILE に書く。担当 AI が件名と本文の全文を確認し、確認した本文の SHA-256 を BODY_DIGEST として `scripts/publish.ts publish TARGET BASE TREE SUBJECT BODY_FILE BODY_DIGEST FILE...` に渡す。
 
 ## 出典
 

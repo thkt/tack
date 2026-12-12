@@ -1,5 +1,4 @@
-// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// バージョン: 0.6.4
+export const reinVersion = '0.7.0';
 import { plugin } from 'bun';
 import { afterAll, mock } from 'bun:test';
 import * as fs from 'node:fs';
@@ -150,7 +149,8 @@ function wrappedReaders(target: unknown, names: string[], onRead: ReadListener) 
       onRead(name, args);
       return original.apply(this, args);
     };
-    const { prototype: _prototype, ...descriptors } = Object.getOwnPropertyDescriptors(original);
+    const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(original);
+    delete descriptors.prototype;
     Object.defineProperties(wrapper, descriptors);
     wrapped[name] = Object.defineProperty(wrapper, originalKey, { value: original });
   }
@@ -268,6 +268,11 @@ async function register(recordDir: string, top: string) {
 
 const activeRecordDir = process.env[recordDirVariable];
 const activeRecordTop = process.env[recordTopVariable];
-if (activeRecordDir && activeRecordTop) {
+if (
+  activeRecordDir !== undefined &&
+  activeRecordDir !== '' &&
+  activeRecordTop !== undefined &&
+  activeRecordTop !== ''
+) {
   await register(activeRecordDir, activeRecordTop);
 }

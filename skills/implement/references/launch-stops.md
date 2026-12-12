@@ -60,6 +60,8 @@
 
 ## 公開
 
+以下で `publish` を呼ぶときは毎回、Phase 3 の手順 4 から本文を読み直し、確認した `body_digest` を `--body-digest` で渡す。記録だけの `published` には渡さない。
+
 | 理由 | 扱い |
 | --- | --- |
 | `commit-mismatch` | `HEAD` が、受理された tree を持たないか、親が違う。受理された worktree を、変えずに 1 つの commit にする。親は、始めての公開では base の commit、公開の後では最後に公開した commit である |
@@ -79,6 +81,7 @@
 | `several-prs` | 同じ branch の開いた PR が、2 つ以上ある。閉じない。人が決める |
 | `pulls-unreadable` `remote-unreadable` | GitHub か remote を読めない。gh の認証と network を確かめて、呼び直す |
 | `push-failed` `pr-create-failed` `pr-edit-failed` | `detail` の出力を人に示す。remote の branch が分かれている場合は、人が直す。そうでなければ、`gh pr view` と `git ls-remote` で状態を確かめてから、`publish` を呼び直す |
-| `media-unattached` | PR の本文の media が、添付されていない。この行では、`detail` の `gh pr edit` を使う。打った後に、`published` を呼ぶ |
-| `pr-mismatch` | PR が、記録と違う。違う項目が `draft` だけの場合は、PR が ready になっている。draft に戻して直すかは、人が決める。他の項目が違う場合は、上書きせず、人が決める |
-| `body-changed` `publications-unreadable` | PR の本文か、公開の記録が、`launch.ts` が書いたものと違う。上書きしない。人が決める |
+| `media-unattached` | PR の本文の media が、添付されていない。Phase 3 の手順 4 で添付前の本文を確認してから、`detail` の `gh pr edit` を使う。打った後に、`published` を呼ぶ |
+| `pr-mismatch` | PR が、記録と違う。旧版の PR 作成後に中断し、`published` で旧本文と一致しない場合も、差異を人に示し、上書きも再投稿もしない。違う項目が `draft` だけの場合は、PR が ready になっている。draft に戻して直すかは、人が決める。他の項目が違う場合は、上書きせず、人が決める |
+| `body-changed` | 生成本文の digest が違えば `body` から確認をやり直す。公開済み本文の変更なら上書きせず人に示す |
+| `publications-unreadable` | 公開の記録が、`launch.ts` が書いたものと違う。上書きしない。人が決める |

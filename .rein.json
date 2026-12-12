@@ -21,6 +21,7 @@
     {
       "inputs": [
         "skills/implement/SKILL.md",
+        "skills/scoping/SKILL.md",
         "skills/implement/references/launch-stops.md",
         "skills/implement/references/publish.md",
         "skills/implement/references/capture.md",

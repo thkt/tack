@@ -91,13 +91,13 @@ test("a test proof that passes on the base and fails on the current tree with an
   assert.deepEqual(out.reviews.self.treatments, record.self.treatments);
 });
 
-test("a test proof that fails on both trees is required as quoted with a valid quote, and treated preexisting without one", () => {
+test("a test proof that fails on both trees is required as quoted with a valid quote, and treated fails-on-both without one", () => {
   const quoted = selfTreated(2);
   assert.deepEqual([quoted.treatment, quoted.quote_valid, quoted.current?.verdict, quoted.base?.verdict], ["quoted", true, "fails", "fails"]);
   assert.equal(requiredOf("1-self-2")?.basis, "quoted");
   assert.equal(requiredOf("1-self-2")?.quote, SCOPE_LINE);
   const unquoted = selfTreated(3);
-  assert.deepEqual([unquoted.treatment, unquoted.current?.verdict, unquoted.base?.verdict], ["preexisting", "fails", "fails"]);
+  assert.deepEqual([unquoted.treatment, unquoted.current?.verdict, unquoted.base?.verdict], ["fails-on-both", "fails", "fails"]);
   assert.equal(requiredOf("1-self-3"), undefined);
 });
 
@@ -116,13 +116,13 @@ test("a proof that cannot run on the current tree is required as quoted with a v
   assert.equal(requiredOf("1-self-6"), undefined);
 });
 
-test("an ast-grep proof matching what the change added is required as proven with the base match of a.ts, and one matching only what the base had is preexisting", () => {
+test("an ast-grep proof matching what the change added is required as proven with the base match of a.ts, and one matching only what the base had is out-of-scope", () => {
   const added = selfTreated(7);
   assert.equal(added.treatment, "proven");
   assert.deepEqual(added.base?.matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
   assert.equal(requiredOf("1-self-7")?.basis, "proven");
   assert.deepEqual((requiredOf("1-self-7")?.base as Record<string, unknown> | undefined)?.matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
-  assert.equal(selfTreated(8).treatment, "preexisting");
+  assert.equal(selfTreated(8).treatment, "out-of-scope");
   assert.equal(requiredOf("1-self-8"), undefined);
 });
 

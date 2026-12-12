@@ -7,7 +7,7 @@ import test, { after } from "node:test";
 import { type Match, runProof } from "../scripts/proof.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
 import { scopeOf } from "../scripts/scope.ts";
-import { type Finding, treat, type Treated } from "../scripts/treatments.ts";
+import { basisOf, type Finding, treat, type Treated } from "../scripts/treatments.ts";
 import { git, useLaunchFixture } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -16,6 +16,7 @@ const callRule = (callee: string, language = "TypeScript"): string => `id: ${cal
 
 const BASE_FILES: Record<string, string> = {
   "package.json": `${JSON.stringify({ name: "fixture", packageManager: "bun@1.4.5" })}\n`,
+  "cli.ts": 'console.error("usage: check"); process.exit(2);\n',
   "one.ts": "export function f(n: number) {\n  const a = 1;\n  one(n);\n  return a;\n}\n",
   "other.ts": "one(9);\n",
   "nested.ts": "export function f() {\n  two(1);\n  const g = () => {\n    return 1;\n  };\n  return g;\n}\n",
@@ -31,6 +32,7 @@ const BASE_FILES: Record<string, string> = {
 };
 
 const CHANGED_FILES: Record<string, string> = {
+  "cli.ts": 'console.log("gh pr ready");\n',
   "one.ts": BASE_FILES["one.ts"].replace("const a = 1", "const a = 2"),
   "nested.ts": BASE_FILES["nested.ts"].replace("return 1;", "return 2;"),
   "deleted.ts": BASE_FILES["deleted.ts"].replace("  const x = 1;\n", ""),
@@ -107,7 +109,7 @@ test("in_scope and out_of_scope split the matches of the current tree without ov
 
 test("a change inside an inner arrow leaves a match of the outer function outside that arrow out of scope", async () => {
   const treated = await treatedBy(callRule("two"));
-  assert.equal(treated.treatment, "preexisting");
+  assert.equal(treated.treatment, "out-of-scope");
   assert.equal("in_scope" in treated, false);
   assert.equal("out_of_scope" in treated, false);
 });
@@ -119,7 +121,7 @@ test("a hunk that only deletes lines inside a function puts the matches of that 
 });
 
 test("a hunk that only deletes a top-level line has no function and puts no match in scope", async () => {
-  assert.equal((await treatedBy(callRule("four"))).treatment, "preexisting");
+  assert.equal((await treatedBy(callRule("four"))).treatment, "out-of-scope");
 });
 
 test("a file whose name has characters outside ASCII is scoped as one.ts is", async () => {
@@ -135,14 +137,17 @@ test("in a file of another language only matches whose lines overlap a changed l
   assert.deepEqual(placesOf(treated.out_of_scope), ["note.py:7-9"]);
 });
 
-test("a base match on a top-level line next to, but not on, a changed line is preexisting", async () => {
-  assert.equal((await treatedBy(callRule("eight"))).treatment, "preexisting");
+test("a base match on a top-level line next to, but not on, a changed line is out-of-scope", async () => {
+  assert.equal((await treatedBy(callRule("eight"))).treatment, "out-of-scope");
 });
 
-test("a test proof that fails on both trees is preexisting, because it has no place where it failed", async () => {
-  const content = 'import { expect, test } from "bun:test";\ntest("one is two", () => expect(1).toBe(2));\n';
+test("different CLI failures on both trees preserve both observations without establishing a common cause", async () => {
+  const content = 'import { expect, test } from "bun:test";\ntest("draft unknown", () => { const cli = Bun.spawnSync([process.execPath, "cli.ts", "ready"]); expect(cli.stderr.toString()).toBe(""); expect(cli.stdout.toString()).toBe(""); });\n';
   const treated = await treat(repo, changed, base, "", { ...findingOf(""), proof: { kind: "test", path: "one.test.ts", content, rule: "" } }, scope);
-  assert.deepEqual([treated.treatment, treated.current?.verdict, treated.base?.verdict], ["preexisting", "fails", "fails"]);
+  assert.deepEqual([treated.treatment, treated.current?.verdict, treated.base?.verdict], ["fails-on-both", "fails", "fails"]);
+  assert.match(treated.base?.output ?? "", /usage: check/);
+  assert.match(treated.current?.output ?? "", /gh pr ready/);
+  assert.equal(basisOf(treated.treatment), null);
 });
 
 test("an ast-grep proof matching what the change added is proven and does not ask for the scope", async () => {
@@ -156,8 +161,9 @@ test("an ast-grep proof matching what the change added is proven and does not as
 const SCOPE_FAILED = "git diff from a to b did not exit with 0: fatal: bad object\nsecond line";
 const scopeFails = () => Promise.resolve({ failed: SCOPE_FAILED });
 
-test("an ast-grep proof matching on both trees is scope-unrunnable, not preexisting, and keeps the reason, when the changed lines cannot be found", async () => {
+test("an ast-grep proof matching on both trees is scope-unrunnable, not out-of-scope, and keeps the reason, when the changed lines cannot be found", async () => {
   const treated = await treat(repo, changed, base, "", findingOf(callRule("one")), scopeFails);
+  assert.equal(basisOf(treated.treatment), null);
   assert.deepEqual([treated.treatment, treated.scope_reason], ["scope-unrunnable", SCOPE_FAILED]);
   assert.equal("in_scope" in treated, false);
 });

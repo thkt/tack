@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { quoteReferences } from "../scripts/filing.ts";
+import { quoteReferences } from "../scripts/quote.ts";
 
 const outsideCodeOf = (text: string): string => {
   const delimiters: { at: number; length: number }[] = [];
@@ -125,4 +125,25 @@ test("quoteReferences leaves no reference, no linkable mention, and no escaped a
     }
   }
   assert.deepEqual(failures, []);
+});
+
+test("stray and escaped backticks keep the following mentions and Issue numbers in code spans", () => {
+  for (const text of [
+    "Running `foo before @owner and #7 logs on load.",
+    "Type \\` then @someone and `x` logs #7.",
+    "Passing a ` to the shell makes @someone see #7 on load.",
+    "Writing \\`@someone` in a reply pings #7 on load.",
+  ]) {
+    const quoted = quoteReferences(text);
+    assert.match(quoted, /@someone|@owner/);
+    assert.match(quoted, /#7/);
+    assert.doesNotMatch(outsideCodeOf(quoted), /@[A-Za-z0-9-]+|#\d+/, quoted);
+  }
+});
+
+test("quoting preserves existing spans and separates adjacent references", () => {
+  const spans = "Running `npm i @types/node` after `gh issue view #12` logs on load.";
+  assert.equal(quoteReferences(spans), spans);
+  assert.equal(quoteReferences("Running `npm i @types/node` with ` before @owner and #7 logs."), "Running `npm i @types/node` with \\` before ``@owner`` and ``#7`` logs.");
+  assert.equal(quoteReferences("Run `x`@owner and \\#9 now."), "Run `x` `@owner` and `#9` now.");
 });

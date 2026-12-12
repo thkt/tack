@@ -229,7 +229,10 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   if ("reason" in issueText) return stop(issueText.reason, issueText.detail);
 
   const startNew = async (): Promise<ImplementChild> => {
-    const kept = Object.hasOwn(stored, "publications") ? { publications: stored.publications } : {};
+    const kept = {
+      ...(Object.hasOwn(stored, "publications") ? { publications: stored.publications } : {}),
+      ...(Object.hasOwn(stored, "filed") ? { filed: stored.filed } : {}),
+    };
     const started = { issue_digest: launch.issue_digest, started_at: new Date().toISOString() };
     const recordOn = (sessionId: string) => ({ ...launch, ...kept, provider, implement: { session_id: sessionId, ...started } });
     const sessionId = provider === "claude" ? randomUUID() : undefined;

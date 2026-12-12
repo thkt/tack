@@ -257,6 +257,7 @@ export const PROVIDERS: readonly Provider[] = ["claude", "codex", "agy"];
 export const isProvider = (value: unknown): value is Provider => PROVIDERS.includes(value as Provider);
 
 export interface WorktreeCall {
+  bodyDigest?: string;
   worktree: string;
   model: string | undefined;
   effort: string | undefined;

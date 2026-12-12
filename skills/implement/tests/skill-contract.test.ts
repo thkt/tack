@@ -12,7 +12,7 @@ const sides = [
   { name: "ja", dir: join(root, "skills", "implement"), declines: /自分では打たない/ },
 ].map((side) => ({ ...side, skill: readFileSync(join(side.dir, "SKILL.md"), "utf8") }));
 
-const REVIEWS_FILTER = ".reviews[-1] | .self, .independent | {findings, verified}";
+const REVIEWS_FILTER = "{base, reviews, filed}";
 const REPLY_FILTER = ".implement.reply";
 const ONTO_FILTER = ".publications[-1].commit // .base";
 const LAST_REPLY_FILTER = '[.implement, .repairs[]?, .rereads[]?, .continues[]?] | map(select((.reply // "") != "")) | max_by(.at) | .reply // empty';
@@ -34,13 +34,14 @@ const occurrences = (text: string, phrase: string): number => text.split(phrase)
 const sentences = (text: string): string[] =>
   text.split(/(?<=。)|(?<=\.)\s+|\n/).map((sentence) => sentence.trim().replace(/[。.]$/, ""));
 
-test("every launch.ts action the skill calls is one the launch.ts usage lists, and the skill calls exactly prepare, run, publish, and agree", () => {
+test("every launch.ts action the skill calls is one the launch.ts usage lists, and the skill calls exactly prepare, run, body, publish, and agree", () => {
   const result = spawnSync(process.execPath, ["skills/implement/scripts/launch.ts"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 2);
   const usage = result.stderr;
+  assert.match(usage, /^ +launch\.ts publish --worktree <abs path> --body-digest <sha256>$/m);
   for (const { name, skill } of sides) {
     const actions = new Set([...skill.matchAll(/`launch\.ts ([a-z]+) --/g)].map((match) => match[1]));
-    assert.deepEqual([...actions].sort(), ["agree", "prepare", "publish", "run"], `${name}: the actions SKILL.md calls`);
+    assert.deepEqual([...actions].sort(), ["agree", "body", "prepare", "publish", "run"], `${name}: the actions SKILL.md calls`);
     for (const action of actions) assert.ok(usage.includes(`launch.ts ${action} `), `${name}: the usage does not list ${action}`);
   }
 });
@@ -112,9 +113,11 @@ test("Phase 3 of the skill reads the reviews and the reply of the launch record 
   }
 });
 
-test("the two jq filters of Phase 3 return the findings and verified of both reviews in the last round, and the reply string of the implement session", () => {
+test("the two jq filters of Phase 3 return all reviews and legacy filing history, and the reply string of the implement session", () => {
   const review = (label: string) => ({ findings: [{ id: `${label}-1` }], verified: label.startsWith("last") });
   const record = {
+    base: "original",
+    filed: [{ state: "pending" }],
     implement: { reply: "decided to keep the old name" },
     reviews: [
       { self: { ...review("first-self"), extra: 1 }, independent: review("first-independent") },
@@ -126,7 +129,7 @@ test("the two jq filters of Phase 3 return the findings and verified of both rev
     const file = join(dir, "launch.json");
     writeFileSync(file, JSON.stringify(record));
     const reviews = execFileSync("jq", ["-c", REVIEWS_FILTER, file], { encoding: "utf8" }).trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(reviews, [review("last-self"), review("last-independent")]);
+    assert.deepEqual(reviews, [{ base: record.base, reviews: record.reviews, filed: record.filed }]);
     assert.equal(execFileSync("jq", ["-r", REPLY_FILTER, file], { encoding: "utf8" }), "decided to keep the old name\n");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -214,5 +217,21 @@ test("following Phase 3 after the session committed and the capture added media 
     assert.equal(git("status", "--porcelain"), "");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("review the entire body after commit and keep unresolved findings local through comment and scoping", () => {
+  for (const { dir, skill } of sides) {
+    const phase = section(skill, "## Phase 3");
+    const commands = ["commit --amend", "launch.ts body --worktree", "body_file", 'launch.ts publish --worktree "<worktree>" --body-digest "<body_digest>"'];
+    const positions = commands.map((command) => phase.indexOf(command));
+    assert.ok(positions.every((at, i) => at >= 0 && (!i || at > positions[i - 1])));
+    for (const term of ["全巡", "out_of_scope", "preexisting", "再現", "採用を待たず", "公開せず", "pending"]) assert.ok(skill.includes(term), term);
+    const comment = readFileSync(join(dir, "references", "publish.md"), "utf8");
+    assert.match(comment, /投稿前に全文[^。]*読む/);
+    assert.match(comment, /未採用.*範囲外.*起票結果.*載せない/);
+    assert.doesNotMatch(comment, /`filed`|自己レビューの必須でない指摘/);
+    const scoping = readFileSync(join(dir, "..", "scoping", "SKILL.md"), "utf8");
+    for (const term of ["選んだ指摘だけ", "重複", "pending", "新規起票しない", "公開先", "採用だけでは投稿しない"]) assert.ok(scoping.includes(term), term);
   }
 });

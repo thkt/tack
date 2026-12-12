@@ -23,7 +23,9 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 ## Phase 2: 実装とレビュー
 
-`launch.ts` が起動する session が実行できるのは、利用者自身の permission の規則で許可されたコマンドだけである。Codex の子は、コマンドを sandbox の中で走らせ、network に出ず、sandbox の外でのやり直しをしない。agy の子は、`--sandbox` の flag と `proceed-in-sandbox` の設定により、コマンドを sandbox の中で走らせ、外部と通信しない。`launch.ts` は、実装と修正の session の turn が終わるたびに、対象 repo の `check:feedback` を走らせ、通った変更を commit する。対象 repo が `check:feedback` を持たなければ、検査を走らせずに commit する。公開の後の CI も、変更を確かめる。検査が 2 回続けて落ちると、`run` は `check-failed` で止まる。
+`launch.ts` が起動する session が実行できるのは、利用者自身の permission の規則で許可されたコマンドだけである。Codex の子は、コマンドを sandbox の中で走らせ、network に出ず、sandbox の外でのやり直しをしない。agy の子は、`--sandbox` の flag と `proceed-in-sandbox` の設定により、コマンドを sandbox の中で走らせ、外部と通信しない。`launch.ts` は、実装と修正の session の turn が終わるたびに、対象 repo の `check:feedback` を走らせ、通った変更を commit する。対象 repo に `check:feedback` や対応する lockfile がなく、未解決の検査失敗もなければ、検査を走らせずに commit する。公開の後の CI も、変更を確かめる。
+
+`implement`、`repair`、`reread` の検査が落ちると、`run` は `continue` で修正を試みる。`continue` の検査が落ちると、未完了の作業を引き継いだ最初の失敗でも、`run` は `check-failed` で止まる。失敗後に検査の定義や lockfile がなくなった場合も、変更を commit せず、元の検査失敗で止まる。最後の失敗に `action` がない旧記録では、`continues` の末尾が `done: false` なら判断を待つ。作業ファイルの編集や `run` の呼び直しだけでは再開しない。担当 AI は `launch.json` の `checks` の末尾の `log_tail` を人に示し、判断を待つ。検査ができなければ、検査の復旧か要求の見直しを相談する。人が再試行を選び、検査ができる状態なら、`continue` を直接呼び、検査が通ってから `run` を呼ぶ。
 
 子を起動する CLI（provider）は、`claude`、`codex`、`agy` のどれかである。`launch.ts` は、次の表の上の行から順に当てはめて決める。
 

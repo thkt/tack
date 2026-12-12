@@ -6,13 +6,11 @@ PR の本文は、`launch.ts` が記録から組み立てたものである。�
 
 ## 手順
 
-1. `gh pr view <n> --json url,state,isDraft,body,headRefOid,baseRefName,closingIssuesReferences` で、PR を読む。head が commit した SHA で、閉じる Issue が今回の Issue だけであることを確かめる。本文の事実、数量、条件、範囲、否定、未確認の事項を、Issue、`launch_file` の最後の巡のレビュー、check の結果と照らす (published_body_check)。
+1. `gh pr view <n> --json url,body` で、PR の本文を読む。本文の事実、数量、条件、範囲、否定、未確認の事項を、Issue、`launch_file` の最後の巡のレビュー、check の結果と照らす (published_body_check)。
 2. 本文に節 `## Media` があれば、PR の page で、media が表示されるか再生されること、path と中身が合うことを確かめる (rendered_media_check)。page を開けない場合は、本文の HTML を読む。`gh api repos/<repository>/pulls/<n> -H "Accept: application/vnd.github.html+json" --jq .body_html` で読める。media ごとの画像か動画があることを確かめる。page では確かめていないこととして控える。
-3. 確認の comment を、file に書く。中身は、下の表の順にする。文は、[prose.md](../../_lib/prose.md) に沿って書く。`gh pr comment <n> --body-file <file>` で投稿する。
-4. `gh pr checks <n> --watch --fail-fast` を background で呼び、完了の通知を待つ。timeout は 3600000 を指定する。終わったら、`gh pr checks <n> --json name,state,bucket` で、次の 2 つを確かめる。check が 1 つ以上ある。`bucket` が `fail` か `pending` の check が、1 つもない。`pending` が残る場合は、もう 1 回 `--watch` を呼ぶ。その前と後に、`gh pr view <n> --json headRefOid` で、head が commit した SHA のままであることを確かめる。check が 1 つも無い場合は、ready に切り替えない。draft のまま、check が報告されなかったことを人に伝えて終わる。
-5. Phase 1 で控えた確認のうち、公開の後に行うものを行い、結果を PR の comment に足す。
-6. ready の直前に、PR の head、本文、同じ head の CI、Issue の state を読み直す。手順 1 と手順 4 で確かめた版から変わっていれば、関係する手順へ戻る。
-7. `gh pr ready <n>` で切り替える。`gh pr view <n> --json isDraft,headRefOid,url` で、`isDraft` が false で、head が確かめた SHA であることを読み戻す (mark_ready)。
+3. 確認の comment を、worktree の外の file に書く。中身は、下の表の順にする。文は、[prose.md](../../_lib/prose.md) に沿って書く。`gh pr comment <n> --body-file <file>` で投稿する。
+4. Phase 1 で控えた確認のうち、公開の後に行うものを行い、結果を PR の comment に足す。worktree の file は変えない。
+5. CI が終わるのを待つ。待つ道具は問わない。終わったら、`launch.ts ready --worktree "<worktree>"` を呼ぶ。`ready` は、PR の head、本文、閉じる Issue、Issue の版、check の結果を確かめてから ready に切り替え、読み戻す (mark_ready)。`ok` が true で `switched` が true なら、切り替わっている。`switched` が false なら、PR は呼ぶ前から ready で、`ready` は閉じる Issue と CI を確かめていない。そのことを人に伝える。止まったら、JSON の `reason` で [launch-stops.md](launch-stops.md) の表を引き、該当する扱いに従う。
 
 確認の comment は、次の中身を、この順に持つ。当たるものがない行は、書かない。
 

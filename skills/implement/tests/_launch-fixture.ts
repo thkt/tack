@@ -1236,7 +1236,7 @@ export const LIST = "capture-media/list.png";
 
 export const bothAttached = (text: string): string => videoAttached(imageAttached(text, LIST, ASSET_A), CLIP, ASSET_B);
 
-export type GhCall = "issue" | "pulls" | "create" | "edit" | "issue-create" | "search" | "issue-list";
+export type GhCall = "repo" | "view" | "checks" | "ready" | "issue" | "pulls" | "create" | "edit" | "issue-create" | "search" | "issue-list";
 
 export type PullsReply = "live" | { live: Record<string, unknown> } | unknown[];
 
@@ -1244,6 +1244,9 @@ export interface PublishGh {
   repo?: Record<string, unknown>;
   pr?: { number: number; body: string } | null;
   pulls?: PullsReply[];
+  view?: { stdout: string; status?: number };
+  checks?: { stdout: string; stderr?: string; status?: number };
+  failReady?: boolean;
   failCreate?: number[];
   createdOnFail?: boolean;
   createStdout?: string;
@@ -1275,6 +1278,7 @@ export function fakePublishGh(f: Fixture, plan: PublishGh = {}): void {
   writeFileSync(publishGhStatePath(f), JSON.stringify({ pr: plan.pr ?? null, counts: {} }));
   const settings = {
     plan: publishGhPlanPath(f),
+    issueNumber: ISSUE,
     state: publishGhStatePath(f),
     issue: ghReplyPath(f),
     logs: f.logs,
@@ -1301,6 +1305,7 @@ const call =
   : args[0] === "api" && args[1] === "user" ? "user"
   : args[0] === "api" && String(args[1]).endsWith("/pulls") ? "pulls"
   : args[0] === "repo" && args[1] === "view" ? "repo"
+  : args[0] === "pr" && ["view", "checks", "ready"].includes(args[1]) ? args[1]
   : args[0] === "pr" && args[1] === "create" ? "create"
   : args[0] === "pr" && args[1] === "edit" ? "edit"
   : args[0] === "issue" && args[1] === "create" ? "issue-create"
@@ -1326,7 +1331,7 @@ const livePull = () => {
     number: state.pr.number,
     html_url: s.url + state.pr.number,
     state: "open",
-    draft: true,
+    draft: !state.ready,
     user: { login: "launch-test" },
     head: { ref: s.branch, sha: head.status === 0 ? head.stdout.trim() : null, repo: { full_name: "owner/repo" } },
     base: { ref: state.pr.base || "main", repo: { full_name: "owner/repo" } },
@@ -1344,6 +1349,20 @@ if (call === "issue") {
   const live = state.pr === null ? [] : [livePull()];
   const pulls = Array.isArray(reply) ? reply : reply === "live" ? live : live.map((pull) => ({ ...pull, ...reply.live }));
   process.stdout.write(JSON.stringify(pulls));
+} else if (call === "view" || call === "checks") {
+  record(null);
+  const reply = plan[call];
+  const value = call === "view"
+    ? { closingIssuesReferences: [{ number: s.issueNumber, repository: { owner: { login: "owner" }, name: "repo" } }] }
+    : [{ name: "check", state: "SUCCESS", bucket: "pass" }];
+  process.stdout.write(reply?.stdout ?? JSON.stringify(value));
+  process.stderr.write(reply?.stderr ?? "");
+  process.exitCode = reply?.status ?? 0;
+} else if (call === "ready") {
+  record(null);
+  if (plan.failReady) fail();
+  state.ready = true;
+  save();
 } else if (call === "create") {
   const body = fs.readFileSync(bodyFile, "utf8");
   record(body);

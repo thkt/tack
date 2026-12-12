@@ -3,8 +3,6 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { preparedAt } from "../scripts/launch-state.ts";
-import { nextOf } from "../scripts/rounds.ts";
 import {
   ASSESSMENTS,
   ASSET_A,
@@ -44,6 +42,7 @@ import {
   publishedOnce,
   rejected,
   remotesOf,
+  replaceAfterPreparation,
   review,
   rewriteLastIndependent,
   rewriteLaunch,
@@ -509,20 +508,13 @@ test("publish confirms the sent body and attachments even if a later media diff 
   assert.equal(publicationCount(f), 1);
 });
 
-test("acceptance uses the prepared review while a new body action sees a replacement record", () => {
+test("body accepts and renders the same review even when launch.json changes during the action", () => {
   const f = committed();
-  const worktree = worktreeOf(f);
-  fakePublishGh(f);
-  const prepared = preparedAt(worktree);
-  assert.ok(prepared);
-  rewriteLaunch(f, (stored) => ({ ...stored, reviews: [] }));
-  const before = process.env.PATH;
-  try {
-    process.env.PATH = `${f.bin}:${before}`;
-    assert.deepEqual(nextOf(worktree, prepared), { kind: "done" });
-  } finally {
-    process.env.PATH = before;
-  }
+  rewriteLastIndependent(f, (review) => ({ ...review, assessments: { ...ASSESSMENTS, code: "First accepted review" } }));
+  const replacement = { ...launchRecord(worktreeOf(f)), reviews: [] };
+  const result = replaceAfterPreparation(f, "body", replacement);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(readFileSync(bodyFileOf(f), "utf8"), /First accepted review/);
+  assert.deepEqual(launchRecord(worktreeOf(f)), replacement);
   assertStopped(writeBody(f), "not-accepted");
-  assert.deepEqual(launchRecord(worktree).reviews, []);
 });

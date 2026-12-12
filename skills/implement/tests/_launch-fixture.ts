@@ -276,6 +276,31 @@ export function run(f: Fixture, args: string[], env: Record<string, string> = {}
   });
 }
 
+export function replaceAfterPreparation(f: Fixture, action: "run" | "body", replacement: Record<string, unknown>): SpawnSyncReturns<string> {
+  const file = join(f.logs, "replacement.json");
+  writeFileSync(file, JSON.stringify(replacement));
+  const script = `
+import { mock } from "bun:test";
+import { existsSync, renameSync } from "node:fs";
+import * as state from "../scripts/launch-state.ts";
+const original = { ...state };
+const file = process.env.REPLACEMENT;
+mock.module("../scripts/launch-state.ts", () => ({
+  ...original,
+  preparedAt(worktree) {
+    const prepared = original.preparedAt(worktree);
+    if (prepared && existsSync(file)) renameSync(file, prepared.launchPath);
+    return prepared;
+  },
+}));
+const { launch } = await import("../scripts/launch.ts");
+process.exitCode = await launch(process.argv.slice(1));
+`;
+  return spawnSync(process.execPath, ["-e", script, action, "--worktree", worktreeOf(f)], {
+    cwd: HERE, encoding: "utf8", env: launchEnv(f, { REPLACEMENT: file }),
+  });
+}
+
 export function prepare(f: Fixture, ...extra: string[]): SpawnSyncReturns<string> {
   return run(f, ["prepare", "--repo", f.repo, "--issue", String(ISSUE), ...extra]);
 }

@@ -179,11 +179,11 @@ test("the repair prompt says an in-scope finding is judged by the scope found ag
   }
 });
 
-test("the review prompt puts the in-scope row after the proven ast-grep row and before the preexisting row", () => {
+test("the review prompt puts the in-scope row after the proven ast-grep row and before the optional observations", () => {
   const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
   const at = (word: string) => prompt.indexOf(word);
   assert.ok(at("6. An `ast-grep` proof matches") < at("7. An `ast-grep` proof also matches on the base commit"), prompt);
-  assert.ok(at("(`in-scope`)") < at("9. The proof also fails on the base commit: not required (`preexisting`)"), prompt);
+  assert.ok(at("(`in-scope`)") < at("(`fails-on-both`)"), prompt);
 });
 
 test("the review prompt puts the scope-unrunnable row after the proven ast-grep row and before the in-scope row", () => {
@@ -205,7 +205,7 @@ test("the review prompt asks for quote and proof instead of required, names the 
   assert.ok(!prompt.includes("$TMPDIR"), prompt);
   assert.ok(prompt.includes("launch.ts runs every proof itself."), prompt);
   assert.ok(!prompt.includes("temporary copy"), prompt);
-  for (const treatment of ["unproven", "not-shown", "current-unrunnable", "proven", "scope-unrunnable", "in-scope", "preexisting", "base-unrunnable"]) assert.ok(prompt.includes(`\`${treatment}\``), treatment);
+  for (const treatment of ["unproven", "not-shown", "current-unrunnable", "proven", "scope-unrunnable", "in-scope", "fails-on-both", "out-of-scope", "base-unrunnable"]) assert.ok(prompt.includes(`\`${treatment}\``), treatment);
 });
 
 test("the review prompt gives the --timeout of a test proof and says a proof past that limit is unrunnable for timeout", () => {
@@ -214,9 +214,11 @@ test("the review prompt gives the --timeout of a test proof and says a proof pas
   assert.match(prompt, /unrunnable.*`timeout`/);
 });
 
-test("the published fields ask for the condition, problem, and action of each finding, not only of the findings that are not required", () => {
-  assert.ok(PUBLISHED_FIELDS.includes("and `condition`, `problem`, and `action` of each finding."), PUBLISHED_FIELDS);
-  assert.ok(!PUBLISHED_FIELDS.includes("not required"), PUBLISHED_FIELDS);
+test("public explanations keep required results and verification limits separate from private findings", () => {
+  assert.match(PUBLISHED_FIELDS, /required findings/);
+  assert.match(PUBLISHED_FIELDS, /optional findings or out-of-scope matches/);
+  assert.match(PUBLISHED_FIELDS, /limits of that verification/);
+  assert.doesNotMatch(PUBLISHED_FIELDS, /of each finding/);
 });
 
 test("the repair prompt says launch.ts runs a test or ast-grep proof again, asks to keep the test proof at its path, and explains a launch reopening", () => {

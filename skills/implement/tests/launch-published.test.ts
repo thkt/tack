@@ -73,7 +73,7 @@ const noPrDetail = (f: Fixture): string =>
   `No open pull request of owner/repo uses the branch ${BRANCH}. If the commit ${git(worktreeOf(f), "rev-parse", "HEAD")} is not published yet, push it and open a draft pull request into main, then call again.`;
 
 const mismatchDetail = (names: string): string =>
-  `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}. Reconcile it on GitHub, then call again.`;
+  `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}. Show the differences to a human. Do not overwrite or repost.`;
 
 function assertPublishedStops(f: Fixture, reason: string): Record<string, unknown> {
   const before = launchFile(f);
@@ -112,7 +112,6 @@ test("published on a committed worktree whose open draft pull request matches su
     ["body_digest", digest],
     ["at", at],
     ["launch_file", launchPathOf(f)],
-    ["filed", []],
   ]);
   const after = launchRecord(worktree);
   assert.deepEqual(Object.keys(after), [...Object.keys(before), "publications"]);

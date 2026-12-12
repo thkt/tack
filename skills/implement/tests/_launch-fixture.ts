@@ -276,6 +276,31 @@ export function run(f: Fixture, args: string[], env: Record<string, string> = {}
   });
 }
 
+export function replaceAfterPreparation(f: Fixture, action: "run" | "body", replacement: Record<string, unknown>): SpawnSyncReturns<string> {
+  const file = join(f.logs, "replacement.json");
+  writeFileSync(file, JSON.stringify(replacement));
+  const script = `
+import { mock } from "bun:test";
+import { existsSync, renameSync } from "node:fs";
+import * as state from "../scripts/launch-state.ts";
+const original = { ...state };
+const file = process.env.REPLACEMENT;
+mock.module("../scripts/launch-state.ts", () => ({
+  ...original,
+  preparedAt(worktree) {
+    const prepared = original.preparedAt(worktree);
+    if (prepared && existsSync(file)) renameSync(file, prepared.launchPath);
+    return prepared;
+  },
+}));
+const { launch } = await import("../scripts/launch.ts");
+process.exitCode = await launch(process.argv.slice(1));
+`;
+  return spawnSync(process.execPath, ["-e", script, action, "--worktree", worktreeOf(f)], {
+    cwd: HERE, encoding: "utf8", env: launchEnv(f, { REPLACEMENT: file }),
+  });
+}
+
 export function prepare(f: Fixture, ...extra: string[]): SpawnSyncReturns<string> {
   return run(f, ["prepare", "--repo", f.repo, "--issue", String(ISSUE), ...extra]);
 }
@@ -1252,14 +1277,6 @@ export interface PublishGh {
   createStdout?: string;
   failEdit?: number[];
   during?: { call: GhCall; index: number; shell: string };
-  searches?: unknown[];
-  failSearch?: number[];
-  failIssueCreate?: number[];
-  issueCreateStdout?: string;
-  issueCreateStderr?: string;
-  issueLists?: unknown[][][];
-  failIssueList?: number[];
-  issueListStdout?: string;
 }
 
 export interface RecordedGh {
@@ -1319,7 +1336,7 @@ if (plan.during && plan.during.call === call && plan.during.index === index) {
   spawnSync("/bin/sh", ["-c", plan.during.shell], { stdio: ["ignore", 2, 2] });
 }
 const record = (body) => fs.writeFileSync(s.logs + "/gh-" + call + "-" + index + ".json", JSON.stringify({ args, cwd: process.cwd(), body }));
-const bodyFile = flag("--body-file");
+const bodyFile = flag("--body-file") === "-" ? 0 : flag("--body-file");
 const stored = (body) => body.split("\\\\u0000").join("\\\\^@");
 const fail = () => {
   process.stderr.write("gh " + call + "  failed\\n   on purpose\\n");
@@ -1391,38 +1408,9 @@ if (call === "issue") {
     state.pr = { ...state.pr, body: stored(text) };
     save();
   }
-} else if (call === "search") {
+} else if (["search", "issue-list", "issue-create"].includes(call)) {
   record(null);
-  if ((plan.failSearch || []).includes(index)) fail();
-  process.stdout.write(JSON.stringify((plan.searches || [])[index - 1] || { total_count: 0, items: [] }));
-} else if (call === "issue-list") {
-  record(null);
-  if ((plan.failIssueList || []).includes(index)) fail();
-  if (plan.issueListStdout !== undefined) {
-    process.stdout.write(plan.issueListStdout);
-  } else {
-    const pages = (plan.issueLists || [])[index - 1] || [[]];
-    const shown = args.includes("--paginate") ? pages : pages.slice(0, 1);
-    const jq = flag("--jq");
-    if (jq === null) process.stdout.write(shown.map((page) => JSON.stringify(page)).join(""));
-    else if (jq === ".[] | select(.pull_request == null) | {html_url, body}") {
-      const own = shown.flat().filter((item) => item.pull_request == null);
-      process.stdout.write(own.map(({ html_url, body }) => JSON.stringify({ html_url, body }) + "\\n").join(""));
-    } else {
-      process.stderr.write("unsupported --jq\\n");
-      process.exit(1);
-    }
-  }
-} else if (call === "issue-create") {
-  record(fs.readFileSync(bodyFile, "utf8"));
-  if ((plan.failIssueCreate || []).includes(index)) {
-    if (plan.issueCreateStderr !== undefined) {
-      process.stderr.write(plan.issueCreateStderr);
-      process.exit(1);
-    }
-    fail();
-  }
-  process.stdout.write(plan.issueCreateStdout === undefined ? "https://github.com/owner/repo/issues/" + (100 + index) + "\\n" : plan.issueCreateStdout);
+  fail();
 } else {
   process.stderr.write("unknown gh call\\n");
   process.exit(1);
@@ -1450,46 +1438,14 @@ export const originBranchOf = (f: Fixture): string | null => {
   return result.status === 0 ? result.stdout.trim() : null;
 };
 
-export const publish = (f: Fixture, env: Record<string, string> = {}) => run(f, ["publish", "--worktree", worktreeOf(f)], env);
+export const publish = (f: Fixture, env: Record<string, string> = {}, digest?: string) => {
+  const reviewed = digest ?? outputOf(writeBody(f, worktreeOf(f), env)).body_digest;
+  return run(f, ["publish", "--worktree", worktreeOf(f), "--body-digest", String(reviewed)], env);
+};
 
 export function assertIncludesAll(text: string, parts: string[], label = ""): void {
   for (const part of parts) assert.ok(text.includes(part), `${label} expected ${JSON.stringify(part)} in:\n${text}`);
 }
-
-export const textOutsideCodeSpans = (text: string): string => {
-  let plain = "";
-  let at = 0;
-  while (at < text.length) {
-    if (text[at] === "\\" && text[at + 1] === "`") {
-      at += 2;
-      continue;
-    }
-    if (text[at] !== "`") {
-      plain += text[at];
-      at += 1;
-      continue;
-    }
-    let end = at;
-    while (text[end] === "`") end += 1;
-    let close = -1;
-    for (let next = text.indexOf("`", end); next !== -1; ) {
-      let stop = next;
-      while (text[stop] === "`") stop += 1;
-      if (stop - next === end - at) {
-        close = stop;
-        break;
-      }
-      next = text.indexOf("`", stop);
-    }
-    if (close === -1) {
-      at = end;
-      continue;
-    }
-    plain += " ";
-    at = close;
-  }
-  return plain;
-};
 
 export const FINDING = { location: "calc.ts:1", condition: "c", problem: "p", action: "a" };
 

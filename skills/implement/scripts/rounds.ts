@@ -229,7 +229,10 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   if ("reason" in issueText) return stop(issueText.reason, issueText.detail);
 
   const startNew = async (): Promise<ImplementChild> => {
-    const kept = Object.hasOwn(stored, "publications") ? { publications: stored.publications } : {};
+    const kept = {
+      ...(Object.hasOwn(stored, "publications") ? { publications: stored.publications } : {}),
+      ...(Object.hasOwn(stored, "filed") ? { filed: stored.filed } : {}),
+    };
     const started = { issue_digest: launch.issue_digest, started_at: new Date().toISOString() };
     const recordOn = (sessionId: string) => ({ ...launch, ...kept, provider, implement: { session_id: sessionId, ...started } });
     const sessionId = provider === "claude" ? randomUUID() : undefined;
@@ -945,8 +948,7 @@ const reviewOrContinue = (worktree: string, prepared: Prepared, previous: StepAc
   return { kind: "call", action: "continue" };
 };
 
-export const nextOf = (worktree: string, run?: { previous: StepAction | null }): Next => {
-  const prepared = preparedAt(worktree);
+export const nextOf = (worktree: string, prepared: Prepared | null, run?: { previous: StepAction | null }): Next => {
   if (prepared === null) return { kind: "stop", reason: "not-prepared", detail: notPrepared(worktree) };
   const { gate, stored, launch } = prepared;
   if (implementStateOf(stored) !== "finished") return { kind: "call", action: "implement" };
@@ -1004,8 +1006,8 @@ const totalOf = (provider: Provider, steps: Record<string, unknown>[]) => {
     : { cost_usd: cost };
 };
 
-export const runProviderOf = (call: WorktreeCall): Provider =>
-  recordedProviderOf(preparedAt(call.worktree)?.stored ?? {}) ?? chosenProviderOf(call.provider);
+export const runProviderOf = (call: WorktreeCall, stored = preparedAt(call.worktree)?.stored ?? {}): Provider =>
+  recordedProviderOf(stored) ?? chosenProviderOf(call.provider);
 
 const lastReplyOf = (stored: Record<string, unknown>): string | null => {
   const records = [stored.implement, ...listOf(stored, "repairs"), ...listOf(stored, "rereads"), ...listOf(stored, "continues")];
@@ -1039,8 +1041,8 @@ export const runFields = (
   };
 };
 
-const runOutput = (worktree: string, steps: Record<string, unknown>[], provider: Provider, stop: Next | null): Result => {
-  const fields = runFields(worktree, steps, provider);
+const runOutput = (worktree: string, steps: Record<string, unknown>[], provider: Provider, stop: Next | null, stored?: Record<string, unknown>): Result => {
+  const fields = runFields(worktree, steps, provider, stored);
   return stop?.kind === "stop" ? stopped("run", stop.reason, stop.detail, fields) : { action: "run", ok: true, ...fields };
 };
 
@@ -1051,15 +1053,16 @@ const progressOf = (provider: Provider, step: Record<string, unknown>, steps: Re
 
 export const runRounds = async (call: WorktreeCall): Promise<Result> => {
   const { worktree, model, effort } = call;
-  const stored = preparedAt(worktree)?.stored ?? {};
+  let prepared = preparedAt(worktree);
+  const stored = prepared?.stored ?? {};
   const provider = providerOf(call, stored);
-  if (typeof provider !== "string") return stopped("run", provider.reason, provider.detail, runFields(worktree, [], runProviderOf(call), stored));
+  if (typeof provider !== "string") return stopped("run", provider.reason, provider.detail, runFields(worktree, [], runProviderOf(call, stored), stored));
   const childCall: ChildCall = { worktree, model, effort, fresh: false, provider };
   const steps: Record<string, unknown>[] = [];
   let previous: StepAction | null = null;
   for (;;) {
-    const next = nextOf(worktree, { previous });
-    if (next.kind !== "call") return runOutput(worktree, steps, provider, next);
+    const next = nextOf(worktree, prepared, { previous });
+    if (next.kind !== "call") return runOutput(worktree, steps, provider, next, prepared?.stored ?? {});
     if (next.action === previous) {
       const detail = `${previous} succeeded without advancing launch.json, and the next step would call ${previous} again.`;
       return runOutput(worktree, steps, provider, { kind: "stop", reason: "no-progress", detail });
@@ -1075,5 +1078,6 @@ export const runRounds = async (call: WorktreeCall): Promise<Result> => {
     if (!result.ok && !advancesAfterStop(next.action, result)) {
       return runOutput(worktree, steps, provider, { kind: "stop", reason: String(result.reason), detail: String(result.detail) });
     }
+    prepared = preparedAt(worktree);
   }
 };

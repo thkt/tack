@@ -9,7 +9,7 @@ import { endAll } from "./claude-child.ts";
 import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import { isMainModule } from "../../_lib/entry-point.ts";
-import { digestOf, gateAt, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, runnerOf, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { digestOf, gateAt, isDigest, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, runnerOf, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { capture, endCapture } from "./capture.ts";
 import { endProofs } from "./proof.ts";
 import { agree, continueWork, implement, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
@@ -164,6 +164,7 @@ const prepare = (argv: string[]): Result | null => {
 const WORKTREE_FLAGS = ["--worktree"];
 const CHILD_FLAGS = [...WORKTREE_FLAGS, "--model", "--effort", "--provider"];
 const FLAG_USAGE: Record<string, string> = {
+  "--body-digest": "--body-digest <sha256>",
   "--worktree": "--worktree <abs path>",
   "--model": "[--model <name>]",
   "--effort": "[--effort <level>]",
@@ -193,7 +194,7 @@ const HELD_ACTIONS: Record<string, HeldAction> = {
   body: { flags: WORKTREE_FLAGS, act: body },
   capture: { flags: WORKTREE_FLAGS, act: capture, starts: true },
   ready: { flags: WORKTREE_FLAGS, act: ready, starts: true },
-  publish: { flags: WORKTREE_FLAGS, act: publish, starts: true },
+  publish: { flags: [...WORKTREE_FLAGS, "--body-digest"], act: publish, starts: true },
 };
 
 const USAGE = "usage: launch.ts prepare --repo <abs path> --issue <number> [--description <words>]\n" +
@@ -210,7 +211,9 @@ const worktreeCall = (argv: string[], spec: HeldAction): WorktreeCall | null => 
   if (effort !== undefined && !EFFORTS.includes(effort)) return null;
   const provider = flags["--provider"];
   if (provider !== undefined && !isProvider(provider)) return null;
-  return { worktree, model: flags["--model"], effort, fresh: Object.hasOwn(flags, "--fresh"), provider };
+  const bodyDigest = flags["--body-digest"];
+  if (spec.flags.includes("--body-digest") && !isDigest(bodyDigest)) return null;
+  return { worktree, bodyDigest, model: flags["--model"], effort, fresh: Object.hasOwn(flags, "--fresh"), provider };
 };
 
 const gateDirOf = (worktree: string): string | null => {

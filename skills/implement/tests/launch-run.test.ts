@@ -19,6 +19,8 @@ import {
   assertStopped,
   worktreeOf,
   launchPathOf,
+  launchRecord,
+  replaceAfterPreparation,
   shaped,
   CLEAN,
   fakeReviewer,
@@ -495,6 +497,25 @@ test("run on a worktree whose round 1 was rejected starts with repair", () => {
   const result = runLaunch(f);
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(actionsOf(runOut(result)), ["repair", "review"]);
+});
+
+test("run makes its first decision from the provider record and refreshes after a step", () => {
+  const f = accepted();
+  const replacement = { ...launchRecord(worktreeOf(f)), reviews: [] };
+  const first = replaceAfterPreparation(f, "run", replacement);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const out = runOut(first);
+  assert.deepEqual(out.steps, []);
+  assert.equal(out.provider, "claude");
+  assert.equal(out.verdict, "accepted");
+  assert.deepEqual(launchRecord(worktreeOf(f)), replacement);
+
+  fakeReviewer(f, CLEAN);
+  const second = runLaunch(f);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(actionsOf(runOut(second)), ["review"]);
+  assert.equal(runOut(second).verdict, "accepted");
+  assert.equal((launchRecord(worktreeOf(f)) as Stored).reviews[0].verdict, "accepted");
 });
 
 test("run on an accepted worktree completes with no steps and zero cost, and starts no claude", () => {

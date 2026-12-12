@@ -79,7 +79,7 @@ const mediaBody = (commit: string, media: string[]): string =>
   ].join("\n\n")}\n`;
 
 const mismatchDetail = (names: string): string =>
-  `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}. Reconcile it on GitHub, then call again.`;
+  `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}. Show the differences to a human. Do not overwrite or repost.`;
 
 function bodyOut(f: Fixture): Record<string, unknown> {
   const result = writeBody(f);

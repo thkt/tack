@@ -372,6 +372,8 @@ test("a resumed implement that fails without the no-session message stops with c
 
 test("when the recorded session does not exist, implement starts a new session with a new id and the implement prompt in the same call", () => {
   const f = interrupted();
+  const filed = [{ state: "pending", fingerprint: "a".repeat(40), at: "interrupted" }];
+  rewriteLaunch(f, (stored) => ({ ...stored, filed }));
   const id = interruptedId(f);
   fakeImplementer(f, [
     { exit: 1, stderr: NO_SESSION(id), reply: { session_id: "s-old", result: "resumed reply" } },
@@ -381,6 +383,7 @@ test("when the recorded session does not exist, implement starts a new session w
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).resumed, undefined);
   assert.equal(implementRecordOf(f).reply, "new session reply");
+  assert.deepEqual(launchRecord(worktreeOf(f)).filed, filed);
   const calls = implementCalls(f);
   assert.equal(calls.length, 2);
   const fresh = flagValue(calls[1].args, "--session-id");
@@ -560,13 +563,16 @@ test("implement --fresh after published keeps publications unchanged between the
   const f = publishedReady();
   assert.equal(published(f).status, 0);
   const { publications } = launchRecord(worktreeOf(f));
+  const filed = [{ state: "pending", fingerprint: "b".repeat(40), at: "interrupted" }];
+  rewriteLaunch(f, (stored) => ({ ...stored, filed }));
   fakeImplementer(f, [FINISHED]);
   const result = implementAt(f, "--fresh");
   assert.equal(result.status, 0, result.stdout);
   const [{ launch }] = implementCalls(f);
   const after = launchRecord(worktreeOf(f));
   for (const stored of [launch, after]) {
-    assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "publications", "provider", "implement"]);
+    assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "publications", "filed", "provider", "implement"]);
+    assert.deepEqual(stored.filed, filed);
     assert.deepEqual(stored.publications, publications);
   }
 });

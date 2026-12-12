@@ -4,7 +4,7 @@ import { PROOF_KINDS } from "./prompts.ts";
 import { introducedMatches, isProofPath, type Judgment, type Match, type Proof, runProof } from "./proof.ts";
 import { type Found, isInScope } from "./scope.ts";
 
-export type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "preexisting" | "in-scope" | "scope-unrunnable";
+export type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "fails-on-both" | "out-of-scope" | "in-scope" | "scope-unrunnable";
 
 export type Basis = Extract<Treatment, "quoted" | "proven" | "in-scope">;
 
@@ -146,15 +146,19 @@ export const treat = async (
   const atBase = await runProof(repo, base, runnable);
   if (quoteValid) return as("quoted", current, atBase);
   if (atBase.verdict === "unrunnable") return as("base-unrunnable", current, atBase);
-  if (runnable.kind === "test") return as(atBase.verdict === "passes" ? "proven" : "preexisting", current, atBase);
+  if (runnable.kind === "test") return as(atBase.verdict === "passes" ? "proven" : "fails-on-both", current, atBase);
   const matches = current.matches ?? [];
   if (introducedMatches(atBase.matches ?? [], matches).length > 0) return as("proven", current, atBase);
   const found = await scope();
   if ("failed" in found) return { ...as("scope-unrunnable", current, atBase), scope_reason: found.failed };
-  const changed = found.scope;
-  const inScope = matches.filter((match) => isInScope(changed, match));
-  if (inScope.length === 0) return as("preexisting", current, atBase);
-  return { ...as("in-scope", current, atBase), in_scope: inScope, out_of_scope: matches.filter((match) => !isInScope(changed, match)) };
+  const inScope: Match[] = [];
+  const outOfScope: Match[] = [];
+  for (const match of matches) {
+    if (isInScope(found.scope, match)) inScope.push(match);
+    else outOfScope.push(match);
+  }
+  if (inScope.length === 0) return as("out-of-scope", current, atBase);
+  return { ...as("in-scope", current, atBase), in_scope: inScope, out_of_scope: outOfScope };
 };
 
 export const basisOf = (treatment: Treatment): Basis | null =>

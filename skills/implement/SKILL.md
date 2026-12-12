@@ -46,20 +46,28 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 ## Phase 3: commit と公開
 
-`--no-publish` のときは、commit せずに、worktree、branch、`launch_file`、レビューの結果、`report` を返して終わる。
-
-1. `launch_file` の記録を読む。記録は、1 つの JSON である。最後の巡のレビューは、`reviews` の末尾の要素にある。その要素の `self` と `independent` が、自己レビューと独立したレビューで、それぞれ `findings` と `verified` を持つ。実装の session の返事は、`implement.reply` にある。`jq '.reviews[-1] | .self, .independent | {findings, verified}' "<launch_file>"` と、`jq -r '.implement.reply' "<launch_file>"` で読める。返事からは、Issue に書いていない判断を抜き出す。
+1. `jq '{base, reviews, filed}' "<launch_file>"` で全巡の記録を読み、§ 手元の報告に沿って未解決の指摘を整理する。最後の巡の `self` と `independent` の `verified` も確認する。`jq -r '.implement.reply' "<launch_file>"` から Issue に書いていない判断を抜き出す。`--no-publish` のときは、commit せずに、worktree、branch、`launch_file`、レビューの結果、`report` と手元の報告を返して終わる。
 2. Phase 1 の手順 4 で控えた確認のうち、公開の前に行うものを行う。worktree の file は変えない。結果を控える。
 3. `git -C "<worktree>" status --porcelain` を呼ぶ。何も出なければ、実装と修正の session が commit を済ませている。commit を打たずに 4 へ進む。何か出たときだけ、`git -C "<worktree>" add -A` を呼ぶ。続けて、`git -C "<worktree>" rev-parse HEAD` の出力を、`jq -r '.publications[-1].commit // .base' "<launch_file>"` の出力と比べる。同じなら `git -C "<worktree>" commit -m "<Issue の題> (#<番号>)"` を呼ぶ。違えば `git -C "<worktree>" commit --amend --no-edit` を呼ぶ。`-C` を付けないと、対象 repo の checkout に commit する。`add -A` は、Phase 2 でレビューが受理した tree と同じ file を stage する。file を変えない。
-4. `launch.ts publish --worktree "<worktree>"` を呼ぶ。出力の `url` と `number` を控える。`publish` は、push と、draft の PR の作成と、media の添付を済ませる。その後に本文を確かめ、公開を記録する。`git push` と `gh pr create` を自分では打たない。`publish` と `published` は、PR で直さない変更の前からある欠陥を、証明ごとに 1 件の Issue に起こし、結果を出力の `filed` に載せる。
-5. [references/publish.md](references/publish.md) の手順に進む。本文を読み、確認の comment を書く。CI を確かめて、ready に切り替える。
-6. PR の URL、確認した結果、`report`、確かめていないこと、残る作業をユーザーに返す。残る作業は、main へ入った後に行う確認を含む。PR の本文が、Playwright の設定ファイルが無いので撮影していないと述べる場合は、撮影していないことと、Playwright を入れれば撮影されることも伝える。merge は人が決める。
+4. commit 後に `launch.ts body --worktree "<worktree>"` を呼ぶ。担当 AI が `body_file` の全文を読み、その SHA-256 が出力の `body_digest` と一致することを確かめる。違えば手順 4 からやり直す。評価、文書の参照理由、引き継ぎ、必須修正と再検証の説明まで意味を確かめる。未採用の指摘、範囲外の一致、候補、起票結果を載せない。必須修正と結果、今回の要求を満たすかの判断に必要な制約や検証の不足は残す。混入がある場合も、伏せると達成状況を誤って伝える場合も、公開せず該当箇所を人に示す。
+5. 確認した出力の `body_digest` で `launch.ts publish --worktree "<worktree>" --body-digest "<body_digest>"` を呼ぶ。出力の `url` と `number` を控える。`publish` は、push と、draft の PR の作成と、media の添付を済ませる。その後に本文を確かめ、公開を記録する。`git push` と `gh pr create` を自分では打たない。
+6. [references/publish.md](references/publish.md) の手順に進む。本文を読み、確認の comment を書く。CI を確かめて、ready に切り替える。
+7. PR の URL、確認した結果、`report`、手元の報告、確かめていないこと、残る作業をユーザーに返す。残る作業は、main へ入った後に行う確認を含む。PR の本文が、Playwright の設定ファイルが無いので撮影していないと述べる場合は、撮影していないことと、Playwright を入れれば撮影されることも伝える。merge は人が決める。
+
+## 手元の報告
+
+担当 AI は worktree を消す前に、既存の `launch.json` からユーザーへの返答にまとめる。`report` の 2 項目とは分ける。停止時も同じ。記録が欠けていれば未確認と伝え、未解決の指摘がなければその旨を伝える。
+
+- 全巡の自己・独立レビューの `findings` と同じ順の `treatments` を読み、証明のない指摘、実行不能、範囲判定不能も拾う。`required`、`previous`、`rechecks` と照らし、修正を確認したものは除く。必須修正が済んでも、それに付随する範囲外の一致 (`out_of_scope`) は別に追う。後の巡で消えただけでは解決としない。同じ問題をまとめるときは巡、出典、異なる観測を残す。同一か分からなければ分ける。
+- 各項目に該当箇所、発生条件、影響、比較した版 (`base` と巡の `tree`)、各版の観測、再現方法、未確認事項を書く。不明な欄は未確認とする。テストはパスと全文、ルールは全文を載せる。各版を別に展開してからの配置、依存の準備、実行方法 (`bun test ./<path> --timeout=<ms>` または `ast-grep scan --rule <file>`) も返答に残す。
+- `fails-on-both` は両版でテストが失敗、`out-of-scope` は範囲外の一致、`scope-unrunnable` は範囲判定不能を表す。旧 `preexisting`、失敗文の比較や指紋の一致から原因の同一性や発生時期を推定しない。旧 `filed` は照会も再送もしない。`pending` は成否不明と伝え、関連する旧 URL と指紋を添える。
+- 任意の指摘の採用を待たず PR の手順を終える。未選択・見送りなら外部に投稿せず、待機用の記録も作らない。採用は調査の依頼として扱い、選んだ指摘だけを再現情報と関連する旧履歴とともに `/scoping` へ渡す。採用だけでは投稿しない。
 
 ## 既存 PR の修正
 
-このスキルが公開した PR を直すときも、同じ worktree と `launch.ts` を使う。worktree は、対象 repo の `.claude/worktrees/implement-<番号>` である。人が採用した指摘は、Issue の本文に入れる。PR のコメントを自動で集めず、自動で採用しない。
+このスキルが公開した PR を直すときも、同じ worktree と `launch.ts` を使う。worktree は、対象 repo の `.claude/worktrees/implement-<番号>` である。PR のコメントを自動で集めず、自動で採用しない。
 
-1. 採用した指摘、期待する結果、許可の範囲を、`/scoping` の手順で Issue の本文へ書く。本文の差分や OPEN の状態だけで合意を判定しない。
+1. 選んだ指摘を `/scoping` で調査する。この PR の Issue への反映を合意し、更新を依頼された場合だけ、合意した要求、期待する結果、許可の範囲を本文に反映して次へ進む。本文の差分や OPEN の状態だけで合意を判定しない。
 2. `launch.ts agree --worktree "<worktree>"` を呼ぶ。`changed` が false なら、Issue が変わっていない。手順 1 に戻る。
 3. PR が ready なら、修正の間は draft に戻すことを人に確かめ、`gh pr ready <n> --undo` で戻す。ready のままでは、`publish` が `pr-mismatch` で止まる。
 4. Phase 2 の手順 2 から 4 を行う。`run` は、実装の session に Issue を読み直させ、撮影とレビューをやり直す。

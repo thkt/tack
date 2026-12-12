@@ -1,18 +1,16 @@
 /// <reference types="node" />
-import { type SpawnSyncReturns } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
 import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
-import { fileDefects, type Filing, quoteReferences } from "./filing.ts";
+import { quoteReferences } from "./quote.ts";
 import { MEDIA_FILE } from "../harness/scripts/shared/media.ts";
 import { captureDecisionOf, lastPassedOf, MEDIA_DIR } from "./capture.ts";
 import { NO_PLAYWRIGHT_NOTE } from "./prompts.ts";
-import { type Match } from "./proof.ts";
 import { currentReviewOf, nextOf, publishedFieldsOf } from "./rounds.ts";
-import { basisOf, type Treatment } from "./treatments.ts";
 
 const parseArray = (text: string): unknown[] | null => {
   try {
@@ -105,7 +103,7 @@ const publishFactsOf = (worktree: string): PublishFacts | Problem => {
   const prepared = preparedAt(worktree);
   if (prepared === null) return { reason: "not-prepared", detail: notPrepared(worktree) };
   const { stored, launch } = prepared;
-  const next = nextOf(worktree);
+  const next = nextOf(worktree, prepared);
   if (next.kind === "stop") return { reason: next.reason, detail: next.detail };
   if (next.kind === "call") {
     const detail = `run would call ${next.action} next for ${worktree}, so the current working tree has no accepted review against the agreed Issue. Call run first.`;
@@ -335,10 +333,12 @@ const unattachedOf = (built: string, actual: string, media: string[]): string[] 
   return actual.slice(actualAt) === built.slice(builtAt) ? unattached : null;
 };
 
+type BuiltBody = { text: string; media: string[] };
+
 const publishedPullOf = (
   worktree: string,
   facts: PublishFacts,
-  mediaAt = "HEAD",
+  sent?: BuiltBody,
 ): { pull: Record<string, unknown>; body: string } | Problem => {
   const found = selectedPullOf(worktree, facts);
   if ("reason" in found) return found;
@@ -349,12 +349,12 @@ const publishedPullOf = (
     const detail = `The pull request ${pull.html_url} still has the published commit ${last.commit} as its head. Push the commit ${facts.head} to the branch ${branch} of ${REMOTE}, then call again.`;
     return { reason: "not-pushed", detail };
   }
-  const built = bodyTextOf(worktree, facts, mediaAt);
+  const built = sent ?? bodyTextOf(worktree, facts);
   if ("reason" in built) return built;
   const unattached = typeof pull.body === "string" ? unattachedOf(built.text, pull.body, built.media) : null;
   const differing = [...differingOf(pull, facts, facts.head), ...(unattached === null ? ["body"] : [])];
   if (differing.length > 0) {
-    const detail = `The pull request ${pull.html_url} differs from what launch.ts confirmed before the push: ${differing.join(", ")}. Reconcile it on GitHub, then call again.`;
+    const detail = `The pull request ${pull.html_url} differs from what launch.ts confirmed before the push: ${differing.join(", ")}. Show the differences to a human. Do not overwrite or repost.`;
     return { reason: "pr-mismatch", detail };
   }
   if (unattached !== null && unattached.length > 0) {
@@ -365,23 +365,14 @@ const publishedPullOf = (
   return { pull, body: pull.body as string };
 };
 
-const filingOf = (worktree: string, facts: PublishFacts, pr: unknown): Filing => ({
-  worktree,
-  pr: String(pr),
-  commit: String(facts.head),
-  actor: facts.actor,
-  publicText: publicTextOf([worktree, ...repoRootOf(worktree)]),
-});
-
-export const published = async ({ worktree }: WorktreeCall): Promise<Result> => {
+export const published = ({ worktree }: WorktreeCall): Result => {
   const stop = ({ reason, detail }: Problem) => stopped("published", reason, detail);
 
   const facts = publishFactsOf(worktree);
   if ("reason" in facts) return stop(facts);
   const found = publishedPullOf(worktree, facts);
   if ("reason" in found) return stop(found);
-  const result = recordPublication("published", facts, found.pull, found.body);
-  return { ...result, filed: await fileDefects(filingOf(worktree, facts, result.url)) };
+  return recordPublication("published", facts, found.pull, found.body);
 };
 
 const recordPublication = (action: "publish" | "published", facts: PublishFacts, pull: Record<string, unknown>, publicBody: string) => {
@@ -410,7 +401,7 @@ const recordPublication = (action: "publish" | "published", facts: PublishFacts,
 };
 
 const PUBLISHED_INSTEAD = "If this launch opened the pull request, call launch.ts published.";
-const PUBLISHED_AFTER_FIX = "After fixing it on GitHub, call launch.ts published.";
+const PUBLISHED_AFTER_CONFIRMATION = "Use launch.ts published to record a confirmed match.";
 const PR_NUMBER = /^[1-9]\d*$/;
 
 const withSentence = ({ reason, detail }: Problem, sentence: string): Problem => ({ reason, detail: `${detail} ${sentence}` });
@@ -420,7 +411,7 @@ const commandFailure = (reason: string, command: string, run: SpawnSyncReturns<s
   detail: `${command} exited ${run.status ?? run.signal}: ${stderrOf(run)}`,
 });
 
-const pushedPullOf = (worktree: string, facts: PublishFacts, built: { text: string; media: string[] }): { pull: Record<string, unknown> } | Problem => {
+const pushedPullOf = (worktree: string, facts: PublishFacts, built: BuiltBody): { pull: Record<string, unknown> } | Problem => {
   const found = selectedPullOf(worktree, facts);
   if ("reason" in found) return found;
   const { pull } = found;
@@ -451,26 +442,28 @@ const createdNumberOf = (stdout: string): number | null => {
   return last.includes("/") && PR_NUMBER.test(number) ? Number(number) : null;
 };
 
-const editPull = (worktree: string, number: unknown, repository: string, bodyFile: string, media: string[]): Problem | null => {
+const sendBody = (worktree: string, args: string[], text: string): SpawnSyncReturns<string> =>
+  spawnSync("gh", [...args, "--body-file", "-"], { cwd: worktree, input: text, encoding: "utf8" });
+
+const editPull = (worktree: string, number: unknown, repository: string, text: string, media: string[]): Problem | null => {
   const attaches = media.flatMap((path) => ["--attach", path]);
-  const edited = runQuiet("gh", ["pr", "edit", String(number), "--repo", repository, "--body-file", bodyFile, ...attaches], worktree);
+  const edited = sendBody(worktree, ["pr", "edit", String(number), "--repo", repository, ...attaches], text);
   return edited.status === 0 ? null : commandFailure("pr-edit-failed", "gh pr edit", edited);
 };
 
 interface Sharing {
   title: string;
-  bodyFile: string;
-  built: { text: string; media: string[] };
+  built: BuiltBody;
   pull: Record<string, unknown> | null;
   pushed: boolean;
 }
 
-const sharePull = (worktree: string, facts: PublishFacts, { title, bodyFile, built, pull, pushed }: Sharing): { created: boolean; attached: boolean } | Problem => {
+const sharePull = (worktree: string, facts: PublishFacts, { title, built, pull, pushed }: Sharing): { created: boolean; attached: boolean } | Problem => {
   const { repository, branch } = facts.prepared.launch;
   const { text, media } = built;
   if (pull === null) {
-    const args = ["pr", "create", "--draft", "--repo", repository, "--base", facts.prepared.launch.base_branch, "--head", branch, "--title", title, "--body-file", bodyFile];
-    const created = runQuiet("gh", args, worktree);
+    const args = ["pr", "create", "--draft", "--repo", repository, "--base", facts.prepared.launch.base_branch, "--head", branch, "--title", title];
+    const created = sendBody(worktree, args, text);
     if (created.status !== 0) return commandFailure("pr-create-failed", "gh pr create", created);
     const number = createdNumberOf(created.stdout);
     if (number === null) {
@@ -478,33 +471,31 @@ const sharePull = (worktree: string, facts: PublishFacts, { title, bodyFile, bui
       return { reason: "pr-create-failed", detail };
     }
     if (media.length === 0) return { created: true, attached: false };
-    return editPull(worktree, number, repository, bodyFile, media) ?? { created: true, attached: true };
+    return editPull(worktree, number, repository, text, media) ?? { created: true, attached: true };
   }
   const settled = typeof pull.body === "string" && unattachedOf(text, pull.body, media)?.length === 0;
   if (!pushed && settled) return { created: false, attached: false };
-  return editPull(worktree, pull.number, repository, bodyFile, media) ?? { created: false, attached: media.length > 0 };
+  return editPull(worktree, pull.number, repository, text, media) ?? { created: false, attached: media.length > 0 };
 };
 
-export const publish = async ({ worktree }: WorktreeCall): Promise<Result> => {
+export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
   const stop = ({ reason, detail }: Problem) => stopped("publish", reason, detail);
 
   const facts = publishFactsOf(worktree);
   if ("reason" in facts) return stop(facts);
-  const ready = publishableAt(worktree, facts);
-  if ("reason" in ready && ready.reason === "already-published" && facts.last !== null) {
-    return { ...stop(ready), filed: await fileDefects(filingOf(worktree, facts, facts.last.url)) };
+  const commit = String(facts.head);
+  const built = bodyTextOf(worktree, facts, commit);
+  if ("reason" in built) return stop(built);
+  if (sha256Of(built.text) !== bodyDigest) {
+    return stop({ reason: "body-changed", detail: "The generated body changed. Run launch.ts body again, review the full text, and pass its body_digest with --body-digest." });
   }
+  const ready = publishableAt(worktree, facts);
   if ("reason" in ready && ready.reason !== "already-pushed") {
     return stop(ready.reason === "branch-pr-exists" ? withSentence(ready, PUBLISHED_INSTEAD) : ready);
   }
-  const commit = String(facts.head);
-  const { gate, launch } = facts.prepared;
+  const { launch } = facts.prepared;
   const agreed = agreedIssueOf(launch, worktree);
   if (!("found" in agreed)) return stop(agreed);
-  const built = bodyTextOf(worktree, facts, commit);
-  if ("reason" in built) return stop(built);
-  const bodyFile = join(gate.dir, BODY_FILE);
-  writeFileSync(bodyFile, built.text, "utf8");
   const existing = "reason" in ready ? pushedPullOf(worktree, facts, built) : { pull: ready.pull ?? null };
   if ("reason" in existing) return stop(existing);
 
@@ -514,14 +505,13 @@ export const publish = async ({ worktree }: WorktreeCall): Promise<Result> => {
   const pushFailure = pushed ? pushCommit(worktree, REMOTE, commit, launch.branch) : null;
   if (pushFailure !== null) return stop(pushFailure);
   const title = `${agreed.found.title} (#${launch.issue})`;
-  const shared = sharePull(worktree, facts, { title, bodyFile, built, pull: existing.pull, pushed });
+  const shared = sharePull(worktree, facts, { title, built, pull: existing.pull, pushed });
   if ("reason" in shared) return stop(shared);
 
-  const confirmed = publishedPullOf(worktree, facts, commit);
-  if ("reason" in confirmed) return stop(withSentence(confirmed, PUBLISHED_AFTER_FIX));
+  const confirmed = publishedPullOf(worktree, facts, built);
+  if ("reason" in confirmed) return stop(withSentence(confirmed, PUBLISHED_AFTER_CONFIRMATION));
   const result = recordPublication("publish", facts, confirmed.pull, confirmed.body);
-  const filed = await fileDefects(filingOf(worktree, facts, result.url));
-  return { ...result, pushed, created: shared.created, attached: shared.attached, filed };
+  return { ...result, pushed, created: shared.created, attached: shared.attached };
 };
 
 const BODY_FILE = "pr-body.md";
@@ -554,20 +544,12 @@ interface BodyFields {
   assessments: Record<(typeof ASSESSED)[number], string>;
   documents: BodyDocument[];
   handoff: string[];
-  findings: unknown[];
-  treatments: unknown[] | null;
 }
 
 const bodyFieldsOf = (worktree: string, stored: Record<string, unknown>): BodyFields | Problem => {
   const independent = objectOf(currentReviewOf(stored)?.independent);
   const fields = independent === null ? null : publishedFieldsOf(independent, (path) => path !== "");
-  if (independent !== null && fields !== null) {
-    return {
-      ...(fields as Omit<BodyFields, "findings" | "treatments">),
-      findings: Array.isArray(independent.findings) ? independent.findings : [],
-      treatments: Array.isArray(independent.treatments) ? independent.treatments : null,
-    };
-  }
+  if (fields !== null) return fields as BodyFields;
   const detail = `The last review round of ${worktree} has no assessments, documents, and handoff from the independent review. Call review to record them.`;
   return { reason: "no-assessments", detail };
 };
@@ -577,13 +559,11 @@ const textOf = (value: unknown): string => (typeof value === "string" ? value : 
 const requiredLines = (stored: Record<string, unknown>, publicText: (value: string) => string): string[] => {
   const firsts = new Map<string, Record<string, unknown>>();
   const judgments = new Map<string, Record<string, unknown>>();
-  const outOfScope = new Map<string, unknown>();
   for (const review of listOf(stored, "reviews")) {
     const record = objectOf(review) ?? {};
     for (const entry of listOf(record, "required")) {
       const finding = objectOf(entry);
       if (typeof finding?.key === "string" && !firsts.has(finding.key)) firsts.set(finding.key, finding);
-      if (typeof finding?.key === "string" && Array.isArray(finding.out_of_scope)) outOfScope.set(finding.key, finding.out_of_scope);
     }
     const previous = listOf(objectOf(record.independent) ?? {}, "previous");
     for (let i = previous.length - 1; i >= 0; i--) {
@@ -594,11 +574,10 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
       const recheck = objectOf(entry);
       if (typeof recheck?.key === "string" && (recheck.state === "fixed" || recheck.state === "open")) {
         judgments.set(recheck.key, { ...recheck, rechecked: true });
-        if (Array.isArray(recheck.out_of_scope)) outOfScope.set(recheck.key, recheck.out_of_scope);
       }
     }
   }
-  const lines = [...firsts].map(([key, { side, problem, basis }]) => {
+  return [...firsts].map(([key, { side, problem, basis }]) => {
     const judgment = judgments.get(key);
     const state = judgment === undefined ? "unjudged" : String(judgment.state);
     const reason =
@@ -609,41 +588,7 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
           : textOf(problem);
     return `- reported by ${String(side)} / ${typeof basis === "string" ? basis : "review"} / ${state}: ${publicText(reason)}`;
   });
-  return [...lines, ...outOfScopeLines(firsts, outOfScope, publicText)];
 };
-
-const outOfScopeLines = (firsts: Map<string, Record<string, unknown>>, latest: Map<string, unknown>, publicText: (value: string) => string): string[] =>
-  [...firsts].flatMap(([key, { basis, problem }]) => {
-    const out_of_scope = latest.get(key);
-    if (basis !== "in-scope" || !Array.isArray(out_of_scope) || out_of_scope.length === 0) return [];
-    const places = (out_of_scope as Match[]).map(({ file, line, text }) => `${file}:${line}: ${JSON.stringify(text)}`).join("; ");
-    const count = `${out_of_scope.length} match${out_of_scope.length === 1 ? "" : "es"}`;
-    return [`- concern / preexisting (out of scope): ${publicText(textOf(problem))} The proof also has ${count} outside the changed lines and the functions that contain them, which this change leaves as they were: ${publicText(places)}.`];
-  });
-
-const UNRUNNABLE_AT: Record<string, "current" | "base"> = { "current-unrunnable": "current", "base-unrunnable": "base" };
-
-const concernLabelOf = (treated: Record<string, unknown> | null, publicText: (value: string) => string): string | null => {
-  if (treated === null) return "unproven";
-  const treatment = String(treated.treatment);
-  if (basisOf(treatment as Treatment) !== null) return null;
-  if (treatment === "scope-unrunnable" && typeof treated.scope_reason === "string") {
-    return `${treatment} (${publicText(treated.scope_reason.replace(/\s*\n\s*/g, " ").trim())})`;
-  }
-  const at = UNRUNNABLE_AT[treatment];
-  const reason = at === undefined ? undefined : objectOf(treated[at])?.reason;
-  return typeof reason === "string" ? `${treatment} (${reason})` : treatment;
-};
-
-const concernLines = (findings: unknown[], treatments: unknown[] | null, publicText: (value: string) => string): string[] =>
-  findings.flatMap((entry, index) => {
-    const finding = objectOf(entry);
-    if (finding === null || (treatments === null && finding.required === true)) return [];
-    const label = concernLabelOf(treatments === null ? null : objectOf(treatments[index]), publicText);
-    if (label === null) return [];
-    const { condition, problem, action } = finding;
-    return [`- concern / ${label}: ${publicText(textOf(condition))} Problem: ${publicText(textOf(problem))} Suggested action: ${publicText(textOf(action))}`];
-  });
 
 const documentLink = (repository: string, commit: string, path: string): string =>
   `https://github.com/${repository}/blob/${commit}/${path.split("/").map(encodeURIComponent).join("/")}`;
@@ -678,7 +623,7 @@ const NUL_ESCAPE = "\\u0000";
 
 const GITHUB_NUL = "\\^@";
 
-const bodyTextOf = (worktree: string, facts: PublishFacts, mediaAt = "HEAD"): { text: string; media: string[] } | Problem => {
+const bodyTextOf = (worktree: string, facts: PublishFacts, mediaAt = "HEAD"): BuiltBody | Problem => {
   const { stored, launch } = facts.prepared;
   const { issue, repository } = launch;
   const fields = bodyFieldsOf(worktree, stored);
@@ -691,7 +636,7 @@ const bodyTextOf = (worktree: string, facts: PublishFacts, mediaAt = "HEAD"): { 
   }
   const hidden = publicTextOf([worktree, ...repoRootOf(worktree)]);
   const publicText = (value: string): string => quoteReferences(hidden(value));
-  const findingLines = [...requiredLines(stored, publicText), ...concernLines(fields.findings, fields.treatments, publicText)];
+  const findingLines = requiredLines(stored, publicText);
   const commit = String(facts.head);
   const text = `${[
     `Closes #${issue}`,

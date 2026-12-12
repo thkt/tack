@@ -116,20 +116,17 @@ test("body lists each document with a link whose path segments are URI-encoded, 
   );
 });
 
-test("body lists the optional findings of the last round's independent review and leaves out those of the self review", () => {
+test("body omits optional findings from both reviews", () => {
   const f = committed(null, {
     self: { reply: shaped("self-1", [SELF_OPTIONAL]) },
     independent: { reply: shaped("ind-1", [{ ...UNQUOTED, location: "b.ts:3", condition: "c5", problem: "p5", action: "a5" }]) },
   });
-  assert.equal(
-    bodyText(f),
-    expectedBody({ commit: headOf(f), findings: ["- concern / unproven: c5 Problem: p5 Suggested action: a5"] }),
-  );
+  assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
 });
 
 const CONCERN = { location: "", condition: "c7", problem: "p7", action: "a7" };
 
-test("body labels each optional finding with its treatment, adds the reason of a proof that could not run, and leaves out a finding treated as required", () => {
+test("body omits optional treatments and failure reasons", () => {
   const f = committed();
   const unrunnable = (reason: string) => ({ verdict: "unrunnable", reason, output: "" });
   const failed = { verdict: "fails", output: "" };
@@ -143,20 +140,10 @@ test("body labels each optional finding with its treatment, adds the reason of a
       { treatment: "proven", quote_valid: false, current: failed, base: { verdict: "passes", output: "" } },
     ],
   }));
-  assert.equal(
-    bodyText(f),
-    expectedBody({
-      commit: headOf(f),
-      findings: [
-        "- concern / current-unrunnable (not-bun): c1 Problem: p7 Suggested action: a7",
-        "- concern / base-unrunnable (install): c2 Problem: p7 Suggested action: a7",
-        "- concern / preexisting: c3 Problem: p7 Suggested action: a7",
-      ],
-    }),
-  );
+  assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
 });
 
-test("body labels a scope-unrunnable finding with its scope reason on one line, newlines turned into blanks and internal paths omitted", () => {
+test("body omits scope failures", () => {
   const f = committed();
   const failed = { verdict: "fails", output: "" };
   rewriteLastIndependent(f, (independent) => ({
@@ -166,16 +153,10 @@ test("body labels a scope-unrunnable finding with its scope reason on one line, 
       { treatment: "scope-unrunnable", quote_valid: false, current: failed, base: failed, scope_reason: `git diff failed:\nfatal: bad object\r\n${worktreeOf(f)}/a.ts` },
     ],
   }));
-  assert.equal(
-    bodyText(f),
-    expectedBody({
-      commit: headOf(f),
-      findings: ["- concern / scope-unrunnable (git diff failed: fatal: bad object (internal path omitted)): c1 Problem: p7 Suggested action: a7"],
-    }),
-  );
+  assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
 });
 
-test("body labels the findings of a record without treatments unproven and leaves out the ones that record marked required", () => {
+test("body omits legacy findings without treatments", () => {
   const f = committed();
   rewriteLastIndependent(f, ({ treatments: _, ...independent }) => ({
     ...independent,
@@ -184,10 +165,7 @@ test("body labels the findings of a record without treatments unproven and leave
       { required: false, ...CONCERN, condition: "c2" },
     ],
   }));
-  assert.equal(
-    bodyText(f),
-    expectedBody({ commit: headOf(f), findings: ["- concern / unproven: c2 Problem: p7 Suggested action: a7"] }),
-  );
+  assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
 });
 
 const REPAIRED_JUDGMENTS = { "1-self-1": "fixed", "1-independent-1": "withdrawn" };
@@ -249,7 +227,7 @@ test("body labels a required finding of a record without basis as review", () =>
   );
 });
 
-test("body adds a preexisting out-of-scope concern after the required findings for an in-scope finding the self review reported and a later round fixed, naming each out-of-scope match", () => {
+test("body includes required fixes and omits their out-of-scope matches", () => {
   const f = acceptedAfterRepair();
   const outOfScope = [
     { file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 },
@@ -269,13 +247,12 @@ test("body adds a preexisting out-of-scope concern after the required findings f
       findings: [
         "- reported by self / in-scope / fixed: ind-2 saw 1-self-1 fixed",
         "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
-        '- concern / preexisting (out of scope): p1 The proof also has 2 matches outside the changed lines and the functions that contain them, which this change leaves as they were: a.ts:1: "console.log(1)"; ü/é.ts:4: "console.log(1)".',
       ],
     }),
   );
 });
 
-test("body takes the out-of-scope matches of an in-scope finding from the recheck of the last round that judged it, so a match a repair moved shows its new line", () => {
+test("body keeps the recheck result and omits the moved out-of-scope match", () => {
   const f = acceptedAfterRepair();
   rewriteLaunch(f, (stored) => {
     const [first, second, ...rest] = stored.reviews as Record<string, unknown>[];
@@ -288,8 +265,8 @@ test("body takes the out-of-scope matches of an in-scope finding from the rechec
     return { ...stored, reviews: [{ ...first, required }, { ...second, rechecks }, ...rest] };
   });
   const text = bodyText(f);
-  assert.ok(text.includes('- concern / preexisting (out of scope): p1 The proof also has 1 match outside the changed lines and the functions that contain them, which this change leaves as they were: a.ts:3: "console.log(1)".'), text);
-  assert.ok(!text.includes("a.ts:1:"), text);
+  assert.ok(text.includes("p1 gone."), text);
+  assert.ok(!text.includes("console.log"), text);
 });
 
 test("body omits the worktree path of a required finding's judgment reason and quotes its mention and Issue number as code", () => {
@@ -323,17 +300,14 @@ const withOutOfScope = (f: Fixture, change: Record<string, unknown>): void =>
     return { ...stored, reviews: [{ ...first, required }, ...rest] };
   });
 
-test("body omits the worktree path of an out-of-scope concern's problem and quotes the mentions and Issue numbers of its problem and its match as code", () => {
+test("body leaves the out-of-scope problem and match out of the public judgment", () => {
   const f = acceptedAfterRepair();
   withOutOfScope(f, {
     problem: `${worktreeOf(f)}/a.ts pings @someone about #7.`,
     out_of_scope: [{ file: "a.ts", text: "@someone #7", line: 1, end_line: 1 }],
   });
   const text = bodyText(f);
-  const line = text.split("\n").find((entry) => entry.startsWith("- concern / preexisting (out of scope):"));
-  assert.ok(line !== undefined, text);
-  assert.ok(line.includes("(internal path omitted) pings `@someone` about `#7`."), line);
-  assert.ok(line.includes('as they were: a.ts:1: "`@someone` `#7`".'), line);
+  assert.ok(!text.includes("@someone"), text);
   assert.ok(!text.includes(worktreeOf(f)), text);
 });
 
@@ -341,7 +315,7 @@ test("body omits the worktree path of an out-of-scope match's text", () => {
   const f = acceptedAfterRepair();
   withOutOfScope(f, { out_of_scope: [{ file: "a.ts", text: `load("${worktreeOf(f)}/a.ts")`, line: 1, end_line: 1 }] });
   const text = bodyText(f);
-  assert.ok(text.split("\n").some((entry) => entry.startsWith("- concern / preexisting (out of scope):")), text);
+  assert.ok(!text.includes("load("), text);
   assert.ok(!text.includes(worktreeOf(f)), text);
 });
 
@@ -515,7 +489,7 @@ test("body quotes a mention, an Issue number, and a reference to an Issue of ano
   for (const label of ["code", "requirements", "tests", "documentation"]) assert.ok(parts.includes(quoted(label)), `${label} in:\n${text}`);
   assert.ok(parts.includes(`- [README.md](https://github.com/owner/repo/blob/${head}/README.md) (proposal): ${quoted("reason")}`), text);
   assert.ok(parts.includes(`- ${quoted("step")}`), text);
-  assert.ok(parts.includes(`- concern / unproven: ${quoted("condition")} Problem: ${quoted("problem")} Suggested action: ${quoted("action")}`), text);
+  for (const label of ["condition", "problem", "action"]) assert.ok(!text.includes(quoted(label)), text);
 });
 
 test("body writes the NUL escape of a review text as the caret notation GitHub stores, and leaves no NUL escape", () => {

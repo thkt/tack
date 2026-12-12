@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { quoteReferences } from "../scripts/filing.ts";
+import { quoteReferences } from "../scripts/quote.ts";
 
 test("a cross-repository reference such as thkt/tack#83 leaves no #number outside code", () => {
   const quoted = quoteReferences("see thkt/tack#83 for the filing");

@@ -103,10 +103,10 @@ test("each unhyphenated reason appears as a double-quoted literal in a script", 
   }
 });
 
-test("the extraction finds 70 reasons, 68 hyphenated plus busy and disagreement", () => {
+test("the extraction finds 76 reasons, 74 hyphenated plus busy and disagreement", () => {
   const reasons = extractReasons();
-  assert.equal(reasons.length, 70);
-  assert.equal(reasons.filter((reason) => reason.includes("-")).length, 68);
+  assert.equal(reasons.length, 76);
+  assert.equal(reasons.filter((reason) => reason.includes("-")).length, 74);
 });
 
 test("every name on the not-a-reason list appears as a double-quoted literal in a script", () => {
@@ -116,4 +116,9 @@ test("every name on the not-a-reason list appears as a double-quoted literal in 
       `"${name}" is in no script`,
     );
   }
+});
+
+test("not-done from ready goes to the human without calling run", () => {
+  const row = tables.ja.split("\n").find((line) => line.startsWith("| `not-done` |"));
+  assert.ok(row?.includes("`ready` が返した場合も、人に示し、`run` を呼ばない"));
 });

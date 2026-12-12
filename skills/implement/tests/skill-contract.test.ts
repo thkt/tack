@@ -78,11 +78,15 @@ test("the skill tells the session to call launch.ts with the sandbox off", () =>
   for (const { name, skill } of sides) assert.ok(skill.includes("sandbox の外で呼ぶ"), `${name}: SKILL.md does not turn the sandbox off`);
 });
 
-test("the publish reference comments, watches CI, and switches to ready in that order, without editing the body", () => {
+test("the publish reference comments before calling launch.ts ready", () => {
   for (const { name, dir } of sides) {
     const publish = readFileSync(join(dir, "references", "publish.md"), "utf8");
-    assert.ok(!publish.includes("gh pr edit"), `${name}: publish.md edits the body`);
-    const positions = ["gh pr comment", "gh pr checks", "gh pr ready"].map((command) => publish.indexOf(command));
+    for (const command of ["gh pr edit", "gh pr checks", "gh pr ready"]) {
+      assert.ok(!publish.includes(command), `${name}: publish.md calls ${command}`);
+    }
+    const usage = spawnSync(process.execPath, [join(dir, "scripts", "launch.ts")], { encoding: "utf8" });
+    assert.match(usage.stderr, /^ +launch\.ts ready --worktree <abs path>$/m);
+    const positions = ["gh pr comment", "launch.ts ready --worktree"].map((command) => publish.indexOf(command));
     assert.ok(positions.every((position) => position >= 0), `${name}: publish.md lost a command: ${positions}`);
     assert.deepEqual([...positions].sort((a, b) => a - b), positions, `${name}: publish.md runs the commands out of order`);
   }

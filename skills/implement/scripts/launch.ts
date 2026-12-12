@@ -13,7 +13,7 @@ import { digestOf, gateAt, isProvider, type Launch, publishTargetOf, REMOTE, rem
 import { capture, endCapture } from "./capture.ts";
 import { endProofs } from "./proof.ts";
 import { agree, continueWork, implement, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
-import { body, publish, publishable, published } from "./publish.ts";
+import { body, publish, publishable, published, ready } from "./publish.ts";
 import { sweepAgeOf, sweepPlacesOf, sweepTempDirs } from "./sweep-temp-dirs.ts";
 
 export const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
@@ -192,6 +192,7 @@ const HELD_ACTIONS: Record<string, HeldAction> = {
   published: { flags: WORKTREE_FLAGS, act: published, starts: true },
   body: { flags: WORKTREE_FLAGS, act: body },
   capture: { flags: WORKTREE_FLAGS, act: capture, starts: true },
+  ready: { flags: WORKTREE_FLAGS, act: ready, starts: true },
   publish: { flags: WORKTREE_FLAGS, act: publish, starts: true },
 };
 

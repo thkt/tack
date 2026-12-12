@@ -40,7 +40,7 @@
 | --- | --- |
 | `requirements-changed` | 合意した版の後に、Issue の題、本文、state が変わった。人が合意した変更なら、`agree` を呼んでから `run` を呼ぶ。そうでなければ、`/scoping` へ戻す |
 | `child-failed` `review-failed` | 子の session が、結果を返さなかった。`detail` を人に示す。呼び直すかを、人が決める |
-| `not-done` | worktree に commit していない変更が残っているか、積む先の上に commit が無い。`detail` が `continue round` で始まる場合は、実装の session が、同じ tree のまま commit を済ませられなかった。人に示す。`publishable`、`publish`、`published`、`body` が返した場合も、人に示し、`run` を呼ばない。他の場合は、`run` を呼ぶ。`run` が、実装の session に続きを行わせ、その turn の後に `launch.ts` が変更を commit する |
+| `not-done` | worktree に commit していない変更が残っているか、積む先の上に commit が無い。`detail` が `continue round` で始まる場合は、実装の session が、同じ tree のまま commit を済ませられなかった。人に示す。`publishable`、`publish`、`published`、`body`、`ready` が返した場合も、人に示し、`run` を呼ばない。他の場合は、`run` を呼ぶ。`run` が、実装の session に続きを行わせ、その turn の後に `launch.ts` が変更を commit する |
 | `check-failed` | 単独で呼んだ `implement`、`repair`、`reread` の検査が落ちたら、検査ができる状態で `run` を呼ぶ。`run` が `continue` で修正を試みる。`run` が止まった場合と、直接呼んだ `continue` が止まった場合、失敗後に検査ができなくなった場合は、`launch.json` の `checks` の末尾の `log_tail` を人に示し、判断があるまで再試行しない。検査の定義や lockfile が消えていたら、検査の復旧か要求の見直しを相談する。人が再試行を選んだら、検査ができる状態で `continue` を直接呼び、検査が通ってから `run` を呼ぶ |
 | `worktree-unreadable` | worktree の git の状態を読めない。`detail` を人に示す |
 | `disagreement` `not-converging` | 修理とレビューが、同じ指摘で進まない。`run` の `required` を人に示し、要求、範囲、権限についての判断を仰ぐ。判断は、`/scoping` の手順で Issue の本文へ書く。本文が変わったら、`agree` と `run` を呼ぶ。本文が変わった巡では、証明を持つ指摘のうち `quote` が空でないものも、レビュー役が判定する。`quote` が空の証明の指摘は、本文を変えても `launch.ts` が証明で判定し続ける。その指摘が残るときは、人が引き取るか、`implement --fresh` で始め直す |
@@ -65,6 +65,12 @@
 | `commit-mismatch` | `HEAD` が、受理された tree を持たないか、親が違う。受理された worktree を、変えずに 1 つの commit にする。親は、始めての公開では base の commit、公開の後では最後に公開した commit である |
 | `no-assessments` | 最後のレビューの記録が、PR の本文に載せる field を持たない。`review` を直に呼び、新しい巡の記録を作る |
 | `media-path-unsupported` | media の path が、PR の本文に書けない文字を持つ。撮影の定義を変えるかは、人が決める |
+| `not-published` | `HEAD` の公開の記録がない。`publish` を呼ぶ |
+| `closes-mismatch` | PR が閉じる Issue が、今回の Issue の 1 件だけでない。PR の本文を書き換えない。人が決める |
+| `no-checks` | check が 1 つも報告されていない。ready に切り替えない。draft のまま、check が報告されなかったことを人に伝えて終わる |
+| `checks-pending` | CI が終わっていない。終わるのを待って、`ready` を呼び直す |
+| `checks-failed` | CI が落ちた。draft のまま保つ。失敗した check の log から原因を調べる。成果物が原因なら、SKILL.md § 既存 PR の修正で直す。CI の環境が原因なら、人に伝える |
+| `ready-failed` | `gh pr ready` が落ちたか、切り替えた後も PR が draft のままである。`detail` の出力を人に示す。`gh pr view` で PR の状態を確かめてから、`ready` を呼び直す |
 | `already-published` | `HEAD` は、もう公開してある。CI の確認と、ready への切り替えに進む |
 | `already-pushed` | commit は push してあり、公開の記録がない。`publish` を呼ぶ |
 | `branch-pr-exists` | 同じ branch の PR が、もうある。この起動が作った PR なら、`published` を呼ぶ。そうでなければ、人が決める |

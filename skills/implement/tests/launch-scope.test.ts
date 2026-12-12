@@ -8,7 +8,7 @@ import { type Match, runProof } from "../scripts/proof.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
 import { scopeOf } from "../scripts/scope.ts";
 import { basisOf, type Finding, treat, type Treated } from "../scripts/treatments.ts";
-import { git, useLaunchFixture } from "./_launch-fixture.ts";
+import { CLEAN, commitFile, fakeClaude, fakeReviewer, fixture, git, lastReview, prepare, reviewOut, run, SESSION_REPLY, shaped, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -98,6 +98,26 @@ test("a base match on another line of the function whose line the change edited 
   assert.equal(treated.treatment, "in-scope");
   assert.deepEqual(treated.in_scope, [{ file: "one.ts", text: "one(n)", line: 3, end_line: 3 }]);
   assert.deepEqual(treated.out_of_scope, [{ file: "other.ts", text: "one(9)", line: 1, end_line: 1 }]);
+});
+
+test("a required finding preserves mixed matches in order, including repeated matches on the same line", () => {
+  const f = fixture();
+  const original = "mixed(0); mixed(0);\nmixed(1); mixed(1);\nmixed(2);\nmixed(3);\n";
+  const edited = original.replaceAll(/mixed\([13]\);$/gm, "$& extra();");
+  commitFile(f.repo, "mixed.ts", original);
+  git(f.repo, "push", "-q", "origin", "main");
+  assert.equal(prepare(f).status, 0);
+  fakeClaude(f, `printf '%s' '${edited}' > mixed.ts\n${SESSION_REPLY}`);
+  assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ ...findingOf(callRule("mixed")) }]) } });
+  const result = reviewOut(f);
+  assert.equal(result.verdict, "rejected");
+  const [required] = result.required;
+  assert.equal(required.basis, "in-scope");
+  const match = (line: number) => ({ file: "mixed.ts", text: `mixed(${line - 1})`, line, end_line: line });
+  assert.deepEqual(required.in_scope, [match(2), match(2), match(4)]);
+  assert.deepEqual(required.out_of_scope, [match(1), match(1), match(3)]);
+  assert.deepEqual(lastReview(f).required, [required]);
 });
 
 test("in_scope and out_of_scope split the matches of the current tree without overlap", async () => {

@@ -103,7 +103,7 @@ const publishFactsOf = (worktree: string): PublishFacts | Problem => {
   const prepared = preparedAt(worktree);
   if (prepared === null) return { reason: "not-prepared", detail: notPrepared(worktree) };
   const { stored, launch } = prepared;
-  const next = nextOf(worktree);
+  const next = nextOf(worktree, prepared);
   if (next.kind === "stop") return { reason: next.reason, detail: next.detail };
   if (next.kind === "call") {
     const detail = `run would call ${next.action} next for ${worktree}, so the current working tree has no accepted review against the agreed Issue. Call run first.`;
@@ -333,10 +333,12 @@ const unattachedOf = (built: string, actual: string, media: string[]): string[] 
   return actual.slice(actualAt) === built.slice(builtAt) ? unattached : null;
 };
 
+type BuiltBody = { text: string; media: string[] };
+
 const publishedPullOf = (
   worktree: string,
   facts: PublishFacts,
-  mediaAt = "HEAD",
+  sent?: BuiltBody,
 ): { pull: Record<string, unknown>; body: string } | Problem => {
   const found = selectedPullOf(worktree, facts);
   if ("reason" in found) return found;
@@ -347,7 +349,7 @@ const publishedPullOf = (
     const detail = `The pull request ${pull.html_url} still has the published commit ${last.commit} as its head. Push the commit ${facts.head} to the branch ${branch} of ${REMOTE}, then call again.`;
     return { reason: "not-pushed", detail };
   }
-  const built = bodyTextOf(worktree, facts, mediaAt);
+  const built = sent ?? bodyTextOf(worktree, facts);
   if ("reason" in built) return built;
   const unattached = typeof pull.body === "string" ? unattachedOf(built.text, pull.body, built.media) : null;
   const differing = [...differingOf(pull, facts, facts.head), ...(unattached === null ? ["body"] : [])];
@@ -409,7 +411,7 @@ const commandFailure = (reason: string, command: string, run: SpawnSyncReturns<s
   detail: `${command} exited ${run.status ?? run.signal}: ${stderrOf(run)}`,
 });
 
-const pushedPullOf = (worktree: string, facts: PublishFacts, built: { text: string; media: string[] }): { pull: Record<string, unknown> } | Problem => {
+const pushedPullOf = (worktree: string, facts: PublishFacts, built: BuiltBody): { pull: Record<string, unknown> } | Problem => {
   const found = selectedPullOf(worktree, facts);
   if ("reason" in found) return found;
   const { pull } = found;
@@ -451,7 +453,7 @@ const editPull = (worktree: string, number: unknown, repository: string, text: s
 
 interface Sharing {
   title: string;
-  built: { text: string; media: string[] };
+  built: BuiltBody;
   pull: Record<string, unknown> | null;
   pushed: boolean;
 }
@@ -506,7 +508,7 @@ export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
   const shared = sharePull(worktree, facts, { title, built, pull: existing.pull, pushed });
   if ("reason" in shared) return stop(shared);
 
-  const confirmed = publishedPullOf(worktree, facts, commit);
+  const confirmed = publishedPullOf(worktree, facts, built);
   if ("reason" in confirmed) return stop(withSentence(confirmed, PUBLISHED_AFTER_CONFIRMATION));
   const result = recordPublication("publish", facts, confirmed.pull, confirmed.body);
   return { ...result, pushed, created: shared.created, attached: shared.attached };
@@ -621,7 +623,7 @@ const NUL_ESCAPE = "\\u0000";
 
 const GITHUB_NUL = "\\^@";
 
-const bodyTextOf = (worktree: string, facts: PublishFacts, mediaAt = "HEAD"): { text: string; media: string[] } | Problem => {
+const bodyTextOf = (worktree: string, facts: PublishFacts, mediaAt = "HEAD"): BuiltBody | Problem => {
   const { stored, launch } = facts.prepared;
   const { issue, repository } = launch;
   const fields = bodyFieldsOf(worktree, stored);

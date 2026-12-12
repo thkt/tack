@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { preparedAt } from "../scripts/launch-state.ts";
+import { nextOf } from "../scripts/rounds.ts";
 import {
   ASSESSMENTS,
   ASSET_A,
@@ -489,4 +491,38 @@ test("a stale digest stops even when the same commit was already published", () 
   assertStopped(publish(f, {}, digest), "body-changed");
   assert.equal(publicationCount(f), 1);
   assertStopped(publish(f), "already-published");
+});
+
+test("publish confirms the sent body and attachments even if a later media diff fails", () => {
+  const f = twoMedia();
+  const gitPath = join(f.bin, "git");
+  const failDiff = 'if [ "$1" = diff ] && [ -f "$LOGS/uploaded" ]; then exit 1; fi';
+  writeFileSync(gitPath, readFileSync(gitPath, "utf8").replace("#!/bin/sh", `#!/bin/sh\n${failDiff}`));
+  fakePublishGh(f, { during: { call: "edit", index: 1, shell: 'touch "$LOGS/uploaded"' } });
+  const reviewed = bodyText(f);
+  const digest = sha256(bothAttached(reviewed));
+  const result = publish(f, {}, sha256(reviewed));
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(outputOf(result).body_digest, digest);
+  assert.deepEqual(publicationsOf(f).map((entry) => entry.body_digest), [digest]);
+  assertStopped(published(f), "pr-mismatch");
+  assert.equal(publicationCount(f), 1);
+});
+
+test("acceptance uses the prepared review while a new body action sees a replacement record", () => {
+  const f = committed();
+  const worktree = worktreeOf(f);
+  fakePublishGh(f);
+  const prepared = preparedAt(worktree);
+  assert.ok(prepared);
+  rewriteLaunch(f, (stored) => ({ ...stored, reviews: [] }));
+  const before = process.env.PATH;
+  try {
+    process.env.PATH = `${f.bin}:${before}`;
+    assert.deepEqual(nextOf(worktree, prepared), { kind: "done" });
+  } finally {
+    process.env.PATH = before;
+  }
+  assertStopped(writeBody(f), "not-accepted");
+  assert.deepEqual(launchRecord(worktree).reviews, []);
 });

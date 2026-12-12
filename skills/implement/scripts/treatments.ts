@@ -151,10 +151,14 @@ export const treat = async (
   if (introducedMatches(atBase.matches ?? [], matches).length > 0) return as("proven", current, atBase);
   const found = await scope();
   if ("failed" in found) return { ...as("scope-unrunnable", current, atBase), scope_reason: found.failed };
-  const changed = found.scope;
-  const inScope = matches.filter((match) => isInScope(changed, match));
+  const inScope: Match[] = [];
+  const outOfScope: Match[] = [];
+  for (const match of matches) {
+    if (isInScope(found.scope, match)) inScope.push(match);
+    else outOfScope.push(match);
+  }
   if (inScope.length === 0) return as("out-of-scope", current, atBase);
-  return { ...as("in-scope", current, atBase), in_scope: inScope, out_of_scope: matches.filter((match) => !isInScope(changed, match)) };
+  return { ...as("in-scope", current, atBase), in_scope: inScope, out_of_scope: outOfScope };
 };
 
 export const basisOf = (treatment: Treatment): Basis | null =>

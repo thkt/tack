@@ -948,8 +948,7 @@ const reviewOrContinue = (worktree: string, prepared: Prepared, previous: StepAc
   return { kind: "call", action: "continue" };
 };
 
-export const nextOf = (worktree: string, run?: { previous: StepAction | null }): Next => {
-  const prepared = preparedAt(worktree);
+export const nextOf = (worktree: string, prepared: Prepared | null, run?: { previous: StepAction | null }): Next => {
   if (prepared === null) return { kind: "stop", reason: "not-prepared", detail: notPrepared(worktree) };
   const { gate, stored, launch } = prepared;
   if (implementStateOf(stored) !== "finished") return { kind: "call", action: "implement" };
@@ -1061,7 +1060,7 @@ export const runRounds = async (call: WorktreeCall): Promise<Result> => {
   const steps: Record<string, unknown>[] = [];
   let previous: StepAction | null = null;
   for (;;) {
-    const next = nextOf(worktree, { previous });
+    const next = nextOf(worktree, preparedAt(worktree), { previous });
     if (next.kind !== "call") return runOutput(worktree, steps, provider, next);
     if (next.action === previous) {
       const detail = `${previous} succeeded without advancing launch.json, and the next step would call ${previous} again.`;

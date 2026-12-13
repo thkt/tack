@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -290,4 +291,23 @@ test("bold check skips fenced blocks and inline code, and accepts a lone asteris
       assert.deepEqual(boldViolations(root), []);
     },
   );
+});
+
+test("code comments in skills and hooks are lint or type directives", () => {
+  for (const language of ["TypeScript", "JavaScript"]) {
+    const rule = {
+      id: "directive-only-comments",
+      language,
+      severity: "error",
+      message: "Keep only lint and type directives in code comments.",
+      rule: {
+        kind: "comment",
+        not: { regex: String.raw`^//(/\s*<reference\s+[^>]+/>$|\s*(@ts-(expect-error|ignore|check|nocheck)|oxlint-(disable(-next-line|-line)?|enable))\b)` },
+      },
+    };
+    const result = spawnSync(join(REPO_ROOT, "node_modules/.bin/ast-grep"), [
+      "scan", "--inline-rules", JSON.stringify(rule), "skills", "hooks",
+    ], { cwd: REPO_ROOT, encoding: "utf8" });
+    assert.equal(result.status, 0, result.error?.message || result.stdout + result.stderr);
+  }
 });

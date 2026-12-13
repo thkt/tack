@@ -5,7 +5,7 @@ description: Find past decisions, recurring problems and context for unfamiliar 
 
 # use-cli-recall
 
-Search unfamiliar files locally with `ugrep` or `bfs` and in both histories. Use `recall search --file <path>` for Claude and `recall search <identifier> --source codex` for Codex. For topics start with `recall search <query>`. Retry capped results with `--limit 20`, gaps with distinctive names, synonyms and separate Japanese and English queries. Follow renames after verifying scope.
+Check local files and both histories using `recall search --file <path>` for Claude and `recall search <identifier> --source codex` for Codex. Retry capped results with `--limit 20`, gaps with distinctive names, synonyms and separate Japanese and English queries. Follow renames after verifying scope.
 
 Verify the original before citing. Run the returned inspect command for one exchange. For decisions, conflicts or gaps, read relevant sessions in full with `recall show <session-id>`. Check dates, corrections and reversals.
 

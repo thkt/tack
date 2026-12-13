@@ -46,10 +46,19 @@ export function check(ref?: string) {
 export function trace(path: string, term: string) {
   const commit = git("--literal-pathspecs", "log", "--follow", "--diff-filter=A", "-1", "--format=%H", "--", path);
   const added = commit ? git("diff-tree", "--root", "--no-commit-id", "--diff-filter=A", "-r", "--name-only", "-z", commit).split("\0").filter(Boolean) : [];
-  const matches = spawnSync("git", ["grep", "-n", "-I", "-F", "--untracked", "-e", term, "--"], { encoding: "utf8" });
+  const grep = ["--literal-pathspecs", "grep", "-I", "--untracked"];
+  const matches = spawnSync("git", [...grep, "-n", "-F", "-e", term, "--"], { encoding: "utf8" });
   if (matches.status !== 0 && matches.status !== 1) throw new Error(matches.error?.message || matches.stderr);
   const references = matches.stdout.split("\n").filter(Boolean);
   const facts = { commit: commit || null, added, references };
+  let gap: string | undefined;
+  if (!references.length) {
+    const sample = spawnSync("git", [...grep, "-h", "-m1", "-e", "[^[:space:]]", "--", path], { encoding: "utf8" });
+    const known = sample.stdout?.trim().slice(0, 120);
+    if (!known || sample.status !== 0 || spawnSync("git", [...grep, "-q", "-F", "-e", known, "--", path]).status !== 0) {
+      gap = "Empty reference search could not be verified against a known match.";
+    }
+  }
   if (!commit) return { ...facts, gap: "Introduction not found in local history." };
   const source = remoteRepository(process.cwd());
   if ("reason" in source) return { ...facts, gap: source.detail };
@@ -65,7 +74,7 @@ export function trace(path: string, term: string) {
         return { ...pr, gap: String(error) };
       }
     });
-    return { ...facts, pulls: linked };
+    return { ...facts, pulls: linked, gap };
   } catch (error) {
     return { ...facts, gap: String(error) };
   }

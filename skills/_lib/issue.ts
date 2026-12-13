@@ -2,11 +2,12 @@ import { outputOf, parseObject, runQuiet } from "./repository.ts";
 
 const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
 
+export const issuePrefixes = Object.keys(TYPE_BY_PREFIX).map((key) => `[${key[0].toUpperCase()}${key.slice(1)}]`);
+
 export function issueDraftOf(title: string, body: unknown): { type: string } | { reason: string; detail: string } {
   const prefix = (/^\[(\w+)\]/.exec(title)?.[1] ?? "").toLowerCase();
   if (!Object.hasOwn(TYPE_BY_PREFIX, prefix)) {
-    const accepted = Object.keys(TYPE_BY_PREFIX).map((key) => `[${key[0].toUpperCase()}${key.slice(1)}]`);
-    return { reason: "issue-untyped", detail: `Start the Issue title with one of ${accepted.join(", ")}.` };
+    return { reason: "issue-untyped", detail: `Start the Issue title with one of ${issuePrefixes.join(", ")}.` };
   }
   if (typeof body !== "string") return { reason: "issue-unreadable", detail: "Missing Issue body." };
   if (!body.trim()) return { reason: "issue-empty", detail: "The Issue body is empty." };
@@ -15,6 +16,7 @@ export function issueDraftOf(title: string, body: unknown): { type: string } | {
 
 const CITED_EXACTLY = "範囲";
 const CITED_PREFIXES = ["完了条件", "不変条件", "状態と遷移"];
+export const optionalIssueHeadings = CITED_PREFIXES.slice(1);
 const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
 const FENCE = /^(```|~~~)/;
 const ONLY_TABLE_MARKS = /^[|\-:\s]*$/;

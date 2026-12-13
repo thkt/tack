@@ -21,7 +21,7 @@ For ordinary pages run `bun scripts/fetch.ts <url>`. If only direct Scout calls 
 
 ## Source-specific steps
 
-- GitHub — Use a matching checkout or `gh repo view OWNER/REPO`. For blobs and trees resolve the complete ref, including slashes, to a commit. Read contents at that SHA with `gh api` (raw for files). Count blank lines (`nl -ba FILE | sed -n '4,8p'`) and cite the commit permalink with the requested range.
+- GitHub — Use a matching checkout or `gh repo view OWNER/REPO`. For blobs and trees resolve the complete ref, including slashes, to a commit. Read contents at that SHA with `gh api` (raw for files). Count blank lines and cite the commit permalink with the requested range.
 - GitHub wiki — `scout fetch --raw https://raw.githubusercontent.com/wiki/<owner>/<repo>/<Page>.md`.
 - GitLab — `scout fetch https://gitlab.com/<owner>/<repo>/-/raw/<ref>/<path>`.
 - Slack — Use Slack MCP. Find missing parents by exact permalink. Page through `slack_read_thread` with channel ID and parent `thread_ts` until the reply timestamp matches. Report missing access.
@@ -32,6 +32,6 @@ For ordinary pages run `bun scripts/fetch.ts <url>`. If only direct Scout calls 
 ## X
 
 1. For articles try `xr article <URL>`. For exit 2 or posts, save `xr tweet <URL> --thread` as temporary YAML and check success.
-2. Run `bun scripts/thread.ts <URL> < thread.yaml` for the author’s posts in order. If selection fails, report it and read the target directly.
+2. Run `bun scripts/thread.ts <URL> < thread.yaml`. If selection fails, report it and read the target directly.
 3. For trailing `t.co` links or unclear references, use `xr tweet <URL>` on that post to check images and quotes.
 4. For speech use `xr tweet <URL> --transcribe`. Allow 600 seconds per download before conversion and transcription. On failure, timeout or missing dependencies, use the post text and report speech as unverified.

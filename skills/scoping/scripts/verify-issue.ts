@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nonEmpty, objectOf, remoteProblem, repositoryInfoOf } from "../../_lib/repository.ts";
 import { check, packageInfo, trace } from "./investigate.ts";
-import { issueDraftOf, openDraftOf, requirementsOf, viewIssue } from "../../_lib/issue.ts";
+import { issueDraftOf, issuePrefixes, openDraftOf, optionalIssueHeadings, requirementsOf, viewIssue } from "../../_lib/issue.ts";
 
 const args = process.argv.slice(2);
 const [operation, repo, parameter] = args;
@@ -26,6 +26,7 @@ const usage = new Map([
 ]);
 const help = [
   "bun verify-issue.ts",
+  "  --help",
   ...Array.from(usage, ([flag, params]) => `  ${flag} ${params}`),
   "  OWNER/REPO ISSUE_URL TITLE BODY_FILE",
   "Omit REF to fetch the default branch. Inspect the script, workflow triggers and job conditions at the returned commit.",
@@ -33,8 +34,10 @@ const help = [
   "--trace follows PATH to its introduction, lists co-added files, PRs and closing Issue references, and searches the checkout for literal TERM.",
   "For publication append --save to --search or --view. Review target and snapshot, then append TITLE BODY_FILE to args only after approval.",
   "Keep the returned temporary directory until verification finishes, then remove it.",
+  "Title prefixes: " + issuePrefixes.join(", "),
   "--draft accepts incomplete plans. --handoff requires an OPEN Issue with a typed title and both required sections.",
   ...requirementsOf("").missing_sections.map(name => "## " + name),
+  "Optional sections: " + optionalIssueHeadings.map(name => "## " + name).join(", "),
   "VIEW, SEARCH and TARGET are paths to unchanged JSON snapshots. Quote multiword arguments. Use raw Markdown in BODY_FILE.",
   "Only --create and --edit write to GitHub. Confirm approval and Issue access first. Only add a missing title prefix on edit.",
   "--target also accepts ACTOR PERMISSION DEFAULT_BRANCH after OWNER/REPO to recheck access details.",
@@ -114,9 +117,10 @@ function view(number: string) {
   return validateIssue(repo, issue, `https://github.com/${repo}/issues/${number}`);
 }
 
-function readback(repository: string, url: string, title: string, body: string) {
+function readback(repository: string, url: string, title: string, body: string, expectedState?: string) {
   checkUrl(repository, url);
   const issue = validateIssue(repository, readIssueData(["view", url, "--json", issueFields]), url);
+  if (expectedState && issue.state !== expectedState) throw new Error(`State mismatch for ${url}.`);
   if (issue.title !== title) throw new Error(`Title mismatch for ${url}.`);
   if (issue.body !== body) throw new Error(`Body mismatch for ${url}.`);
   return { url: issue.url, state: issue.state };
@@ -140,7 +144,7 @@ function publish(edit: boolean, title: string, body: string) {
   try {
     if (result.status !== 0 || !url) throw new Error(result.error?.message || result.stderr || "Missing Issue URL.");
     if (reported && reported !== url) throw new Error(`Unexpected publication URL: ${reported}`);
-    return readback(repo, url, title, body);
+    return readback(repo, url, title, body, "state" in current ? current.state : "OPEN");
   } catch (error) {
     throw new Error(`Publication unverified for ${url || repo}. Inspect GitHub before retrying. ${error}`);
   }

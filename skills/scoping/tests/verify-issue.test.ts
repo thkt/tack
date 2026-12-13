@@ -173,6 +173,7 @@ else if (op === "list") {
   if (op === "create") issues.push(issue);
   if (args.includes("--title")) issue.title = value("--title");
   issue.body = readFileSync(0, "utf8");
+  if (process.env.FLIP_STATE) issue.state = issue.state === "OPEN" ? "CLOSED" : "OPEN";
   writeFileSync("live", JSON.stringify(issues));
   console.log(issue.url);
   if (process.env.FAIL_WRITE) process.exit(1);
@@ -189,7 +190,7 @@ else if (op === "list") {
   const search = () => snapshot("search", ["--search", repository, "form input"]);
   const view = () => snapshot("view", ["--view", repository, "12"]);
   const create = (env = {}) => run(["--create", repository, "target", "search", title, "draft.md"], env);
-  const edit = (next = title) => run(["--edit", repository, "12", "target", "view", next, "draft.md"]);
+  const edit = (next = title, env = {}) => run(["--edit", repository, "12", "target", "view", next, "draft.md"], env);
   const handoff = () => run(["--handoff", repository, "12"]);
   return { search, view, create, edit, handoff, live, save, run };
 }
@@ -265,6 +266,21 @@ test("edit preserves intervening changes and only adds a missing title prefix", 
     writeFileSync(join(home, "draft.md"), "Second");
     assert.equal(edit().status, 0);
     assert.equal(live()[0].body, "Second");
+  });
+});
+
+test("publication cannot confirm a closed creation or an edit that changed state", () => {
+  withTempHome(home => {
+    const { search, view, create, edit, live } = publication(home);
+    search();
+    view();
+    const env = { FLIP_STATE: "1" };
+    for (const result of [create(env), edit(title, env)]) {
+      assert.notEqual(result.status, 0);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /Publication unverified.*State mismatch/);
+    }
+    assert.deepEqual(live().map((issue: typeof original) => issue.state), ["OPEN", "CLOSED"]);
   });
 });
 

@@ -11,6 +11,10 @@ const skill = readFileSync(join(root, "skills", "implement", "SKILL.md"), "utf8"
 
 const scoping = readFileSync(join(root, "skills/scoping/SKILL.md"), "utf8");
 
+const result = spawnSync(process.execPath, ["skills/scoping/scripts/verify-issue.ts", "--help"], { cwd: root, encoding: "utf8" });
+assert.equal(result.status, 0, result.stderr);
+const help = result.stdout;
+
 function includesAll(doc, phrases) {
   for (const phrase of phrases) assert.ok(doc.includes(phrase), `Missing: ${phrase}`);
 }
@@ -31,7 +35,7 @@ test("scoping separates evidence of need from proposed goals and technical findi
 });
 
 test("trace changed behavior and investigate an unknown cause before agreeing to a fix", () => {
-  includesAll(scoping, ["--trace", "git log -S", "git blame", "linked PR and Issue", "known match", "official docs", "same template", "failure mechanism", "disposable worktree"]);
+  includesAll(scoping, ["--trace", "git log -S", "git blame", "linked PR and Issue", "same template", "failure mechanism", "disposable worktree"]);
   includesAll(scoping, ["failing input", "causal `file:line`", "before agreeing on a fix", "scope an investigation", "PR body", "PR reviewer"]);
 });
 
@@ -39,13 +43,11 @@ test("new libraries require a human decision and a verified dependency", () => {
   const global = readFileSync(join(root, "global/AGENTS.md"), "utf8");
   includesAll(global, ["足すかは人が決める", "記憶から書かず"]);
   includesAll(scoping, ["standard APIs", "installed libraries"]);
-  includesAll(scoping, ["--package", "user decides", "official docs", "install scripts disabled", "offline", "lockfile", "default branch", "Record the commit"]);
+  includesAll(scoping, ["--package", "install scripts disabled", "offline", "lockfile", "default branch", "Record the commit"]);
 });
 
 test("the headings advertised by the CLI make draft requirements quotable", () => {
-  const result = spawnSync(process.execPath, ["skills/scoping/scripts/verify-issue.ts", "--help"], { cwd: root, encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  const headings = result.stdout.match(/^## .+$/gm);
+  const headings = help.match(/^## .+$/gm);
   assert.deepEqual(headings, ["## 範囲", "## 完了条件"]);
   const example = headings.map((heading, index) => heading + "\n- Requirement " + index).join("\n");
   const { missing_sections, citable_lines } = requirementsOf(example);
@@ -53,14 +55,15 @@ test("the headings advertised by the CLI make draft requirements quotable", () =
   assert.deepEqual(citable_lines, ["- Requirement 0", "- Requirement 1"]);
   for (const line of citable_lines) assert.ok(quoteValidIn(example, line.slice(2)), line);
   for (const heading of ["## 不変条件", "## 状態と遷移"]) {
-    assert.ok(scoping.includes(heading));
+    assert.ok(help.includes(heading));
     assert.ok(quoteValidIn(heading + "\n- Keep input", "Keep input"));
   }
-  includesAll(scoping, ["--check", "--draft", "citable_lines", "--save"]);
+  includesAll(scoping, ["--check", "--draft", "citable_lines"]);
 });
 
 test("scoping uses the reviewed search or Issue and confirmed target for publication", () => {
-  includesAll(scoping, ["--help", "--view", "--search", "--create", "--edit", "snapshot and target"]);
+  for (const flag of scoping.match(/--[a-z][a-z-]*/g) ?? []) assert.ok(help.includes(flag), flag);
+  includesAll(scoping, ["--help", "--view", "--search", "snapshot and target"]);
   assert.doesNotMatch(scoping, /gh issue (create|edit)/);
 });
 
@@ -72,7 +75,7 @@ test("scoping gives the full workflow within 100 body lines", () => {
 });
 
 test("each documented Issue title produces the expected branch type", () => {
-  const prefixes = [...scoping.matchAll(/`(\[\w+\])`/g)].map(match => match[1]);
+  const prefixes = help.match(/\[\w+\]/g) ?? [];
   const untyped = issueDraftOf("Example", "Body");
   assert.equal(untyped.reason, "issue-untyped");
   assert.deepEqual(untyped.detail.match(/\[\w+\]/g).sort(), prefixes.sort());

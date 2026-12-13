@@ -37,7 +37,13 @@ test("trace finds the introduction, files added together, linked PRs and literal
   assert.deepEqual(found.references, ["README.md:1:a.b"]);
   assert.equal(found.pulls[0].body, "Closes #21");
   assert.deepEqual(found.pulls[0].issues, [{ number: 21 }]);
-  assert.deepEqual(trace("absent").references, []);
+  const absent = trace("absent");
+  assert.deepEqual(absent.references, []);
+  assert.equal(absent.gap, undefined);
+  git(f.repo, "rm", "-q", "new file.ts");
+  const removed = trace("absent");
+  assert.match(removed.gap, /known match/);
+  assert.deepEqual(removed.pulls, found.pulls);
 });
 
 test("package inspection separates installed and registry versions without installation", () => {

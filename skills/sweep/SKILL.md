@@ -5,8 +5,8 @@ description: Inspect a repository or path from one angle. Report findings, evide
 
 # /sweep
 
-Run [inspect.ts](scripts/inspect.ts) with Bun from the target repo. Use one preset or `--focus` with the user's exact wording, optionally followed by a path. With no focus, run without arguments and offer the returned lenses or a custom focus. Ask the user to resolve multiple choices. Use `path_hint` only for an intended path. Stop on inspection failure and explain why.
+Run [inspect.ts](scripts/inspect.ts) with Bun from the target repo. With no focus, run it without arguments and offer its lenses or a custom focus. Ask which one if ambiguous. Preserve the user’s wording for `--focus`. Treat `path_hint` as a path only when intended. Explain inspection failures and stop.
 
-Follow `instruction` for `files` under `root`. Check callers or tests. Report in Japanese unless asked otherwise. Give file:line, trigger, impact, evidence, fix and verification. Separate assumptions and unknowns. State coverage even without findings, including `excluded` paths with reasons and unexamined areas.
+Follow `instruction` for `files`. Check callers or tests. Report in Japanese unless asked otherwise. Give file:line, trigger, impact, evidence, fix and verification. Separate assumptions and unknowns. Even with no findings, report coverage, `excluded` paths with reasons and unexamined areas.
 
-Stop at the report. Hand only the findings the user selects to `/scoping` with evidence and verification. Publication needs a separate request.
+Hand only the findings the user selects to `/scoping` with evidence and verification. Publication needs a separate request.

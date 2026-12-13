@@ -1,37 +1,43 @@
 ---
 name: scoping
-description: 要求・実装範囲・完了条件・検証方法を整理し、合意を GitHub Issue にする。合意済み Issue の実装は /implement。
+description: Agree on scope, acceptance criteria and verification. Draft or publish a GitHub Issue from a request, existing Issue or selected findings. Leave implementation to /implement.
 ---
 
-# /scoping - 要求と実装範囲の整理
+# /scoping
 
-Issue または下書きまでを扱う。実装や `/implement` の起動はしない。利用者の明示指示を優先し、文書を理由に確認や停止が必要なら、読んだパスと該当文を示し、明記された条件と解釈を分ける。
+Read the named or current repo's rules, README and prior decisions. Run [verify-issue.ts](scripts/verify-issue.ts) there by absolute path with Bun. Read `--help` first.
 
-## Phase 1: 入口
+## Agree on the outcome
 
-小さな変更や文書変更も、依頼本文か Issue 番号から始める。指定がなければ現在の repo を使う。元の依頼がなければ目的を尋ねる。
+- Clarify who benefits, the goal, what must stay unchanged and the measurement. Treat proposed solutions and gains as hypotheses. Recommend alternatives with trade-offs. Ask early about intent, authority and tolerances. Pause only dependent work. Keep partial or withdrawn decisions open. Cite blocking rules verbatim with paths.
+- Cite a dated observed incident, report or announcement with link or ID, a dated user decision with session ID if available, or an agreed parent issue with number and wording. Technical findings, README goals and “proceed” alone do not establish user need. Disclose missing evidence and ask.
+- Use `--view` for existing Issues. Preserve contributions, incorporate comment decisions and recheck prior agreements. From `/sweep` or `/implement`, reproduce only selected findings on reported and available comparison versions. Record impact and gaps. Selection grants no permission to post. Create no pending records.
+- For findings or new Issues, use `--search`. Compare triggers, impact and scope. Report matching URLs and reasons. Keep distinct scopes separate. On search or comparison failure, do not create a new Issue. When publication is requested, use `--view` (update) or `--search` (create) with `--save`. Review the snapshot and target.
 
-指定の Issue（本文とコメント）・設計案・合意と関連する README・開発方針を読む。依頼に手段が書かれていたら、誰の何を改善するためか、その手段自体も合意済みかを区別する。再開や担当交代では Issue・下書きの決定と不足を現行コードと要求に照らす。合意済みのことは聞き直さない。
+## Bound the change
 
-### /sweep や /implement の報告から調べるとき
+- Agree on minimal scope, exclusions, inputs, outputs and failures including invalid inputs that risk silent errors. Compare existing components, standard APIs and installed libraries with custom work.
+- Use `--trace` for changes, removals and renames. Read the introducing commit, linked PR and Issue. Check references across code, rules, docs and tests. Follow behavior with `git log -S` or `git blame`. Cross-check completeness independently, test empty searches against a known match and resolve errors or gaps.
+- Bugs: trace the failing input to the causal `file:line` before agreeing on a fix. Check co-added files and the same template or generator for the failure mechanism. Record affected and unaffected cases. If the cause is unknown, scope an investigation with findings in the PR body for the PR reviewer.
+- UI: inspect screens, design system and tests. Agree on interaction, keyboard, focus, states, widths, layout and navigation. For persistent or shared state, document transitions, invariants, assumptions and gaps. Get independent review before design approval. Have an uninvolved agent seek counterexamples without seeing your conclusions. Report findings or none.
+- Dependencies: the user decides. Verify names in official docs or source README. Check `--package` before proposing a dependency. Trial outside the repo with install scripts disabled and clean up. Skip and report if offline or unable to disable scripts. Wait for the user's dependency and required lockfile on the default branch. Record the commit and checks.
+- Verify CLI behavior locally and external claims via version-matched sources with `use-cli-scout`. Exclude any `unverified external claim` from assumptions and criteria. If needed, run a minimal representative experiment within permissions, avoid production writes and record version, inputs, environment, results and limits. Mocks cannot prove service behavior.
 
-採用だけでは投稿しない。選んだ指摘だけを対象の版で再現し、比較元があればその版でも確かめる。事実・影響・未確認事項を整理する。未選択・見送りなら投稿も待機用の記録作成もしない。
+## Verification and handoff
 
-[issue.md](references/issue.md) の手順 2 で重複を調べ、本文・発生条件・影響が合う Issue の URL と合致点を示す。検索・照合の失敗を重複なしとせず、重複の有無が分かるまで新規起票しない。
+- Run `--check` for the default branch. Inspect tests, triggers and job conditions for draft PR coverage. Report gaps. Agree on checks before review and CI after publication. CI-only results remain unverified without publication.
+- For capture, agree on screen, width, actions and expected display under `必要媒体`. Verify startup, auth and data. For each blocked or manual step, agree on one option below, record it verbatim and reassess alternatives. Never assign deferred work to `launch.ts` or its implementation or review sessions.
 
-## Phase 2: 判断
+| Option | Agreement |
+| --- | --- |
+| check か撮影に入れる | Include tests or capture conditions in scope. |
+| 担当を決めて引き継ぐ | Remove from criteria. Name owner and timing. Report unverified in PR. |
+| 今回の範囲から外す | Remove from criteria and verification. Record why. |
 
-1. 既にある振る舞いを変えるか消す要求では、合意前に導入 commit を `git log -S` か `git blame` で見つけ、その commit の PR と Issue を読む。
-2. [sufficiency.md](references/sufficiency.md) を通読し、次の判断に必要な根拠を 7 つの問いで点検する。事実は調べ、利用者しか知らないことは早めに聞く。
-3. [検証手順](references/verification.md) で網羅性・不在・唯一性と外部の挙動を検証する。既存のコードが要求と違う結果を返すことを直す要求で根本原因を確かめたときは [同手順](references/verification.md) § Same-origin sweep も行う。公開前には同手順の「前提の実地検証」を行う。
-4. 実行をまたぐ状態を追加・変更するか、並行する複数の実行が同じ状態を読み書きするときは、設計の承認を求める前に [sufficiency.md](references/sufficiency.md) § 状態を持つ仕組みの要求 に従い独立評価する。
-5. 意図・優先順位・許容範囲・権限が未確定なら、利用者に選択肢と影響を示して質問する。予想する答えと理由を先に示す。案によって得られる結果が違うなら、実装方法を選ぶ前にどの結果が必要かを聞く。回答を待つ間は依存作業だけ止める。回答や根拠の変化に応じて再評価する。
-6. 資料で決まらず観測で方針が変わるときだけ [小さな実験](references/experiment.md) を検討する。
+## Draft and publish
 
-## Phase 3: 成果物
+Use `[Bug]` for defects, `[Feature]` for behavior changes, `[Docs]` for docs or `[Chore]` for maintenance. Use the required headings from `--help` unchanged even in English. Give goal and source, then one quotable requirement per bullet. Pair actions with observable results and checks.
 
-下書きの抜け・矛盾・曖昧さと合意・根拠との一致を確認する。矛盾か偏りが残れば、関与していない agent の独立評価を待って確定する。Phase 2 の評価後に設計が変わらなければ再評価は不要。評価しなければ未実施と記す。
-
-「案だけ」「公開しない」ならローカル下書きで止める。スキルの選択や保存は公開許可にならない。要求・完了条件・検証方法・公開先（repo と新規か更新対象）を合意し、公開を依頼された範囲だけ [issue.md](references/issue.md) に従い作成・更新する。
-
-Issue または下書き、合意範囲、残る判断を伝える。未決の判断が残る場合は、実装に進むために何を決める必要があるかを示す。
+1. Add relevant setup, assumptions, approvals, handoffs, media, `## 不変条件` or `## 状態と遷移`. Reassess changes. Seek independent review for contradictions or bias, reuse applicable reviews and disclose missing review. Run `--draft`. Return the local draft, scope and open decisions unless explicitly authorized.
+2. Before publication, verify assumptions across scope. Lint exact additions and test claimed deletion or replacement results in a disposable worktree. Record commit, date, results and gaps. Confirm repo, actor, role, branch, operation and Issue access. Stop on insufficient permission. Use returned `--create` or `--edit` arguments only after approval. Reconcile any changes before continuing. Inspect uncertain writes on GitHub. Never resend blindly or update without approval. Report URL, state, and agreed scope.
+3. Before handoff run `--handoff`. Stop on failure or unresolved decisions in body or comments. Check `citable_lines` against agreements and title/body sufficiency for implementation, verification and PR. Never start implementation.

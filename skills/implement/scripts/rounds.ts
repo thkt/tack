@@ -11,7 +11,8 @@ import { capturedParagraph, captureFailedPrompt, continuePrompt, earlierParagrap
 import { checkCommandOf, checkFailure, checkTurn, failedCheckOf, lastCheckOf, passedCheckFor } from "./check.ts";
 import { capture, captureStateOf } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
-import { basisOf, citedTextOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
+import { citedTextOf } from "../../_lib/issue.ts";
+import { basisOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
 import { type Recheck, recheckAll, rerunByProof, suppressionOf } from "./rechecks.ts";
 
 const CHILD_TIMEOUT_MS = 3_600_000;

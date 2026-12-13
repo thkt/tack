@@ -31,6 +31,8 @@ test("start shows comments before preparation and refuses another repository or 
   assert.ok(!instruction(plan).includes("--allow-publish"));
   assert.deepEqual(plan.comments, [{ body: "decision" }]);
   assert.equal(plan.check, null);
+  assert.deepEqual(plan.missing_sections, ["完了条件"]);
+  assert.deepEqual(plan.citable_lines, ISSUE_REPLY.body.split("\n").filter(line => line.startsWith("- ")));
   assert.match(instruction(plan), /CI だけ.*戻さない/);
   assert.equal(existsSync(worktreeOf(f)), false);
   fakeGh(f, { ...ISSUE_REPLY, comments: [{ body: "revised" }] });

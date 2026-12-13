@@ -10,9 +10,10 @@ import { endAll } from "./claude-child.ts";
 import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import { isMainModule } from "../../_lib/entry-point.ts";
-import { objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, REMOTE, remoteRepository, type Result, runnerOf, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { capture, endCapture } from "./capture.ts";
-import { checkCommandOf } from "./check.ts";
+import { fetchBase, baseCheckOf, remoteRepository, runnerOf } from "../../_lib/repository.ts";
+import { requirementsOf } from "../../_lib/issue.ts";
 import { endProofs } from "./proof.ts";
 import { continueWork, implement, inspect, repair, review, runFields, runRounds } from "./rounds.ts";
 import { agree, body, publish, publishable, published, ready } from "./publish.ts";
@@ -110,13 +111,6 @@ const planOf = ({ repo, issue, description }: PrepareCall): Plan | Result => {
   return { repository, baseBranch: target.defaultBranch, branch, worktree, issueDigest: digestOf(found) };
 };
 
-const fetchBase = (repo: string, branch: string) => {
-  const ref = `refs/remotes/${REMOTE}/${branch}`;
-  const fetched = runShown("git", ["-C", repo, "fetch", REMOTE, `refs/heads/${branch}:${ref}`], repo);
-  const base = fetched.status === 0 ? git(["rev-parse", "--verify", `${ref}^{commit}`], repo) : null;
-  return base ?? { reason: "fetch-failed", next: retryRead, detail: `git fetch ${REMOTE} ${branch} ${exitOf(fetched)}; no verified commit.` };
-};
-
 export const preflight = (directory: string): Result => {
   const repo = git(["rev-parse", "--show-toplevel"], directory);
   if (!repo) return stopped("preflight", { reason: "repo-unreadable", detail: `No worktree at ${directory}.` });
@@ -125,11 +119,13 @@ export const preflight = (directory: string): Result => {
   const target = publishTargetOf(source.repository, repo);
   if ("reason" in target) return stopped("preflight", target);
   const base = fetchBase(repo, target.defaultBranch);
-  if (typeof base !== "string") return stopped("preflight", base);
-  const listed = git(["ls-tree", "-r", "--name-only", "-z", base], repo);
-  if (listed === null) return stopped("preflight", { reason: "fetch-failed", next: retryRead, detail: `Cannot list files of ${base}.` });
-  const files = listed.split("\0").filter(Boolean);
-  return { action: "preflight", ok: true, repo, repository: source.repository, base_branch: target.defaultBranch, base, check: checkCommandOf(repo, { sha: base, files }) };
+  if (typeof base !== "string") return stopped("preflight", { ...base, next: retryRead });
+  try {
+    const { command: check } = baseCheckOf(repo, base);
+    return { action: "preflight", ok: true, repo, repository: source.repository, base_branch: target.defaultBranch, base, check };
+  } catch (error) {
+    return stopped("preflight", { reason: "fetch-failed", next: retryRead, detail: String(error) });
+  }
 };
 
 const keepWorktree = guide("ask", "残った branch・worktree と失敗箇所を示す。再開せず、削除や再作成は人が決める。");
@@ -138,7 +134,7 @@ const createWorktree = ({ repo, issue, restrictions, base: expected }: PrepareCa
   const restart = (instruction: string) => guide("start", instruction, ["start", `https://github.com/${repository}/issues/${issue}`, "--repo", repo, ...(restrictions.no_publish ? ["--no-publish"] : [])]);
   const inspectExisting = restart("同じ Issue の記録と branch を照合する。不一致や記録の欠落は削除せず人に示す。");
   const base = fetchBase(repo, baseBranch);
-  if (typeof base !== "string") return prepareStop(issue, base);
+  if (typeof base !== "string") return prepareStop(issue, { ...base, next: retryRead });
   if (expected && base !== expected) return prepareStop(issue, { reason: "base-changed", next: restart("start から依頼先と検査条件を確認し直す。合わなければ /scoping に戻す。"), detail: `Expected ${expected}, found ${base}. Repeat start.` });
   if (git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo) !== null) {
     return prepareStop(issue, { reason: "branch-exists", next: inspectExisting, detail: `The branch ${branch} already exists in ${repo}.` });
@@ -261,7 +257,7 @@ const start = ([input, ...options]: string[]): Result | null => {
     !existing && !descriptionOf(title) && "--description に小文字の英単語 2〜4 語をハイフンで結んで渡す。",
   ].filter(Boolean).join("");
   return {
-    ...base, action: "start", confirmation: id, state_digest: state, worktree, issue, title, body, comments, url, issue_digest: issueDigest, existing: !!existing,
+    ...base, ...requirementsOf(String(body)), action: "start", confirmation: id, state_digest: state, worktree, issue, title, body, comments, url, issue_digest: issueDigest, existing: !!existing,
     no_publish: !!limits.length || !!existing?.launch.no_publish,
     ...(existing && { inspect: { local: ["resume", worktree, "--inspect", "local"], publication: ["resume", worktree, "--inspect", "publication"] } }),
     next: resumeWith(worktree, instruction, "--agree", id, ...limits),

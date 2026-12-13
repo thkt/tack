@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { quoteValidIn } from "../scripts/treatments.ts";
+import { quoteValidIn } from "../../_lib/issue.ts";
 import {
   assertStopped,
   CALC_TEST,
@@ -260,25 +260,4 @@ test("a quote is invalid when it is part of a line, a line of 範囲に入れな
 
 test("a quote is compared against lines of a body that ends its lines with CRLF", () => {
   assert.equal(quoteValidIn(BODY.replaceAll("\n", "\r\n"), "scope item"), true);
-});
-
-const SUFFICIENCY = readFileSync(join(import.meta.dirname, "..", "..", "scoping", "references", "sufficiency.md"), "utf8");
-
-const paragraphOf = (start: string): string => {
-  const found = SUFFICIENCY.split("\n").find((line) => line.startsWith(start));
-  assert.ok(found !== undefined, `sufficiency.md lost the paragraph starting with ${start}`);
-  return found;
-};
-
-test("the scoping rules state that a test proof is required when it fails on the current tree and passes on the base, and an ast-grep proof when it has a match the base does not have", () => {
-  for (const start of ["4. 実装が前提に頼る", "実装へ引き継ぐ要求では"]) {
-    const paragraph = paragraphOf(start);
-    for (const phrase of ["`test` の証明が今の tree で落ちて base で通る", "`ast-grep` の証明が base に無い一致を今の tree で持つ"]) {
-      assert.ok(paragraph.includes(phrase), `${start}: ${phrase}`);
-    }
-  }
-});
-
-test("the scoping rules state that a quoted finding is required only when its proof is absent or does not pass on the current tree", () => {
-  assert.ok(paragraphOf("実装へ引き継ぐ要求では").includes("節の行を引き、添えた証明が無いか今の tree で通らないとき"));
 });

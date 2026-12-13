@@ -1,22 +1,14 @@
 /// <reference types="node" />
-import { join } from "node:path";
-import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
+import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
+import { treeHash } from "../../_lib/gate_record.ts";
 import { logTailOf, runInGroup } from "./capture.ts";
-import { recoverWith, resumeWith, listOf, nonEmpty, objectOf, parseObject, type Problem, runnerOf } from "./launch-state.ts";
+import { recoverWith, resumeWith, listOf, nonEmpty, objectOf, type Problem } from "./launch-state.ts";
 
-const CHECK_SCRIPT = "check:feedback";
 const CHECK_TIMEOUT_MS = 600_000;
 
 export type CheckRecord = Record<string, unknown> & { n: number; outcome: string; exit_code: number | null; log_tail: string };
 
-export const checkCommandOf = (worktree: string, base?: { sha: string; files: string[] }): string[] | null => {
-  const runner = runnerOf(worktree, base?.files);
-  if (!runner) return null;
-  const manifest = base
-    ? parseObject(git(["show", `${base.sha}:package.json`], worktree) ?? "")
-    : objectOf(readJson(join(worktree, "package.json")));
-  return typeof objectOf(manifest?.scripts)?.[CHECK_SCRIPT] === "string" ? [runner.file, "run", CHECK_SCRIPT] : null;
-};
+export const checkCommandOf = (worktree: string): string[] | null => checkDetailsOf(worktree).command;
 
 export const lastCheckOf = (stored: Record<string, unknown>): Record<string, unknown> | null => {
   const checks = listOf(stored, "checks");

@@ -28,8 +28,6 @@ The script saves the original JSON and full Markdown in a fresh temporary direct
 
 Check content even on exit 0. For truncated lines, read another slice locally. For missing sections retry with `--raw`, for loading screens or navigation alone with `--js`. Compare both versions.
 
-If Lightpanda exits before announcing DevTools, check `which -a lightpanda` and each candidate’s `version`. When 0.3.5 shadows a trusted 1.0.6, set `SCOUT_LIGHTPANDA=/path/to/lightpanda` for Scout commands in this task. Reuse that choice on subsequent calls.
-
 Watch for escaped code (`=\>`), doubled fences, broken lists and missing table separators. Neither `--raw` nor `--json` guarantees literal text. Verify escapes before removing them. Backticks can make reconstruction ambiguous.
 
 - docs.rs source cluttered with line links — Read the file at the matching GitHub release as above.

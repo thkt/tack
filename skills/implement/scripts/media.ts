@@ -1,4 +1,4 @@
-export const MEDIA_FILE = /\.(png|jpe?g|webp|mp4|webm)$/i;
+const MEDIA_FILE = /\.(png|jpe?g|webp|mp4|webm)$/i;
 
 export function isCaptureMedia(name: string, bytes: Buffer): boolean {
   if (bytes.length <= 12) return false;

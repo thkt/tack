@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { ASSESSED, proofTimeoutMs } from "./launch-state.ts";
+import { ASSESSED, type Launch, proofTimeoutMs } from "./launch-state.ts";
 
 export interface IssueText {
   title: string;
@@ -205,7 +205,7 @@ export const STATES: readonly unknown[] = ["fixed", "open", "withdrawn"];
 export const ROLES: readonly unknown[] = ["current", "historical", "proposal"];
 export const PROOF_KINDS: readonly unknown[] = ["none", "test", "ast-grep"];
 
-export const REVIEW_SCHEMA = requiredObject({
+const REVIEW_SCHEMA = requiredObject({
   findings: arrayOf(requiredObject({
     quote: stringField,
     proof: requiredObject({
@@ -222,7 +222,7 @@ export const REVIEW_SCHEMA = requiredObject({
   verified: stringField,
 });
 
-export const JUDGING_SCHEMA = requiredObject({
+const JUDGING_SCHEMA = requiredObject({
   ...REVIEW_SCHEMA.properties,
   previous: arrayOf(requiredObject({
     key: stringField,
@@ -241,8 +241,8 @@ const PUBLISHED_PROPERTIES = {
   handoff: arrayOf(stringField),
 };
 
-export const INDEPENDENT_REVIEW_SCHEMA = requiredObject({ ...REVIEW_SCHEMA.properties, ...PUBLISHED_PROPERTIES });
-export const INDEPENDENT_JUDGING_SCHEMA = requiredObject({ ...JUDGING_SCHEMA.properties, ...PUBLISHED_PROPERTIES });
+const INDEPENDENT_REVIEW_SCHEMA = requiredObject({ ...REVIEW_SCHEMA.properties, ...PUBLISHED_PROPERTIES });
+const INDEPENDENT_JUDGING_SCHEMA = requiredObject({ ...JUDGING_SCHEMA.properties, ...PUBLISHED_PROPERTIES });
 
 const REVIEW_POINTS = `Assess four separate things:
 1. Code: correctness at the input boundaries, state written to disk, behavior when something fails, and concrete redundancy (the same file read or the same judgment computed twice).
@@ -275,7 +275,7 @@ launch.ts runs each proof on the current tree, and on the base commit only when 
 
 A proof can also show a mistake in behavior the change added. Such a proof may fail on the base commit too, so cite the line of the Issue in \`quote\` for it.`;
 
-export const PUBLISHED_FIELDS = `The pull request body publishes \`assessments\`, \`documents\`, \`handoff\`, and responses to required findings (the problem and recheck result or the independent judgment in \`previous\`). Keep optional findings or out-of-scope matches out of all public explanations, including document reasons. Preserve limitations and verification gaps needed to judge the agreed requirements. Write all of them in the language the Issue body is written in.
+const PUBLISHED_FIELDS = `The pull request body publishes \`assessments\`, \`documents\`, \`handoff\`, and responses to required findings (the problem and recheck result or the independent judgment in \`previous\`). Keep optional findings or out-of-scope matches out of all public explanations, including document reasons. Preserve limitations and verification gaps needed to judge the agreed requirements. Write all of them in the language the Issue body is written in.
 
 Give each explanation one home. \`assessments.code\` explains the final change and why. \`assessments.requirements\` maps the change to the behavior the Issue agreed. \`assessments.tests\` states what was actually verified and the limits of that verification. \`assessments.documentation\` explains which documents and sources apply, where they agree with the change, and which premises changed. Give a substantive reason in all four, also when one of them does not apply. Do not repeat the same change, conclusion, or caveat across them, and do not retell the history of review rounds and repairs.
 
@@ -288,40 +288,71 @@ In \`documents\`, list the principal repository documents you actually consulted
 export const notAcceptedPrompt = (reason: string): string =>
   `Your result was not accepted: ${reason} Correct that and give the whole result again through the structured output, in the shape the schema asks for. Do no further work.`;
 
-export const selfOpening = (issue: number, issueText: IssueText, base: string): string =>
+const selfOpening = (issue: number, issueText: IssueText, base: string): string =>
   `Before your change for Issue #${issue} is published, review it yourself and try to refute it. The change is everything in this worktree that differs from commit ${base}, committed or not. Read the change again with \`git diff ${base}\` and \`git status --short\`, each untracked file, and the code the change calls or is called by.
 
 ${issueBlock(issueText)}`;
 
-export const independentOpening = (issue: number, repository: string, issueText: IssueText, base: string): string =>
+const independentOpening = (issue: number, repository: string, issueText: IssueText, base: string): string =>
   `Independently review the change in this worktree against GitHub Issue #${issue} of ${repository}. The change is everything in this worktree that differs from commit ${base}, committed or not. You did not write this change, and you have no context from the session that did. New files may be untracked, so read the change with \`git diff ${base}\` and \`git status --short\`, and read each untracked file.
 
 ${issueBlock(issueText)}
 
 Read the Issue between the markers, the change, and the code the change calls or is called by.`;
 
-export const earlierParagraph = (earlier: string): string =>
+const earlierParagraph = (earlier: string): string =>
   `An earlier review round reported the findings below as required, and the change may have been repaired since. Each line is one finding as a JSON object with its \`key\`. ${FINDING_BASIS}
 
 ${earlier}`;
 
-export const replyParagraph = (reply: string): string =>
+const replyParagraph = (reply: string): string =>
   `The implementing session replied to the earlier findings as follows. Treat the reply as a claim to check, not as a fact.
 
 ${reply}`;
 
-export const recheckedParagraph = (rechecked: string): string =>
+const recheckedParagraph = (rechecked: string): string =>
   `launch.ts ran the proofs of the earlier findings below again on the current tree and judged each of them itself. Each line is one finding as a JSON object with its \`key\` and the \`state\` launch.ts gave it. Do not judge these findings in \`previous\`, and do not repeat them in \`findings\`. When you find the same problem through another path that their proofs do not cover, you may report it as a new finding.
 
 ${rechecked}`;
 
-export const JUDGE_EARLIER =
+const JUDGE_EARLIER =
   "Judge each earlier finding against the current change. In `previous`, return exactly one entry for every `key`. `state` is `fixed` when the problem no longer occurs, `open` when it still occurs, and `withdrawn` when you now judge that the finding did not hold. `reason` says what you checked and what you saw. Do not repeat an earlier finding in `findings`. `findings` is for problems the earlier rounds did not report.";
 
 export const capturedParagraph = (output: string, names: string[], script: string): string =>
   `Open each captured image (${names.map(name => output + "/" + name).join(", ")}). Compare the actual display with the Issue, current code and requested actions. Check ${script} for the steps and viewport. Report any inaccessible media or unviewed video as unverified. Keep local paths private.`;
 
-export const notCapturedParagraph = "No screen capture was provided. Report missing visual evidence if the change needs it.";
+const notCapturedParagraph = "No screen capture was provided. Report missing visual evidence if the change needs it.";
 
-export const reviewPrompt = (opening: string, captured: string[], judging: string[], published: string[]): string =>
-  [opening, ...captured, ...judging, REVIEW_POINTS, ...published, REVIEW_CLOSING].join("\n\n");
+const earlierLine = ({ key, side, location, condition, problem, action, basis, quote, proof, in_scope, state }: Record<string, unknown>): string =>
+  JSON.stringify({ key, side, location, condition, problem, action, basis, quote, proof, in_scope, state });
+
+interface ReviewContext {
+  captured?: string;
+  judged?: Record<string, unknown>[];
+  rechecked?: Record<string, unknown>[];
+  reply?: string | null;
+}
+
+export function reviewPrompts(
+  { issue, repository, base }: Pick<Launch, "issue" | "repository" | "base">,
+  text: IssueText,
+  { captured = notCapturedParagraph, judged = [], rechecked = [], reply = null }: ReviewContext = {},
+) {
+  const keys = judged.length ? judged.map(entry => String(entry.key)) : null;
+  const shared = [captured];
+  if (keys) shared.push(earlierParagraph(judged.map(earlierLine).join("\n")));
+  if (rechecked.length) shared.push(recheckedParagraph(rechecked.map(earlierLine).join("\n")));
+  const closing = keys ? [JUDGE_EARLIER, REVIEW_POINTS] : [REVIEW_POINTS];
+  const response = reply === null ? [] : [replyParagraph(reply)];
+  return {
+    keys,
+    self: {
+      schema: keys ? JUDGING_SCHEMA : REVIEW_SCHEMA,
+      prompt: [selfOpening(issue, text, base), ...shared, ...closing, REVIEW_CLOSING].join("\n\n"),
+    },
+    independent: {
+      schema: keys ? INDEPENDENT_JUDGING_SCHEMA : INDEPENDENT_REVIEW_SCHEMA,
+      prompt: [independentOpening(issue, repository, text, base), ...shared, ...response, ...closing, PUBLISHED_FIELDS, REVIEW_CLOSING].join("\n\n"),
+    },
+  };
+}

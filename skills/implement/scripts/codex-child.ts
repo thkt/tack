@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ChildOutcome, type ChildRun, endSessions, runOnce } from "./claude-child.ts";
+import { type ChildOutcome, type ChildRun, runOnce } from "./claude-child.ts";
 import { nonEmpty, objectOf, parseObject } from "./launch-state.ts";
 
 const WRITES = `workspace-write`;
@@ -78,43 +78,6 @@ export const codexReplyOf = (stdout: string): Record<string, unknown> | string =
   };
 };
 
-interface SessionWatch {
-  onStdout: (chunk: string) => void;
-  error: () => string | undefined;
-}
-
-export const sessionWatcher = (
-  onSession: ((id: string) => void) | undefined,
-  pidOf: () => number,
-  idOf: (event: Record<string, unknown>) => string | null,
-  noun: string,
-): SessionWatch => {
-  let pending = "";
-  let seen = onSession === undefined;
-  let error: string | undefined;
-  const onStdout = (chunk: string) => {
-    if (seen) return;
-    pending += chunk;
-    const lines = pending.split("\n");
-    pending = lines.pop() ?? "";
-    for (const line of lines) {
-      const event = parseObject(line);
-      const id = event === null ? null : idOf(event);
-      if (id === null) continue;
-      seen = true;
-      try {
-        onSession?.(id);
-      } catch (err) {
-        error = `launch.ts could not write the ${noun} ${id} to launch.json: ${(err as Error).message}`;
-        const pid = pidOf();
-        if (pid) endSessions([pid], "SIGKILL");
-      }
-      return;
-    }
-  };
-  return { onStdout, error: () => error };
-};
-
 const schemaDirs = new Set<string>();
 
 export const removeSchemaDirs = (): void => {
@@ -126,17 +89,9 @@ export const runCodexOnce = async (run: ChildRun): Promise<ChildOutcome> => {
   const dir = run.schema === undefined ? null : mkdtempSync(join(tmpdir(), `launch-codex-schema-`));
   if (dir !== null) schemaDirs.add(dir);
   const schemaFile = dir === null ? null : join(dir, "schema.json");
-  let pid = 0;
-  const watch = sessionWatcher(run.onSession, () => pid, threadIdOf, "thread id");
-  const started = (child: number) => {
-    pid = child;
-    run.onStart?.(child);
-  };
   try {
     if (schemaFile !== null) writeFileSync(schemaFile, JSON.stringify(run.schema));
-    const outcome = await runOnce("codex", codexArgv(run, schemaFile), { ...run, onStart: started }, watch.onStdout);
-    const sessionError = watch.error();
-    return sessionError === undefined ? outcome : { ...outcome, sessionError };
+    return await runOnce("codex", codexArgv(run, schemaFile), run, { idOf: threadIdOf, noun: "thread id" });
   } finally {
     if (dir !== null) {
       rmSync(dir, { recursive: true, force: true });

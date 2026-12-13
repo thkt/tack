@@ -2,21 +2,37 @@ import { outputOf, parseObject, runQuiet } from "./repository.ts";
 
 const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
 
-export const issuePrefixes = Object.keys(TYPE_BY_PREFIX).map((key) => `[${key[0].toUpperCase()}${key.slice(1)}]`);
+const issuePrefixes = Object.keys(TYPE_BY_PREFIX).map((key) => `[${key[0].toUpperCase()}${key.slice(1)}]`);
+
+function issueType(title: string) {
+  const prefix = (/^\[(\w+)\]/.exec(title)?.[1] ?? "").toLowerCase();
+  return Object.hasOwn(TYPE_BY_PREFIX, prefix) ? TYPE_BY_PREFIX[prefix] : null;
+}
+
+export const addsMissingPrefix = (prior: string, title: string) =>
+  !issueType(prior) && title.replace(/^\[\w+\]\s+/, "") === prior;
 
 export function issueDraftOf(title: string, body: unknown): { type: string } | { reason: string; detail: string } {
-  const prefix = (/^\[(\w+)\]/.exec(title)?.[1] ?? "").toLowerCase();
-  if (!Object.hasOwn(TYPE_BY_PREFIX, prefix)) {
+  const type = issueType(title);
+  if (!type) {
     return { reason: "issue-untyped", detail: `Start the Issue title with one of ${issuePrefixes.join(", ")}.` };
   }
   if (typeof body !== "string") return { reason: "issue-unreadable", detail: "Missing Issue body." };
   if (!body.trim()) return { reason: "issue-empty", detail: "The Issue body is empty." };
-  return { type: TYPE_BY_PREFIX[prefix] };
+  return { type };
 }
 
 const CITED_EXACTLY = "範囲";
 const CITED_PREFIXES = ["完了条件", "不変条件", "状態と遷移"];
-export const optionalIssueHeadings = CITED_PREFIXES.slice(1);
+const REQUIRED = [CITED_EXACTLY, CITED_PREFIXES[0]];
+
+export const issueFormat = [
+  "Title prefixes: " + issuePrefixes.join(", "),
+  "--draft accepts incomplete plans. --handoff requires an OPEN Issue with a typed title and both required sections.",
+  ...REQUIRED.map(name => "## " + name),
+  "Optional sections: " + CITED_PREFIXES.slice(1).map(name => "## " + name).join(", "),
+].join("\n");
+
 const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
 const FENCE = /^(```|~~~)/;
 const ONLY_TABLE_MARKS = /^[|\-:\s]*$/;
@@ -29,7 +45,7 @@ const isTableLine = (line: string): boolean => line.trim().startsWith("|");
 const isTableSeparator = (line: string): boolean => isTableLine(line) && line.includes("-") && ONLY_TABLE_MARKS.test(line);
 
 export const requirementsOf = (body: string) => {
-  const missing = new Set([CITED_EXACTLY, CITED_PREFIXES[0]]);
+  const missing = new Set(REQUIRED);
   let required = "";
   const lines = body.split(/\r?\n/);
   const cited: string[] = [];
@@ -60,8 +76,6 @@ export const requirementsOf = (body: string) => {
   return { citable_lines: cited, missing_sections: [...missing] };
 };
 
-export const citableLines = (body: string): string[] => requirementsOf(body).citable_lines;
-
 const plainOf = (text: string): string => text.trim().replace(BULLET, "").trim();
 
 export const citedTextOf = (line: string): string => (isTableLine(line) ? line.trim() : plainOf(line));
@@ -69,13 +83,20 @@ export const citedTextOf = (line: string): string => (isTableLine(line) ? line.t
 export const quoteValidIn = (body: string, quote: string): boolean => {
   const plain = plainOf(quote);
   if (plain === "") return false;
-  return citableLines(body).some((line) => citedTextOf(line) === (isTableLine(line) ? quote.trim() : plain));
+  return requirementsOf(body).citable_lines.some((line) => citedTextOf(line) === (isTableLine(line) ? quote.trim() : plain));
 };
 
 export type ViewedIssue = Record<string, unknown> & { title: string; state: string };
 
-export const viewIssue = (issue: number | string, repository: string, fields: string, cwd: string): ViewedIssue | string => {
-  const viewed = runQuiet("gh", ["issue", "view", String(issue), "--repo", repository, "--json", fields], cwd);
+const issueFields = {
+  agreement: "title,body,state",
+  preparation: "number,title,body,state",
+  start: "number,title,body,state,url,comments",
+  scoping: "url,title,body,state,comments",
+};
+
+export const viewIssue = (issue: number | string, repository: string, cwd: string, purpose: keyof typeof issueFields): ViewedIssue | string => {
+  const viewed = runQuiet("gh", ["issue", "view", String(issue), "--repo", repository, "--json", issueFields[purpose]], cwd);
   const found = viewed.status === 0 ? parseObject(viewed.stdout) : null;
   if (!found || typeof found.title !== "string" || typeof found.state !== "string") {
     return `gh could not read Issue #${issue} of ${repository}: ${outputOf(viewed)}`;

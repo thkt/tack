@@ -73,8 +73,8 @@ export const writeLaunch = (path: string, value: unknown): void => writeFileSync
 
 export const gateAt = (worktree: string): GateLocation | null => (existsSync(worktree) ? gateLocation(worktree) : null);
 
-export const openIssueOf = (issue: number, repository: string, repo: string, comments = false): { found: ViewedIssue; type: string } | Problem => {
-  const found = viewIssue(issue, repository, comments ? "number,title,body,state,url,comments" : "number,title,body,state", repo);
+export const openIssueOf = (issue: number, repository: string, repo: string, purpose: "preparation" | "start" = "preparation"): { found: ViewedIssue; type: string } | Problem => {
+  const found = viewIssue(issue, repository, repo, purpose);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   const draft = openDraftOf(issue, found);
   if (!("reason" in draft)) return { found, type: draft.type };
@@ -86,7 +86,7 @@ export const digestOf = ({ title, body, state }: Record<string, unknown>): strin
   createHash("sha256").update(JSON.stringify([title, body, state])).digest("hex");
 
 export const agreedIssueOf = ({ issue, repository, issue_digest }: Launch, worktree: string): { found: ViewedIssue } | Problem => {
-  const found = viewIssue(issue, repository, "title,body,state", worktree);
+  const found = viewIssue(issue, repository, worktree, "agreement");
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   if (digestOf(found) === issue_digest) return { found };
   const detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
@@ -213,10 +213,10 @@ export interface WorktreeCall {
   bodyDigest?: string;
   mediaChecked?: string;
   worktree: string;
-  model: string | undefined;
-  effort: string | undefined;
-  fresh: boolean;
-  provider: Provider | undefined;
+  model?: string;
+  effort?: string;
+  fresh?: boolean;
+  provider?: Provider;
 }
 
 export type ChildCall = WorktreeCall & { provider: Provider };

@@ -254,7 +254,7 @@ test("run ended by SIGTERM during a capture exits 143 with nothing on stdout and
 
 test("prepare --capture requires a harness script before review, even without screen extensions", () => {
   const f = fixture();
-  const prepared = outputOf(prepare(f, { capture: true }));
+  const prepared = outputOf(prepare(f, { restrictions: { capture_required: true } }));
   assert.equal(prepared.ok, true);
   assert.ok(String(prepared.capture_script).endsWith("/agent-gate/capture.ts"));
   fakeRounds(f, { implement: [{ ...IMPLEMENTED, edit: true }], ...CLEAN_REVIEWS });

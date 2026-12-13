@@ -17,7 +17,10 @@ const INSTALL_BY_LOCKFILE: [string, string, string[]][] = [
   ["package-lock.json", "npm", ["ci", "--ignore-scripts"]],
 ];
 
-export const runnerOf = (worktree: string, files?: readonly string[]): { file: string; install: string[] } | null => {
+export const runnerOf = (worktree: string, base?: string): { file: string; install: string[] } | null => {
+  const listed = base ? git(["ls-tree", "--full-tree", "--name-only", "-z", base], worktree) : undefined;
+  if (listed === null) throw new Error(`Cannot list files of ${base}.`);
+  const files = listed?.split("\0");
   const found = INSTALL_BY_LOCKFILE.find(([lockfile]) => files ? files.includes(lockfile) : existsSync(join(worktree, lockfile)));
   return found === undefined ? null : { file: found[1], install: found[2] };
 };
@@ -91,11 +94,11 @@ export const repositoryInfoOf = (repository: string, repo: string): { viewerPerm
 
 export const CHECK_SCRIPT = "check:feedback";
 
-export const checkDetailsOf = (worktree: string, base?: { sha: string; files: string[] }) => {
-  const runner = runnerOf(worktree, base?.files);
+export const checkDetailsOf = (worktree: string, base?: string) => {
+  const runner = runnerOf(worktree, base);
   if (!runner && !base) return { command: null, script: null };
   const manifest = base
-    ? parseObject(git(["show", `${base.sha}:package.json`], worktree) ?? "")
+    ? parseObject(git(["show", `${base}:package.json`], worktree) ?? "")
     : objectOf(readJson(join(worktree, "package.json")));
   const script = objectOf(manifest?.scripts)?.[CHECK_SCRIPT];
   return {
@@ -109,10 +112,4 @@ export const fetchBase = (repo: string, branch: string) => {
   const fetched = spawnSync("git", ["-C", repo, "fetch", REMOTE, `refs/heads/${branch}:${ref}`], { cwd: repo, stdio: ["ignore", 2, 2] });
   const base = fetched.status === 0 ? git(["rev-parse", "--verify", `${ref}^{commit}`], repo) : null;
   return base ?? { reason: "fetch-failed", detail: `git fetch ${REMOTE} ${branch} exited ${fetched.status ?? fetched.error?.message ?? fetched.signal}; no verified commit.` };
-};
-
-export const baseCheckOf = (repo: string, base: string) => {
-  const listed = git(["ls-tree", "--full-tree", "--name-only", "-z", base], repo);
-  if (listed === null) throw new Error(`Cannot list files of ${base}.`);
-  return checkDetailsOf(repo, { sha: base, files: listed.split("\0") });
 };

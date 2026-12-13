@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nonEmpty, objectOf, remoteProblem, repositoryInfoOf } from "../../_lib/repository.ts";
 import { check, packageInfo, trace } from "./investigate.ts";
-import { issueDraftOf, issuePrefixes, openDraftOf, optionalIssueHeadings, requirementsOf, viewIssue } from "../../_lib/issue.ts";
+import { addsMissingPrefix, issueDraftOf, issueFormat, openDraftOf, requirementsOf, viewIssue } from "../../_lib/issue.ts";
 
 const args = process.argv.slice(2);
 const [operation, repo, parameter] = args;
@@ -34,10 +34,7 @@ const help = [
   "--trace follows PATH to its introduction, lists co-added files, PRs and closing Issue references, and searches the checkout for literal TERM.",
   "For publication append --save to --search or --view. Review target and snapshot, then append TITLE BODY_FILE to args only after approval.",
   "Keep the returned temporary directory until verification finishes, then remove it.",
-  "Title prefixes: " + issuePrefixes.join(", "),
-  "--draft accepts incomplete plans. --handoff requires an OPEN Issue with a typed title and both required sections.",
-  ...requirementsOf("").missing_sections.map(name => "## " + name),
-  "Optional sections: " + optionalIssueHeadings.map(name => "## " + name).join(", "),
+  issueFormat,
   "VIEW, SEARCH and TARGET are paths to unchanged JSON snapshots. Quote multiword arguments. Use raw Markdown in BODY_FILE.",
   "Only --create and --edit write to GitHub. Confirm approval and Issue access first. Only add a missing title prefix on edit.",
   "--target also accepts ACTOR PERMISSION DEFAULT_BRANCH after OWNER/REPO to recheck access details.",
@@ -60,21 +57,21 @@ if (operation === "--check" || operation === "--trace") {
   process.exit(0);
 }
 
-function targetOf(repository: string) {
-  const problem = remoteProblem(process.cwd(), repository);
+function publicationTarget() {
+  const problem = remoteProblem(process.cwd(), repo);
   if (problem) throw new Error(problem.detail);
-  const info = repositoryInfoOf(repository, process.cwd());
+  const info = repositoryInfoOf(repo, process.cwd());
   if ("reason" in info) throw new Error(info.detail);
   const { viewerPermission: permission, defaultBranch } = info;
   if (!nonEmpty(defaultBranch) || !nonEmpty(permission)) throw new Error("Missing default branch or permission.");
   const actor = execFileSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8" }).trim();
   if (!actor || actor === "null") throw new Error(`Unexpected GitHub actor: ${actor}`);
-  return { repository, actor, permission, default_branch: defaultBranch };
+  return { repository: repo, actor, permission, default_branch: defaultBranch };
 }
 
 if (operation === "--target") {
-  const [, repository, expected, role, branch] = args;
-  const target = targetOf(repository);
+  const [, , expected, role, branch] = args;
+  const target = publicationTarget();
   if (expected && (expected !== target.actor || role !== target.permission || branch !== target.default_branch)) {
     throw new Error("GitHub actor, permission or default branch changed.");
   }
@@ -109,9 +106,10 @@ function search(terms: string) {
   return { repository: repo, terms, issues: candidates };
 }
 
-function view(number: string) {
+function view() {
+  const number = parameter;
   if (!/^[1-9]\d*$/.test(number)) throw new Error("Supply an Issue number.");
-  const issue = viewIssue(number, repo, issueFields + ",comments", process.cwd());
+  const issue = viewIssue(number, repo, process.cwd(), "scoping");
   if (typeof issue === "string") throw new Error(issue);
   if (!Array.isArray(issue?.comments)) throw new Error("Missing Issue comments.");
   return validateIssue(repo, issue, `https://github.com/${repo}/issues/${number}`);
@@ -126,16 +124,16 @@ function readback(repository: string, url: string, title: string, body: string, 
   return { url: issue.url, state: issue.state };
 }
 
-function publish(edit: boolean, title: string, body: string) {
+function publish(title: string, body: string) {
+  const edit = operation === "--edit";
   const [targetFile, snapshotFile] = args.slice(-4);
   const snapshot = readJson(snapshotFile);
-  if (!isDeepStrictEqual(targetOf(repo), readJson(targetFile))) throw new Error("Publication target changed. Recheck access.");
-  const current = edit ? view(parameter) : search(snapshot?.terms);
+  if (!isDeepStrictEqual(publicationTarget(), readJson(targetFile))) throw new Error("Publication target changed. Recheck access.");
+  const current = edit ? view() : search(snapshot?.terms);
   if (!isDeepStrictEqual(current, snapshot)) throw new Error("Issue or search results changed. Review the latest version.");
   const command = edit ? ["edit", parameter] : ["create"];
-  if ("title" in current && title !== current.title) {
-    const prior = issueDraftOf(current.title, body);
-    if (!("reason" in prior) || title.replace(/^\[\w+\]\s+/, "") !== current.title) throw new Error("Only add a missing prefix.");
+  if ("title" in current && title !== current.title && !addsMissingPrefix(current.title, title)) {
+    throw new Error("Only add a missing prefix.");
   }
   if (!("title" in current) || title !== current.title) command.push("--title", title);
   const result = spawnSync("gh", ["issue", ...command, "--repo", repo, "--body-file", "-"], { input: body, encoding: "utf8" });
@@ -153,12 +151,12 @@ function publish(edit: boolean, title: string, body: string) {
 if (operation === "--search" || operation === "--view" || operation === "--handoff") {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(help);
   if (operation !== "--handoff") {
-    const snapshot = operation === "--search" ? search(parameter) : view(parameter);
+    const snapshot = operation === "--search" ? search(parameter) : view();
     if (!save) {
       console.log(JSON.stringify(snapshot));
       process.exit(0);
     }
-    const target = targetOf(repo);
+    const target = publicationTarget();
     const dir = mkdtempSync(join(tmpdir(), "scoping-"));
     const targetFile = join(dir, "target.json");
     const snapshotFile = join(dir, "snapshot.json");
@@ -168,7 +166,7 @@ if (operation === "--search" || operation === "--view" || operation === "--hando
     console.log(JSON.stringify({ dir, target, snapshot, args: [...command, targetFile, snapshotFile] }));
     process.exit(0);
   }
-  const issue = view(parameter);
+  const issue = view();
   const draft = openDraftOf(parameter, issue);
   if ("reason" in draft) throw new Error(draft.detail);
   const { citable_lines, missing_sections } = requirementsOf(issue.body);
@@ -192,7 +190,7 @@ if (local || write) {
       throw new Error("Remove the outer fence from the Issue body.");
     }
   }
-  console.log(JSON.stringify(local ? { ...draft, ...requirementsOf(body) } : publish(operation === "--edit", title, body)));
+  console.log(JSON.stringify(local ? { ...draft, ...requirementsOf(body) } : publish(title, body)));
 } else {
   console.log(JSON.stringify(readback(operation, repo, title, body)));
 }

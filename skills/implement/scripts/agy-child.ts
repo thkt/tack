@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { type ChildOutcome, type ChildRun, runOnce } from "./claude-child.ts";
-import { addUsage, eventsOf, NO_USAGE, sessionWatcher } from "./codex-child.ts";
+import { addUsage, eventsOf, NO_USAGE } from "./codex-child.ts";
 import { nonEmpty, objectOf, parseObject } from "./launch-state.ts";
 
 const IN_SANDBOX = `proceed-in-sandbox`;
@@ -59,14 +59,5 @@ export const agyReplyOf = (stdout: string, expectSchema: boolean): Record<string
   return { session_id: sessionId, result: response, structured_output: structured, usage };
 };
 
-export const runAgyOnce = async (run: ChildRun): Promise<ChildOutcome> => {
-  let pid = 0;
-  const watch = sessionWatcher(run.onSession, () => pid, conversationIdOf, "conversation id");
-  const started = (child: number) => {
-    pid = child;
-    run.onStart?.(child);
-  };
-  const outcome = await runOnce("agy", agyArgv(run), { ...run, prompt: agyInputOf(run.prompt), onStart: started }, watch.onStdout);
-  const sessionError = watch.error();
-  return sessionError === undefined ? outcome : { ...outcome, sessionError };
-};
+export const runAgyOnce = async (run: ChildRun): Promise<ChildOutcome> =>
+  runOnce("agy", agyArgv(run), { ...run, prompt: agyInputOf(run.prompt) }, { idOf: conversationIdOf, noun: "conversation id" });

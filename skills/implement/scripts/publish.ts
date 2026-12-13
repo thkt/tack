@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
 import { agreedIssueOf, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
-import { checkRenderedMedia } from "./rendered-media.ts";
+import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { captureStateOf } from "./capture.ts";
 import { currentReviewOf, nextOf, publishedFieldsOf } from "./rounds.ts";
@@ -280,9 +280,9 @@ export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly
   if (mediaChecked !== undefined && mediaChecked !== confirmation) {
     return stop({ reason: "media-confirmation-mismatch", next: resumeWith(worktree, "確認値を使い回さず、--media-checked なしで同じ worktree で再開する。"), detail: "The media confirmation does not match this publication." });
   }
-  if (mediaChecked === undefined && matched?.assets.length) {
+  if (mediaChecked === undefined && matched?.verifyMedia) {
     try {
-      const mismatch = await verifyMedia(url, matched.assets, built.attachments);
+      const mismatch = await matched.verifyMedia(url);
       if (mismatch) return stop({ reason: "media-mismatch", detail: `The attachment differs from the reviewed capture: ${mismatch}` });
     } catch (error) {
       return stopped("ready", {
@@ -333,60 +333,6 @@ export const publishable = ({ worktree }: WorktreeCall): Result => {
     launch_file: facts.prepared.launchPath,
   };
 };
-
-type BuiltBody = { text: string; attachments: Map<string, Buffer> };
-
-const ASSET = /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
-const referenceOf = (path: string, url = path): string => `![${path}](${url})`;
-const isVideo = (path: string): boolean => /\.(mp4|webm)$/i.test(path);
-
-const matchBody = ({ text, attachments }: BuiltBody, body: unknown) => {
-  if (typeof body !== "string") return null;
-  let actual = body;
-  const missing = new Set<string>();
-  const assets: [string, string][] = [];
-  let from = 0;
-  for (const match of text.matchAll(/!\[([^\]\n]+)\]\(\1\)/g)) {
-    const [reference, path] = match;
-    if (!attachments.has(path)) continue;
-    const literal = text.slice(from, match.index);
-    if (!actual.startsWith(literal)) return null;
-    actual = actual.slice(literal.length);
-    from = match.index + reference.length;
-    if (actual.startsWith(reference)) {
-      missing.add(path);
-      actual = actual.slice(reference.length);
-      continue;
-    }
-    const video = isVideo(path);
-    const asset = ASSET.exec(video ? actual : actual.slice(`![${path}](`.length))?.[0];
-    if (!asset) return null;
-    const attached = video ? asset : referenceOf(path, asset);
-    if (!actual.startsWith(attached)) return null;
-    assets.push([path, asset]);
-    actual = actual.slice(attached.length);
-  }
-  return actual === text.slice(from) ? { missing: [...missing], assets } : null;
-};
-
-async function verifyMedia(url: string, assets: [string, string][], attachments: Map<string, Buffer>) {
-  const { chromium } = await import("playwright");
-  const browser = await chromium.launch();
-  try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
-    const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15000 });
-    if (!response?.ok() || page.url() !== url) throw Error("Cannot open the PR in Chromium");
-    for (const [path, asset] of assets) {
-      await checkRenderedMedia(page, asset, isVideo(path));
-      const file = await page.request.get(asset, { timeout: 15000 });
-      if (!file.ok()) throw Error(`Cannot read attachment: ${path}`);
-      if (!attachments.get(path)?.equals(await file.body())) return path;
-    }
-  } finally {
-    await browser.close();
-  }
-}
 
 const publishedPullOf = (
   worktree: string,
@@ -645,9 +591,6 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
 
 const documentLink = (repository: string, commit: string, path: string): string =>
   `https://github.com/${repository}/blob/${commit}/${path.split("/").map(encodeURIComponent).join("/")}`;
-
-const mediaSection = (media: string[]): string[] =>
-  media.length === 0 ? [] : ["## Media", ...media.flatMap((path) => [`\`${path}\``, referenceOf(path)])];
 
 const MEDIA_PATH = /^[A-Za-z0-9@._/-]+$/;
 

@@ -20,15 +20,13 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 | 本文の扱い | 確認する内容 |
 | --- | --- |
-| check か撮影に入れる | 追加テストは範囲に、撮影条件と媒体の置き換えは必要媒体にある |
+| check か撮影に入れる | 追加テストは範囲に、撮影条件は必要媒体にある |
 | 担当を決めて引き継ぐ | 誰がいつ行うかが明記され、指名された人か担当 AI が実行の外で行う |
 | 今回の範囲から外す | 今回の作業として残っていない |
 
-扱いの欄の追記も読む。「範囲外だが実装の session が別の道具で確認する」のように、`launch.ts`・実装の session・レビューの session のどれかへ作業を割り当てている場合は戻す。実装の session が合意済みのテストや撮影 spec を書くことは「check か撮影に入れる」に含む。
+扱いの欄の追記も読む。「範囲外だが実装の session が別の道具で確認する」のように、`launch.ts`・実装の session・レビューの session のどれかへ作業を割り当てている場合は戻す。実装の session がテストを書き、担当 AI が撮影スクリプトを書くことは「check か撮影に入れる」に含む。
 
-3. 対象 repo で `launch.ts preflight --repo .` を呼ぶ。返された `repository` が依頼先かを確かめ、既定ブランチの先端で次の条件を確認する。どちらかに該当すれば起動せず `/scoping` へ戻す。問題がなければ `repo` と `base` を控える。
-   - 撮影が必要なのに `playwright` が `false`。
-   - 完了条件に `check` が必要なのに `check` が `null` で、検査定義や lockfile の追加も合意範囲にない。
+3. 対象 repo で `launch.ts preflight --repo .` を呼ぶ。`repository` が依頼先かを確かめる。既定ブランチで `check` が `null` で、完了条件に検査が必要なのに検査定義や lockfile の追加も合意範囲にない場合は `/scoping` へ戻す。`repo` と `base` を控える。
 4. 担当 AI の確認を時期別に控える。 公開の前は Phase 3 手順 2、公開の後は手順 6 で実行し、main へ入った後の確認は手順 7 で残作業として返す。
 
 既存 PR の修正はここから § 既存 PR の修正へ進む。
@@ -41,11 +39,13 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 - 空でない `CODEX_THREAD_ID` なら `codex`、次に空でない `ANTIGRAVITY_CONVERSATION_ID` なら `agy`
 - それ以外は `claude`
 
-`launch.ts` は実装・修正の各 turn 後、worktree で検査定義と lockfile を読み直し、`check:feedback` に通った変更を commit する。撮影による媒体の変更もレビュー前にまとめて commit する。直前に同じ tree で成功した検査は再利用する。検査定義か対応する lockfile がなく未解決の検査失敗もなければ検査を省く。`run` は `implement`・`repair`・`reread` の検査失敗を `continue` で直そうとする。`check-failed` で止まれば § 停止条件へ。
+`launch.ts` は実装・修正の各 turn 後、worktree で検査定義と lockfile を読み直し、`check:feedback` に通った変更を commit する。直前に同じ tree で成功した検査は再利用する。検査定義か対応する lockfile がなく未解決の検査失敗もなければ検査を省く。`run` は `implement`・`repair`・`reread` の検査失敗を `continue` で直そうとする。`check-failed` で止まれば § 停止条件へ。
 
 ### 実行手順
 
 1. `launch.ts prepare --repo "<repo>" --issue <番号> --base <base>` を呼ぶ。題の先頭の `[型]` を除いて英数字の語が 2 語未満なら `--description` に小文字の英語 2〜4 語を `-` でつないで渡す。`worktree`（`.claude/worktrees/implement-<番号>`）と `branch` を控える。既定では一時ディレクトリを消さない。利用者が `LAUNCH_SWEEP_PLACES` に掃除専用の場所を `:` 区切りで明示した場合だけ、直下の本人所有で一時名に合うディレクトリを、作成から指定時間を超えると消す。時間は既定で 24 時間。`LAUNCH_SWEEP_AGE_MS` が数字だけならそのミリ秒数を使う（0 も有効）。共有場所や使用中のものは自動で除外されない。
+   - 画面を変えるか必要媒体がある場合は `--capture` を付ける。担当 AI が返された `capture_script` に `export default async function ({ browser, output }) { … }` を書く。対象 repo に撮影専用の依存・設定・画像を足さない。
+   - `run` が worktree を作業ディレクトリにして、tack の Playwright で Chromium を起動する。スクリプトは必要なアプリを起動し、`await browser.newPage({ viewport: { width, height } })` で合意した操作と表示を確かめる。`await page.screenshot({ path: output + "/form.png" })` のように画像・動画を直下に保存し、自分で起動したサーバーは finally で止める。
 2. `launch.ts run --worktree "<worktree>" > "<結果の file>"` を上限 2 時間で background 実行する。進捗は stderr、結果は stdout に JSON 1 行で出る。
 3. 完了通知まで polling も worktree の編集もしない。
 4. 終了コードと結果ファイルを次の順で確認する。
@@ -65,13 +65,13 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 ## Phase 3: 公開
 
-1. `launch.ts inspect --worktree "<worktree>"` から § 手元の報告をまとめる。完了条件に `check` が必要なら `review_check` を読む。`passed` はレビューした版で成功、`before-capture` は撮影した媒体を加える前の版で成功。`null` は成功を確認できないので公開しない。最終巡の両レビューの `verified` と `implement_reply` にある Issue 未記載の判断を確認する。`--no-publish` なら worktree、branch、`launch_file`、レビュー結果、`report` と手元の報告を返して止める。公開後の CI に委ねた条件は未確認と明記する。
-2. Phase 1 で引き継いだ公開前の確認を行い、結果を控える。必要媒体で合意した表示を確認できなければ、公開せず人に示す。受理後に worktree を編集したり、手で commit したりしない。
+1. `launch.ts inspect --worktree "<worktree>"` から § 手元の報告をまとめる。完了条件に `check` が必要なら `review_check` を読む。`passed` はレビューした版で成功、旧記録の `before-capture` は撮影した媒体を加える前の版で成功。`null` は成功を確認できないので公開しない。最終巡の両レビューの `verified` と `implement_reply` にある Issue 未記載の判断を確認する。`--no-publish` なら worktree、branch、`launch_file`、レビュー結果、`report` と手元の報告を返して止める。公開後の CI に委ねた条件は未確認と明記する。
+2. Phase 1 で引き継いだ公開前の確認を行い、結果を控える。撮影が必要なら `last_capture.output` の媒体を開く。合意した表示を確認できなければ、公開せず人に示す。受理後に worktree を編集したり、手で commit したりしない。
 3. `launch.ts body --worktree "<worktree>"` で受理した内容と commit の一致を確認し、PR 本文を生成する。
 4. 担当 AI が `body_file` の全文を読み、その SHA-256 が出力の `body_digest` と一致することを確かめる。違えば手順 3 からやり直す。評価、文書の参照理由、引き継ぎ、必須修正と再検証の説明まで意味を確かめる。未採用の指摘、範囲外の一致、候補、起票結果を載せない。必須修正と結果、今回の要求を満たすかの判断に必要な制約や検証の不足は残す。混入がある場合も、伏せると達成状況を誤って伝える場合も、公開せず該当箇所を人に示す。
 5. 確認済みの値で `launch.ts publish --worktree "<worktree>" --body-digest "<body_digest>"` を呼び、`url` と `number` を控える。`git push` と `gh pr create` は自分では打たない。
 6. [公開後の手順](references/publish.md) に従い、本文確認、確認コメント、CI 確認、ready への切り替えを行う。
-7. PR の URL、確認結果、`report`、手元の報告、未確認事項、main へ入った後の確認を含む残作業を返す。本文に Playwright 設定がなく未撮影とあれば、未撮影であることと Playwright 導入・設定で撮影できることを伝える。merge は人が決める。
+7. PR の URL、確認結果、`report`、手元の報告、未確認事項、main へ入った後の確認を含む残作業を返す。merge は人が決める。
 
 ## 手元の報告
 

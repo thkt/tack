@@ -3,32 +3,31 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { treeHash } from "../../_lib/gate_record.ts";
 import {
   ASSET_A,
   ASSET_B,
   BRANCH,
-  CLEAN,
   CLIP,
   type Fixture,
   LIST,
-  PLAYWRIGHT_LAYOUT,
+  PNG,
+  captureAt,
+  CLEAN,
+  fakeReviewer,
+  git,
+  review,
   PR_URL,
   SCREEN,
-  WRITE_PNG,
   assertStopped,
   bodyFileOf,
   bodyText,
   bothAttached,
-  captureAt,
   capturedAndReviewed,
   capturing,
   commitAll,
   committed,
   expectedBody,
   fakeCapture,
-  fakeReviewer,
-  git,
   headOf,
   imageAttached,
   launchRecord,
@@ -38,7 +37,6 @@ import {
   publishable,
   published,
   publicationsOf,
-  review,
   rewriteLaunch,
   sha256,
   twoMedia,
@@ -72,8 +70,7 @@ const mediaBody = (commit: string, media: string[]): string =>
     "## Remaining work and owners",
     "When this body was written, the draft publication, CI, the body and media checks, the switch to ready, and human approval were not complete.",
     "- Assigned AI: publish this PR as a draft and confirm that every check reported on the same head succeeds, and that at least one check is reported.",
-    `- Assigned AI: attach the media of the target commit (${media.join(", ")}) with \`gh pr edit --body-file\` and \`--attach\`, and confirm with \`launch.ts published\` that every media reference in the public body points at an uploaded file.`,
-    "- Assigned AI: on the PR page, confirm that each media displays or plays and matches its path (rendered_media_check).",
+    "- Assigned AI: confirm on the PR page that each attachment displays or plays and matches the reviewed capture (rendered_media_check).",
     "- Assigned AI: compare the latest public body with the Issue, the target commit, the accepted review, and the verification results (published_body_check). After confirming the body, the media, and CI on the same head, recheck, switch to ready, and read it back (mark_ready). Keep the draft while anything is unconfirmed.",
     "- Human: decide any change to requirements or permissions, and decide review, approval, and merge.",
   ].join("\n\n")}\n`;
@@ -94,7 +91,7 @@ test("with one media, body puts the Media section between the documents and the 
   assert.deepEqual(bodyOut(f).media, [LIST]);
 });
 
-test("with an image and a video, body lists both in the order git prints them, and the video has the same reference as the image", () => {
+test("with an image and a video, body lists both in filename order, and the video has the same reference as the image", () => {
   const f = twoMedia();
   assert.equal(bodyText(f), mediaBody(headOf(f), [CLIP, LIST]));
   assert.deepEqual(bodyOut(f).media, [CLIP, LIST]);
@@ -104,36 +101,9 @@ test("without a capture, and with a commit that adds or changes no media, body i
   const none = committed();
   assert.equal(bodyText(none), expectedBody({ commit: headOf(none) }));
   assert.deepEqual(bodyOut(none).media, []);
-
-  const f = capturing(WRITE_PNG, PLAYWRIGHT_LAYOUT, "");
-  writeFileSync(join(worktreeOf(f), "notes.md"), "notes\n");
-  commitChange(f);
-  fakeReviewer(f, CLEAN);
-  assert.equal(outputOf(review(f)).verdict, "accepted");
-  assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
-  assert.deepEqual(bodyOut(f).media, []);
 });
 
-test("a file under the destination without a media extension and a media deleted from the base are not listed", () => {
-  const f = capturing();
-  const media = join(worktreeOf(f), "capture-media");
-  const captured = captureAt(f);
-  assert.equal(outputOf(captured).ok, true, captured.stdout);
-  writeFileSync(join(media, "notes.txt"), "notes\n");
-  commitChange(f);
-  rewriteLaunch(f, (stored) => {
-    const captures = [...(stored.captures as Record<string, unknown>[])];
-    captures[captures.length - 1] = { ...captures[captures.length - 1], installed: treeHash(worktreeOf(f)) };
-    return { ...stored, captures };
-  });
-  fakeReviewer(f, CLEAN);
-  assert.equal(outputOf(review(f)).verdict, "accepted");
-  git(worktreeOf(f), "add", "-A");
-  git(worktreeOf(f), "commit", "-q", "--amend", "--no-edit");
-  assert.deepEqual(bodyOut(f).media, ["capture-media/list.png"]);
-});
-
-test("a media that the base has and the change deletes is not listed", () => {
+test("pre-existing product media are left untouched and not attached", () => {
   const f = capturing();
   mkdirSync(join(worktreeOf(f), "capture-media"));
   writeFileSync(join(worktreeOf(f), "capture-media", "old.png"), "old\n");
@@ -142,7 +112,7 @@ test("a media that the base has and the change deletes is not listed", () => {
   writeFileSync(join(worktreeOf(f), SCREEN), "changed screen\n");
   commitChange(f);
   capturedAndReviewed(f);
-  assert.ok(!existsSync(join(worktreeOf(f), "capture-media", "old.png")));
+  assert.ok(existsSync(join(worktreeOf(f), "capture-media", "old.png")));
   assert.deepEqual(bodyOut(f).media, ["capture-media/list.png"]);
 });
 
@@ -155,7 +125,7 @@ function publishedWithMedia(): Fixture {
   return f;
 }
 
-test("on a stacked commit, body lists every media added from the base to HEAD in the order git prints them", () => {
+test("on a stacked commit, body lists every media added from the base to HEAD in filename order", () => {
   const f = publishedWithMedia();
   writeFileSync(join(worktreeOf(f), SCREEN), "changed after publishing\n");
   commitChange(f);
@@ -189,9 +159,8 @@ test("published succeeds when the body has the image and the video attached, and
 test("published stops with media-unattached naming the media still relative and every media, and adds no publication", () => {
   const f = twoMedia();
   const built = bodyText(f);
-  const bodyFile = bodyFileOf(f);
   const detailOf = (paths: string) =>
-    `The body of ${PR_URL} still holds the relative reference of ${paths}. In ${worktreeOf(f)}, run gh pr edit 9 --body-file ${bodyFile} with one --attach for every media of the body (${CLIP}, ${LIST}), then call published again.`;
+    `The body of ${PR_URL} still holds the relative reference of ${paths}. Confirm the PR and reviewed media with a human before retrying.`;
   const cases: [string, string, string][] = [
     ["none attached", built, `${CLIP}, ${LIST}`],
     ["only the image attached", imageAttached(built, LIST, ASSET_A), CLIP],
@@ -234,8 +203,7 @@ test("publishable on a stacked commit compares the pull request body with the di
   assert.equal(publication.body_digest, sha256(attached));
   writeFileSync(join(worktreeOf(f), "notes.md"), "notes\n");
   commitChange(f);
-  fakeReviewer(f, CLEAN);
-  assert.equal(outputOf(review(f)).verdict, "accepted");
+  capturedAndReviewed(f);
   const pullAt = (body: string) => matchingPull(f, { head: { ref: BRANCH, sha: first, repo: { full_name: "owner/repo" } }, body });
   withPulls(f, [pullAt(attached)]);
   const result = publishable(f);
@@ -244,23 +212,36 @@ test("publishable on a stacked commit compares the pull request body with the di
   assertStopped(publishable(f), "body-changed");
 });
 
-const NO_PLAYWRIGHT_MARKER = "because the repository has no Playwright config file";
 
-test("when the target commit changes a screen file and the repository has no Playwright config file, the body says right after the launch.ts line that nothing was captured and that a config file would make launch.ts capture", () => {
-  const f = capturing(WRITE_PNG, {});
-  fakeReviewer(f, CLEAN);
-  assert.equal(outputOf(review(f)).verdict, "accepted");
-  const paragraphs = bodyText(f).split("\n\n");
-  const at = paragraphs.findIndex((paragraph) => paragraph.startsWith("launch.ts: "));
-  assert.ok(at >= 0, paragraphs.join("\n\n"));
-  const note = paragraphs[at + 1];
-  assert.ok(note.includes("touches capture-related files"), note);
-  assert.ok(note.includes(NO_PLAYWRIGHT_MARKER), note);
-  assert.ok(note.includes("When the repository has a Playwright config file, launch.ts captures"), note);
-  assert.deepEqual(bodyOut(f).media, []);
+test("changing a reviewed image outside Git stops body generation", () => {
+  const f = withMedia();
+  const [capture] = launchRecord(worktreeOf(f)).captures as { output: string }[];
+  writeFileSync(join(capture.output, "list.png"), Buffer.concat([PNG, Buffer.from("changed")]));
+  assertStopped(writeBody(f), "invalid-capture");
+  assert.equal(outputOf(captureAt(f)).n, 2);
+  assertStopped(writeBody(f), "not-accepted");
 });
 
-test("a body whose target commit changes no screen file has no paragraph about a missing Playwright config file", () => {
+test("a legacy capture can supply committed media only on its successfully installed tree", () => {
   const f = committed();
-  assert.ok(!bodyText(f).includes(NO_PLAYWRIGHT_MARKER));
+  const root = worktreeOf(f);
+  mkdirSync(join(root, "capture-media"));
+  writeFileSync(join(root, LIST), PNG);
+  commitChange(f);
+  const tree = git(root, "rev-parse", "HEAD^{tree}");
+  const record = (outcome: string, installed: string) =>
+    rewriteLaunch(f, stored => ({ ...stored, captures: [{ n: 1, outcome, installed }] }));
+  record("passed", tree);
+  fakeReviewer(f, CLEAN);
+  assert.equal(outputOf(review(f)).verdict, "accepted");
+  assert.deepEqual(bodyOut(f).media, [LIST]);
+  record("failed", tree);
+  assertStopped(writeBody(f), "not-accepted");
+  record("passed", "a".repeat(40));
+  assertStopped(writeBody(f), "not-accepted");
+});
+
+test("body accepts Playwright's default video filename", () => {
+  const f = withMedia('printf "\\032\\105\\337\\2430123456789" > "$last/page@abc123.webm"');
+  assert.deepEqual(bodyOut(f).media, ["capture-media/page@abc123.webm"]);
 });

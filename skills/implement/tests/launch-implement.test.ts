@@ -690,19 +690,15 @@ test("after a publication, launch.ts commits the change the session leaves on to
   assertCommittedOn(f, last);
 });
 
-test("implement adds the capture step to the session prompt only when the worktree has a Playwright config file", () => {
+test("implement never asks for capture files in the product", () => {
   const tokens = ["capture.spec", "CAPTURE_OUTPUT", "capture-media"];
-  const cases: [string, boolean][] = [
-    ["nested/playwright.config.mjs", true],
-    ["playwright.config.yaml", false],
-  ];
-  for (const [path, expected] of cases) {
+  for (const path of ["nested/playwright.config.mjs", "playwright.config.yaml"]) {
     const f = fixture();
     commitToBase(f, { [path]: "export default {};\n" });
     assert.equal(prepare(f).status, 0);
     fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
     assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
     const stdin = readFileSync(join(f.logs, "stdin"), "utf8");
-    for (const token of tokens) assert.equal(stdin.includes(token), expected, `${path}: ${token}`);
+    for (const token of tokens) assert.ok(!stdin.includes(token), `${path}: ${token}`);
   }
 });

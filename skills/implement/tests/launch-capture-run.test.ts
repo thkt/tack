@@ -6,10 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { treeHash } from "../../_lib/gate_record.ts";
 import {
-  CONFIG,
+  planCapture,
   CONTINUE_REPLY,
-  PLAYWRIGHT_LAYOUT,
-  SPEC,
   type Fixture,
   IMPLEMENTED,
   PNG,
@@ -22,7 +20,6 @@ import {
   captureAt,
   capturing,
   continueWork,
-  commitToBase,
   fakeCapture,
   fakeContinuer,
   fakeRounds,
@@ -45,12 +42,12 @@ import {
 
 useLaunchFixture();
 
-const assertCapturePrompt = (stdin: string, base: string, how: string, logTail: string, location = [`\`${SPEC}\``, `\`${CONFIG}\``]): void => {
+const assertCapturePrompt = (stdin: string, base: string, how: string, logTail: string): void => {
   assertIncludesAll(stdin, [
     "#42", "owner/repo",
     how,
     `CAPTURE_OUTPUT_BEGIN\n${logTail}\nCAPTURE_OUTPUT_END`,
-    ...location,
+    "coordinating agent",
     `git diff ${base}`,
     "Do not commit. After your turn ends, launch.ts runs",
   ]);
@@ -77,11 +74,11 @@ const actionsOf = (out: RunOut): unknown[] => out.steps.map((step) => step.actio
 
 const continuesOf = (f: Fixture): Record<string, unknown>[] => launchRecord(worktreeOf(f)).continues as Record<string, unknown>[];
 
-function capturedFixture(body: string, layout: Record<string, string> = PLAYWRIGHT_LAYOUT): Fixture {
+function capturedFixture(body: string, planned = true): Fixture {
   const f = fixture({ check: "true" });
-  if (Object.keys(layout).length > 0) commitToBase(f, layout);
   writeFileSync(join(f.logs, "shot.png"), PNG);
   assert.equal(prepare(f).status, 0);
+  if (planned) planCapture(f);
   fakeCapture(f, body);
   return f;
 }
@@ -114,8 +111,8 @@ test("with a screen change, run implements, captures, and reviews in that order,
   assert.deepEqual(out.steps[1], { action: "capture", ok: true, decision: "execute", n: 1 });
 });
 
-test("with a session that changes no capture-related file, run has no capture step", () => {
-  const f = capturedFixture(WRITE_PNG);
+test("without a capture plan, run has no capture step", () => {
+  const f = capturedFixture(WRITE_PNG, false);
   fakeRounds(f, { implement: [{ ...IMPLEMENTED, edit: true }], ...CLEAN_REVIEWS });
   const out = ranOk(f);
   assert.deepEqual(actionsOf(out), ["implement", "review"]);
@@ -192,31 +189,6 @@ for (const [reason, body] of [
   });
 }
 
-test("with a screen change and no Playwright config file, run calls capture once, which returns no_playwright, and then reviews and completes accepted", () => {
-  const f = capturedFixture(WRITE_PNG, {});
-  fakeRounds(f, { implement: [SCREEN_IMPLEMENTED], ...CLEAN_REVIEWS });
-  const out = ranOk(f);
-  assert.deepEqual(actionsOf(out), ["implement", "capture", "review"]);
-  assert.deepEqual(out.steps[1], { action: "capture", ok: true, decision: "no_playwright" });
-  assert.equal(out.verdict, "accepted");
-  assert.equal(launchRecord(worktreeOf(f)).captures, undefined);
-});
-
-test("when the repository has no capture spec, run resumes the session with the capture prompt naming the missing spec, and after the session adds the spec it captures and reviews", () => {
-  const f = capturedFixture(WRITE_PNG, { [CONFIG]: "export default {};\n" });
-  const addSpec: Turn = { ...CONTINUED, edit: false, spec: SPEC };
-  recordingRounds(f, { implement: [SCREEN_IMPLEMENTED], continue: [addSpec], ...CLEAN_REVIEWS });
-  const out = ranOk(f);
-  assert.deepEqual(actionsOf(out), ["implement", "capture", "continue", "capture", "review"]);
-  assert.deepEqual(out.steps[1], { action: "capture", ok: false, n: 1, reason: "capture-failed" });
-  assert.deepEqual(out.steps[3], { action: "capture", ok: true, decision: "execute", n: 2 });
-  assert.equal(out.verdict, "accepted");
-  const prompts = continuePromptsOf(f);
-  assert.equal(prompts.length, 1);
-  assertIncludesAll(prompts[0], ["before it started the capture", "launch.ts found no capture spec.", "could not find exactly one capture spec"]);
-  assert.ok(!prompts[0].includes(".dotagents.json"), prompts[0]);
-});
-
 test("continue on a done worktree whose last capture failed on the current tree resumes with the capture prompt and prints the capture number", () => {
   const f = capturing("echo out-1\necho out-2\nexit 1\n");
   assertStopped(captureAt(f), "capture-failed");
@@ -275,4 +247,31 @@ test("run ended by SIGTERM during a capture exits 143 with nothing on stdout and
   assert.equal(result.stdout, "");
   assert.equal(result.pids.length, 2);
   assert.deepEqual(result.survivors, [], `still running: ${result.survivors.join(" ")}`);
+});
+
+test("prepare --capture requires a harness script before review, even without screen extensions", () => {
+  const f = fixture();
+  const prepared = outputOf(prepare(f, "--capture"));
+  assert.equal(prepared.ok, true);
+  assert.ok(String(prepared.capture_script).endsWith("/agent-gate/capture.ts"));
+  fakeRounds(f, { implement: [{ ...IMPLEMENTED, edit: true }], ...CLEAN_REVIEWS });
+  assertStopped(runLaunch(f), "capture-unavailable");
+  assert.equal(launchRecord(worktreeOf(f)).reviews, undefined);
+});
+
+test("an unplanned screen change needs a script and damaged media require a new capture and review", () => {
+  const f = capturedFixture(WRITE_PNG, false);
+  fakeRounds(f, {
+    implement: [SCREEN_IMPLEMENTED],
+    self: [{ reply: shaped("self-1") }, { reply: shaped("self-2") }],
+    independent: [{ reply: shaped("ind-1") }, { reply: shaped("ind-2") }],
+  });
+  assertStopped(runLaunch(f), "capture-unavailable");
+  planCapture(f);
+  assert.deepEqual(actionsOf(ranOk(f)), ["capture", "review"]);
+  const [first] = launchRecord(worktreeOf(f)).captures as { output: string }[];
+  writeFileSync(join(first.output, ".DS_Store"), "");
+  assert.deepEqual(actionsOf(ranOk(f)), ["capture", "review"]);
+  assert.ok(existsSync(join(first.output, ".DS_Store")));
+  assert.deepEqual(actionsOf(ranOk(f)), []);
 });

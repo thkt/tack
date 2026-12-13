@@ -8,8 +8,7 @@ import { git } from "../../_lib/gate_record.ts";
 import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, stopped, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { quoteReferences } from "./quote.ts";
 import { MEDIA_FILE } from "../harness/scripts/shared/media.ts";
-import { captureStateOf, MEDIA_DIR } from "./capture.ts";
-import { NO_PLAYWRIGHT_NOTE } from "./prompts.ts";
+import { captureStateOf } from "./capture.ts";
 import { currentReviewOf, nextOf, publishedFieldsOf } from "./rounds.ts";
 
 const parseArray = (text: string): unknown[] | null => {
@@ -320,7 +319,7 @@ const unattachedOf = (built: string, actual: string, media: string[]): string[] 
   return actual.slice(actualAt) === built.slice(builtAt) ? unattached : null;
 };
 
-type BuiltBody = { text: string; media: string[] };
+type BuiltBody = { text: string; media: string[]; attachments?: Map<string, Buffer> };
 
 const publishedPullOf = (
   worktree: string,
@@ -344,6 +343,7 @@ const publishedPullOf = (
     return { reason: "pr-mismatch", detail };
   }
   if (unattached !== null && unattached.length > 0) {
+    if (built.attachments) return { reason: "media-unattached", detail: `The body of ${pull.html_url} still holds the relative reference of ${unattached.join(", ")}. Confirm the PR and reviewed media with a human before retrying.` };
     const bodyFile = join(facts.prepared.gate.dir, BODY_FILE);
     const detail = `The body of ${pull.html_url} still holds the relative reference of ${unattached.join(", ")}. In ${worktree}, run gh pr edit ${pull.number} --body-file ${bodyFile} with one --attach for every media of the body (${built.media.join(", ")}), then call published again.`;
     return { reason: "media-unattached", detail };
@@ -431,13 +431,18 @@ const createdNumberOf = (stdout: string): number | null => {
 const sendBody = (worktree: string, args: string[], text: string): SpawnSyncReturns<string> =>
   spawnSync("gh", [...args, "--body-file", "-"], { cwd: worktree, input: text, encoding: "utf8" });
 
-const editPull = (worktree: string, number: unknown, facts: PublishFacts, { text, media }: BuiltBody): Problem | null => {
+const editPull = (worktree: string, number: unknown, facts: PublishFacts, { text, media, attachments }: BuiltBody): Problem | null => {
   const args = ["pr", "edit", String(number), "--repo", facts.prepared.launch.repository];
   const dir = media.length ? mkdtempSync(join(tmpdir(), "launch-media-")) : null;
   try {
     for (const path of media) {
       const file = join(dir!, path);
       mkdirSync(dirname(file), { recursive: true });
+      args.push("--attach", path);
+      if (attachments) {
+        writeFileSync(file, attachments.get(path)!, { flag: "wx" });
+        continue;
+      }
       const fd = openSync(file, "wx");
       try {
         const blob = spawnSync("git", ["cat-file", "blob", `${facts.head}:${path}`], { cwd: worktree, stdio: ["ignore", fd, "pipe"], encoding: "utf8" });
@@ -445,7 +450,6 @@ const editPull = (worktree: string, number: unknown, facts: PublishFacts, { text
       } finally {
         closeSync(fd);
       }
-      args.push("--attach", path);
     }
     const edited = sendBody(dir ?? worktree, args, text);
     return edited.status === 0 ? null : commandFailure("pr-edit-failed", "gh pr edit", edited);
@@ -607,9 +611,11 @@ const mediaSteps = (media: string[]): string[] =>
         "- Assigned AI: on the PR page, confirm that each media displays or plays and matches its path (rendered_media_check).",
       ];
 
-const MEDIA_PATH = /^[A-Za-z0-9._/-]+$/;
+const MEDIA_PATH = /^[A-Za-z0-9@._/-]+$/;
 
-const mediaOf = (worktree: string, base: string, commit: string): string[] => {
+const MEDIA_DIR = "capture-media";
+
+const committedMediaOf = (worktree: string, base: string, commit: string): string[] => {
   const diff = runQuiet("git", ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, commit, "--", MEDIA_DIR], worktree);
   if (diff.status !== 0) return [];
   return diff.stdout.split("\0").filter((path) => path.startsWith(`${MEDIA_DIR}/`) && MEDIA_FILE.test(path));
@@ -624,7 +630,16 @@ const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem 
   const { issue, repository } = launch;
   const fields = bodyFieldsOf(worktree, stored);
   if ("reason" in fields) return fields;
-  const media = mediaOf(worktree, launch.base, facts.head);
+  const reviewed = currentReviewOf(stored)?.capture;
+  const capture = captureStateOf(facts.prepared, facts.tree);
+  let attachments: Map<string, Buffer> | undefined;
+  if (capture.decision === "reused" && capture.passed.n === reviewed) {
+    attachments = capture.media.data;
+  } else if (reviewed !== undefined || capture.decision !== "not_required") {
+    return { reason: "not-captured", detail: "Capture and review the current script and tree before publishing." };
+  }
+  const legacy = objectOf(listOf(stored, "captures").at(-1))?.installed;
+  const media = attachments ? [...attachments.keys()] : legacy === facts.tree ? committedMediaOf(worktree, launch.base, facts.head) : [];
   const unsupported = media.find((path) => !MEDIA_PATH.test(path));
   if (unsupported !== undefined) {
     const detail = `The media path ${JSON.stringify(unsupported)} has a character that launch.ts does not write into a pull request body.`;
@@ -633,8 +648,7 @@ const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem 
   const hidden = publicTextOf([worktree, ...repoRootOf(worktree)]);
   const publicText = (value: string): string => quoteReferences(hidden(value));
   const findingLines = requiredLines(stored, publicText);
-  const { head: commit, tree } = facts;
-  const capture = captureStateOf(worktree, launch.base, tree, stored);
+  const { head: commit } = facts;
   const text = `${[
     `Closes #${issue}`,
     "## Changes and rationale",
@@ -644,7 +658,6 @@ const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem 
     "## Verification and unverified items",
     `Target commit: ${commit}`,
     `launch.ts: the target commit holds the tree that the last review round accepted. Self review: accepted. Independent review: accepted.`,
-    ...(capture.decision === "no_playwright" ? [NO_PLAYWRIGHT_NOTE] : []),
     publicText(fields.assessments.tests),
     ...(findingLines.length > 0 ? ["## Findings and responses", ...findingLines] : []),
     "## Documents and sources",
@@ -656,12 +669,12 @@ const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem 
     "## Remaining work and owners",
     `When this body was written, the draft publication, CI, the ${media.length === 0 ? "body check" : "body and media checks"}, the switch to ready, and human approval were not complete.`,
     "- Assigned AI: publish this PR as a draft and confirm that every check reported on the same head succeeds, and that at least one check is reported.",
-    ...mediaSteps(media),
+    ...(attachments ? ["- Assigned AI: confirm on the PR page that each attachment displays or plays and matches the reviewed capture (rendered_media_check)."] : mediaSteps(media)),
     ...fields.handoff.map((step) => `- ${publicText(step)}`),
     `- Assigned AI: compare the latest public body with the Issue, the target commit, the accepted review, and the verification results (published_body_check). After confirming ${media.length === 0 ? "the body and CI" : "the body, the media, and CI"} on the same head, recheck, switch to ready, and read it back (mark_ready). Keep the draft while anything is unconfirmed.`,
     "- Human: decide any change to requirements or permissions, and decide review, approval, and merge.",
   ].join("\n\n")}\n`;
-  return { text: text.replaceAll(NUL_ESCAPE, GITHUB_NUL), media };
+  return { text: text.replaceAll(NUL_ESCAPE, GITHUB_NUL), media, attachments };
 };
 
 export const body = ({ worktree }: WorktreeCall): Result => {

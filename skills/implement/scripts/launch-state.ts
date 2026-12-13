@@ -23,6 +23,7 @@ export interface Launch {
   branch: string;
   base: string;
   base_branch: string;
+  capture_required?: boolean;
   issue_digest: string;
 }
 
@@ -255,7 +256,7 @@ const launchOf = (value: unknown): Launch | null => {
   const { issue, repository, branch, base, base_branch, issue_digest } = fields;
   if (!Number.isInteger(issue) || !nonEmpty(repository) || !nonEmpty(branch) || !nonEmpty(base) || !nonEmpty(base_branch)) return null;
   if (!isDigest(issue_digest)) return null;
-  return { issue: issue as number, repository, branch, base, base_branch, issue_digest };
+  return { issue: issue as number, repository, branch, base, base_branch, issue_digest, ...(fields.capture_required === true ? { capture_required: true } : {}) };
 };
 
 export type Provider = "claude" | "codex" | "agy";

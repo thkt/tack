@@ -10,7 +10,7 @@ import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import { isMainModule } from "../../_lib/entry-point.ts";
 import { digestOf, gateAt, isDigest, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, runnerOf, setHolding, stopped, openIssueOf, type WorktreeCall, writeLaunch } from "./launch-state.ts";
-import { capture, endCapture, filesOf, hasPlaywrightConfig } from "./capture.ts";
+import { capture, endCapture, filesOf } from "./capture.ts";
 import { checkCommandOf } from "./check.ts";
 import { endProofs } from "./proof.ts";
 import { agree, continueWork, implement, inspect, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
@@ -68,6 +68,7 @@ interface PrepareCall {
   repo: string;
   issue: number;
   description: string | undefined;
+  capture: boolean;
   base?: string;
 }
 
@@ -80,13 +81,14 @@ interface Plan {
 }
 
 const prepareCall = (argv: string[]): PrepareCall | null => {
-  const flags = readFlags(argv, ["--repo", "--issue", "--description", "--base"]);
+  const flags = readFlags(argv, ["--repo", "--issue", "--description", "--base"], ["--capture"]);
   if (flags === null) return null;
   const call = {
     repo: flags["--repo"] ?? "",
     issue: Number(flags["--issue"]),
     description: flags["--description"],
     base: flags["--base"],
+    capture: "--capture" in flags,
   };
   const fits =
     isAbsolute(call.repo) &&
@@ -137,7 +139,7 @@ const preflight = (argv: string[]): Result | null => {
   if (typeof base !== "string") return stopped("preflight", base.reason, base.detail);
   const files = filesOf(repo, base);
   if (!files) return stopped("preflight", "fetch-failed", `Cannot list files of ${base}.`);
-  return { action: "preflight", ok: true, repo, repository: source.repository, base_branch: target.defaultBranch, base, check: checkCommandOf(repo, { sha: base, files }), playwright: hasPlaywrightConfig(files) };
+  return { action: "preflight", ok: true, repo, repository: source.repository, base_branch: target.defaultBranch, base, check: checkCommandOf(repo, { sha: base, files }) };
 };
 
 const createWorktree = ({ repo, issue, base: expected }: PrepareCall, { baseBranch, branch, worktree }: Plan): string | Result => {
@@ -177,9 +179,9 @@ const prepare = (argv: string[]): Result | null => {
   const gate = gateLocation(worktree);
   if (gate === null) return prepareStop(issue, "worktree-failed", `git could not locate the record directory of ${worktree}. ${kept}`);
   mkdirSync(gate.dir, { recursive: true });
-  const launch: Launch = { issue, repository, branch, base, base_branch: baseBranch, issue_digest: issueDigest };
+  const launch: Launch = { issue, repository, branch, base, base_branch: baseBranch, issue_digest: issueDigest, ...(call.capture ? { capture_required: true } : {}) };
   writeLaunch(join(gate.dir, LAUNCH_FILE), launch);
-  return { action: "prepare", ok: true, issue, branch, worktree, base };
+  return { action: "prepare", ok: true, issue, branch, worktree, base, ...(call.capture ? { capture_script: join(gate.dir, "capture.ts") } : {}) };
 };
 
 const WORKTREE_FLAGS = ["--worktree"];
@@ -219,7 +221,7 @@ const HELD_ACTIONS: Record<string, HeldAction> = {
   publish: { flags: [...WORKTREE_FLAGS, "--body-digest"], act: publish, starts: true },
 };
 
-const USAGE = "usage: launch.ts prepare --repo <abs path> --issue <number> [--base <sha>] [--description <words>]\n" +
+const USAGE = "usage: launch.ts prepare --repo <abs path> --issue <number> [--base <sha>] [--description <words>] [--capture]\n" +
   "       launch.ts preflight --repo <path>\n" +
   Object.entries(HELD_ACTIONS).map(([name, { flags, switches = [] }]) => {
     const options = [...flags, ...switches].map((flag) => FLAG_USAGE[flag]).join(" ");

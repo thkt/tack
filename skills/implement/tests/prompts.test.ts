@@ -22,17 +22,15 @@ const ISSUE = 7;
 const BASE = "b".repeat(40);
 const NOT_DONE = "HEAD of the worktree /w is 1234567, which is neither the commit to stack the change on nor a single commit on top of it.";
 const TEXT = { title: "[Feature] Add it's flag", body: "Body." };
-const LOCATION = { spec: "apps/web/e2e/capture.spec.ts", config: "apps/web/playwright.config.ts" };
 const CAPTURE_TOKENS = ["capture.spec", "CAPTURE_OUTPUT", "capture-media"];
 
 const changingPrompts: [string, string][] = [
-  ["implement", promptFor(ISSUE, "o/r", TEXT, false)],
-  ["implement with Playwright", promptFor(ISSUE, "o/r", TEXT, true)],
+  ["implement", promptFor(ISSUE, "o/r", TEXT)],
   ["resume", resumePrompt(ISSUE, "o/r", TEXT, BASE)],
   ["repair", repairPrompt(ISSUE, BASE, "{}")],
   ["reread", rereadPrompt(ISSUE, "o/r", TEXT, BASE)],
   ["continue", continuePrompt(ISSUE, "o/r", BASE, NOT_DONE)],
-  ["capture", captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "", location: LOCATION })],
+  ["capture", captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "" })],
   ["check", checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "npm run check:feedback", exitCode: 1, logTail: "" })],
 ];
 
@@ -42,7 +40,7 @@ const REPORT_SECTIONS =
 const EARLIER_ITEMS = "Include the items from your earlier turns that still hold.";
 
 test("the implement and resume prompts ask for the two report sections without the earlier-turn sentence", () => {
-  for (const prompt of [promptFor(ISSUE, "o/r", TEXT, false), promptFor(ISSUE, "o/r", TEXT, true), resumePrompt(ISSUE, "o/r", TEXT, BASE)]) {
+  for (const prompt of [promptFor(ISSUE, "o/r", TEXT), resumePrompt(ISSUE, "o/r", TEXT, BASE)]) {
     assert.ok(prompt.includes(REPORT_SECTIONS), prompt);
     assert.ok(!prompt.includes(EARLIER_ITEMS), prompt);
   }
@@ -142,28 +140,12 @@ test("the self-review and independent-review prompts forbid the commit and carry
   }
 });
 
-test("the implement prompt has a capture step that names capture.spec, CAPTURE_OUTPUT, and capture-media only when the worktree has a Playwright config file", () => {
-  const withPlaywright = promptFor(ISSUE, "o/r", TEXT, true);
-  for (const token of CAPTURE_TOKENS) assert.ok(withPlaywright.includes(token), token);
-  const steps = withPlaywright.split("\n").filter((line) => /^\d+\. /.test(line));
-  assert.equal(steps.length, 3);
-  assert.ok(steps[2].startsWith("3. ") && steps[2].includes("capture.spec"), steps[2]);
-  const without = promptFor(ISSUE, "o/r", TEXT, false);
-  for (const token of CAPTURE_TOKENS) assert.ok(!without.includes(token), token);
+test("capture setup belongs to the coordinating agent", () => {
+  const prompt = promptFor(ISSUE, "o/r", TEXT);
+  for (const token of CAPTURE_TOKENS) assert.ok(!prompt.includes(token), token);
+  assert.match(prompt, /coordinating agent handles screen capture/);
 });
 
-test("the capture prompt names the spec and config paths when launch.ts found them, says when it did not, and never names .dotagents.json", () => {
-  const input = { issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "tail" };
-  const found = captureFailedPrompt({ ...input, location: LOCATION });
-  assert.ok(found.includes(`\`${LOCATION.spec}\``), found);
-  assert.ok(found.includes(`\`${LOCATION.config}\``), found);
-  assert.ok(found.includes("outside the sandbox"), found);
-  assert.ok(!found.includes(".dotagents.json"), found);
-  const missing = captureFailedPrompt({ ...input, location: null });
-  assert.ok(missing.includes("could not find exactly one capture spec"), missing);
-  assert.ok(!missing.includes(LOCATION.spec), missing);
-  assert.ok(!missing.includes(".dotagents.json"), missing);
-});
 
 test("the published fields tell the review which document paths are accepted", () => {
   const sentence =
@@ -242,7 +224,7 @@ const resumingPrompts: [string, string][] = [
   ["repair", repairPrompt(ISSUE, BASE, "{}")],
   ["check", checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "bun run check:feedback", exitCode: 1, logTail: "" })],
   ["continue", continuePrompt(ISSUE, "o/r", BASE, NOT_DONE)],
-  ["capture", captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "", location: LOCATION })],
+  ["capture", captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "" })],
   ["reread", rereadPrompt(ISSUE, "o/r", TEXT, BASE)],
 ];
 

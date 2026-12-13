@@ -23,6 +23,7 @@ import {
   bothAttached,
   builtBodyAt,
   committed,
+  captureAt,
   fakeGit,
   fakePublishGh,
   fakeReviewer,
@@ -78,6 +79,7 @@ const flagsOf = (args: string[], flag: string): string[] => args.flatMap((arg, a
 const addNotes = (f: Fixture): void => {
   writeFileSync(join(worktreeOf(f), "notes.md"), "notes\n");
   commitChange(f);
+  assert.equal(outputOf(captureAt(f)).ok, true);
   fakeReviewer(f, CLEAN);
   assert.equal(outputOf(review(f)).verdict, "accepted");
 };
@@ -183,7 +185,7 @@ test("body uses the reviewed commit and media when HEAD moves during repository 
   const f = withMedia();
   const commit = headOf(f);
   fakePublishGh(f, {
-    during: { call: "repo", index: 1, shell: 'cp "$LOGS/shot.png" capture-media/extra.png && git add capture-media/extra.png && git commit -q -m extra' },
+    during: { call: "repo", index: 1, shell: 'mkdir -p capture-media && cp "$LOGS/shot.png" capture-media/extra.png && git add capture-media/extra.png && git commit -q -m extra' },
   });
   const out = outputOf(writeBody(f, worktreeOf(f)));
   assert.notEqual(headOf(f), commit);
@@ -391,7 +393,7 @@ test("the first publication stops with pr-edit-failed when the attaching edit fa
 
 test("publish attaches the reviewed bytes when the image changes during repository lookup", () => {
   const f = withMedia();
-  fakePublishGh(f, { during: { call: "repo", index: 2, shell: "echo later > capture-media/list.png && git commit -qam later" } });
+  fakePublishGh(f, { during: { call: "repo", index: 2, shell: "mkdir -p capture-media && echo later > capture-media/list.png && git add capture-media && git commit -qm later" } });
   const commit = headOf(f);
   assert.equal(succeeded(f).commit, commit);
   assert.notEqual(headOf(f), commit);
@@ -404,7 +406,7 @@ test("a commit that adds a media to HEAD while publish runs is left out of the M
     during: {
       call: "issue",
       index: 3,
-      shell: 'cp "$LOGS/shot.png" capture-media/extra.png && git add capture-media/extra.png && git commit -q -m extra',
+      shell: 'mkdir -p capture-media && cp "$LOGS/shot.png" capture-media/extra.png && git add capture-media/extra.png && git commit -q -m extra',
     },
   });
   const commit = headOf(f);
@@ -540,8 +542,8 @@ test("publish confirms the sent body and attachments even if a later media diff 
   assert.equal(result.status, 0, result.stdout);
   assert.equal(outputOf(result).body_digest, digest);
   assert.deepEqual(publicationsOf(f).map((entry) => entry.body_digest), [digest]);
-  assertStopped(published(f), "pr-mismatch");
-  assert.equal(publicationCount(f), 1);
+  assert.equal(outputOf(published(f)).ok, true);
+  assert.equal(publicationCount(f), 2);
 });
 
 test("body accepts and renders the same review even when launch.json changes during the action", () => {

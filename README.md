@@ -25,6 +25,8 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 | `xr` | `use-cli-scout` で X の投稿や記事を読むとき |
 | `recall` | `use-cli-recall` |
 
+画面を撮影する場合は tack のルートで `bun install --frozen-lockfile` と `bun run playwright install --only-shell chromium` を実行する。対象 repo には撮影用の依存を入れない。
+
 ## 入れ方
 
 tack を clone し、repo のルートで使う agent を `agent=codex`、`agent=claude`、`agent=agy` のいずれかで指定してから、次を実行する。既存の設定は先に確認し、必要な内容を残す。リンク先はこの作業ツリーなので、編集や branch の切り替えはすぐに反映される。

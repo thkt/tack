@@ -500,7 +500,7 @@ test("preflight reads the fetched default branch, and prepare refuses a differen
   const first = inspect();
   assert.equal(first.status, 0, first.stderr);
   const before = outputOf(first);
-  assert.equal(before.playwright, false);
+  assert.equal(before.playwright, undefined);
   assert.equal(before.base, git(f.origin, "rev-parse", "main"));
   assert.equal(before.repo, git(f.repo, "rev-parse", "--show-toplevel"));
   assertNothingCreated(f);
@@ -509,7 +509,7 @@ test("preflight reads the fetched default branch, and prepare refuses a differen
   assertStopped(start(String(before.base)), "base-changed");
   assertNothingCreated(f);
   const after = outputOf(inspect());
-  assert.equal(after.playwright, true);
+  assert.equal(after.playwright, undefined);
   assert.equal(after.base, git(f.origin, "rev-parse", "main"));
   assert.equal(outputOf(start(String(after.base))).base, after.base);
 });
@@ -532,5 +532,5 @@ ${original}`);
   const result = run(f, ["preflight", "--repo", f.repo]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).base, main);
-  assert.equal(outputOf(result).playwright, false);
+  assert.equal(outputOf(result).playwright, undefined);
 });

@@ -2,7 +2,7 @@
 
 `/implement` の Phase 3 が使う、`launch.ts publish` の後の手順。`publish` は、push、draft の PR の作成、media の添付、本文の確認、公開の記録までを済ませている。この手順は、本文を読むこと、確認の comment、CI の確認、ready への切り替えを担う。CI の成功だけで ready に切り替えない。人の承認と merge は含めない。
 
-PR 本文は `launch.ts` が記録から組み立てる。`media-unattached` の添付を除き、手で書き換えない。追加の公開前は記録した digest で照合する。push 済みの変更を再開するときは、生成本文と添付状態でも照合できる。第三者の編集は上書きしない。
+PR 本文は `launch.ts` が記録から組み立てる。旧記録で `media-unattached` が指示する添付を除き、手で書き換えない。追加の公開前は記録した digest で照合する。push 済みの変更を再開するときは、生成本文と添付状態でも照合できる。第三者の編集は上書きしない。
 
 ## 手順
 

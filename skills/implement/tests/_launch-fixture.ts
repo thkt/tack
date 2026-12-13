@@ -1161,10 +1161,6 @@ export const WRITE_PNG = 'cp "$LOGS/shot.png" "$last/list.png"\nexit 0\n';
 
 export const SCREEN = "app.tsx";
 
-export const SPEC = "capture.spec.ts";
-
-export const CONFIG = "playwright.config.ts";
-
 export const WRITE_SCREEN = `echo screen >> ${SCREEN}\n`;
 
 export function fakeCapture(f: Fixture, body: string): void {
@@ -1185,16 +1181,15 @@ export function commitToBase(f: Fixture, files: Record<string, string>): void {
   git(f.repo, "push", "-q", "origin", "main");
 }
 
-export const PLAYWRIGHT_LAYOUT: Record<string, string> = {
-  [CONFIG]: "export default {};\n",
-  [SPEC]: 'import { test } from "@playwright/test";\n',
-};
+export function planCapture(f: Fixture, script = "export default () => {}"): void {
+  writeFileSync(join(dirname(launchPathOf(f)), "capture.ts"), script);
+}
 
-function buildCapturing(body = WRITE_PNG, layout: Record<string, string> = PLAYWRIGHT_LAYOUT, session = WRITE_SCREEN): Fixture {
+function buildCapturing(body = WRITE_PNG, session = WRITE_SCREEN): Fixture {
   const f = fixture({ check: COUNT_CHECK });
-  if (Object.keys(layout).length > 0) commitToBase(f, layout);
   writeFileSync(join(f.logs, "shot.png"), PNG);
   assert.equal(prepare(f).status, 0);
+  planCapture(f);
   fakeClaude(f, session + SESSION_CHANGE + SESSION_REPLY);
   assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
   fakeCapture(f, body);

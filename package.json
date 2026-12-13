@@ -18,5 +18,8 @@
     "@mizchi/mutator": "0.5.7",
     "@types/node": "24.19.4",
     "oxlint": "1.95.0"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
   }
 }

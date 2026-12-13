@@ -61,11 +61,11 @@
 
 | 理由 | 扱い |
 | --- | --- |
-| `capture-unavailable` `capture-timeout` | adapter 不在や制限時間の変更は人が決める。ほかは sandbox の外での実行と browser の導入を確かめて `run` を呼び直す |
-| `capture-failed` | `capture` からなら `run` で修正させる。`run` からなら撮影失敗後に実装側が何も変えなかった。`launch.ts inspect --worktree "<worktree>"` の `last_capture.log_tail` を人に示し、`capture` を直接呼ぶか人が決める |
-| `commit-failed` | 媒体か積み直した変更の commit に失敗。git の出力を人に示し、原因解消後に `run` で実装と commit をやり直す |
-| `source-changed` | 撮影が worktree に書いたファイルの扱いは人が決める。`run` は呼ばない |
-| `capture-media-ignored` `invalid-capture` | git が `capture-media/` を無視したか出力が媒体でない。直し方は人が決める |
+| `capture-unavailable` `capture-timeout` | `detail` と `last_capture.log_tail` を確認する。画面ファイルの変更を検出してスクリプトがなければ、担当 AI が Phase 2 手順 1 に従い `detail` のパスに書く。tack 側の Chromium も確かめて `run` を呼び直す。上限の変更は人が決める |
+| `capture-failed` | `launch.ts inspect --worktree "<worktree>"` の `last_capture.log_tail` を確認する。撮影スクリプトの誤りは担当 AI が直して `run` を呼ぶ。実装の修正が進まなければ人に示す |
+| `commit-failed` | 変更の commit に失敗。git の出力を人に示し、原因解消後に `run` で実装と commit をやり直す |
+| `source-changed` | 撮影中に worktree か撮影スクリプトが変わった。差分を人に示し、判断を待つ |
+| `invalid-capture` | 媒体が空、不正、または撮影記録と不一致。公開せず原因を調べる。原因を解消して `run` を呼ぶ。スクリプトや媒体が変わると別の場所に撮り直して再レビューする |
 
 ## 公開
 
@@ -90,7 +90,7 @@
 | `several-prs` | 同じ branch に開いた PR が複数ある。閉じずに人の判断を待つ |
 | `pulls-unreadable` `remote-unreadable` | GitHub か remote の応答を確認できない。認証、通信、返された値を確認し、原因を解消してから呼び直す |
 | `push-failed` `pr-create-failed` `pr-edit-failed` | remote の branch が分岐していれば人が直す。他は `gh pr view` と `git ls-remote` で確認してから `publish` を呼び直す |
-| `media-unattached` | 媒体が未添付。Phase 3 の手順 4 で添付前の本文を確認し、`detail` の `gh pr edit` を使ってから `published` を呼ぶ |
+| `media-unattached` | 添付前の本文と媒体を確認する。旧記録で `detail` に添付コマンドがあれば実行後に `published`。それ以外は公開の依頼と対象 PR を確認し、再送の判断を人に委ねる |
 | `pr-mismatch` | PR と記録の差異を人に示す。`ready` の確認中に他者が切り替えた場合も、上書き、再投稿、draft への差し戻しをしない。次の対応は人が決める |
 | `body-changed` | 生成本文の digest が違えば `body` から確認をやり直す。公開済み本文の変更なら上書きせず人に示す |
 | `publications-unreadable` | 公開記録が不足または不正で照合できない。上書きしない。人が再照合を選び、公開した commit が HEAD のままで本文の digest だけが欠けている場合は、`published` で draft と生成本文を照合し、一致した記録を追記できる |

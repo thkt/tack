@@ -15,19 +15,19 @@ Use `scout search "query"` for candidates. For Parallel, give 2–3 short querie
 
 For ordinary pages run `bun scripts/fetch.ts <url>`. If only direct Scout calls are authorized, use `scout fetch <url> --json` and read `data.markdown`.
 
-- Read the script’s `markdown` file with surrounding examples and table notes. The `json` file retains the response. Exit 1 with paths means partial results. Check `degraded_reasons`. Without paths, report the error.
-- Check completeness even on exit 0. Read clipped lines locally. Compare missing sections with `--raw`, loading screens or navigation with `--js`.
+- Read the script’s `markdown` file with surrounding examples and table notes. Investigate `partial` and `degraded_reasons`. Report failures.
+- Check completeness. Read clipped lines locally. Compare missing sections with `--raw`, loading screens or navigation with `--js`.
 - Even raw or JSON output can distort escapes, fences, lists and tables. Verify code against the source before removing escapes.
 
 ## Source-specific steps
 
-- GitHub — Use a matching checkout or `gh repo view OWNER/REPO`. For blobs and trees resolve the complete ref, including slashes, to a commit. List directories with `gh api -X GET repos/OWNER/REPO/contents/PATH -f ref=SHA`. For files add `-H 'Accept: application/vnd.github.raw+json'` and save the body. Count blank lines (`nl -ba FILE | sed -n '4,8p'`) and cite the commit permalink with the requested range.
+- GitHub — Use a matching checkout or `gh repo view OWNER/REPO`. For blobs and trees resolve the complete ref, including slashes, to a commit. Read contents at that SHA with `gh api` (raw for files). Count blank lines (`nl -ba FILE | sed -n '4,8p'`) and cite the commit permalink with the requested range.
 - GitHub wiki — `scout fetch --raw https://raw.githubusercontent.com/wiki/<owner>/<repo>/<Page>.md`.
 - GitLab — `scout fetch https://gitlab.com/<owner>/<repo>/-/raw/<ref>/<path>`.
 - Slack — Use Slack MCP. Find missing parents by exact permalink. Page through `slack_read_thread` with channel ID and parent `thread_ts` until the reply timestamp matches. Report missing access.
 - docs.rs line clutter — Read the matching GitHub release. For crates.io 404 after `--js`, fetch `https://docs.rs/crate/<name>/<version>`. Use `latest` only for unversioned requests.
 - builder.aws.com title only — `agent-browser open <URL>`, then `agent-browser read`. Retry once at Loading. Start at the first heading.
-- zenn.dev — For truncated books, retry and compare line counts and chapter endings. Check stderr. Exit 66 means missing chapter. For bare article or scrap headings, read the next line.
+- zenn.dev — For truncated books, retry and compare line counts and chapter endings. Check stderr. For bare article or scrap headings, read the next line.
 
 ## X
 

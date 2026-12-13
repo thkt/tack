@@ -1,4 +1,4 @@
-export const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
+const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
 
 export function issueDraftOf(title: string, body: unknown): { type: string } | { reason: string; detail: string } {
   const prefix = (/^\[(\w+)\]/.exec(title)?.[1] ?? "").toLowerCase();

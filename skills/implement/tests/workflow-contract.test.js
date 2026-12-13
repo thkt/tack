@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TYPE_BY_PREFIX } from "../../_lib/issue.ts";
+import { issueDraftOf } from "../../_lib/issue.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const skill = readFileSync(join(root, "skills", "implement", "SKILL.md"), "utf8");
@@ -70,10 +70,10 @@ test("global/AGENTS.md leaves adding an external library to a human, and scoping
   };
   const numbered = (section) => section.split("\n").filter((line) => /^\d+\. /.test(line));
 
-  const libraryItems = sectionOf("global/AGENTS.md", "### コードの書き方")
+  const libraryItems = sectionOf("global/AGENTS.md", "## 実装")
     .split("\n")
     .filter((line) => line.startsWith("- ") && line.includes("足すかは人が決める") && line.includes("記憶から書かず"));
-  assert.equal(libraryItems.length, 1, "§ コードの書き方 does not have exactly one item that leaves adding a library to a human");
+  assert.equal(libraryItems.length, 1, "§ 実装 does not have exactly one item that leaves adding a library to a human");
 
   const policy = numbered(sectionOf("skills/scoping/references/sufficiency.md", "## 根拠と方針の整理"))
     .find((line) => line.includes("既存部品・標準 API・導入済みライブラリ"));
@@ -156,13 +156,19 @@ test("scoping keeps its SKILL.md body and sufficiency.md within 100 lines", () =
   }
 });
 
-test("the type prefixes scoping puts on a title are the keys launch.ts maps to a branch type", () => {
-  const path = ["skills", "scoping", "references", "issue.md"];
-  const text = readFileSync(join(root, ...path), "utf8");
-  const prefixes = [...text.matchAll(/^\| `\[(\w+)\]` +\|/gm)].map((m) => m[1].toLowerCase()).sort();
-  const keys = Object.keys(TYPE_BY_PREFIX).sort();
-  assert.ok(keys.length > 0);
-  assert.deepEqual(prefixes, keys, path.join("/"));
+test("each documented Issue title produces the expected branch type", () => {
+  const text = readFileSync(join(root, "skills", "scoping", "references", "issue.md"), "utf8");
+  const prefixes = [...text.matchAll(/^\| `(\[\w+\])` +\|/gm)].map(match => match[1]);
+  const untyped = issueDraftOf("Example", "Body");
+  assert.equal(untyped.reason, "issue-untyped");
+  assert.deepEqual(untyped.detail.match(/\[\w+\]/g).sort(), prefixes.sort());
+  const types = prefixes.map(prefix => [prefix, issueDraftOf(prefix + " Example", "Body")]);
+  assert.deepEqual(Object.fromEntries(types), {
+    "[Bug]": { type: "fix" },
+    "[Feature]": { type: "feat" },
+    "[Docs]": { type: "docs" },
+    "[Chore]": { type: "chore" },
+  });
 });
 
 test("scoping asks a seventh question on the need and names three kinds of evidence of need", () => {

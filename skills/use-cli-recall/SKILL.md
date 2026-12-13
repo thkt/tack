@@ -5,12 +5,8 @@ description: Find past decisions, recurring problems and context for unfamiliar 
 
 # use-cli-recall
 
-- Unfamiliar files — Search identifiers with `ugrep` or `bfs` alongside `recall search --file <path>` (Claude Code) and `recall search <identifier> --source codex`. Never combine Codex with `--file`.
-- Topics and decisions — Use `recall search <query>` across both sources. Prefer terms of three or more characters.
-- Known exchanges — Use literal search (`recall search '"Orion"'`) only if installed help confirms it skips the model.
+Search unfamiliar files locally with `ugrep` or `bfs` and in both histories. Use `recall search --file <path>` for Claude and `recall search <identifier> --source codex` for Codex. For topics start with `recall search <query>`. Retry capped results with `--limit 20`, gaps with distinctive names, synonyms and separate Japanese and English queries. Follow renames after verifying scope.
 
-If inconclusive, keep filters and try plain searches until sufficient. Search a distinctive name alone, then synonyms or translations (Japanese and English separately). For 10 results, retry the original with `--limit 20`.
+Verify the original before citing. Run the returned inspect command for one exchange. For decisions, conflicts or gaps, read relevant sessions in full with `recall show <session-id>`. Check dates, corrections and reversals.
 
-Verify the original before citing. Use the full `inspect` command for one exchange. For decisions, conflicts or gaps, read each relevant `recall show <session-id>` in full. Compare dates, corrections and reversals. After a confirmed rename, search the new name alone and verify subject and scope.
-
-Only `search`, `show` and `status` qualify outside the sandbox. In Codex run each `recall <subcommand>` alone via `exec_command`. When sandboxed, request `sandbox_permissions="require_escalated"` if allowed. Distinguish access errors from zero results.
+In Codex run each call alone via `exec_command`. Only search, show and status qualify outside the sandbox. Request escalation only when sandboxed and allowed. Distinguish denied access from no matches.

@@ -21,7 +21,8 @@ const lens = custom ? "custom" : mode;
 const instruction = custom ? args[0]?.trim() : Object.hasOwn(lenses, mode) && lenses[mode];
 const [target, extra] = args.slice(custom ? 1 : 0);
 if (!instruction || args.includes("--focus") || extra !== undefined || Object.hasOwn(lenses, target)) {
-  console.log(JSON.stringify({ ok: false, usage: "inspect.ts (LENS | --focus TEXT) [PATH]", lenses }));
+  const path_hint = Object.hasOwn(lenses, target) ? "./" + target : undefined;
+  console.log(JSON.stringify({ ok: false, path_hint, usage: "inspect.ts (LENS | --focus TEXT) [PATH]", lenses }));
   process.exit(2);
 }
 

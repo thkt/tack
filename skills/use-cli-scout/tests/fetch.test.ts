@@ -27,8 +27,10 @@ test("preserves the full response and markdown across a partial result and a ret
   assert.equal(first.status, 1);
   assert.equal(first.stderr, "--raw");
   const saved = JSON.parse(first.stdout);
+  assert.equal(saved.partial, true);
   assert.deepEqual(saved.degraded_reasons, ["partial"]);
   const retry = fetchPage(home, '{"data":{"markdown":"retry"}}', 0, "--js");
+  assert.equal(JSON.parse(retry.stdout).partial, false);
   assert.equal(retry.status, 0, retry.stderr);
   assert.equal(retry.stderr, "--js");
   assert.equal(readFileSync(JSON.parse(retry.stdout).markdown, "utf8"), "retry");

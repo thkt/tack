@@ -7,7 +7,7 @@ import { checkRenderedMedia } from "../scripts/rendered-media.ts";
 const asset = "https://github.com/user-attachments/assets/0123abcd-4567-89ab-cdef-0123456789ab";
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
 
-test("only a visible decoded image in the PR body counts, not a reply, broken file or login page", { skip: !existsSync(chromium.executablePath()) }, async () => {
+test("only a visible decoded image in the PR body counts, not a reply, broken file or login page", { skip: !existsSync(chromium.executablePath()), timeout: 20_000 }, async () => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();

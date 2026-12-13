@@ -57,3 +57,19 @@ test("draft checks the Issue type and body locally without gh", () => {
     assert.notEqual(draft("[Docs] 題").status, 0);
   });
 });
+
+test("raw Issue Markdown allows examples but rejects an outer fence before draft", () => {
+  withTempHome(home => {
+    const body = "合意済み\n\n## 範囲\n- Form\n";
+    const write = (text: string) => writeFileSync(join(home, "draft.md"), text);
+    const draft = () => runCli(script, home, "", ["--draft", "[Feature] Form", join(home, "draft.md")]);
+    for (const [fence, newline] of [["```", "\r\n"], ["~~~~", "\r"], ["````", "\n"]]) {
+      write([fence + "markdown", body.trim().replaceAll("\n", newline), fence, ""].join(newline));
+      const result = draft();
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /outer fence/);
+      write(fence + "ts\nexample\n" + fence + "\n" + body + fence + "\noutput\n" + fence);
+      assert.equal(draft().status, 0);
+    }
+  });
+});

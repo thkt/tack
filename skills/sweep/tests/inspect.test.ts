@@ -150,6 +150,17 @@ test("selects clean files in the requested scope and reports only relevant exclu
   for (const path of ["missing", "../..", ""]) run(["tests", path], 1, join(root, "src"));
 });
 
+test("a path matching a second lens requires explicit disambiguation", t => {
+  const { run, git, write } = setup(t);
+  write("tests", "fixture");
+  git("add", "tests");
+  git("commit", "-qm", "path matching a lens");
+  const conflict = run(["dead", "tests"], 2);
+  assert.equal(conflict.path_hint, "./tests");
+  assert.deepEqual(run(["dead", conflict.path_hint]).files, ["tests"]);
+  assert.equal(run([], 2).path_hint, undefined);
+});
+
 test("offers all lenses on invalid input and returns just the selected instruction", t => {
   const { run } = setup(t);
   const expected = { async: "sequential", state: "transitions", modules: "callers", defense: "input boundary", dead: "stored data", tests: "same failure", suppressions: "@ts-expect-error", races: "event order" };

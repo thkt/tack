@@ -118,14 +118,8 @@
       ]
     },
     {
-      "inputs": [
-        "skills/_lib/*.md",
-        "README.md",
-        "skills/scoping/references/issue.md",
-        "skills/sweep/SKILL.md",
-        "skills/implement/references/publish.md"
-      ],
-      "tests": ["skills/_lib/tests/lib-docs.test.ts"]
+      "inputs": ["README.md"],
+      "tests": ["skills/_lib/tests/install.test.ts"]
     }
   ]
 }

@@ -38,11 +38,10 @@ tack を clone し、repo のルートで使う agent を `agent=codex`、`agent
     agy)    skills=~/.gemini/config/skills; rules=~/.gemini/AGENTS.md ;;
     *) echo "agent=claude, agent=codex, agent=agy のいずれかを指定する" >&2; exit 1 ;;
   esac
-  mkdir -p "$skills/_lib" "${rules%/*}"
+  mkdir -p "$skills" "${rules%/*}"
   for name in scoping implement use-cli-scout use-cli-recall sweep; do
     ln -s "$PWD/skills/$name" "$skills/"
   done
-  ln -s "$PWD/skills/_lib/prose.md" "$skills/_lib/"
   ln -s "$PWD/global/AGENTS.md" "$rules"
   if [ "$agent" = claude ]; then
     ln -s "$PWD/global/settings.json" ~/.claude/

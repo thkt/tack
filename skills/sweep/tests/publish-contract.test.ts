@@ -42,7 +42,7 @@ test("sweep names its publisher, branch, subject and separate public body", () =
   assert.ok(publish.includes("`scripts/publish.ts publish TARGET BASE TREE SUBJECT BODY_FILE BODY_DIGEST FILE...` に渡す。"));
 });
 
-test("rein connects the sweep skill and publisher to their tests and the skill to prose checks", () => {
+test("rein connects the sweep skill and publisher to their tests", () => {
   const { dependencies }: { dependencies: { inputs: string[]; tests: string[] }[] } =
     JSON.parse(readFileSync(new URL("../../../.rein.json", import.meta.url), "utf8"));
   const testsFor = (input: string) => dependencies.filter((entry) => entry.inputs.includes(input)).flatMap((entry) => entry.tests);
@@ -64,7 +64,6 @@ test("rein connects the sweep skill and publisher to their tests and the skill t
   ]) {
     assert.ok(testsFor(helper).includes(`skills/sweep/tests/${name}.test.ts`), `${helper} selects ${name}`);
   }
-  assert.ok(testsFor(skill).includes("skills/_lib/tests/lib-docs.test.ts"));
   const publisherTests = testsFor(script);
   for (const name of readdirSync(import.meta.dirname)) {
     if (!name.endsWith(".test.ts") || /^(lenses\.|review-(preparation|status)-)/.test(name)) continue;

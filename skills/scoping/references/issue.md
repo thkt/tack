@@ -4,7 +4,7 @@
 
 1. 対象を照合する。`git remote get-url origin` と `git remote get-url --push origin` で、取得先と push 先を読む。`gh repo view --json nameWithOwner,defaultBranchRef,viewerPermission` の repo と照合する。`gh api user --jq .login` の主体も照合し、不一致や権限不足を解消する。`/implement` は、remote `origin` と、gh が返す default branch を使う。Issue URL の repo を数字だけに変えて別 repo へ流用しない。
 2. `gh issue list --repo OWNER/REPO --state all --search '関連語'` と候補本文で重複を調べる。指定された Issue は `gh issue view NUMBER --repo OWNER/REPO --json title,body,state,url,comments` で読む。コメントだけにある決定は本文に反映する。重複候補の範囲が異なれば統合しない。
-3. [prose.md](../../_lib/prose.md) に沿い、目的・範囲・完了条件・合意の根拠・対象 repo のセットアップと検証方法を Markdown にまとめる。実装の細部や試行管理は含めない。
+3. 目的・範囲・完了条件・合意の根拠・対象 repo のセットアップと検証方法を Markdown にまとめる。実装の細部や試行管理は含めない。
    - [前提の実地検証](verification.md) の結果、[必要媒体と保存先](../../implement/references/capture.md)、[対象 repo が課す手順](sufficiency.md) と判定、実行できない手順の扱いを書く。
    - 実装・検証・PR 本文に必要な判断は人と合意して明記する。draft PR 公開後でも決められる事項だけ先送りし、未決事項と次の判断を示す。重要なら理由・再判断の条件・決める人も書く。
 4. 下書きに公開の合意と必要な独立評価が反映されているか確かめる。

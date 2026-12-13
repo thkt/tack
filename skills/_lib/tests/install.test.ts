@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 import { withTempHome } from "./_cli-fixture.ts";
 
@@ -25,9 +25,6 @@ for (const [agent, skills, rules] of [
         if (name.startsWith("_") || name.startsWith(".")) continue;
         linked(`${skills}/${name}/SKILL.md`, `skills/${name}/SKILL.md`);
       }
-      for (const doc of readdirSync(join(root, "skills/_lib")).filter((name) => name.endsWith(".md"))) {
-        linked(`${skills}/_lib/${doc}`, `skills/_lib/${doc}`);
-      }
       if (agent === "claude") {
         linked(".claude/settings.json", "global/settings.json");
         linked(".claude/hooks", "hooks");
@@ -35,14 +32,3 @@ for (const [agent, skills, rules] of [
     });
   });
 }
-
-test("the Issue, commit, PR, and PR-comment writing docs link to prose.md", () => {
-  for (const rel of [
-    "skills/scoping/references/issue.md",
-    "skills/sweep/SKILL.md",
-    "skills/implement/references/publish.md",
-  ]) {
-    const links = readFileSync(join(root, rel), "utf8").matchAll(/\]\(([^)]+\.md)\)/g);
-    assert.ok([...links].some(([, path]) => join(dirname(rel), path) === "skills/_lib/prose.md"), rel);
-  }
-});

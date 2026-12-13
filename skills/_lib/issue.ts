@@ -34,7 +34,12 @@ export const issueFormat = [
 ].join("\n");
 
 const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
-const FENCE = /^(```|~~~)/;
+export const closingFenceOf = (line: string) => {
+  const fence = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
+  if (!fence) return null;
+  return new RegExp("^ {0,3}" + fence[0] + "{" + fence.length + ",}[ \\t]*$");
+};
+
 const ONLY_TABLE_MARKS = /^[|\-:\s]*$/;
 const BULLET = /^(?:[-*]|\d+\.) /;
 
@@ -47,15 +52,16 @@ const isTableSeparator = (line: string): boolean => isTableLine(line) && line.in
 export const requirementsOf = (body: string) => {
   const missing = new Set(REQUIRED);
   let required = "";
-  const lines = body.split(/\r?\n/);
+  const lines = body.split(/\r\n?|\n/);
   const cited: string[] = [];
-  let fence: string | null = null;
+  let fence: RegExp | null = null;
   let section: number | null = null;
   lines.forEach((line, index) => {
-    if (FENCE.test(line.trimStart())) {
-      const mark = line.trimStart()[0];
-      if (fence === null) fence = mark;
-      else if (fence === mark) fence = null;
+    if (fence === null) {
+      fence = closingFenceOf(line);
+      if (fence) return;
+    } else if (fence.test(line)) {
+      fence = null;
       return;
     }
     const heading = fence === null ? HEADING.exec(line) : null;

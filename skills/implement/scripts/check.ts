@@ -6,7 +6,7 @@ import { recoverWith, resumeWith, listOf, nonEmpty, objectOf, type Problem } fro
 
 const CHECK_TIMEOUT_MS = 600_000;
 
-export type CheckRecord = Record<string, unknown> & { n: number; outcome: string; exit_code: number | null; log_tail: string };
+type CheckRecord = Record<string, unknown> & { n: number; outcome: string; exit_code: number | null; log_tail: string };
 
 export const checkCommandOf = (worktree: string): string[] | null => checkDetailsOf(worktree).command;
 

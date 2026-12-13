@@ -5,9 +5,9 @@ import { PROOF_KINDS } from "./prompts.ts";
 import { introducedMatches, isProofPath, type Judgment, type Match, type Proof, runProof } from "./proof.ts";
 import { type Found, splitByScope } from "./scope.ts";
 
-export type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "fails-on-both" | "out-of-scope" | "in-scope" | "scope-unrunnable";
+type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "fails-on-both" | "out-of-scope" | "in-scope" | "scope-unrunnable";
 
-export type Basis = Extract<Treatment, "quoted" | "proven" | "in-scope">;
+type Basis = Extract<Treatment, "quoted" | "proven" | "in-scope">;
 
 export interface ProofField {
   kind: string;
@@ -35,7 +35,7 @@ export interface Treated {
   scope_reason?: string;
 }
 
-export const FINDINGS_UNACCEPTED =
+const FINDINGS_UNACCEPTED =
   "`findings` must be an array whose every element is an object with a string `quote`, `location`, `condition`, `problem`, and `action`, and a `proof` object with a string `kind`, `path`, `content`, and `rule`.";
 
 const isText = (value: unknown): value is string => typeof value === "string";

@@ -74,6 +74,18 @@ const base = commitAll(repo, BASE_FILES, "base");
 const changed = commitAll(repo, CHANGED_FILES, "change");
 const repaired = commitAll(repo, REPAIRED_FILES, "repair");
 
+test("scope keeps the literal paths Git quotes in diff headers", async () => {
+  const paths = ['a"b.txt', "a\tb.txt", "a\\tb.txt", "a\x1bb.txt"];
+  const dir = join(root, "quoted");
+  mkdirSync(dir);
+  git(dir, "init", "-q");
+  const before = commitAll(dir, { "note.txt": "before" }, "base");
+  const after = commitAll(dir, Object.fromEntries(paths.map(path => [path, "added\n"])), "change");
+  const result = await scopeOf(dir, before, after);
+  assert.ok("scope" in result);
+  assert.deepEqual([...result.scope.keys()].sort(), paths.sort());
+});
+
 const findingOf = (rule: string): Finding => ({
   quote: "",
   proof: { kind: "ast-grep", path: "", content: "", rule },

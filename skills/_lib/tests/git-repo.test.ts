@@ -1,10 +1,11 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { git, treeHash } from "../gate_record.ts";
 import { withTempRepo } from "./_git-repo.ts";
 
 function readConfig(repo: string, key: string): string {
@@ -52,3 +53,19 @@ test(
     }
   },
 );
+
+test("a tracked ignored symlink belongs to the working tree even with a missing target", () => {
+  withTempRepo(repo => {
+    writeFileSync(join(repo, ".gitignore"), "link\n");
+    symlinkSync("missing", join(repo, "link"));
+    assert.equal(git(["add", "-f", ".gitignore", "link"], repo), "");
+    const staged = git(["write-tree"], repo);
+    assert.ok(staged);
+    assert.equal(treeHash(repo), staged);
+    rmSync(join(repo, "link"));
+    const deleted = treeHash(repo);
+    assert.ok(deleted);
+    assert.notEqual(deleted, staged);
+    assert.equal(git(["write-tree"], repo), staged);
+  });
+});

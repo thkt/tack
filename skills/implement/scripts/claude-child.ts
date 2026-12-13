@@ -65,7 +65,7 @@ export const sessionGroups = (listing: string, roots: Iterable<number>, launcher
   return new Set([...groups].filter((group) => group > 1));
 };
 
-export const endSessions = (pids: Iterable<number>, name: NodeJS.Signals) => {
+const endSessions = (pids: Iterable<number>, name: NodeJS.Signals) => {
   const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8" });
   for (const group of sessionGroups(ps.status === 0 ? ps.stdout : "", pids, process.pid)) endGroup(group, name);
 };

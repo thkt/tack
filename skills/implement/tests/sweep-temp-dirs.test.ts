@@ -1,126 +1,119 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { sweepAgeOf, sweepPlacesOf, sweepTempDirs } from "../scripts/sweep-temp-dirs.ts";
+import { createTempDir, removeTempDir, sweepAgeOf, sweepPlacesOf, sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
 
-const withRoot = (body: (root: string) => void): void => {
-  const root = mkdtempSync(join(tmpdir(), "sweep-test-"));
+function withPlace(body: (place: string) => void) {
+  const place = mkdtempSync(join(tmpdir(), "sweep-test-"));
+  const { LAUNCH_SWEEP_PLACES, LAUNCH_SWEEP_AGE_MS } = process.env;
   try {
-    body(root);
+    process.env.LAUNCH_SWEEP_PLACES = join(place, "missing") + ":" + place;
+    delete process.env.LAUNCH_SWEEP_AGE_MS;
+    body(place);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    for (const [key, value] of Object.entries({ LAUNCH_SWEEP_PLACES, LAUNCH_SWEEP_AGE_MS })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(place, { recursive: true, force: true });
   }
-};
+}
 
-const placeIn = (root: string, name = "place"): string => {
-  const place = join(root, name);
-  mkdirSync(place);
-  return place;
-};
-
-const tempDirIn = (place: string, name: string): string => {
-  const dir = join(place, name);
-  mkdirSync(join(dir, "inner"), { recursive: true });
-  writeFileSync(join(dir, "inner", "file.txt"), "content\n");
+function leftAfterCleanup(place: string) {
+  const dir = createTempDir("launch-proof-", place);
+  const inner = join(dir, "inner");
+  mkdirSync(inner);
+  writeFileSync(join(inner, "file"), "test");
+  chmodSync(inner, 0);
+  try {
+    assert.throws(() => removeTempDir(dir));
+  } finally {
+    chmodSync(inner, 0o700);
+  }
   return dir;
-};
+}
 
-const hoursAfterBirth = (path: string, hours: number): number => lstatSync(path).birthtimeMs + hours * HOUR_MS;
+function ageRecord(dir: string) {
+  const old = new Date(Date.now() - 25 * HOUR_MS);
+  utimesSync(dir + ".finished", old, old);
+}
 
-const ownerOf = (path: string): number => lstatSync(path).uid;
-
-test("a directory with contents named with a 6-character suffix and one named with a UUID suffix are both removed 25 hours after their creation", () => {
-  withRoot((root) => {
-    const place = placeIn(root);
-    const short = tempDirIn(place, "launch-AbC123");
-    const uuid = tempDirIn(place, "bun-test-0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b");
-    sweepTempDirs({ places: [place], now: hoursAfterBirth(short, 25), ageMs: 24 * HOUR_MS, uid: ownerOf(short) });
-    assert.equal(existsSync(short), false);
-    assert.equal(existsSync(uuid), false);
+test("only completed tack directories with failed cleanup are retried after the waiting period", () => {
+  withPlace(place => {
+    const failed = leftAfterCleanup(place);
+    const active = createTempDir("launch-proof-", place);
+    const unrelated = join(dirname(active), "backup-ABC123");
+    mkdirSync(unrelated);
+    sweepTempDirs();
+    assert.ok(existsSync(failed));
+    ageRecord(failed);
+    sweepTempDirs();
+    assert.ok(!existsSync(failed));
+    assert.ok(!existsSync(failed + ".finished"));
+    process.env.LAUNCH_SWEEP_AGE_MS = "0";
+    sweepTempDirs();
+    assert.ok(existsSync(active));
+    assert.ok(existsSync(unrelated));
+    removeTempDir(active);
+    assert.ok(!existsSync(active));
+    assert.ok(!existsSync(active + ".finished"));
   });
 });
 
-test("a directory named with a 6-character suffix stays 23 hours after its creation", () => {
-  withRoot((root) => {
-    const place = placeIn(root);
-    const dir = tempDirIn(place, "launch-AbC123");
-    sweepTempDirs({ places: [place], now: hoursAfterBirth(dir, 23), ageMs: 24 * HOUR_MS, uid: ownerOf(dir) });
-    assert.equal(existsSync(dir), true);
-  });
-});
-
-test("a file, a symlink to a directory, a directory whose name starts with -, and directories without a 6-character or UUID suffix all stay 25 hours after creation, and the symlink's target stays too", () => {
-  withRoot((root) => {
-    const place = placeIn(root);
-    const target = tempDirIn(root, "target");
-    writeFileSync(join(place, "file-AbC123"), "content\n");
-    symlinkSync(target, join(place, "link-AbC123"));
-    const names = ["-Users-x-AbC123", "uv-cache", "rev7", "com.docker.AbC123", "done-gate-AbC12", "done-gate-AbC1234"];
-    for (const name of names) tempDirIn(place, name);
-    sweepTempDirs({ places: [place], now: hoursAfterBirth(place, 25), ageMs: 24 * HOUR_MS, uid: ownerOf(place) });
-    for (const name of ["file-AbC123", "link-AbC123", ...names]) {
-      assert.equal(lstatSync(join(place, name), { throwIfNoEntry: false }) !== undefined, true, `${name} stays`);
-    }
-    assert.equal(existsSync(join(target, "inner", "file.txt")), true);
-  });
-});
-
-test("a directory owned by another uid stays 25 hours after its creation", () => {
-  withRoot((root) => {
-    const place = placeIn(root);
-    const dir = tempDirIn(place, "launch-AbC123");
-    sweepTempDirs({ places: [place], now: hoursAfterBirth(dir, 25), ageMs: 24 * HOUR_MS, uid: ownerOf(dir) + 1 });
-    assert.equal(existsSync(dir), true);
-  });
-});
-
-test("a missing place listed first is skipped without throwing, and the old directory in the next place is removed", () => {
-  withRoot((root) => {
-    const place = placeIn(root);
-    const dir = tempDirIn(place, "launch-AbC123");
-    const sweep = { places: [join(root, "missing"), place], now: hoursAfterBirth(dir, 25), ageMs: 24 * HOUR_MS, uid: ownerOf(dir) };
-    assert.doesNotThrow(() => sweepTempDirs(sweep));
-    assert.equal(existsSync(dir), false);
-  });
-});
-
-test("a place whose entries cannot be looked up is skipped without throwing, and the old directory in the next place is removed", () => {
-  withRoot((root) => {
-    const unsearchable = placeIn(root, "unsearchable");
-    tempDirIn(unsearchable, "launch-AbC123");
-    const place = placeIn(root);
-    const dir = tempDirIn(place, "launch-AbC123");
-    chmodSync(unsearchable, 0o444);
-    try {
-      const sweep = { places: [unsearchable, place], now: hoursAfterBirth(dir, 25), ageMs: 24 * HOUR_MS, uid: ownerOf(dir) };
-      assert.doesNotThrow(() => sweepTempDirs(sweep));
-      assert.equal(existsSync(dir), false);
-    } finally {
-      chmodSync(unsearchable, 0o755);
+test("a replacement directory, symlink, or invalid completion record is left alone", () => {
+  withPlace(place => {
+    for (const kind of ["directory", "symlink", "record"]) {
+      const dir = leftAfterCleanup(place);
+      if (kind === "record") writeFileSync(dir + ".finished", "invalid");
+      else {
+        renameSync(dir, dir + ".saved");
+        if (kind === "directory") mkdirSync(dir);
+        else symlinkSync(dir + ".saved", dir);
+      }
+      ageRecord(dir);
+      sweepTempDirs();
+      assert.ok(existsSync(dir), kind);
     }
   });
 });
 
-test("a directory holding an unreadable directory stays without throwing, and the next old directory is removed", () => {
-  withRoot((root) => {
-    const place = placeIn(root);
-    const locked = tempDirIn(place, "aaa-AbC123");
-    const unreadable = join(locked, "inner");
-    const next = tempDirIn(place, "zzz-AbC123");
-    chmodSync(unreadable, 0o000);
-    try {
-      const sweep = { places: [place], now: hoursAfterBirth(next, 25), ageMs: 24 * HOUR_MS, uid: ownerOf(next) };
-      assert.doesNotThrow(() => sweepTempDirs(sweep));
-      assert.equal(existsSync(locked), true);
-      assert.equal(existsSync(next), false);
-    } finally {
-      chmodSync(unreadable, 0o755);
-    }
+test("immediate cleanup ignores unregistered paths and replaced scratch directories", () => {
+  withPlace(place => {
+    const dir = createTempDir("launch-proof-", place);
+    renameSync(dir, dir + ".saved");
+    mkdirSync(dir);
+    removeTempDir(dir);
+    removeTempDir(dir);
+    assert.ok(existsSync(dir));
+    removeTempDir(dir + ".saved");
+    assert.ok(existsSync(dir + ".saved"));
+  });
+});
+
+test("a symlink or shared directory cannot serve as the private tack root", () => {
+  withPlace(place => {
+    const root = join(place, `.tack-${userInfo().uid}`);
+    symlinkSync(place, root);
+    assert.throws(() => createTempDir("launch-proof-", place));
+    rmSync(root);
+    mkdirSync(root);
+    chmodSync(root, 0o755);
+    assert.throws(() => createTempDir("launch-proof-", place));
+  });
+});
+
+test("unconfigured parents retain normal immediate cleanup", () => {
+  withPlace(place => {
+    delete process.env.LAUNCH_SWEEP_PLACES;
+    const dir = createTempDir("launch-proof-", place);
+    assert.equal(dirname(dir), place);
+    removeTempDir(dir);
+    assert.ok(!existsSync(dir));
   });
 });
 

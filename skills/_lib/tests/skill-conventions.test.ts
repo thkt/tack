@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { closingFenceOf } from "../issue.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -99,12 +100,16 @@ function lineLimitViolations(root: string): string[] {
 function boldViolations(root: string): string[] {
   const readme = join(root, "README.md");
   return [...markdownFiles(root), ...(existsSync(readme) ? [readme] : [])].flatMap((file) => {
-    let fenced = false;
+    let close: RegExp | null = null;
     return readFileSync(file, "utf8")
-      .split("\n")
+      .split(/\r\n?|\n/)
       .flatMap((raw, index) => {
-        if (/^\s*(```|~~~)/.test(raw)) fenced = !fenced;
-        if (fenced) return [];
+        if (close) {
+          if (close.test(raw)) close = null;
+          return [];
+        }
+        close = closingFenceOf(raw);
+        if (close) return [];
         return /\*\*[^*]+\*\*/.test(raw.replace(/`[^`]*`/g, "")) ? [`${relative(root, file)}:${index + 1}: contains bold`] : [];
       });
   });
@@ -291,6 +296,12 @@ test("bold check skips fenced blocks and inline code, and accepts a lone asteris
       assert.deepEqual(boldViolations(root), []);
     },
   );
+});
+
+test("only the matching fence ends a Markdown example", () => {
+  withTempRepo({ "global/AGENTS.md": "~~~~md\n~~~\n**example**\n~~~~\n**outside**\n" }, root => {
+    assert.deepEqual(boldViolations(root), ["global/AGENTS.md:5: contains bold"]);
+  });
 });
 
 test("code comments in skills and hooks are lint or type directives", () => {

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nonEmpty, objectOf, remoteProblem, repositoryInfoOf } from "../../_lib/repository.ts";
 import { check, packageInfo, trace } from "./investigate.ts";
-import { addsMissingPrefix, issueDraftOf, issueFormat, openDraftOf, requirementsOf, viewIssue } from "../../_lib/issue.ts";
+import { addsMissingPrefix, closingFenceOf, issueDraftOf, issueFormat, openDraftOf, requirementsOf, viewIssue } from "../../_lib/issue.ts";
 
 const args = process.argv.slice(2);
 const [operation, repo, parameter] = args;
@@ -183,12 +183,9 @@ if (local || write) {
   const draft = issueDraftOf(title, body);
   if ("reason" in draft) throw new Error(draft.detail);
   const lines = body.trim().split(/\r\n?|\n/);
-  const fence = /^(`{3,}|~{3,})/.exec(lines[0])?.[1];
-  if (fence) {
-    const close = new RegExp("^ {0,3}" + fence[0] + "{" + fence.length + ",}\\s*$");
-    if (lines.findIndex((line, i) => i > 0 && close.test(line)) === lines.length - 1) {
-      throw new Error("Remove the outer fence from the Issue body.");
-    }
+  const close = closingFenceOf(lines[0]);
+  if (close && lines.findIndex((line, i) => i > 0 && close.test(line)) === lines.length - 1) {
+    throw new Error("Remove the outer fence from the Issue body.");
   }
   console.log(JSON.stringify(local ? { ...draft, ...requirementsOf(body) } : publish(title, body)));
 } else {

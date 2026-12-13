@@ -44,6 +44,10 @@ test("trace finds the introduction, files added together, linked PRs and literal
   const removed = trace("absent");
   assert.match(removed.gap, /known match/);
   assert.deepEqual(removed.pulls, found.pulls);
+  fakeGh(f, ISSUE_REPLY, REPO_REPLY, { pulls: "malformed" });
+  const incomplete = trace("absent");
+  assert.match(incomplete.gap, /known match/);
+  assert.match(incomplete.gap, /SyntaxError/);
 });
 
 test("package inspection separates installed and registry versions without installation", () => {

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 const COMMAND_HEAD = String.raw`(?:^|[;&|(\n]|\s-(?:exec|execdir|ok|okdir)\s)\s*(?:(?:sudo|env|xargs|exec|command|time|nice|nohup)(?:\s+-\S+)*\s+|\w+=\S*\s+)*`;
 const DELETE_VERB_TAIL = String.raw`(?:\S*/)?(?:rm|rmdir|unlink|shred)(?:\s|$)`;
-const FIND_DELETE_TAIL = String.raw`find\s[^;&|\n]*\s-delete(?:\s|$)`;
+const FIND_DELETE_TAIL = String.raw`(?:\S*/)?find(?=[ \t])[^;&|\n]*[ \t]-delete(?=[\s;&|)]|$)`;
 const DELETE_VERB = new RegExp(COMMAND_HEAD + DELETE_VERB_TAIL);
 const FIND_DELETE = new RegExp(COMMAND_HEAD + FIND_DELETE_TAIL);
 const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g;

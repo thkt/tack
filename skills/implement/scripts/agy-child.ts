@@ -15,7 +15,7 @@ const settingsOf = (reviewing: boolean): Record<string, unknown> => ({
   permissions: { allow: ["read_file(*)"], deny: reviewing ? ["write_file(*)", ...DENIED] : DENIED },
 });
 
-export const agyArgv = (run: ChildRun): string[] => [
+const agyArgv = (run: ChildRun): string[] => [
   "--input-format", "stream-json", "--output-format", "stream-json", "--sandbox", "--disable-slash-commands",
   ...(run.resume ? ["--conversation", run.resume] : []),
   ...(run.model === undefined ? [] : ["--model", run.model]),
@@ -24,7 +24,7 @@ export const agyArgv = (run: ChildRun): string[] => [
   "--settings", JSON.stringify(settingsOf(run.schema !== undefined)),
 ];
 
-export const agyInputOf = (prompt: string): string => `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`;
+const agyInputOf = (prompt: string): string => `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`;
 
 const conversationIdOf = (event: Record<string, unknown>): string | null =>
   event.event === "init" && nonEmpty(event.conversation_id) ? event.conversation_id : null;

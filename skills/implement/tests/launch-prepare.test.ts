@@ -106,7 +106,7 @@ test("prepare reads no key of .dotagents.json, and succeeds when its keys have s
   assert.equal(launchRecord(worktreeOf(f)).base_branch, "main");
 });
 
-test("prepare removes an old temp directory from the places in LAUNCH_SWEEP_PLACES and still exits 0 with ok true", () => {
+test("prepare leaves an unrecorded directory in LAUNCH_SWEEP_PLACES alone even at age zero", () => {
   const f = fixture();
   const place = join(f.root, "sweep-place");
   const dir = join(place, "launch-AbC123");
@@ -115,7 +115,7 @@ test("prepare removes an old temp directory from the places in LAUNCH_SWEEP_PLAC
   const result = run(f, { action: "prepare", repo: f.repo, issue: ISSUE }, { LAUNCH_SWEEP_PLACES: place, LAUNCH_SWEEP_AGE_MS: "0" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).ok, true);
-  assert.equal(existsSync(dir), false);
+  assert.equal(existsSync(dir), true);
 });
 
 test("the environment for a launched launch.ts names no place to sweep", () => {

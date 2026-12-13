@@ -5,14 +5,20 @@ description: Find past decisions, recurring problems and context for unfamiliar 
 
 # use-cli-recall
 
-For an unfamiliar file, search its module and identifiers with `ugrep` or `bfs` alongside both commands below. For recurring problems or past decisions, search by topic across both sources.
+For unfamiliar files, look up the module and identifiers with `ugrep` or `bfs` alongside both searches.
 
 - Claude Code — `recall search --file <path>`
-- Codex — `recall search "<日本語 English>" --source codex`. Omit `--file` or results may silently disappear.
+- Codex — `recall search <module-or-identifier> --source codex`. Omit `--file` because it excludes Codex sessions.
 
-Start topic queries in Japanese and English. For a file, include its module or identifier. Trigrams miss terms under three characters and embeddings can miss translations (thkt/recall#51). If results are weak or empty, retry once with related terms (thkt/recall#25).
+For topics and decisions, use plain `recall search <query>` across both sources. For one known exchange, use literal search (e.g. `recall search '"Orion"'`) only if installed help confirms it skips the model. Otherwise prefer a term of at least three characters.
 
-Read the original exchange with the result’s `inspect` command, including any `--chunk` and `--window`. Use `recall show <session-id>` for full context. Check installed help for commands and filters.
+If evidence is weak, keep the filters and try plain searches until sufficient (thkt/recall#25, #51).
+
+1. Search a distinctive name from an excerpt alone.
+2. Try synonyms or translations, searching Japanese and English separately.
+3. If the original returned 10 results, rerun it with `--limit 20`.
+
+Verify excerpts before citing them. For a specific exchange, run its complete `inspect` command. For final decisions, conflicts or gaps, read each relevant `recall show <session-id>` in full and compare dates, corrections and reversals. After a confirmed rename, always search the new name alone and verify the subject and scope. A proposal or similar name alone is insufficient.
 
 ## Sandbox
 

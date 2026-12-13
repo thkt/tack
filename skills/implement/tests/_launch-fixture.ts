@@ -1081,7 +1081,7 @@ export function stacked(): { f: Fixture; published: string } {
 export const pullWithHead = (f: Fixture, sha: string, extra: Record<string, unknown> = {}): Record<string, unknown> =>
   matchingPull(f, { head: { ref: BRANCH, sha, repo: { full_name: "owner/repo" } }, body: builtBodyAt(f, sha), ...extra });
 
-export const recordedNoPrDetail = `No open pull request of owner/repo uses the branch ${BRANCH}. The pull request ${PR_URL} that launch.json records is closed or merged.`;
+export const recordedNoPrDetail = `No open pull request of owner/repo uses the branch ${BRANCH}. Recorded pull request: ${PR_URL}.`;
 
 const FIRST_TURN = { type: "result", session_id: "s-0", result: "first report", total_cost_usd: 0.5, duration_ms: 1200 };
 
@@ -1402,6 +1402,7 @@ if (call === "issue") {
     args.forEach((arg, at) => {
       if (arg !== "--attach") return;
       const path = args[at + 1];
+      fs.copyFileSync(path, s.logs + "/attached-" + path.split("/").pop());
       const attached = /\\.(mp4|webm)$/i.test(path) ? s.video : "![" + path + "](" + s.image + ")";
       text = text.split("![" + path + "](" + path + ")").join(attached);
     });

@@ -41,6 +41,7 @@ import {
   PR_URL,
   builtBodyAt,
   matchingPull,
+  publishedReady,
   withPulls,
   published,
   PULL_UNREADABLE_DETAIL,
@@ -94,17 +95,32 @@ test("publishable leaves no file under launch-holders after it succeeds", () => 
   assert.deepEqual(existsSync(holdersOf(f)) ? readdirSync(holdersOf(f)) : [], []);
 });
 
+function assertBothStop(f: Fixture, reason: string, env: Record<string, string> = {}, worktree = worktreeOf(f)) {
+  const path = join(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "agent-gate"), "launch.json");
+  const record = () => existsSync(path) ? readFileSync(path, "utf8") : null;
+  const before = record();
+  const check = (action: string) => {
+    const out = assertStopped(run(f, [action, "--worktree", worktree], env), reason);
+    assert.equal(out.action, action);
+    assert.equal(record(), before, reason);
+    return out;
+  };
+  const out = check("publishable");
+  assert.deepEqual(check("published"), { ...out, action: "published" });
+  return out;
+}
+
 test("publishable on a worktree that only prepare ran stops with not-accepted naming implement", () => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
-  const out = assertStopped(publishable(f), "not-accepted");
+  const out = assertBothStop(f, "not-accepted");
   assert.equal(out.action, "publishable");
   assert.equal(out.detail, notAcceptedDetail(f, "implement"));
 });
 
 test("publishable on a worktree whose first review left a required finding stops with not-accepted naming repair", () => {
   const f = rejected();
-  const out = assertStopped(publishable(f), "not-accepted");
+  const out = assertBothStop(f, "not-accepted");
   assert.equal(out.detail, notAcceptedDetail(f, "repair"));
 });
 
@@ -112,34 +128,33 @@ test("publishable on an accepted worktree edited and committed after the review 
   const f = acceptedWithChanges();
   writeFileSync(join(worktreeOf(f), "README.md"), "edited after the review\n");
   commitChange(f);
-  const out = assertStopped(publishable(f), "not-accepted");
+  const out = assertBothStop(f, "not-accepted");
   assert.equal(out.detail, notAcceptedDetail(f, "review"));
 });
 
 test("publishable on an accepted worktree whose Issue body changed stops with requirements-changed and the detail run gives", () => {
   const f = committed();
   fakeGh(f, CHANGED_BODY);
-  const out = assertStopped(publishable(f), "requirements-changed");
+  const out = assertBothStop(f, "requirements-changed");
   assert.equal(out.detail, assertStopped(runLaunch(f), "requirements-changed").detail);
 });
 
 test("publishable on a directory prepare did not set up stops with not-prepared", () => {
   const f = fixture();
-  const out = assertStopped(run(f, ["publishable", "--worktree", f.repo]), "not-prepared");
-  assert.equal(out.action, "publishable");
+  assertBothStop(f, "not-prepared", {}, f.repo);
 });
 
 test("publishable on a committed worktree stops with not-done when git cannot read the worktree", () => {
-  const f = committed();
+  const f = publishedReady();
   indexBroken(f);
-  const out = assertStopped(publishable(f), "not-done");
+  const out = assertBothStop(f, "not-done");
   assert.ok(String(out.detail).startsWith(`git could not read the state of the worktree ${worktreeOf(f)}: `), String(out.detail));
 });
 
 test("publishable on an accepted worktree with nothing committed stops with not-done", () => {
   const f = acceptedWithChanges();
   git(worktreeOf(f), "reset", "-q", "--soft", recordedBase(f));
-  const out = assertStopped(publishable(f), "not-done");
+  const out = assertBothStop(f, "not-done");
   assert.match(String(out.detail), /^The worktree .* has uncommitted changes: /);
 });
 
@@ -147,7 +162,7 @@ test("publishable stops with not-done when only one changed file is committed", 
   const f = acceptedWithChanges();
   git(worktreeOf(f), "reset", "-q", "--soft", recordedBase(f));
   git(worktreeOf(f), "commit", "-q", "-m", "one file", "--", "NEW.md");
-  const out = assertStopped(publishable(f), "not-done");
+  const out = assertBothStop(f, "not-done");
   assert.match(String(out.detail), /^The worktree .* has uncommitted changes: /);
 });
 
@@ -157,7 +172,7 @@ test("publishable stops with not-done when the reviewed change is split into two
   git(worktreeOf(f), "commit", "-q", "-m", "first", "--", "NEW.md");
   git(worktreeOf(f), "commit", "-q", "-am", "second");
   assert.equal(git(worktreeOf(f), "rev-parse", "HEAD^{tree}"), lastReview(f).tree);
-  const out = assertStopped(publishable(f), "not-done");
+  const out = assertBothStop(f, "not-done");
   assert.match(String(out.detail), /^HEAD of the worktree /);
 });
 
@@ -179,63 +194,39 @@ test("publishable stops with not-prepared when launch.json has no base_branch or
   }
 });
 
-test("publishable on a committed worktree stops with the publish target reasons, with action publishable and no issue", () => {
-  const cases: [string, (f: Fixture) => Record<string, string>, string | null][] = [
-    ["gh-host", () => ({ GH_HOST: "ghe.example.com" }), "GH_HOST points at ghe.example.com. launch.ts handles only github.com."],
-    [
-      "remote-mismatch",
-      (f) => {
-        fakeGit(f, remotesOf("origin", "https://github.com/other/repo.git"));
-        return {};
-      },
-      null,
-    ],
-    [
-      "repo-unreadable",
-      (f) => {
-        fakeGh(f, ISSUE_REPLY, null);
-        return {};
-      },
-      null,
-    ],
-    [
-      "repository-mismatch",
-      (f) => {
-        fakeGh(f, ISSUE_REPLY, { ...REPO_REPLY, nameWithOwner: "other/repo" });
-        return {};
-      },
-      "GitHub names the repository other/repo, which differs from owner/repo, the repository that remote origin points at.",
-    ],
-    [
-      "no-permission",
-      (f) => {
-        fakeGh(f, ISSUE_REPLY, { ...REPO_REPLY, viewerPermission: "READ" });
-        return {};
-      },
-      "The permission of the gh user on owner/repo is READ, which cannot push.",
-    ],
-  ];
-  for (const [reason, arrange, detail] of cases) {
-    const f = committed();
-    const out = assertStopped(publishable(f, arrange(f)), reason);
-    assert.equal(out.action, "publishable", reason);
-    assert.ok(!("issue" in out), reason);
-    if (detail !== null) assert.equal(out.detail, detail, reason);
-    if (reason === "remote-mismatch") {
-      assert.equal(
-        out.detail,
-        `The fetch and push URLs of remote origin in ${worktreeOf(f)} point at other/repo, not at owner/repo on github.com. Fix the remote.`,
-      );
-    }
-    if (reason === "repo-unreadable") assert.ok(String(out.detail).startsWith("gh could not read the repository owner/repo: "));
-  }
+test("publication checks reject a different host or remote without exposing the Issue", () => {
+  const f = publishedReady();
+  const host = assertBothStop(f, "gh-host", { GH_HOST: "ghe.example.com" });
+  assert.equal(host.detail, "GH_HOST points at ghe.example.com. launch.ts handles only github.com.");
+  assert.ok(!("issue" in host));
+  fakeGit(f, remotesOf("origin", "https://github.com/other/repo.git"));
+  const remote = assertBothStop(f, "remote-mismatch");
+  assert.equal(remote.detail, `The fetch and push URLs of remote origin in ${worktreeOf(f)} point at other/repo, not at owner/repo on github.com. Fix the remote.`);
+  assert.ok(!("issue" in remote));
+});
+
+test("publication checks require a readable matching repository with push permission", () => {
+  const f = committed();
+  const pulls = JSON.stringify([matchingPull(f)]);
+  const check = (reason: string, repo: Record<string, unknown> | null) => {
+    fakeGh(f, ISSUE_REPLY, repo, { pulls });
+    const out = assertBothStop(f, reason);
+    assert.ok(!("issue" in out));
+    return out.detail;
+  };
+  assert.match(String(check("repo-unreadable", null)), /^gh could not read the repository owner\/repo: /);
+  assert.equal(
+    check("repository-mismatch", { ...REPO_REPLY, nameWithOwner: "other/repo" }),
+    "GitHub names the repository other/repo, which differs from owner/repo, the repository that remote origin points at.",
+  );
+  assert.equal(check("no-permission", { ...REPO_REPLY, viewerPermission: "READ" }), "The permission of the gh user on owner/repo is READ, which cannot push.");
 });
 
 test("publishable stops with no-actor when gh api user fails or prints only whitespace", () => {
   for (const user of [null, "  \n"]) {
     const f = committed();
-    fakeGh(f, ISSUE_REPLY, REPO_REPLY, { user });
-    const out = assertStopped(publishable(f), "no-actor");
+    fakeGh(f, ISSUE_REPLY, REPO_REPLY, { user, pulls: JSON.stringify([matchingPull(f)]) });
+    const out = assertBothStop(f, "no-actor");
     assert.equal(out.detail, "gh api user returned no login. Fix the gh authentication.", String(user));
   }
 });
@@ -252,7 +243,7 @@ test("publishable stops with pulls-unreadable when listing the open pull request
   for (const pulls of [null, '{"message":"Not Found"}']) {
     const f = committed();
     fakeGh(f, ISSUE_REPLY, REPO_REPLY, { pulls });
-    const out = assertStopped(publishable(f), "pulls-unreadable");
+    const out = assertBothStop(f, "pulls-unreadable");
     const head = `gh could not list the open pull requests of owner/repo for the branch ${BRANCH}: `;
     assert.ok(String(out.detail).startsWith(head), String(out.detail));
   }
@@ -295,21 +286,10 @@ const unreadablePublicationsDetail = (f: Fixture): string =>
 const alreadyPublishedDetail = (f: Fixture, published: string): string =>
   `HEAD of ${worktreeOf(f)} is the commit ${published} that ${PR_URL} already has, and it holds the reviewed tree. There is nothing to push.`;
 
-const stackedMismatchDetail = (names: string, number = 9): string =>
-  `The pull request ${PR_URL} differs from the publication launch.json records: ${names}. Reconcile it on GitHub, then call again. A pull request marked ready is turned back to a draft with \`gh pr ready ${number} --undo --repo owner/repo\`.`;
+const stackedMismatchDetail = (names: string): string =>
+  `The pull request ${PR_URL} differs from the publication launch.json records: ${names}.`;
 
-const alreadyPushedDetail = (head: string): string => `The pull request ${PR_URL} already has the commit ${head} as its head. Call published.`;
-
-function assertBothStop(f: Fixture, reason: string): Record<string, unknown>[] {
-  const before = launchFile(f);
-  const outs = [publishable(f), published(f)].map((result) => assertStopped(result, reason));
-  assert.deepEqual(
-    outs.map((out) => out.action),
-    ["publishable", "published"],
-  );
-  assert.equal(launchFile(f), before, reason);
-  return outs;
-}
+const alreadyPushedDetail = (head: string): string => `The pull request ${PR_URL} already has the commit ${head} as its head.`;
 
 function assertPublishableStops(f: Fixture, reason: string): Record<string, unknown> {
   const before = launchFile(f);
@@ -347,7 +327,7 @@ test("publishable and published stop with publications-unreadable and keep launc
   const [record] = publicationsOf(f);
   for (const [label, change] of breaks) {
     rewriteLaunch(f, (stored) => ({ ...stored, publications: [change(record)] }));
-    for (const out of assertBothStop(f, "publications-unreadable")) assert.equal(out.detail, unreadablePublicationsDetail(f), label);
+    assert.equal(assertBothStop(f, "publications-unreadable").detail, unreadablePublicationsDetail(f), label);
   }
 });
 
@@ -372,11 +352,10 @@ for (const stage of ["first", "stacked"]) {
     git(worktree, "update-index", "--assume-unchanged", "README.md");
     writeFileSync(path, reviewed);
     const head = git(worktree, "rev-parse", "HEAD");
-    for (const out of assertBothStop(f, "commit-mismatch")) {
-      assert.ok(String(out.detail).includes(String(lastReview(f).tree)));
-      assert.ok(String(out.detail).includes(head));
-      assert.match(String(out.detail), /\b(human|user)\b/i);
-    }
+    const detail = String(assertBothStop(f, "commit-mismatch").detail);
+    assert.ok(detail.includes(String(lastReview(f).tree)));
+    assert.ok(detail.includes(head));
+    assert.match(detail, /\b(human|user)\b/i);
     assert.equal(git(worktree, "rev-parse", "HEAD"), head);
     assert.deepEqual(readFileSync(path), reviewed);
   });
@@ -390,7 +369,7 @@ test("publishable and published stop with not-done when no publication is record
   const merge = git(worktree, "commit-tree", String(lastReview(f).tree), "-p", base, "-p", other, "-m", "merge");
   git(worktree, "reset", "-q", "--soft", merge);
   assert.equal(git(worktree, "rev-parse", "HEAD^"), base);
-  for (const out of assertBothStop(f, "not-done")) assert.match(String(out.detail), /^HEAD of the worktree /);
+  assert.match(String(assertBothStop(f, "not-done").detail), /^HEAD of the worktree /);
 });
 
 test("publishable and published stop with not-done when HEAD is the published commit and the reviewed change is not committed", () => {
@@ -398,7 +377,7 @@ test("publishable and published stop with not-done when HEAD is the published co
   const published = git(worktreeOf(f), "rev-parse", "HEAD");
   reviewedEdit(f, "reviewed but not committed\n");
   git(worktreeOf(f), "reset", "-q", "--soft", published);
-  for (const out of assertBothStop(f, "not-done")) assert.match(String(out.detail), /^The worktree .* has uncommitted changes: /);
+  assert.match(String(assertBothStop(f, "not-done").detail), /^The worktree .* has uncommitted changes: /);
 });
 
 test("publishable and published stop with not-done when the parent of HEAD is not the published commit", () => {
@@ -407,7 +386,7 @@ test("publishable and published stop with not-done when the parent of HEAD is no
   assert.notEqual(recorded, git(worktreeOf(f), "rev-parse", "HEAD"));
   assert.notEqual(recorded, git(worktreeOf(f), "rev-parse", "HEAD^"));
   rewriteLaunch(f, (stored) => ({ ...stored, publications: [{ ...publicationsOf(f)[0], commit: recorded }] }));
-  for (const out of assertBothStop(f, "not-done")) assert.match(String(out.detail), new RegExp(`neither the commit to stack the change on \\(${recorded}\\)`));
+  assert.match(String(assertBothStop(f, "not-done").detail), new RegExp(`neither the commit to stack the change on \\(${recorded}\\)`));
 });
 
 test("publishable and published stop with not-done when HEAD is a merge commit whose first parent is the published commit", () => {
@@ -419,7 +398,7 @@ test("publishable and published stop with not-done when HEAD is a merge commit w
   git(worktree, "add", "-A");
   git(worktree, "reset", "-q", "--soft", merge);
   assert.equal(git(worktree, "rev-parse", "HEAD^{tree}"), lastReview(f).tree);
-  for (const out of assertBothStop(f, "not-done")) assert.match(String(out.detail), new RegExp(`neither the commit to stack the change on \\(${published}\\)`));
+  assert.match(String(assertBothStop(f, "not-done").detail), new RegExp(`neither the commit to stack the change on \\(${published}\\)`));
 });
 
 test("publishable on the published commit right after published succeeds stops with already-published", () => {
@@ -466,7 +445,7 @@ test("publishable on a stacked commit stops with several-prs, and with pulls-unr
   withPulls(f, [pullWithHead(f, published), pullWithHead(f, published, { number: 11, html_url: second })]);
   assert.equal(
     assertPublishableStops(f, "several-prs").detail,
-    `2 open pull requests of owner/repo use the branch ${BRANCH}: ${PR_URL}, ${second}. Close all but the one this launch opened, then call again.`,
+    `2 open pull requests of owner/repo use the branch ${BRANCH}: ${PR_URL}, ${second}.`,
   );
   fakeGh(f, ISSUE_REPLY, REPO_REPLY, { pulls: null });
   const failed = assertPublishableStops(f, "pulls-unreadable");
@@ -486,16 +465,16 @@ test("publishable on a stacked commit stops with already-pushed when the pull re
 
 test("publishable on a stacked commit stops with pr-mismatch naming only the one field that differs from the recorded publication", () => {
   const { f, published } = stacked();
-  const cases: [string, Record<string, unknown>, number][] = [
-    ["number", { number: 12 }, 12],
-    ["draft", { draft: false }, 9],
-    ["author", { user: { login: "someone-else" } }, 9],
-    ["head", { head: { ref: BRANCH, sha: "0".repeat(40), repo: { full_name: "owner/repo" } } }, 9],
-    ["base", { base: { ref: "develop", repo: { full_name: "owner/repo" } } }, 9],
+  const cases: [string, Record<string, unknown>][] = [
+    ["number", { number: 12 }],
+    ["draft", { draft: false }],
+    ["author", { user: { login: "someone-else" } }],
+    ["head", { head: { ref: BRANCH, sha: "0".repeat(40), repo: { full_name: "owner/repo" } } }],
+    ["base", { base: { ref: "develop", repo: { full_name: "owner/repo" } } }],
   ];
-  for (const [name, change, number] of cases) {
+  for (const [name, change] of cases) {
     withPulls(f, [pullWithHead(f, published, change)]);
-    assert.equal(assertPublishableStops(f, "pr-mismatch").detail, stackedMismatchDetail(name, number), name);
+    assert.equal(assertPublishableStops(f, "pr-mismatch").detail, stackedMismatchDetail(name), name);
   }
 });
 
@@ -510,7 +489,7 @@ test("publishable on a stacked commit names every differing field as number, dra
       base: { ref: "develop", repo: { full_name: "owner/repo" } },
     }),
   ]);
-  assert.equal(assertPublishableStops(f, "pr-mismatch").detail, stackedMismatchDetail("number, draft, author, head, base", 12));
+  assert.equal(assertPublishableStops(f, "pr-mismatch").detail, stackedMismatchDetail("number, draft, author, head, base"));
 });
 
 test("publishable on a second stacked commit compares the pull request head with the second publication, not the first", () => {

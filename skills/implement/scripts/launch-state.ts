@@ -155,7 +155,7 @@ export const commitAll = (worktree: string, onto: string, message: () => string 
   return null;
 };
 
-export type WorktreeState = { done: true } | { done: false; unreadable: boolean; detail: string };
+type WorktreeState = { done: true; head: string } | { done: false; unreadable: boolean; detail: string };
 
 const unreadableOf = (worktree: string, output: string): WorktreeState => ({
   done: false,
@@ -176,8 +176,7 @@ export const worktreeStateOf = (worktree: string, stored: Record<string, unknown
   const published = publishedCommitOf(stored);
   const onto = published ?? launch.base;
   const { head, parents } = shape;
-  if (parents.length === 1 && parents[0] === onto) return { done: true };
-  if (published !== null && head === published) return { done: true };
+  if (head === published || (parents.length === 1 && parents[0] === onto)) return { done: true, head };
   const detail =
     head === onto
       ? `HEAD of the worktree ${worktree} is ${head}, the commit to stack the change on, so the change is not committed.`

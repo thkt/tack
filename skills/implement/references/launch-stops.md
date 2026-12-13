@@ -39,7 +39,7 @@
 | --- | --- |
 | `requirements-changed` | Issue の題・本文・state の変更に人が合意済みなら `agree` の後に `run` を呼ぶ。未合意なら `/scoping` に戻す |
 | `child-failed` `review-failed` | 子が結果を返さなかった。呼び直すか人が決める |
-| `not-done` | 未 commit の変更があるか、積む先の上に commit がない。`detail` が `continue round` で始まれば同じ tree で commit 未完了。人に示して止まる。`publishable`、`publish`、`published`、`body`、`ready` が返した場合も、人に示し、`run` を呼ばない。他は `run` で実装と commit を続ける |
+| `not-done` | 未 commit の変更があるか、積む先の上に 1 commit で積まれていない。`detail` が `continue round` で始まれば同じ tree で commit 未完了。人に示して止まる。`publishable`、`publish`、`published`、`body`、`ready` が返した場合も、人に示し、`run` を呼ばない。他は `run` で実装と commit を続ける |
 | `check-failed` | 単独の `implement`・`repair`・`reread` が失敗し、まだ検査できる場合だけ `run` で `continue` に修正させる。その他は下の「検査の再開」に従う |
 | `worktree-unreadable` | worktree の git の状態を読めないと人に示す |
 | `disagreement` `not-converging` | 同じ指摘で進まない。`required` を人に示し、要求・範囲・権限の判断を `/scoping` で本文に反映する。本文変更後は `agree`、`run` の順に呼ぶ。変更した巡では証明付きでも `quote` があればレビュー役が判定する。空なら引き続き `launch.ts` が証明で判定し、残れば人が引き取るか `implement --fresh` で始め直す |
@@ -69,11 +69,11 @@
 
 ## 公開
 
-以下で `publish` を呼ぶときは毎回、Phase 3 の手順 3 から本文を読み直し、確認した `body_digest` を `--body-digest` で渡す。記録だけの `published` には渡さない。
+`publishable` は公開可否だけを調べる任意の操作。確認だけの依頼なら結果を返して止める。公開を依頼された場合は `publish` が同じ確認を行う。毎回 Phase 3 の手順 3 から本文を読み直し、確認した `body_digest` を `--body-digest` で渡す。記録だけの `published` には渡さない。
 
 | 理由 | 扱い |
 | --- | --- |
-| `commit-mismatch` | `HEAD` の tree か親が違う。作業内容と履歴を変えず、`detail` を人に示して判断を待つ |
+| `commit-mismatch` | `HEAD` の tree が受理した版と違う。作業内容と履歴を変えず、`detail` を人に示して判断を待つ |
 | `no-assessments` | 最終レビューに PR 本文用の項目がない。`review` を直接呼び新しい巡を記録する |
 | `media-path-unsupported` | 媒体のパスに PR 本文で使えない文字がある。撮影定義を変えるか人が決める |
 | `not-published` | `HEAD` の公開記録がない。`publish` を呼ぶ |
@@ -83,10 +83,10 @@
 | `checks-failed` | 失敗・取消・スキップした check がある。draft のまま、該当する検査の必要性と原因を確認する。成果物が原因なら、SKILL.md § 既存 PR の修正で直す。CI の環境が原因なら、人に伝える |
 | `ready-failed` | `gh pr ready` が失敗したか draft のまま。`gh pr view` で状態を確認してから `ready` を呼び直す |
 | `already-published` | `HEAD` は公開済み。CI 確認と ready への切り替えに進む |
-| `already-pushed` | push 済みで公開記録がない。`publish` を呼ぶ |
+| `already-pushed` | PR の head が今回の commit と一致し、今回分は未記録。`publish` を呼ぶ |
 | `branch-pr-exists` | 同じ branch の PR を今回の起動が作ったなら `published` を呼ぶ。他は人が決める |
-| `not-pushed` | PR の head が前回の公開 commit のまま。`gh pr view` で確認し、worktree の `HEAD` と一致すれば `published`、違えば `publish` を呼ぶ |
-| `no-pr` | 開いた PR がない。公開記録がなければ `publish`、あれば閉鎖・merge 済みなので人が決める |
+| `not-pushed` | 判定時点で PR の head は前回の公開 commit のまま。`gh pr view` で再確認し、今回の commit に進んでいれば `published`、前回のままなら `publish` を呼ぶ。それ以外は人に示す |
+| `no-pr` | 開いた PR がない。公開記録がなければ `publish`、あれば記録の URL を人に示して判断を待つ |
 | `several-prs` | 同じ branch に開いた PR が複数ある。閉じずに人の判断を待つ |
 | `pulls-unreadable` `remote-unreadable` | GitHub か remote の応答を確認できない。認証、通信、返された値を確認し、原因を解消してから呼び直す |
 | `push-failed` `pr-create-failed` `pr-edit-failed` | remote の branch が分岐していれば人が直す。他は `gh pr view` と `git ls-remote` で確認してから `publish` を呼び直す |

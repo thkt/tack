@@ -1,11 +1,11 @@
 /// <reference types="node" />
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
-import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, stopped, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { quoteReferences } from "./quote.ts";
 import { MEDIA_FILE } from "../harness/scripts/shared/media.ts";
 import { captureStateOf, MEDIA_DIR } from "./capture.ts";
@@ -28,8 +28,6 @@ interface Publication {
   bodyDigest: unknown;
 }
 
-type HeadState = "first" | "published" | "stacked";
-
 const lastPublicationOf = ({ stored, launchPath }: Prepared): Publication | null | Problem => {
   const { publications } = stored;
   if (!Array.isArray(publications) || publications.length === 0) return null;
@@ -41,56 +39,42 @@ const lastPublicationOf = ({ stored, launchPath }: Prepared): Publication | null
   return { reason: "publications-unreadable", detail };
 };
 
-const headStateOf = (worktree: string, base: string, tree: unknown, last: Publication | null): HeadState | Problem => {
-  const [head = null, ...parents] = (git(["rev-list", "--parents", "-n", "1", "HEAD"], worktree) ?? "").split(" ").filter((id) => id !== "");
-  const holdsTree = git(["rev-parse", "--verify", "--quiet", "HEAD^{tree}"], worktree) === tree;
-  const onto = last?.commit ?? base;
-  if (holdsTree && last && head === last.commit) return "published";
-  if (holdsTree && parents.length === 1 && parents[0] === onto) return last ? "stacked" : "first";
-  const detail = `HEAD ${head} in ${worktree} does not match the reviewed tree ${String(tree)} or the expected history at ${onto}. Leave the worktree and history unchanged and ask the user how to proceed.`;
-  return { reason: "commit-mismatch", detail };
-};
-
 const actorOf = (worktree: string): string | Problem => {
   const user = runQuiet("gh", ["api", "user", "--jq", ".login"], worktree);
   if (user.status === 0 && nonEmpty(user.stdout)) return user.stdout.trim();
   return { reason: "no-actor", detail: "gh api user returned no login. Fix the gh authentication." };
 };
 
-const openPullsOf = (worktree: string, repository: string, branch: string): unknown[] | Problem => {
+const branchPullsOf = (worktree: string, repository: string, branch: string): Record<string, unknown>[] | Problem => {
   const owner = repository.slice(0, repository.indexOf("/"));
   const args = ["api", `repos/${repository}/pulls`, "--method", "GET", "-f", "state=open", "-f", `head=${owner}:${branch}`];
   const listed = runQuiet("gh", args, worktree);
   const pulls = listed.status === 0 ? parseArray(listed.stdout) : null;
-  if (pulls !== null) return pulls;
-  const detail = `gh could not list the open pull requests of ${repository} for the branch ${branch}: ${outputOf(listed)}`;
-  return { reason: "pulls-unreadable", detail };
+  if (pulls === null) {
+    const detail = `gh could not list the open pull requests of ${repository} for the branch ${branch}: ${outputOf(listed)}`;
+    return { reason: "pulls-unreadable", detail };
+  }
+  return pulls.map(objectOf).filter((pull): pull is Record<string, unknown> => {
+    const head = objectOf(pull?.head);
+    return head?.ref === branch && objectOf(head?.repo)?.full_name === repository;
+  });
 };
-
-const branchPullsOf = (pulls: unknown[], repository: string, branch: string): Record<string, unknown>[] =>
-  pulls
-    .map(objectOf)
-    .filter((pull): pull is Record<string, unknown> => {
-      const head = objectOf(pull?.head);
-      return head?.ref === branch && objectOf(head?.repo)?.full_name === repository;
-    });
 
 const urlOf = (pull: Record<string, unknown>): string => (typeof pull.html_url === "string" ? pull.html_url : "unknown");
 
 const branchPullProblem = (worktree: string, repository: string, branch: string): Problem | null => {
-  const pulls = openPullsOf(worktree, repository, branch);
+  const pulls = branchPullsOf(worktree, repository, branch);
   if (!Array.isArray(pulls)) return pulls;
-  const [found] = branchPullsOf(pulls, repository, branch);
+  const [found] = pulls;
   if (found === undefined) return null;
   return { reason: "branch-pr-exists", detail: `An open pull request already uses the branch ${branch}: ${urlOf(found)}.` };
 };
 
 interface PublishFacts {
   prepared: Prepared;
-  tree: unknown;
-  head: string | null;
+  tree: string;
+  head: string;
   last: Publication | null;
-  state: HeadState;
   actor: string;
 }
 
@@ -104,23 +88,27 @@ const publishFactsOf = (worktree: string): PublishFacts | Problem => {
     const detail = `run would call ${next.action} next for ${worktree}, so the current working tree has no accepted review against the agreed Issue. Call run first.`;
     return { reason: "not-accepted", detail };
   }
-  const notDone = notDoneOf(worktree, stored, launch);
-  if (notDone !== null) return notDone;
-  const tree = currentReviewOf(stored)?.tree;
+  const state = worktreeStateOf(worktree, stored, launch);
+  if (!state.done) return { reason: "not-done", detail: state.detail };
+  const { head } = state;
   const last = lastPublicationOf(prepared);
   if (last !== null && "reason" in last) return last;
-  const state = headStateOf(worktree, launch.base, tree, last);
-  if (typeof state !== "string") return state;
+  const tree = git(["rev-parse", "--verify", "--quiet", `${head}^{tree}`], worktree);
+  const reviewed = currentReviewOf(stored)?.tree;
+  if (!tree || tree !== reviewed) {
+    const detail = `Commit ${head} in ${worktree} does not match the reviewed tree ${String(reviewed)}. Leave the worktree and history unchanged and ask the user how to proceed.`;
+    return { reason: "commit-mismatch", detail };
+  }
   const remote = remoteProblem(worktree, launch.repository);
   if (remote !== null) return remote;
   const target = publishTargetOf(launch.repository, worktree);
   if ("reason" in target) return target;
   const actor = actorOf(worktree);
   if (typeof actor !== "string") return actor;
-  return { prepared, tree, head: git(["rev-parse", "HEAD"], worktree), last, state, actor };
+  return { prepared, tree, head, last, actor };
 };
 
-const publishFields = ({ prepared: { launch }, tree, actor }: PublishFacts, commit: string | null) => ({
+const publishFields = ({ prepared: { launch }, tree, actor, head: commit }: PublishFacts) => ({
   issue: launch.issue,
   repository: launch.repository,
   remote: REMOTE,
@@ -132,7 +120,7 @@ const publishFields = ({ prepared: { launch }, tree, actor }: PublishFacts, comm
   actor,
 });
 
-const differingOf = (pull: Record<string, unknown>, facts: PublishFacts, commit: string | null, requireDraft = true): string[] => {
+const differingOf = (pull: Record<string, unknown>, facts: PublishFacts, commit: string, requireDraft = true): string[] => {
   const differing: string[] = [];
   if (facts.last !== null && pull.number !== facts.last.number) differing.push("number");
   if (requireDraft && pull.draft !== true) differing.push("draft");
@@ -151,18 +139,14 @@ const headShaOf = (pull: Record<string, unknown>): unknown => objectOf(pull.head
 
 const selectedPullOf = (worktree: string, facts: PublishFacts): { pull: Record<string, unknown> } | Problem => {
   const { repository, branch } = facts.prepared.launch;
-  const pulls = openPullsOf(worktree, repository, branch);
-  if (!Array.isArray(pulls)) return pulls;
-  const selected = branchPullsOf(pulls, repository, branch);
+  const selected = branchPullsOf(worktree, repository, branch);
+  if (!Array.isArray(selected)) return selected;
   if (selected.length === 0) {
-    const detail =
-      facts.last === null
-        ? `No open pull request of ${repository} uses the branch ${branch}. If the commit ${facts.head} is not published yet, push it and open a draft pull request into ${facts.prepared.launch.base_branch}, then call again.`
-        : `No open pull request of ${repository} uses the branch ${branch}. The pull request ${facts.last.url} that launch.json records is closed or merged.`;
-    return { reason: "no-pr", detail };
+    const recorded = facts.last === null ? "" : ` Recorded pull request: ${facts.last.url}.`;
+    return { reason: "no-pr", detail: `No open pull request of ${repository} uses the branch ${branch}.${recorded}` };
   }
   if (selected.length > 1) {
-    const detail = `${selected.length} open pull requests of ${repository} use the branch ${branch}: ${selected.map(urlOf).join(", ")}. Close all but the one this launch opened, then call again.`;
+    const detail = `${selected.length} open pull requests of ${repository} use the branch ${branch}: ${selected.map(urlOf).join(", ")}.`;
     return { reason: "several-prs", detail };
   }
   const [pull] = selected;
@@ -178,13 +162,13 @@ const recordedPullOf = (worktree: string, facts: PublishFacts, last: Publication
   if ("reason" in found) return found;
   const { pull } = found;
   if (action === "publish" && headShaOf(pull) === facts.head) {
-    return { reason: "already-pushed", detail: `The pull request ${pull.html_url} already has the commit ${facts.head} as its head. Call published.` };
+    return { reason: "already-pushed", detail: `The pull request ${pull.html_url} already has the commit ${facts.head} as its head.` };
   }
   if (action === "ready" && typeof pull.draft !== "boolean") {
     return { reason: "pulls-unreadable", detail: `Cannot determine whether ${last.url} is a draft.` };
   }
   const differing = differingOf(pull, facts, last.commit, action === "publish");
-  if (differing.length > 0) return recordedMismatchOf(pull, differing, facts.prepared.launch.repository);
+  if (differing.length > 0) return recordedMismatchOf(pull, differing);
   if (!isDigest(last.bodyDigest)) {
     return { reason: "publications-unreadable", detail: `Missing or invalid body digest for ${last.url}. Cannot verify the published body.` };
   }
@@ -192,8 +176,8 @@ const recordedPullOf = (worktree: string, facts: PublishFacts, last: Publication
   return bodyChangedOf(pull);
 };
 
-const recordedMismatchOf = (pull: Record<string, unknown>, differing: string[], repository: string): Problem => {
-  const detail = `The pull request ${pull.html_url} differs from the publication launch.json records: ${differing.join(", ")}. Reconcile it on GitHub, then call again. A pull request marked ready is turned back to a draft with \`gh pr ready ${pull.number} --undo --repo ${repository}\`.`;
+const recordedMismatchOf = (pull: Record<string, unknown>, differing: string[]): Problem => {
+  const detail = `The pull request ${pull.html_url} differs from the publication launch.json records: ${differing.join(", ")}.`;
   return { reason: "pr-mismatch", detail };
 };
 
@@ -227,7 +211,7 @@ export const ready = ({ worktree }: WorktreeCall): Result => {
   const facts = publishFactsOf(worktree);
   if ("reason" in facts) return stop(facts);
   const { last, prepared: { launch: { issue, repository } } } = facts;
-  if (last === null || facts.state !== "published" || facts.head !== last.commit) {
+  if (last === null || facts.head !== last.commit || git(["rev-parse", "HEAD"], worktree) !== last.commit) {
     return stop({ reason: "not-published", detail: `HEAD of ${worktree} has no publication record. Call publish.` });
   }
   const readPull = () => recordedPullOf(worktree, facts, last, "ready");
@@ -266,7 +250,7 @@ const publishableAt = (
 ): { fields: Record<string, unknown>; pull?: Record<string, unknown> } | Problem => {
   const { launch } = facts.prepared;
   if (facts.last === null) return branchPullProblem(worktree, launch.repository, launch.branch) ?? { fields: {} };
-  if (facts.state === "published") {
+  if (facts.head === facts.last.commit) {
     const detail = `HEAD of ${worktree} is the commit ${facts.last.commit} that ${facts.last.url} already has, and it holds the reviewed tree. There is nothing to push.`;
     return { reason: "already-published", detail };
   }
@@ -285,7 +269,7 @@ export const publishable = ({ worktree }: WorktreeCall): Result => {
   return {
     action: "publishable",
     ok: true,
-    ...publishFields(facts, facts.head),
+    ...publishFields(facts),
     ...pull.fields,
     launch_file: facts.prepared.launchPath,
   };
@@ -346,10 +330,9 @@ const publishedPullOf = (
   const found = selectedPullOf(worktree, facts);
   if ("reason" in found) return found;
   const { pull } = found;
-  const { last, state } = facts;
-  if (state === "stacked" && last !== null && headShaOf(pull) === last.commit) {
-    const { branch } = facts.prepared.launch;
-    const detail = `The pull request ${pull.html_url} still has the published commit ${last.commit} as its head. Push the commit ${facts.head} to the branch ${branch} of ${REMOTE}, then call again.`;
+  const { last, head } = facts;
+  if (last !== null && head !== last.commit && headShaOf(pull) === last.commit) {
+    const detail = `The pull request ${pull.html_url} still has the published commit ${last.commit} as its head. Reviewed commit: ${head}.`;
     return { reason: "not-pushed", detail };
   }
   const built = sent ?? bodyTextOf(worktree, facts);
@@ -394,7 +377,7 @@ const recordPublication = (action: "publish" | "published", facts: PublishFacts,
   return {
     action,
     ok: true,
-    ...publishFields(facts, record.commit),
+    ...publishFields(facts),
     number: record.number,
     url: record.url,
     body_digest: record.body_digest,
@@ -419,7 +402,7 @@ const pushedPullOf = (worktree: string, facts: PublishFacts, built: BuiltBody): 
   if ("reason" in found) return found;
   const { pull } = found;
   const differing = differingOf(pull, facts, facts.head);
-  if (differing.length > 0) return recordedMismatchOf(pull, differing, facts.prepared.launch.repository);
+  if (differing.length > 0) return recordedMismatchOf(pull, differing);
   if (typeof pull.body !== "string") return bodyChangedOf(pull);
   const recorded = facts.last?.bodyDigest;
   if (isDigest(recorded) && sha256Of(pull.body) === recorded) return { pull };
@@ -448,10 +431,27 @@ const createdNumberOf = (stdout: string): number | null => {
 const sendBody = (worktree: string, args: string[], text: string): SpawnSyncReturns<string> =>
   spawnSync("gh", [...args, "--body-file", "-"], { cwd: worktree, input: text, encoding: "utf8" });
 
-const editPull = (worktree: string, number: unknown, repository: string, text: string, media: string[]): Problem | null => {
-  const attaches = media.flatMap((path) => ["--attach", path]);
-  const edited = sendBody(worktree, ["pr", "edit", String(number), "--repo", repository, ...attaches], text);
-  return edited.status === 0 ? null : commandFailure("pr-edit-failed", "gh pr edit", edited);
+const editPull = (worktree: string, number: unknown, facts: PublishFacts, { text, media }: BuiltBody): Problem | null => {
+  const args = ["pr", "edit", String(number), "--repo", facts.prepared.launch.repository];
+  const dir = media.length ? mkdtempSync(join(tmpdir(), "launch-media-")) : null;
+  try {
+    for (const path of media) {
+      const file = join(dir!, path);
+      mkdirSync(dirname(file), { recursive: true });
+      const fd = openSync(file, "wx");
+      try {
+        const blob = spawnSync("git", ["cat-file", "blob", `${facts.head}:${path}`], { cwd: worktree, stdio: ["ignore", fd, "pipe"], encoding: "utf8" });
+        if (blob.status !== 0) return commandFailure("pr-edit-failed", `git cat-file of ${path}`, blob);
+      } finally {
+        closeSync(fd);
+      }
+      args.push("--attach", path);
+    }
+    const edited = sendBody(dir ?? worktree, args, text);
+    return edited.status === 0 ? null : commandFailure("pr-edit-failed", "gh pr edit", edited);
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
 };
 
 interface Sharing {
@@ -474,11 +474,11 @@ const sharePull = (worktree: string, facts: PublishFacts, { title, built, pull, 
       return { reason: "pr-create-failed", detail };
     }
     if (media.length === 0) return { created: true, attached: false };
-    return editPull(worktree, number, repository, text, media) ?? { created: true, attached: true };
+    return editPull(worktree, number, facts, built) ?? { created: true, attached: true };
   }
   const settled = typeof pull.body === "string" && unattachedOf(text, pull.body, media)?.length === 0;
   if (!pushed && settled) return { created: false, attached: false };
-  return editPull(worktree, pull.number, repository, text, media) ?? { created: false, attached: media.length > 0 };
+  return editPull(worktree, pull.number, facts, built) ?? { created: false, attached: media.length > 0 };
 };
 
 export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
@@ -486,8 +486,8 @@ export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
 
   const facts = publishFactsOf(worktree);
   if ("reason" in facts) return stop(facts);
-  const commit = String(facts.head);
-  const built = bodyTextOf(worktree, facts, commit);
+  const commit = facts.head;
+  const built = bodyTextOf(worktree, facts);
   if ("reason" in built) return stop(built);
   if (sha256Of(built.text) !== bodyDigest) {
     return stop({ reason: "body-changed", detail: "The generated body changed. Run launch.ts body again, review the full text, and pass its body_digest with --body-digest." });
@@ -615,23 +615,16 @@ const mediaOf = (worktree: string, base: string, commit: string): string[] => {
   return diff.stdout.split("\0").filter((path) => path.startsWith(`${MEDIA_DIR}/`) && MEDIA_FILE.test(path));
 };
 
-const uncapturedNoteOf = (worktree: string, stored: Record<string, unknown>, base: string, commit: string): string[] => {
-  const tree = runQuiet("git", ["rev-parse", `${commit}^{tree}`], worktree);
-  if (tree.status !== 0) return [];
-  const { decision } = captureStateOf(worktree, base, tree.stdout.trim(), stored);
-  return decision === "no_playwright" ? [NO_PLAYWRIGHT_NOTE] : [];
-};
-
 const NUL_ESCAPE = "\\u0000";
 
 const GITHUB_NUL = "\\^@";
 
-const bodyTextOf = (worktree: string, facts: PublishFacts, mediaAt = "HEAD"): BuiltBody | Problem => {
+const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem => {
   const { stored, launch } = facts.prepared;
   const { issue, repository } = launch;
   const fields = bodyFieldsOf(worktree, stored);
   if ("reason" in fields) return fields;
-  const media = mediaOf(worktree, launch.base, mediaAt);
+  const media = mediaOf(worktree, launch.base, facts.head);
   const unsupported = media.find((path) => !MEDIA_PATH.test(path));
   if (unsupported !== undefined) {
     const detail = `The media path ${JSON.stringify(unsupported)} has a character that launch.ts does not write into a pull request body.`;
@@ -640,7 +633,8 @@ const bodyTextOf = (worktree: string, facts: PublishFacts, mediaAt = "HEAD"): Bu
   const hidden = publicTextOf([worktree, ...repoRootOf(worktree)]);
   const publicText = (value: string): string => quoteReferences(hidden(value));
   const findingLines = requiredLines(stored, publicText);
-  const commit = String(facts.head);
+  const { head: commit, tree } = facts;
+  const capture = captureStateOf(worktree, launch.base, tree, stored);
   const text = `${[
     `Closes #${issue}`,
     "## Changes and rationale",
@@ -650,7 +644,7 @@ const bodyTextOf = (worktree: string, facts: PublishFacts, mediaAt = "HEAD"): Bu
     "## Verification and unverified items",
     `Target commit: ${commit}`,
     `launch.ts: the target commit holds the tree that the last review round accepted. Self review: accepted. Independent review: accepted.`,
-    ...uncapturedNoteOf(worktree, stored, launch.base, mediaAt),
+    ...(capture.decision === "no_playwright" ? [NO_PLAYWRIGHT_NOTE] : []),
     publicText(fields.assessments.tests),
     ...(findingLines.length > 0 ? ["## Findings and responses", ...findingLines] : []),
     "## Documents and sources",
@@ -687,7 +681,7 @@ export const body = ({ worktree }: WorktreeCall): Result => {
     issue: launch.issue,
     repository: launch.repository,
     branch: launch.branch,
-    commit: String(facts.head),
+    commit: facts.head,
     tree: facts.tree,
     body_file: bodyFile,
     body_digest: sha256Of(text),

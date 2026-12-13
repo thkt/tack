@@ -22,16 +22,6 @@ const agreedTextOf = (launch: Launch, worktree: string): IssueText | Problem => 
   return { title, body: typeof body === "string" ? body : "" };
 };
 
-interface CommitTarget {
-  onto: string;
-  message: string;
-}
-
-const commitTargetOf = (stored: Record<string, unknown>, launch: Launch, { title }: IssueText): CommitTarget => ({
-  onto: commitOntoOf(stored, launch),
-  message: commitMessageOf(launch.issue, title),
-});
-
 const restack = (worktree: string, stored: Record<string, unknown>, launch: Launch): Problem | null => {
   if (uncommittedOf(worktree) !== "") return null;
   const shape = headShapeOf(worktree);
@@ -46,25 +36,25 @@ const restack = (worktree: string, stored: Record<string, unknown>, launch: Laun
   return committed.status === 0 ? null : { reason: "commit-failed", detail: outputOf(committed) };
 };
 
-const commitUncommitted = (worktree: string, { onto, message }: CommitTarget): Problem | null => {
-  const uncommitted = uncommittedOf(worktree);
-  return typeof uncommitted !== "string" || uncommitted === "" ? null : commitAll(worktree, onto, () => message);
-};
-
 interface Settled {
   checks: Record<string, unknown>;
   problem: Problem | null;
 }
 
 const settleTurn = async (
-  worktree: string, root: string, stored: Record<string, unknown>, launch: Launch, commit: CommitTarget, action: "implement" | ResumedRound["action"],
+  worktree: string, root: string, stored: Record<string, unknown>, launch: Launch, title: string, action: "implement" | ResumedRound["action"],
 ): Promise<Settled> => {
   const check = await checkTurn(worktree, root, stored);
   if (check?.outcome === "failed") check.action = action;
   const checks = check === null ? {} : { checks: [...listOf(stored, "checks"), check] };
   const latest = check ?? failedCheckOf(stored);
   if (latest?.outcome === "failed") return { checks, problem: checkFailure(worktree, latest) };
-  return { checks, problem: commitUncommitted(worktree, commit) ?? restack(worktree, stored, launch) ?? notDoneOf(worktree, stored, launch) };
+  const changes = uncommittedOf(worktree);
+  if (typeof changes === "string" && changes !== "") {
+    const problem = commitAll(worktree, commitOntoOf(stored, launch), () => commitMessageOf(launch.issue, title));
+    if (problem) return { checks, problem };
+  }
+  return { checks, problem: restack(worktree, stored, launch) ?? notDoneOf(worktree, stored, launch) };
 };
 
 const issueChange = (launch: Launch, worktree: string): Problem | null => {
@@ -255,7 +245,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   if (typeof replied === "string") return stop("child-failed", replied);
   const reply = sinceBaseline(provider, replied, child.baseline);
 
-  const { checks, problem: unsettled } = await settleTurn(worktree, gate.root, child.base, launch, commitTargetOf(child.base, launch, issueText), "implement");
+  const { checks, problem: unsettled } = await settleTurn(worktree, gate.root, child.base, launch, issueText.title, "implement");
   const tree = treeHash(gate.root);
   const finished = {
     session_id: reply.session_id,
@@ -641,7 +631,7 @@ type ResumedRound =
   | { action: "continue"; failed?: Record<string, unknown> };
 
 const resumeRound = async (
-  call: ChildCall, prepared: Implemented, prompt: string, before: string | null, commit: CommitTarget, round: ResumedRound,
+  call: ChildCall, prepared: Implemented, prompt: string, before: string | null, title: string, round: ResumedRound,
 ): Promise<Result> => {
   const { action } = round;
   const { gate, stored, launch, launchPath, implemented } = prepared;
@@ -650,7 +640,7 @@ const resumeRound = async (
   if (typeof replied === "string") return stopped(action, "child-failed", replied);
   const reply = sinceBaseline(call.provider, replied, baseline);
 
-  const { checks, problem } = await settleTurn(call.worktree, gate.root, stored, launch, commit, action);
+  const { checks, problem } = await settleTurn(call.worktree, gate.root, stored, launch, title, action);
   const tree = treeHash(gate.root);
   const key = `${action}s`;
   const earlier = listOf(stored, key);
@@ -701,7 +691,7 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
   if ("reason" in issueText) return stop(issueText.reason, issueText.detail);
 
   const prompt = repairPrompt(launch.issue, launch.base, required.map(repairLine).join("\n"));
-  return resumeRound(child, prepared, prompt, before, commitTargetOf(stored, launch, issueText), { action: "repair", reviewRound: last.round });
+  return resumeRound(child, prepared, prompt, before, issueText.title, { action: "repair", reviewRound: last.round });
 };
 
 export const agree = ({ worktree }: WorktreeCall): Result => {
@@ -739,7 +729,7 @@ export const reread = async (call: WorktreeCall): Promise<Result> => {
 
   const before = treeHash(gate.root);
   const prompt = rereadPrompt(launch.issue, launch.repository, issueText, launch.base);
-  return resumeRound(child, prepared, prompt, before, commitTargetOf(stored, launch, issueText), { action: "reread" });
+  return resumeRound(child, prepared, prompt, before, issueText.title, { action: "reread" });
 };
 
 const capturePromptOf = (worktree: string, { issue, repository, base }: Launch, failed: Record<string, unknown>): string => {
@@ -786,7 +776,6 @@ export const continueWork = async (call: WorktreeCall, source: "direct" | "run" 
   if ("reason" in issueText) return stop(issueText.reason, issueText.detail);
 
   const before = treeHash(gate.root);
-  const commit = commitTargetOf(stored, launch, issueText);
   let prompt: string;
   if (typeof pending === "string") {
     prompt = pending;
@@ -805,7 +794,7 @@ export const continueWork = async (call: WorktreeCall, source: "direct" | "run" 
       logTail: pending.log_tail,
     });
   }
-  return resumeRound(child, prepared, prompt, before, commit, { action: "continue", failed: unrepaired ?? undefined });
+  return resumeRound(child, prepared, prompt, before, issueText.title, { action: "continue", failed: unrepaired ?? undefined });
 };
 
 const resumedFields = ["round", "changed", "cost_usd", "usage", "duration_ms"];

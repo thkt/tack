@@ -164,17 +164,31 @@ test("publish on a committed accepted worktree pushes the commit to the branch, 
   assert.equal(out.attached, false);
 });
 
-test("publish pushes and records the commit it checked first when another commit lands on HEAD while it runs", () => {
-  const f = committed();
+for (const [call, index] of [["repo", 2], ["issue", 3]] as const) {
+  test(`publish keeps the reviewed commit when HEAD moves during the ${call} lookup`, () => {
+    const f = committed();
+    const commit = headOf(f);
+    fakePublishGh(f, {
+      during: { call, index, shell: "echo later >> later.md && git add later.md && git commit -q -m later" },
+    });
+    const out = succeeded(f);
+    assert.notEqual(headOf(f), commit);
+    assert.equal(originBranchOf(f), commit);
+    assert.equal(publicationsOf(f)[0].commit, commit);
+    assert.equal(out.commit, commit);
+  });
+}
+
+test("body uses the reviewed commit and media when HEAD moves during repository lookup", () => {
+  const f = withMedia();
   const commit = headOf(f);
   fakePublishGh(f, {
-    during: { call: "issue", index: 3, shell: "echo later >> later.md && git add later.md && git commit -q -m later" },
+    during: { call: "repo", index: 1, shell: 'cp "$LOGS/shot.png" capture-media/extra.png && git add capture-media/extra.png && git commit -q -m extra' },
   });
-  const out = succeeded(f);
+  const out = outputOf(writeBody(f, worktreeOf(f)));
   assert.notEqual(headOf(f), commit);
-  assert.equal(originBranchOf(f), commit);
-  assert.equal(publicationsOf(f)[0].commit, commit);
   assert.equal(out.commit, commit);
+  assert.deepEqual(out.media, [LIST]);
 });
 
 test("publish stops with the reason publishable gives, and neither pushes nor opens a pull request", () => {
@@ -302,7 +316,7 @@ test("publish on a stacked commit already pushed stops with pr-mismatch when the
   assert.deepEqual(ghCallsOf(f, "edit"), []);
 });
 
-test("the first publication of a commit with an image and a video opens the pull request, then attaches every media with one edit in the worktree, and records the digest of the attached body", () => {
+test("the first publication of a commit with an image and a video opens the pull request, then attaches every media with one edit from a temporary directory, and records the digest of the attached body", () => {
   const f = twoMedia();
   fakePublishGh(f);
   const out = succeeded(f);
@@ -314,7 +328,7 @@ test("the first publication of a commit with an image and a video opens the pull
   assert.equal(edits[0].args[2], "9");
   assert.equal(flagsOf(edits[0].args, "--body-file")[0], "-");
   assert.deepEqual(flagsOf(edits[0].args, "--attach"), [CLIP, LIST]);
-  assert.equal(edits[0].cwd, worktreeOf(f));
+  assert.ok(!existsSync(edits[0].cwd));
   assert.equal(out.attached, true);
   assert.equal(out.created, true);
   assert.equal(publicationsOf(f)[0].body_digest, sha256(bothAttached(built)));
@@ -373,6 +387,15 @@ test("the first publication stops with pr-edit-failed when the attaching edit fa
   assert.equal(out.detail, "gh pr edit exited 1: gh edit failed on purpose");
   assert.equal(publicationCount(f), 0);
   assertStopped(publish(f), "branch-pr-exists");
+});
+
+test("publish attaches the reviewed bytes when the image changes during repository lookup", () => {
+  const f = withMedia();
+  fakePublishGh(f, { during: { call: "repo", index: 2, shell: "echo later > capture-media/list.png && git commit -qam later" } });
+  const commit = headOf(f);
+  assert.equal(succeeded(f).commit, commit);
+  assert.notEqual(headOf(f), commit);
+  assert.deepEqual(readFileSync(join(f.logs, "attached-list.png")), readFileSync(join(f.logs, "shot.png")));
 });
 
 test("a commit that adds a media to HEAD while publish runs is left out of the Media section and the attachments", () => {

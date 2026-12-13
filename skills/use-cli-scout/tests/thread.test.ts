@@ -1,31 +1,18 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import test from "node:test";
 import { runCli, withTempHome } from "../../_lib/tests/_cli-fixture.ts";
 
-const script = fileURLToPath(new URL("../scripts/thread.ts", import.meta.url));
+const script = join(import.meta.dirname, "../scripts/thread.ts");
 const select = (target: string, input: string) => withTempHome((home) => runCli(script, home, input, [target]));
 const id = "1901234567890123457";
 const url = `https://x.com/alice/status/${id}`;
-const thread = `- id: "1901234567890123456"
-  author: "@bob"
-  text: "unrelated"
-- id: "2"
-  author: "@alice"
-  text: "before"
-  time: "2020"
-- id: "${id}"
-  author: "@alice"
-  url: "${url}"
-  text: "requested"
-- id: "4"
-  author: "@bob"
-  text: "reply"
-- id: "5"
-  author: "@alice"
-  text: "after https://t.co/x"
-  time: "2026"
+const thread = `- {id: "1901234567890123456", author: "@bob", text: "unrelated"}
+- {id: "2", author: "@alice", text: "before", time: "2020"}
+- {id: "${id}", author: "@alice", url: "${url}", text: "requested"}
+- {id: "4", author: "@bob", text: "reply"}
+- {id: "5", author: "@alice", text: "after https://t.co/x", time: "2026"}
 `;
 
 test("selects the requested author across replies and gaps, preserving order and metadata", () => {

@@ -5,23 +5,15 @@ description: Find past decisions, recurring problems and context for unfamiliar 
 
 # use-cli-recall
 
-Use recall for past decisions (「前に」「あの時」), vague references (「あの件」) and repeated mistakes (「また同じ」).
-
-## Search
-
-On first contact with a file, look up its module and key identifiers with `ugrep` or `bfs` while running both searches separately.
+For an unfamiliar file, search its module and identifiers with `ugrep` or `bfs` alongside both commands below. For recurring problems or past decisions, search by topic across both sources.
 
 - Claude Code — `recall search --file <path>`
-- Codex — `recall search "<日本語 English>" --source codex`. Adding `--file` can silently return zero hits.
+- Codex — `recall search "<日本語 English>" --source codex`. Omit `--file` or results may silently disappear.
 
-For a recurring problem, search by topic across both sources while looking for similar code.
+Start topic queries in Japanese and English. For a file, include its module or identifier. Trigrams miss terms under three characters and embeddings can miss translations (thkt/recall#51). If results are weak or empty, retry once with related terms (thkt/recall#25).
 
-Use Japanese and English together from the first topic query, e.g. `recall search "認証処理 authentication"`. FTS5 trigrams miss terms shorter than three characters, and embeddings can miss translations (thkt/recall#51). For empty or weak results, rewrite with synonyms or related terms and retry once (thkt/recall#25).
-
-Read the original exchange using the session ID and any `--chunk` and `--window` values shown under `inspect`. Use `recall show <session-id>` for the full context. Trust `recall --help` and `recall <subcommand> --help` for commands and filters.
+Read the original exchange with the result’s `inspect` command, including any `--chunk` and `--window`. Use `recall show <session-id>` for full context. Check installed help for commands and filters.
 
 ## Sandbox
 
-Run only `search`, `show`, and `status` outside the sandbox under this exception. In Codex, run each command alone via `exec_command`. Put the subcommand immediately after `recall`, including explicit `recall search`. In a Codex sandbox, use `sandbox_permissions="require_escalated"`. If policy blocks escalation, report the limitation.
-
-`index`, `rebuild`, `classify`, `doctor --fix`, and `model download` are excluded.
+Only `search`, `show` and `status` qualify for running outside the sandbox. In Codex, run each alone via `exec_command`, with the subcommand immediately after `recall`. In a sandbox, request `sandbox_permissions="require_escalated"` if allowed. Report access errors separately from zero results.

@@ -85,14 +85,16 @@ function worktrees() {
   };
 }
 
-function checkHead(branch: string, base: string) {
-  const head = git("rev-parse", "--verify", "HEAD");
-  if (head !== base) progress.commit = head;
-  requireMatch(lens.test(branch.replace(/-(?:[2-9]|[1-9]\d+)$/, "")), "Expected a sweep branch");
+function checkHead(base: string, expected?: string) {
   const ref = optionalGit("symbolic-ref", "--quiet", "HEAD");
-  progress.branch = ref.replace(/^refs\/heads\//, "") || undefined;
-  requireMatch(ref === `refs/heads/${branch}` && head === base,
-    "Branch or HEAD changed");
+  const branch = ref.replace(/^refs\/heads\//, "");
+  const head = git("rev-parse", "--verify", "HEAD");
+  progress.branch = branch || undefined;
+  if (head !== base) progress.commit = head;
+  expected ??= branch;
+  requireMatch(lens.test(expected.replace(/-(?:[2-9]|[1-9]\d+)$/, "")), "Expected a sweep branch");
+  requireMatch(ref === `refs/heads/${expected}` && head === base, "Branch or HEAD changed");
+  return branch;
 }
 
 function start(requested: string) {
@@ -133,9 +135,7 @@ function start(requested: string) {
 function verify(target: string, base: string) {
   const worktree = realpathSync.native(git("rev-parse", "--show-toplevel"));
   progress.worktree = worktree;
-  const branch = git("branch", "--show-current");
-  if (branch) progress.branch = branch;
-  checkHead(branch, base);
+  const branch = checkHead(base);
   requireMatch(git("rev-parse", "--absolute-git-dir") !== git("rev-parse", "--path-format=absolute", "--git-common-dir") &&
     worktrees().roots.includes(worktree), "Expected a linked worktree");
   const origin = binding(destination(), worktree, branch);
@@ -169,8 +169,8 @@ function snapshot({ branch, base, worktree: root }: ReturnType<typeof verify>, f
     }
   }
   const tree = checkedTree(root, base, paths);
-  checkHead(branch, base);
-  return { root, paths, tree };
+  checkHead(base, branch);
+  return { paths, tree };
 }
 
 const fileSettings = ["-c", "core.fileMode=true", "-c", "core.symlinks=true", "-c", "core.ignoreCase=false"];
@@ -203,7 +203,7 @@ function inspect(branch?: string, base?: string) {
     requireMatch(!branch, `${flag}: ${path}`);
     excluded.set(path, { ...excluded.get(path), path, flag });
   }
-  if (branch && base) checkHead(branch, base);
+  if (branch && base) checkHead(base, branch);
   return { excluded: [...excluded.values()] };
 }
 
@@ -366,19 +366,10 @@ function draft(repository: string, base: string, head: string, commit: string, t
   return { commit, url, created: true };
 }
 
-function recordCommit(ref: string, base: string) {
+function verifyCommit(ref: string, base: string, tree: string, message: string) {
   const commit = optionalGit("rev-parse", "--verify", "--quiet", ref);
   const head = optionalGit("rev-parse", "--verify", "--quiet", "HEAD");
-  if (commit && commit !== base) {
-    progress.commit = commit;
-  } else if (head && head !== base) {
-    progress.commit = head;
-  }
-  return { commit, head };
-}
-
-function verifyCommit(ref: string, base: string, tree: string, message: string) {
-  const { commit, head } = recordCommit(ref, base);
+  if (commit && commit !== base) progress.commit = commit;
   const actual = optionalGit("symbolic-ref", "--quiet", "HEAD");
   requireMatch(commit && actual === ref && head === commit,
     `Commit branch changed: expected ${ref} at ${commit || "missing"}, found ${actual || "detached HEAD"} at ${head || "missing"}`);
@@ -399,7 +390,7 @@ function publish([target, base, tree, subject, bodyFile, bodyDigest, ...files]: 
   const origin = verify(target, base);
   const { worktree, branch } = origin;
   requireMatch(/^\[(bug|chore|docs|feature)\] \S[^\r\n]*$/i.test(subject), "Invalid subject");
-  const { root, paths, tree: actual } = snapshot(origin, files);
+  const { paths, tree: actual } = snapshot(origin, files);
   requireMatch(actual === tree, "Checked tree changed");
   const path = realpathSync.native(bodyFile);
   requireMatch(worktrees().roots.every((dir) => !inside(relative(dir, path))) && lstatSync(path).isFile(), "Expected body file outside repository");
@@ -413,27 +404,17 @@ function publish([target, base, tree, subject, bodyFile, bodyDigest, ...files]: 
   progress.stage = "commit";
   const ref = `refs/heads/${branch}`;
   const guard = commitGuard(base, ref);
-  checkHead(branch, base);
-  const literal = fileOptions(root);
-  const present = paths.filter((file) => lstatSync(join(root, file), { throwIfNoEntry: false }));
-  checkIndex(root, paths, base, tree);
+  checkHead(base, branch);
+  const literal = fileOptions(worktree);
+  const present = paths.filter((file) => lstatSync(join(worktree, file), { throwIfNoEntry: false }));
+  checkIndex(worktree, paths, base, tree);
   if (present.length) {
     git(...literal, "add", "--", ...present);
-    requireMatch(checkedTree(root, base, paths) === tree, "Checked tree changed during staging");
-    checkIndex(root, paths, base, tree);
+    requireMatch(checkedTree(worktree, base, paths) === tree, "Checked tree changed during staging");
+    checkIndex(worktree, paths, base, tree);
   }
-  checkHead(branch, base);
-  let result;
-  try {
-    result = run("git", [...literal, ...guard, "-c", "i18n.commitEncoding=UTF-8", "commit", "--only", "--cleanup=verbatim", "-F", "-", "--", ...paths], message);
-  } catch (error) {
-    try {
-      recordCommit(ref, base);
-    } catch (inspection) {
-      throw new Error(`${error}\nCannot inspect commit: ${inspection}`);
-    }
-    throw error;
-  }
+  checkHead(base, branch);
+  const result = run("git", [...literal, ...guard, "-c", "i18n.commitEncoding=UTF-8", "commit", "--only", "--cleanup=verbatim", "-F", "-", "--", ...paths], message);
   const output = result.stderr + result.stdout;
   let commit: string;
   try {
@@ -494,9 +475,13 @@ try {
   let detail = String(error);
   if (command !== "start" && progress.worktree) {
     try {
-      progress.branch = git("-C", progress.worktree, "branch", "--show-current") || undefined;
+      if (progress.stage === "commit" && progress.branch && !progress.commit) {
+        const tip = optionalGit("rev-parse", "--verify", "--quiet", `refs/heads/${progress.branch}`);
+        if (tip && tip !== args[1]) progress.commit = tip;
+      }
       const head = optionalGit("rev-parse", "--verify", "--quiet", "HEAD");
       if (head && head !== args[1]) progress.commit ??= head;
+      progress.branch = git("-C", progress.worktree, "branch", "--show-current") || undefined;
     } catch (inspection) {
       progress.branch = undefined;
       detail += `\nCannot verify local branch: ${inspection}`;

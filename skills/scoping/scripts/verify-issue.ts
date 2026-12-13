@@ -12,23 +12,20 @@ if (args.length !== (local ? 3 : 4) || !title || !bodyFile) {
   throw new Error("Usage: verify-issue.ts (--draft | OWNER/REPO ISSUE_URL) TITLE BODY_FILE");
 }
 
-if (local) {
-  const draft = issueDraftOf(title, readFileSync(bodyFile, "utf8"));
-  if ("reason" in draft) {
-    console.error(draft.detail);
-    process.exit(1);
-  }
-  process.exit(0);
-}
-
 const [repository, url] = args;
-
-const target = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/[1-9]\d*$/.exec(url);
-if (!target || target[1].toLowerCase() !== repository.toLowerCase()) {
-  throw new Error(`Expected a github.com Issue URL for ${repository}.`);
+if (!local) {
+  const target = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/[1-9]\d*$/.exec(url);
+  if (target?.[1].toLowerCase() !== repository.toLowerCase()) throw new Error(`Expected a github.com Issue URL for ${repository}.`);
 }
 
 const body = readFileSync(bodyFile, "utf8");
+if (local) {
+  const draft = issueDraftOf(title, body);
+  if (!("reason" in draft)) process.exit(0);
+  console.error(draft.detail);
+  process.exit(1);
+}
+
 const reply = execFileSync("gh", ["issue", "view", url, "--json", "url,title,body,state"], { encoding: "utf8" });
 const issue = JSON.parse(reply);
 if (typeof issue?.url !== "string" || issue.url.toLowerCase() !== url.toLowerCase()) {

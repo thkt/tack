@@ -20,6 +20,14 @@ if (!local) {
 
 const body = readFileSync(bodyFile, "utf8");
 if (local) {
+  const lines = body.trim().split(/\r\n?|\n/);
+  const fence = /^(`{3,}|~{3,})/.exec(lines[0])?.[1];
+  if (fence) {
+    const close = new RegExp("^ {0,3}" + fence[0] + "{" + fence.length + ",}\\s*$");
+    if (lines.findIndex((line, i) => i > 0 && close.test(line)) === lines.length - 1) {
+      throw new Error("Remove the outer fence from the Issue body.");
+    }
+  }
   const draft = issueDraftOf(title, body);
   if (!("reason" in draft)) process.exit(0);
   console.error(draft.detail);

@@ -23,7 +23,7 @@ try {
   const { data, degraded_reasons } = JSON.parse(readFileSync(json, "utf8"));
   if (typeof data?.markdown !== "string" || !data.markdown.trim()) throw new Error("No Markdown in response.");
   writeFileSync(markdown, data.markdown);
-  console.log(JSON.stringify({ url, json, markdown, degraded_reasons }));
+  console.log(JSON.stringify({ url, json, markdown, partial: result.status === 1, degraded_reasons }));
 } catch (error) {
   console.error(`Cannot extract ${json}.`, String(error));
   process.exitCode ||= 65;

@@ -14,13 +14,13 @@ test("only a visible decoded image in the PR body counts, not a reply, broken fi
     page.setDefaultTimeout(500);
     await page.route("**/*", route => route.fulfill({ body: png, contentType: "image/png" }));
     const image = `<img src="${asset}">`;
-    const check = () => checkRenderedMedia(page, asset, false);
+    const check = () => checkRenderedMedia(page, { path: "capture.png", asset });
     await page.setContent('<div class="markdown-body"></div>');
     await page.evaluate(html => { setTimeout(() => { document.querySelector(".markdown-body")!.innerHTML = html; }, 80); }, image);
     await check();
     for (const html of ["Login", "", image, `<div hidden>${image}</div>`, '<img src="data:image/png,broken">']) {
       await page.setContent(`<div class="markdown-body">${html}</div><div class="markdown-body">${image}</div>`);
-      if (html === image) await assert.rejects(checkRenderedMedia(page, asset.replace("0123", "9876"), false));
+      if (html === image) await assert.rejects(checkRenderedMedia(page, { path: "capture.png", asset: asset.replace("0123", "9876") }));
       else await assert.rejects(check());
     }
   } finally {

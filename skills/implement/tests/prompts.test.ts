@@ -6,22 +6,21 @@ import {
   checkFailedPrompt,
   commitMessageOf,
   continuePrompt,
-  earlierParagraph,
-  independentOpening,
   promptFor,
-  PUBLISHED_FIELDS,
   repairPrompt,
   rereadPrompt,
   resumePrompt,
   reportOf,
-  reviewPrompt,
-  selfOpening,
+  reviewPrompts,
 } from "../scripts/prompts.ts";
 
 const ISSUE = 7;
 const BASE = "b".repeat(40);
 const NOT_DONE = "HEAD of the worktree /w is 1234567, which is neither the commit to stack the change on nor a single commit on top of it.";
 const TEXT = { title: "[Feature] Add it's flag", body: "Body." };
+const launch = { issue: ISSUE, repository: "o/r", base: BASE };
+const { self, independent } = reviewPrompts(launch, TEXT);
+const followup = reviewPrompts(launch, TEXT, { judged: [{}] }).self.prompt;
 const CAPTURE_TOKENS = ["capture.spec", "CAPTURE_OUTPUT", "capture-media"];
 
 const changingPrompts: [string, string][] = [
@@ -122,8 +121,7 @@ test("the check prompt names the command and the exit code and puts the output t
 });
 
 test("both reviewers use the Issue's verification methods and keep pending CI distinct from evidence", () => {
-  for (const opening of [selfOpening(ISSUE, TEXT, BASE), independentOpening(ISSUE, "o/r", TEXT, BASE)]) {
-    const prompt = reviewPrompt(opening, [], [], []);
+  for (const { prompt } of [self, independent]) {
     assert.match(prompt, /each done condition.*methods? .*Issue/);
     assert.match(prompt, /check.*test.*fail if/i);
     assert.match(prompt, /capture.*media/i);
@@ -133,8 +131,7 @@ test("both reviewers use the Issue's verification methods and keep pending CI di
 });
 
 test("the self-review and independent-review prompts forbid the commit and carry no commit command", () => {
-  for (const opening of [selfOpening(ISSUE, TEXT, BASE), independentOpening(ISSUE, "o/r", TEXT, BASE)]) {
-    const prompt = reviewPrompt(opening, [], [], []);
+  for (const { prompt } of [self, independent]) {
     assert.ok(prompt.includes("Do not commit."), prompt);
     assert.ok(!prompt.includes("git commit"), prompt);
   }
@@ -150,18 +147,18 @@ test("capture setup belongs to the coordinating agent", () => {
 test("the published fields tell the review which document paths are accepted", () => {
   const sentence =
     "`path` is relative to the repository root, written as `git ls-files` prints it, and must be a regular file of this repository in this worktree. A directory, a symlink, a file reached through a symlinked directory, a file git ignores, and a file outside this repository are rejected. List each path once. Name a rejected file you consulted in `assessments.documentation` instead.";
-  assert.ok(PUBLISHED_FIELDS.includes(sentence));
-  assert.ok(!PUBLISHED_FIELDS.includes("must be a regular file in this worktree"));
+  assert.ok(independent.prompt.includes(sentence));
+  assert.ok(!independent.prompt.includes("must be a regular file in this worktree"));
 });
 
 test("the repair prompt and the earlier-findings paragraph explain basis, quote, and proof", () => {
-  for (const prompt of [repairPrompt(ISSUE, BASE, "{}"), earlierParagraph("{}")]) {
+  for (const prompt of [repairPrompt(ISSUE, BASE, "{}"), followup]) {
     for (const word of ["`basis`", "`quote`", "`proof`", "`quoted`", "`proven`"]) assert.ok(prompt.includes(word), `${word} in ${prompt}`);
   }
 });
 
 test("the repair prompt and the earlier-findings paragraph explain the in-scope basis, its in_scope matches, and that out_of_scope matches need not be fixed", () => {
-  for (const prompt of [repairPrompt(ISSUE, BASE, "{}"), earlierParagraph("{}")]) {
+  for (const prompt of [repairPrompt(ISSUE, BASE, "{}"), followup]) {
     for (const word of ["`in-scope`", "`in_scope`", "`out_of_scope`", "innermost function", "you do not have to fix them"]) assert.ok(prompt.includes(word), `${word} in ${prompt}`);
   }
 });
@@ -174,23 +171,23 @@ test("the repair prompt says an in-scope finding is judged by the scope found ag
 });
 
 test("the review prompt requires new ast-grep matches and distinguishes unknown scope from in-scope matches", () => {
-  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  const prompt = self.prompt;
   assert.match(prompt, /An `ast-grep` proof matches .*: required \(`proven`\)/);
   assert.match(prompt, /An `ast-grep` proof also matches .*: not required \(`scope-unrunnable`\)/);
   assert.match(prompt, /An `ast-grep` proof also matches .*: required \(`in-scope`\)/);
 });
 
 test("reviewers consider new matches before scope and optional observations", () => {
-  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  const prompt = self.prompt;
   assert.match(prompt, /An `ast-grep` proof matches .*?`scope-unrunnable`.*?`in-scope`.*?`fails-on-both`/s);
 });
 
 test("the self-review prompt carries the Issue between the markers", () => {
-  assert.ok(selfOpening(ISSUE, TEXT, BASE).includes(`\nISSUE_TEXT_BEGIN\n${TEXT.title}\n\n${TEXT.body}\nISSUE_TEXT_END`));
+  assert.ok(self.prompt.includes(`\nISSUE_TEXT_BEGIN\n${TEXT.title}\n\n${TEXT.body}\nISSUE_TEXT_END`));
 });
 
 test("the review prompt asks for quote and proof instead of required, names the citable headings, and names each treatment", () => {
-  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  const prompt = self.prompt;
   assert.ok(!prompt.includes("`required`"), prompt);
   const words = ["`quote`", "`proof`", "`範囲`", "`完了条件`", "`不変条件`", "`状態と遷移`", "`範囲外`", "`bun test ./<path>`", "`ast-grep scan --rule`"];
   for (const word of words) assert.ok(prompt.includes(word), word);
@@ -201,16 +198,16 @@ test("the review prompt asks for quote and proof instead of required, names the 
 });
 
 test("the review prompt gives the --timeout of a test proof and says a proof past that limit is unrunnable for timeout", () => {
-  const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
+  const prompt = self.prompt;
   assert.match(prompt, /`bun test \.\/<path>` with `--timeout=\d+`/);
   assert.match(prompt, /unrunnable.*`timeout`/);
 });
 
 test("public explanations keep required results and verification limits separate from private findings", () => {
-  assert.match(PUBLISHED_FIELDS, /required findings/);
-  assert.match(PUBLISHED_FIELDS, /optional findings or out-of-scope matches/);
-  assert.match(PUBLISHED_FIELDS, /limits of that verification/);
-  assert.doesNotMatch(PUBLISHED_FIELDS, /of each finding/);
+  assert.match(independent.prompt, /required findings/);
+  assert.match(independent.prompt, /optional findings or out-of-scope matches/);
+  assert.match(independent.prompt, /limits of that verification/);
+  assert.doesNotMatch(independent.prompt, /of each finding/);
 });
 
 test("the repair prompt says launch.ts runs a test or ast-grep proof again, asks to keep the test proof at its path, and explains a launch reopening", () => {
@@ -237,7 +234,7 @@ for (const [name, prompt] of resumingPrompts) {
 }
 
 test("the explanation of basis separates a proven test proof from a proven ast-grep proof", () => {
-  const paragraph = earlierParagraph("{}");
+  const paragraph = followup;
   assert.ok(paragraph.includes("whose `test` proof fails on the current tree and passes on the base commit"), paragraph);
   assert.ok(paragraph.includes("whose `ast-grep` proof has on the current tree a match that the base commit does not have"), paragraph);
 });

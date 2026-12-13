@@ -65,7 +65,7 @@ mock.module("../scripts/launch-state.ts", () => ({
   implementedAt: () => ({ reason: "reached-child-gate", detail: "continue entered" }),
 }));
 const { runRounds } = await import("../scripts/rounds.ts");
-const result = await runRounds({ worktree: ".", provider: "claude", fresh: false, model: undefined, effort: undefined });
+const result = await runRounds({ worktree: ".", provider: "claude" });
 console.log(JSON.stringify(result));
 `;
   const child = spawnSync(process.execPath, ["-e", script], { cwd: new URL(".", import.meta.url), encoding: "utf8" });

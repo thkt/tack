@@ -3,21 +3,19 @@
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { userInfo } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
 import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
-import { isMainModule } from "../../_lib/entry-point.ts";
 import { objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { capture, endCapture } from "./capture.ts";
-import { fetchBase, baseCheckOf, remoteRepository, runnerOf } from "../../_lib/repository.ts";
+import { fetchBase, checkDetailsOf, remoteRepository, runnerOf } from "../../_lib/repository.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
 import { endProofs } from "./proof.ts";
 import { continueWork, implement, inspect, repair, review, runFields, runRounds } from "./rounds.ts";
 import { agree, body, publish, publishable, published, ready } from "./publish.ts";
-import { sweepAgeOf, sweepPlacesOf, sweepTempDirs } from "./sweep-temp-dirs.ts";
+import { sweepTempDirs } from "./sweep-temp-dirs.ts";
 
 const DESCRIPTION = /^[a-z0-9]+(-[a-z0-9]+){1,3}$/;
 
@@ -25,7 +23,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 type Flags = Record<string, string>;
 
-const readFlags = (argv: string[], allowed: readonly string[], switches: readonly string[] = []): Flags | null => {
+const readFlags = (argv: string[], allowed: readonly string[], switches: readonly string[]): Flags | null => {
   const flags: Flags = {};
   for (let index = 0; index < argv.length; ) {
     const [name, value] = [argv[index], argv[index + 1]];
@@ -70,15 +68,17 @@ const LIMITS = ["--no-publish", "--require-check"];
 const restrictionsOf = (flags: Record<string, string>): Restrictions => ({
   ...("--no-publish" in flags ? { no_publish: true } : {}),
   ...("--allow-publish" in flags ? { no_publish: false } : {}),
+  ...("--capture" in flags ? { capture_required: true } : {}),
   ...("--require-check" in flags ? { check_required: true } : {}),
 });
 
+const worktreeOf = (repo: string, issue: number) => join(repo, ".claude", "worktrees", `implement-${issue}`);
+
 interface PrepareCall {
-  restrictions: Restrictions;
+  restrictions?: Restrictions;
   repo: string;
   issue: number;
-  description: string | undefined;
-  capture: boolean;
+  description?: string;
   base?: string;
 }
 
@@ -107,7 +107,7 @@ const planOf = ({ repo, issue, description }: PrepareCall): Plan | Result => {
   const target = publishTargetOf(repository, repo);
   if ("reason" in target) return prepareStop(issue, target);
   const branch = `${type}/${issue}-${words}`;
-  const worktree = join(repo, ".claude", "worktrees", `implement-${issue}`);
+  const worktree = worktreeOf(repo, issue);
   return { repository, baseBranch: target.defaultBranch, branch, worktree, issueDigest: digestOf(found) };
 };
 
@@ -121,7 +121,7 @@ export const preflight = (directory: string): Result => {
   const base = fetchBase(repo, target.defaultBranch);
   if (typeof base !== "string") return stopped("preflight", { ...base, next: retryRead });
   try {
-    const { command: check } = baseCheckOf(repo, base);
+    const { command: check } = checkDetailsOf(repo, base);
     return { action: "preflight", ok: true, repo, repository: source.repository, base_branch: target.defaultBranch, base, check };
   } catch (error) {
     return stopped("preflight", { reason: "fetch-failed", next: retryRead, detail: String(error) });
@@ -131,7 +131,7 @@ export const preflight = (directory: string): Result => {
 const keepWorktree = guide("ask", "残った branch・worktree と失敗箇所を示す。再開せず、削除や再作成は人が決める。");
 
 const createWorktree = ({ repo, issue, restrictions, base: expected }: PrepareCall, { repository, baseBranch, branch, worktree }: Plan): string | Result => {
-  const restart = (instruction: string) => guide("start", instruction, ["start", `https://github.com/${repository}/issues/${issue}`, "--repo", repo, ...(restrictions.no_publish ? ["--no-publish"] : [])]);
+  const restart = (instruction: string) => guide("start", instruction, ["start", `https://github.com/${repository}/issues/${issue}`, "--repo", repo, ...(restrictions?.no_publish ? ["--no-publish"] : [])]);
   const inspectExisting = restart("同じ Issue の記録と branch を照合する。不一致や記録の欠落は削除せず人に示す。");
   const base = fetchBase(repo, baseBranch);
   if (typeof base !== "string") return prepareStop(issue, { ...base, next: retryRead });
@@ -146,13 +146,7 @@ const createWorktree = ({ repo, issue, restrictions, base: expected }: PrepareCa
 };
 
 export const prepare = (call: PrepareCall, expected?: { repository: string; issueDigest: string }): Result => {
-  const { uid } = userInfo();
-  sweepTempDirs({
-    places: sweepPlacesOf(process.env.LAUNCH_SWEEP_PLACES),
-    now: Date.now(),
-    ageMs: sweepAgeOf(process.env.LAUNCH_SWEEP_AGE_MS),
-    uid,
-  });
+  sweepTempDirs();
   const plan = planOf(call);
   if ("ok" in plan) return plan;
   if (expected && (plan.repository !== expected.repository || plan.issueDigest !== expected.issueDigest)) return mismatch();
@@ -168,9 +162,9 @@ export const prepare = (call: PrepareCall, expected?: { repository: string; issu
   const gate = gateLocation(worktree);
   if (gate === null) return prepareStop(issue, { reason: "worktree-failed", next: keepWorktree, detail: `git could not locate the record directory of ${worktree}. ${kept}` });
   mkdirSync(gate.dir, { recursive: true });
-  const launch: Launch = { ...call.restrictions, issue, repository, branch, base, base_branch: baseBranch, issue_digest: issueDigest, ...(call.capture ? { capture_required: true } : {}) };
+  const launch: Launch = { ...call.restrictions, issue, repository, branch, base, base_branch: baseBranch, issue_digest: issueDigest };
   writeLaunch(join(gate.dir, LAUNCH_FILE), launch);
-  return { action: "prepare", ok: true, issue, branch, worktree, base, ...(call.capture ? { capture_script: join(gate.dir, "capture.ts") } : {}) };
+  return { action: "prepare", ok: true, issue, branch, worktree, base, ...(call.restrictions?.capture_required ? { capture_script: join(gate.dir, "capture.ts") } : {}) };
 };
 
 const ENDS = [endAll, removeSchemaDirs, endCapture, endProofs];
@@ -225,6 +219,12 @@ export const runLogged = async (call: WorktreeCall, gateDir: string): Promise<Re
 const confirmation = (...values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
 const mismatch = () => stopped("resume", { reason: "confirmation-mismatch", detail: "The confirmed version no longer matches. Check the Issue, worktree and PR before resuming." });
 
+const currentWorktree = (worktree: string) => {
+  const prepared = preparedAt(worktree);
+  if (!prepared || prepared.gate.root !== worktree || git(["branch", "--show-current"], worktree) !== prepared.launch.branch) return null;
+  return prepared;
+};
+
 const start = ([input, ...options]: string[]): Result | null => {
   const flags = readFlags(options, ["--repo"], ["--no-publish"]);
   const match = /^(?:https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/|#)?([1-9]\d*)\/?$/.exec(input);
@@ -237,13 +237,13 @@ const start = ([input, ...options]: string[]): Result | null => {
   if (match[1] && match[1].toLowerCase() !== repository.toLowerCase()) {
     return stopped("start", { reason: "repository-mismatch", detail: `${input} does not belong to ${repository}.` });
   }
-  const opened = openIssueOf(issue, repository, repo, true);
+  const opened = openIssueOf(issue, repository, repo, "start");
   if ("reason" in opened) return stopped("start", opened);
   const { number, title, body, comments, url } = opened.found;
   if (number !== issue || !Array.isArray(comments)) return stopped("start", { reason: "issue-unreadable", detail: "Cannot verify the requested Issue and comments." });
-  const worktree = join(repo, ".claude", "worktrees", `implement-${issue}`);
-  const existing = preparedAt(worktree);
-  if (existsSync(worktree) && (!existing || existing.gate.root !== worktree || existing.launch.repository !== repository || existing.launch.issue !== issue || existing.launch.branch !== git(["branch", "--show-current"], worktree))) return mismatch();
+  const worktree = worktreeOf(repo, issue);
+  const existing = currentWorktree(worktree);
+  if (existsSync(worktree) && (!existing || existing.launch.repository !== repository || existing.launch.issue !== issue)) return mismatch();
   const limits = "--no-publish" in flags ? ["--no-publish"] : [];
   const issueDigest = digestOf(opened.found);
   const state = confirmation(existing?.stored);
@@ -324,7 +324,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
   if (mode && mode !== "--agree" && LIMITS.some(key => key in flags)) return null;
   if ("--media-checked" in flags && ((mode !== "--verify" && mode !== "--ready") || !isDigest(flags["--media-checked"]))) return null;
   const restrictions = restrictionsOf(flags);
-  const call: WorktreeCall = { worktree, provider, model: flags["--model"], effort, fresh: false, mediaChecked: flags["--media-checked"], restrictions };
+  const call: WorktreeCall = { worktree, provider, model: flags["--model"], effort, mediaChecked: flags["--media-checked"], restrictions };
   let agreement: Result | undefined;
   if (mode === "--agree") {
     const issue = /^implement-([1-9]\d*)$/.exec(basename(worktree))?.[1];
@@ -335,12 +335,11 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     if (plan.worktree !== worktree || plan.confirmation !== flags[mode]) return mismatch();
     if (plan.existing) {
       agreement = plan;
-      if ("--capture" in flags) call.restrictions = { ...call.restrictions, capture_required: true };
     } else {
       if ("--allow-publish" in flags) return null;
       const made = prepare({
         repo: String(plan.repo), issue: Number(issue), base: String(plan.base), description: flags["--description"],
-        restrictions, capture: "--capture" in flags,
+        restrictions,
       }, { repository: String(plan.repository), issueDigest: String(plan.issue_digest) });
       if (!made.ok) return made;
     }
@@ -348,8 +347,8 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
   const dir = gateDirOf(worktree);
   if (!dir) return mismatch();
   const advance = async (): Promise<Result> => {
-    const prepared = preparedAt(worktree);
-    if (!prepared || prepared.gate.root !== worktree || git(["branch", "--show-current"], worktree) !== prepared.launch.branch) return mismatch();
+    const prepared = currentWorktree(worktree);
+    if (!prepared) return mismatch();
     if (mode === "--inspect") return publishable(call);
     if (mode === "--recover") {
       const result = await recovery[flags[mode] as Recovery](call);
@@ -374,7 +373,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
       if (!agreed.ok) return agreed;
     }
     const script = join(dir, "capture.ts");
-    if ("--capture" in flags || (prepared.launch.capture_required && !existsSync(script))) {
+    if (restrictions.capture_required || (prepared.launch.capture_required && !existsSync(script))) {
       const instruction = "capture_script に export default async function ({ browser, output }) { … } を書く。tack の Chromium で worktree のアプリを開き、合意した幅・操作・表示を確かめ、媒体を output 直下に保存する。サーバーは finally で止め、対象 repo に撮影用の依存・設定・媒体を足さない。";
       const next = resumeWith(worktree, instruction, ...childFlags.flatMap(key => key in flags ? [key, flags[key]] : []));
       return { action: "resume", ok: true, worktree, capture_script: script, next };
@@ -432,7 +431,7 @@ export async function execute(task: () => Promise<Result | null>, timed: boolean
   return result.ok ? 0 : 1;
 }
 
-if (isMainModule(import.meta.url)) {
+if (import.meta.main) {
   const [action, ...args] = process.argv.slice(2);
   process.exitCode = await execute(async () => {
     if (action === "start") return start(args);

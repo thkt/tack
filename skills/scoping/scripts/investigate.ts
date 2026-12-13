@@ -2,7 +2,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { readJson } from "../../_lib/gate_record.ts";
-import { baseCheckOf, BRANCH_NAME, fetchBase, objectOf, remoteRepository, repositoryInfoOf } from "../../_lib/repository.ts";
+import { checkDetailsOf, BRANCH_NAME, fetchBase, objectOf, remoteRepository, repositoryInfoOf } from "../../_lib/repository.ts";
 
 declare const Bun: { YAML: { parse(input: string): unknown } };
 
@@ -40,7 +40,7 @@ export function check(ref?: string) {
   const workflows = git("ls-tree", "--full-tree", "-z", "--name-only", base, "--", ".github/workflows/")
     .split("\0").filter(file => /\.ya?ml$/.test(file));
   const triggers = Object.fromEntries(workflows.map(file => [file, triggersOf(base, file)]));
-  return { base, workflows, triggers, ...baseCheckOf(process.cwd(), base) };
+  return { base, workflows, triggers, ...checkDetailsOf(process.cwd(), base) };
 }
 
 export function trace(path: string, term: string) {

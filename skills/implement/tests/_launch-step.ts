@@ -17,11 +17,10 @@ export type LaunchStep = WorktreeStep | { action: "preflight"; repo: string }
 export function exercise(input: LaunchStep) {
   return execute(async () => {
     if ("repo" in input) {
-      return input.action === "preflight" ? preflight(input.repo) :
-        prepare({ restrictions: {}, capture: false, description: undefined, ...input });
+      return input.action === "preflight" ? preflight(input.repo) : prepare(input);
     }
     const { action } = input;
-    const call = { model: undefined, effort: undefined, provider: undefined, fresh: false, ...input };
+    const call = input;
     const dir = gateDirOf(call.worktree);
     if (!dir) return steps[action](call);
     return withLock(action, call, dir, () => action === "run" ? runLogged(call, dir) : steps[action](call));

@@ -85,7 +85,7 @@ mock.module("../scripts/check.ts", () => ({
   checkCommandOf: () => ++reads === 1 ? ["npm", "run", "check:feedback"] : null,
 }));
 const { runRounds } = await import("../scripts/rounds.ts");
-const result = await runRounds({ worktree: ".", provider: "claude", fresh: false, model: undefined, effort: undefined });
+const result = await runRounds({ worktree: ".", provider: "claude" });
 assert.equal(result.reason, "check-failed");
 assert.equal(result.detail, checks.checkFailure(".", stored.checks[0]).detail);
 `;

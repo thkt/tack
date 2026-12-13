@@ -76,7 +76,8 @@ export const endAll = () => {
 
 const GITHUB_HOSTS = ["github.com", "api.github.com", "*.github.com"];
 
-const givenSettingsOf = (given: string | undefined, cwd: string): Record<string, unknown> | string => {
+const givenSettingsOf = (cwd: string): Record<string, unknown> | string => {
+  const given = process.env.CLAUDE_RUN_SETTINGS;
   if (!given) return {};
   if (/^\s*[{[]/.test(given)) {
     return parseObject(given) ?? `CLAUDE_RUN_SETTINGS is not a JSON object: ${given}`;
@@ -108,7 +109,7 @@ const sandboxedSettingsOf = (given: Record<string, unknown>): Record<string, unk
 };
 
 const claudeArgv = ({ model, effort, schema, resume, fork, tools, sessionId, everyTurn, cwd }: ChildRun): string[] | string => {
-  const given = givenSettingsOf(process.env.CLAUDE_RUN_SETTINGS, cwd);
+  const given = givenSettingsOf(cwd);
   if (typeof given === "string") return given;
   const format = everyTurn ? ["stream-json", "--verbose"] : ["json"];
   const argv = ["-p", "--model", model ?? "opus", "--output-format", ...format, "--allowedTools", tools ?? CHILD_TOOLS];
@@ -122,7 +123,12 @@ const claudeArgv = ({ model, effort, schema, resume, fork, tools, sessionId, eve
   return argv;
 };
 
-export const runOnce = (command: string, argv: string[], run: ChildRun, onStdout?: (chunk: string) => void): Promise<ChildOutcome> =>
+interface SessionEvent {
+  idOf: (event: Record<string, unknown>) => string | null;
+  noun: string;
+}
+
+export const runOnce = (command: string, argv: string[], run: ChildRun, session?: SessionEvent): Promise<ChildOutcome> =>
   new Promise((done) => {
     const { prompt, cwd, timeoutMs } = run;
     const startedAt = Date.now();
@@ -131,6 +137,9 @@ export const runOnce = (command: string, argv: string[], run: ChildRun, onStdout
     if (pid) runningChildren.add(pid);
     if (pid) run.onStart?.(pid);
     let stdout = "";
+    let pending = "";
+    let onSession = run.onSession;
+    let sessionError: string | undefined;
     let stderr = "";
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -140,11 +149,26 @@ export const runOnce = (command: string, argv: string[], run: ChildRun, onStdout
     const finish = (outcome: Omit<ChildOutcome, "durationMs">) => {
       clearTimeout(timer);
       runningChildren.delete(pid);
-      done({ ...outcome, durationMs: Date.now() - startedAt });
+      done({ ...outcome, durationMs: Date.now() - startedAt, ...(sessionError && { sessionError }) });
     };
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;
-      onStdout?.(chunk);
+      if (!session || !onSession) return;
+      const lines = (pending + chunk).split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        const event = parseObject(line);
+        const id = event && session.idOf(event);
+        if (id === null) continue;
+        try {
+          onSession(id);
+        } catch (err) {
+          sessionError = `launch.ts could not write the ${session.noun} ${id} to launch.json: ${(err as Error).message}`;
+          if (pid) endSessions([pid], "SIGKILL");
+        }
+        onSession = undefined;
+        return;
+      }
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr += chunk;

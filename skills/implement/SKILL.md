@@ -20,13 +20,15 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 | 本文の扱い | 確認する内容 |
 | --- | --- |
-| check か撮影に入れる | 追加テストは範囲に、撮る画面と操作は必要媒体にある |
+| check か撮影に入れる | 追加テストは範囲に、撮影条件と媒体の置き換えは必要媒体にある |
 | 担当を決めて引き継ぐ | 誰がいつ行うかが明記され、指名された人か担当 AI が実行の外で行う |
 | 今回の範囲から外す | 今回の作業として残っていない |
 
 扱いの欄の追記も読む。「範囲外だが実装の session が別の道具で確認する」のように、`launch.ts`・実装の session・レビューの session のどれかへ作業を割り当てている場合は戻す。実装の session が合意済みのテストや撮影 spec を書くことは「check か撮影に入れる」に含む。
 
-3. 対象 repo で `launch.ts preflight --repo .` を呼ぶ。返された `repository` が依頼先かを確かめ、既定ブランチの先端での Playwright 設定の有無（`playwright`）を [撮影の表](references/capture.md) と必要媒体に照らす。`check` はその版の検査コマンド。完了条件に `check` が必要なのに値が `null` で、検査定義や lockfile の追加も合意範囲にない場合は `/scoping` へ戻す。成功したら `repo` と `base` を控える。
+3. 対象 repo で `launch.ts preflight --repo .` を呼ぶ。返された `repository` が依頼先かを確かめ、既定ブランチの先端で次の条件を確認する。どちらかに該当すれば起動せず `/scoping` へ戻す。問題がなければ `repo` と `base` を控える。
+   - 撮影が必要なのに `playwright` が `false`。
+   - 完了条件に `check` が必要なのに `check` が `null` で、検査定義や lockfile の追加も合意範囲にない。
 4. 担当 AI の確認を時期別に控える。 公開の前は Phase 3 手順 2、公開の後は手順 6 で実行し、main へ入った後の確認は手順 7 で残作業として返す。
 
 既存 PR の修正はここから § 既存 PR の修正へ進む。
@@ -64,7 +66,7 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 ## Phase 3: 公開
 
 1. `launch.ts inspect --worktree "<worktree>"` から § 手元の報告をまとめる。完了条件に `check` が必要なら `review_check` を読む。`passed` はレビューした版で成功、`before-capture` は撮影した媒体を加える前の版で成功。`null` は成功を確認できないので公開しない。最終巡の両レビューの `verified` と `implement_reply` にある Issue 未記載の判断を確認する。`--no-publish` なら worktree、branch、`launch_file`、レビュー結果、`report` と手元の報告を返して止める。公開後の CI に委ねた条件は未確認と明記する。
-2. Phase 1 で引き継いだ公開前の確認を行い、結果を控える。受理後に worktree を編集したり、手で commit したりしない。
+2. Phase 1 で引き継いだ公開前の確認を行い、結果を控える。必要媒体で合意した表示を確認できなければ、公開せず人に示す。受理後に worktree を編集したり、手で commit したりしない。
 3. `launch.ts body --worktree "<worktree>"` で受理した内容と commit の一致を確認し、PR 本文を生成する。
 4. 担当 AI が `body_file` の全文を読み、その SHA-256 が出力の `body_digest` と一致することを確かめる。違えば手順 3 からやり直す。評価、文書の参照理由、引き継ぎ、必須修正と再検証の説明まで意味を確かめる。未採用の指摘、範囲外の一致、候補、起票結果を載せない。必須修正と結果、今回の要求を満たすかの判断に必要な制約や検証の不足は残す。混入がある場合も、伏せると達成状況を誤って伝える場合も、公開せず該当箇所を人に示す。
 5. 確認済みの値で `launch.ts publish --worktree "<worktree>" --body-digest "<body_digest>"` を呼び、`url` と `number` を控える。`git push` と `gh pr create` は自分では打たない。

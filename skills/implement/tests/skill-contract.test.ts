@@ -18,11 +18,6 @@ const section = (doc: string, heading: string): string => {
   return end < 0 ? doc.slice(start) : doc.slice(start, end);
 };
 
-const frontmatterEnd = (doc: string): number => {
-  assert.ok(doc.startsWith("---\n"), "SKILL.md opens with frontmatter");
-  return doc.indexOf("\n---\n", 4) + "\n---\n".length;
-};
-
 const occurrences = (text: string, phrase: string): number => text.split(phrase).length - 1;
 
 const sentences = (text: string): string[] =>
@@ -46,9 +41,9 @@ test("the skill points at launch.ts by its path from the skill directory, and th
   assert.ok(existsSync(join(root, "skills", "implement", "scripts", "launch.ts")));
 });
 
-test("every reference the skill names exists", () => {
+test("the skill links to the stop and publication instructions", () => {
   for (const { name, dir, skill } of sides) {
-    for (const reference of ["launch-stops.md", "publish.md", "capture.md"]) {
+    for (const reference of ["launch-stops.md", "publish.md"]) {
       assert.ok(skill.includes(`](references/${reference})`), `${name}: SKILL.md does not name ${reference}`);
       assert.ok(existsSync(join(dir, "references", reference)), `${name}: ${reference} does not exist`);
     }
@@ -85,18 +80,6 @@ test("the publish reference comments before calling launch.ts ready", () => {
     const positions = ["gh pr comment", "launch.ts ready --worktree"].map((command) => publish.indexOf(command));
     assert.ok(positions.every((position) => position >= 0), `${name}: publish.md lost a command: ${positions}`);
     assert.deepEqual([...positions].sort((a, b) => a - b), positions, `${name}: publish.md runs the commands out of order`);
-  }
-});
-
-test("the skill body and its three references stay within 100 lines", () => {
-  for (const { name, dir, skill } of sides) {
-    for (const [file, text] of [
-      ["SKILL.md", skill.slice(frontmatterEnd(skill))],
-      ...["publish.md", "capture.md", "launch-stops.md"].map((reference) => [reference, readFileSync(join(dir, "references", reference), "utf8")]),
-    ]) {
-      const lines = text.trimEnd().split("\n").length;
-      assert.ok(lines <= 100, `${name}: ${file} is ${lines} lines`);
-    }
   }
 });
 

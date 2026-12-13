@@ -28,7 +28,6 @@
         "skills/scoping/SKILL.md",
         "skills/implement/references/launch-stops.md",
         "skills/implement/references/publish.md",
-        "skills/implement/references/capture.md",
         "skills/implement/scripts/launch.ts"
       ],
       "tests": ["skills/implement/tests/skill-contract.test.ts"]

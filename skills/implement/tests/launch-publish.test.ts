@@ -291,7 +291,7 @@ test("publish on one commit stacked on the published commit pushes it, edits the
 
 test("publish on a stacked commit already pushed stops with body-changed and edits nothing when the body matches neither the recorded digest nor the new body", () => {
   const f = stackedAndPushed(() => "someone rewrote the body\n");
-  const out = assertStopped(publish(f), "body-changed");
+  const out = assertStopped(publish(f), "body-changed", "ask");
   assert.equal(
     out.detail,
     `The body of the pull request ${PR_URL} changed after launch.ts recorded it. launch.ts does not overwrite a change someone else made. A human decides how to keep it.`,
@@ -385,7 +385,9 @@ test("publish on a media commit already pushed edits once with the media attache
 test("the first publication stops with pr-edit-failed when the attaching edit fails, records nothing, and a second call stops with branch-pr-exists", () => {
   const f = twoMedia();
   fakePublishGh(f, { failEdit: [1] });
-  const out = assertStopped(publish(f), "pr-edit-failed");
+  const out = assertStopped(publish(f), "pr-edit-failed", "verify");
+  assert.match((out.next as { instruction: string }).instruction, /再送せず人/);
+  assert.doesNotMatch((out.next as { instruction: string }).instruction, /body/);
   assert.equal(out.detail, "gh pr edit exited 1: gh edit failed on purpose");
   assert.equal(publicationCount(f), 0);
   assertStopped(publish(f), "branch-pr-exists");
@@ -492,7 +494,7 @@ test("publish requires renewed review of changed text before pushing, creating, 
     const count = publicationCount(f);
     const digest = String(outputOf(writeBody(f)).body_digest);
     rewriteLastIndependent(f, (review) => ({ ...review, assessments: { ...ASSESSMENTS, tests: "Unverified on Windows" } }));
-    const stopped = assertStopped(publish(f, {}, digest), "body-changed");
+    const stopped = assertStopped(publish(f, {}, digest), "body-changed", "body");
     assert.match(String(stopped.detail), /launch.ts body/);
     assert.equal(headOf(f), head);
     assert.equal(originBranchOf(f), before);

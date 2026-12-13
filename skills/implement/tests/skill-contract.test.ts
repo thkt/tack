@@ -41,12 +41,11 @@ test("the skill points at launch.ts by its path from the skill directory, and th
   assert.ok(existsSync(join(root, "skills", "implement", "scripts", "launch.ts")));
 });
 
-test("the skill links to the stop and publication instructions", () => {
+test("the skill follows launch guidance and links to the publication instructions", () => {
   for (const { name, dir, skill } of sides) {
-    for (const reference of ["launch-stops.md", "publish.md"]) {
-      assert.ok(skill.includes(`](references/${reference})`), `${name}: SKILL.md does not name ${reference}`);
-      assert.ok(existsSync(join(dir, "references", reference)), `${name}: ${reference} does not exist`);
-    }
+    assert.ok(skill.includes("`next.action`") && skill.includes("`next.instruction`"), name);
+    assert.ok(skill.includes("](references/publish.md)"), name);
+    assert.ok(existsSync(join(dir, "references/publish.md")), name);
   }
 });
 

@@ -46,8 +46,8 @@ const ready = (f: Fixture) => {
   return result;
 };
 
-const blocked = (f: Fixture, reason: string) => {
-  assertStopped(ready(f), reason);
+const blocked = (f: Fixture, reason: string, next?: string) => {
+  assertStopped(ready(f), reason, next);
   assert.deepEqual(ghCallsOf(f, "ready"), []);
 };
 
@@ -146,7 +146,7 @@ test("ready stops on an accepted commit stacked after agreeing to a changed Issu
   assert.equal(reread(f).status, 0);
   fakeReviewer(f, CLEAN);
   assert.equal(outputOf(review(f)).verdict, "accepted");
-  blocked(f, "not-published");
+  blocked(f, "not-published", "body");
 });
 
 test("ready stops when the switch fails or the PR remains a draft", () => {
@@ -158,5 +158,5 @@ test("ready stops when the switch fails or the PR remains a draft", () => {
 test("ready stops at not-done after a soft reset of the published commit", () => {
   const f = draft();
   git(worktreeOf(f), "reset", "--soft", "HEAD^");
-  blocked(f, "not-done");
+  blocked(f, "not-done", "ask");
 });

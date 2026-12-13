@@ -171,6 +171,7 @@ test("repair stops with not-done and still records the round when the child drop
     "cost_usd",
     "detail",
     "duration_ms",
+    "next",
     "ok",
     "reason",
     "result",

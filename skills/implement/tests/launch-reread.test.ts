@@ -174,6 +174,7 @@ test("reread stops with not-prepared, not-implemented, issue-unreadable, child-f
         "detail",
         "duration_ms",
         "issue_digest",
+        "next",
         "ok",
         "reason",
         "result",

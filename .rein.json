@@ -19,14 +19,9 @@
       ]
     },
     {
-      "inputs": ["skills/implement/references/launch-stops.md"],
-      "tests": ["skills/implement/tests/launch-stops-contract.test.ts"]
-    },
-    {
       "inputs": [
         "skills/implement/SKILL.md",
         "skills/scoping/SKILL.md",
-        "skills/implement/references/launch-stops.md",
         "skills/implement/references/publish.md",
         "skills/implement/scripts/launch.ts"
       ],

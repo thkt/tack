@@ -364,7 +364,7 @@ test("prepare does not fetch when the publish target check stops it", () => {
 test("prepare stops with branch-exists when the branch is already local", () => {
   const f = fixture();
   git(f.repo, "branch", `feat/${ISSUE}-publish-gate-ts`);
-  assertStopped(prepare(f), "branch-exists");
+  assertStopped(prepare(f), "branch-exists", "inspect");
 });
 
 test("prepare stops with worktree-exists when the worktree directory is already there", () => {
@@ -506,7 +506,7 @@ test("preflight reads the fetched default branch, and prepare refuses a differen
   assertNothingCreated(f);
   commitToBase(f, { "web/playwright.config.mjs": "export default {}" });
   const start = (base: string) => run(f, ["prepare", "--repo", f.repo, "--issue", String(ISSUE), "--base", base]);
-  assertStopped(start(String(before.base)), "base-changed");
+  assertStopped(start(String(before.base)), "base-changed", "preflight");
   assertNothingCreated(f);
   const after = outputOf(inspect());
   assert.equal(after.playwright, undefined);

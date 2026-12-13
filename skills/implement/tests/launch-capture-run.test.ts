@@ -255,7 +255,7 @@ test("prepare --capture requires a harness script before review, even without sc
   assert.equal(prepared.ok, true);
   assert.ok(String(prepared.capture_script).endsWith("/agent-gate/capture.ts"));
   fakeRounds(f, { implement: [{ ...IMPLEMENTED, edit: true }], ...CLEAN_REVIEWS });
-  assertStopped(runLaunch(f), "capture-unavailable");
+  assertStopped(runLaunch(f), "capture-unavailable", "run");
   assert.equal(launchRecord(worktreeOf(f)).reviews, undefined);
 });
 

@@ -56,9 +56,9 @@ const noPrDetail = `No open pull request of owner/repo uses the branch ${BRANCH}
 const mismatchDetail = (names: string): string =>
   `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}. Show the differences to a human. Do not overwrite or repost.`;
 
-function assertPublishedStops(f: Fixture, reason: string): Record<string, unknown> {
+function assertPublishedStops(f: Fixture, reason: string, next?: string): Record<string, unknown> {
   const before = launchFile(f);
-  const out = assertStopped(published(f), reason);
+  const out = assertStopped(published(f), reason, next);
   assert.equal(out.action, "published");
   assert.equal(launchFile(f), before, reason);
   return out;
@@ -144,7 +144,7 @@ test("published stops with no-pr when no open pull request of the repository use
   for (const pullsOf of arrangements) {
     const f = committed();
     withPulls(f, pullsOf(f));
-    const out = assertPublishedStops(f, "no-pr");
+    const out = assertPublishedStops(f, "no-pr", "body");
     assert.equal(out.detail, noPrDetail);
   }
 });
@@ -232,7 +232,7 @@ test("published on a stacked commit stops with not-pushed and keeps launch.json 
 test("published with a recorded publication stops with no-pr naming the recorded pull request when no open pull request uses the branch", () => {
   const f = publishedOnce();
   withPulls(f, []);
-  assert.equal(assertPublishedStops(f, "no-pr").detail, recordedNoPrDetail);
+  assert.equal(assertPublishedStops(f, "no-pr", "ask").detail, recordedNoPrDetail);
 });
 
 test("published with a recorded publication stops with pr-mismatch naming number when the pull request number differs from the record", () => {

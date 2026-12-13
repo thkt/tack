@@ -502,7 +502,7 @@ test("each action called while implement waits stops with busy naming that recor
         assert.deepEqual(out.steps, []);
         assert.equal(out.cost_usd, 0);
         for (const key of ["verdict", "required", "rounds"]) assert.ok(key in out, key);
-        assert.deepEqual(Object.keys(out).slice(-5), ["cost_usd", "launch_file", "holder", "reason", "detail"]);
+        assert.deepEqual(Object.keys(out).slice(-6), ["cost_usd", "launch_file", "holder", "reason", "detail", "next"]);
         assert.equal(out.launch_file, launchPathOf(f));
       }
       assert.equal(pidsIn(f, "hanging-claude-pids").length, 1, action);

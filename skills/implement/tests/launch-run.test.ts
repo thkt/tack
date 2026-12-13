@@ -381,7 +381,8 @@ const incomparable = (key: string, reason = "no-testcase") =>
 test("run returns repeated failures without a base comparison to the user before another repair", () => {
   const f = withHistory([[incomparable("a")], [incomparable("b")], [incomparable("c", "timeout")]]);
   const before = launchFile(f);
-  const out = assertStopped(runLaunch(f), "not-settling");
+  const out = assertStopped(runLaunch(f), "not-settling", "ask");
+  assert.match((out.next as { instruction: string }).instruction, /repair/);
   assert.match(String(out.detail), /cannot run on the base commit: round 1 \(a\), round 2 \(b\), round 3 \(c\)/);
   assert.deepEqual(out.steps, []);
   assert.equal(launchFile(f), before);
@@ -579,7 +580,7 @@ test("run starts with review when the tree changed and was committed after the l
 test("run stops with not-prepared in a worktree that prepare did not set up, and starts no claude", () => {
   const f = fixture();
   fakeRounds(f, { implement: [IMPLEMENTED] });
-  const out = assertStopped(run(f, ["run", "--worktree", f.repo]), "not-prepared") as unknown as RunOut;
+  const out = assertStopped(run(f, ["run", "--worktree", f.repo]), "not-prepared", "verify") as unknown as RunOut;
   assert.deepEqual(out.steps, []);
   assert.equal(out.rounds, 0);
   assert.equal(out.verdict, null);
@@ -874,11 +875,11 @@ test("run after agree on a worktree whose change is not committed starts with re
 test("run stops with not-done after a continue that edits nothing and commits nothing, and a second run stops with not-done and starts no claude", () => {
   const f = unfinished();
   fakeRounds(f, { continue: [CONTINUED_UNCHECKED, CONTINUED_UNCHECKED] });
-  const first = assertStopped(runLaunch(f), "not-done") as unknown as RunOut;
+  const first = assertStopped(runLaunch(f), "not-done", "ask") as unknown as RunOut;
   assert.deepEqual(actionsOf(first), ["continue"]);
   assert.equal(roundCalls(f).length, 1);
   const before = launchFile(f);
-  const second = assertStopped(runLaunch(f), "not-done") as unknown as RunOut;
+  const second = assertStopped(runLaunch(f), "not-done", "ask") as unknown as RunOut;
   assert.deepEqual(second.steps, []);
   assert.equal(
     second.detail,

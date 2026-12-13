@@ -167,7 +167,7 @@ test("published stops with media-unattached naming the media still relative and 
   ];
   for (const [label, body, paths] of cases) {
     withPulls(f, [matchingPull(f, { body })]);
-    assert.equal(assertStopped(published(f), "media-unattached").detail, detailOf(paths), label);
+    assert.equal(assertStopped(published(f), "media-unattached", "ask").detail, detailOf(paths), label);
     assert.equal(launchRecord(worktreeOf(f)).publications, undefined, label);
   }
 });
@@ -235,6 +235,9 @@ test("a legacy capture can supply committed media only on its successfully insta
   fakeReviewer(f, CLEAN);
   assert.equal(outputOf(review(f)).verdict, "accepted");
   assert.deepEqual(bodyOut(f).media, [LIST]);
+  withPulls(f, [matchingPull(f, { body: bodyText(f) })]);
+  const missing = assertStopped(published(f), "media-unattached", "verify");
+  assert.match((missing.next as { instruction: string }).instruction, /--attach/);
   record("failed", tree);
   assertStopped(writeBody(f), "not-accepted");
   record("passed", "a".repeat(40));

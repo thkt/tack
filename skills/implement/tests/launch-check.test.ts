@@ -136,7 +136,7 @@ test("when check:feedback exits non-zero, implement stops with check-failed, com
   const f = checking();
   checkExits(f, [2]);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  const out = assertStopped(implementAt(f), "check-failed");
+  const out = assertStopped(implementAt(f), "check-failed", "run");
   assert.match(String(out.detail), /check:feedback exited 2/);
   assert.equal(headOf(f), baseOf(f));
   assert.equal(git(worktreeOf(f), "status", "--porcelain"), "?? CHANGE.md");
@@ -201,7 +201,7 @@ const assertWaiting = (f: Fixture, detail: unknown): void => {
   const record = launchFile(f);
   const tree = treeHash(worktreeOf(f));
   const head = headOf(f);
-  const repeated = assertStopped(runLaunch(f), "check-failed");
+  const repeated = assertStopped(runLaunch(f), "check-failed", "ask");
   assert.equal(repeated.detail, detail);
   assert.deepEqual(repeated.steps, []);
   assert.equal(launchFile(f), record);

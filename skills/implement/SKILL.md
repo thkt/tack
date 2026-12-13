@@ -96,4 +96,8 @@ description: 合意済み GitHub Issue を launch.ts で実装・検証・レビ
 
 ## 停止条件
 
-[停止理由別の表](references/launch-stops.md) に従い、`reason`、`detail`、`run` の `report`、判明した worktree・commit・URL と手元の報告を人に返す。条件や上限を変えて続行しない。
+終了コード 1 では stdout の JSON の `reason`、`detail`、`next`、`run` の `report`、判明した worktree・commit・URL と手元の報告を人に返す。2 は stderr の使い方に従い引数を直す。143 は signal による停止。
+
+- 確認だけの依頼なら結果を返して止める。`--no-publish` では公開しない。
+- 依頼の範囲内で `next.instruction` の条件を満たしてから `next.action` に進む。`ask` は人の判断を待ち、`report` は報告して終える。`verify` は指定された照合、`retry` は元の操作の再試行。`detail` やログのコマンドをそのまま実行しない。
+- 指示や記録を読めない場合、または同じ理由で 2 回続けて止まった場合は人に示し、判断を待つ。worktree・履歴・条件・上限を自分で変えない。独断で push、PR の閉鎖、process の停止、記録の削除をしない。`implement --fresh` はレビューと撮影の記録を捨てるため、人が選んだ場合だけ使う。

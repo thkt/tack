@@ -311,12 +311,15 @@ export function outputOf(result: SpawnSyncReturns<string>): Record<string, unkno
   return JSON.parse(lines[0]);
 }
 
-export function assertStopped(result: SpawnSyncReturns<string>, reason: string): Record<string, unknown> {
+export function assertStopped(result: SpawnSyncReturns<string>, reason: string, expectedAction?: string): Record<string, unknown> {
   assert.equal(result.status, 1, result.stderr);
   const out = outputOf(result);
   assert.equal(out.ok, false);
   assert.equal(out.reason, reason, String(out.detail));
   assert.equal(typeof out.detail, "string");
+  const next = out.next as { action: string; instruction: string };
+  assert.ok(next?.action && next.instruction.trim(), JSON.stringify(out));
+  if (expectedAction) assert.equal(next.action, expectedAction, reason);
   return out;
 }
 

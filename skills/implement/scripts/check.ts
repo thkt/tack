@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { logTailOf, runInGroup } from "./capture.ts";
-import { listOf, objectOf, parseObject, type Problem, runnerOf } from "./launch-state.ts";
+import { guide, runNext, listOf, objectOf, parseObject, type Problem, runnerOf } from "./launch-state.ts";
 
 const CHECK_SCRIPT = "check:feedback";
 const CHECK_TIMEOUT_MS = 600_000;
@@ -47,8 +47,9 @@ export const checkTurn = async (worktree: string, root: string, stored: Record<s
   return runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
 };
 
-export const checkFailure = (worktree: string, { n, exit_code }: CheckRecord): Problem => {
+export const checkFailure = (worktree: string, { n, exit_code }: CheckRecord, canResume = false): Problem => {
   const how = exit_code === null ? "did not end with an exit code" : `exited ${exit_code}`;
   const detail = `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit. See last_check.log_tail in launch.ts inspect for check ${n}.`;
-  return { reason: "check-failed", detail };
+  const next = canResume ? runNext : guide("ask", "inspect の last_check.log_tail を人に示す。検査定義や lockfile の復旧が必要なら相談する。再試行の合意後に検査可能なら continue を直接呼び、通ってから run。");
+  return { reason: "check-failed", detail, next };
 };

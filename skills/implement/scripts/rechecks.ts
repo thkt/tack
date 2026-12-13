@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
-import { objectOf, outputOf, type Problem } from "./launch-state.ts";
+import { guide, objectOf, outputOf, type Problem } from "./launch-state.ts";
 import { introducedMatches, type Judgment, type Match, runProof } from "./proof.ts";
 import { type Found, isInScope, pathOfHeader } from "./scope.ts";
 import { type ProofField, proofOf } from "./treatments.ts";
@@ -84,6 +84,7 @@ export const suppressionOf = (root: string, earlier: unknown, now: string): Prob
   if (found.length === 0) return null;
   return {
     reason: "proof-suppressed",
+    next: guide("ask", "証明を抑制した変更なら人が戻してから run。誤検出なら人が引き取るか implement --fresh。"),
     detail: `After the last review round, the change made what can silence a proof: ${found.join("; ")}.`,
   };
 };

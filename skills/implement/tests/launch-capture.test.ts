@@ -38,7 +38,7 @@ import {
 
 useLaunchFixture();
 
-const STOPPED_AFTER_START = ["action", "ok", "tree", "n", "output", "exit_code", "log_tail", "reason", "detail"];
+const STOPPED_AFTER_START = ["action", "ok", "tree", "n", "output", "exit_code", "log_tail", "reason", "detail", "next"];
 const TREE_DETAIL = /^The working tree was ([0-9a-f]{40}) before the capture and ([0-9a-f]{40}|null) after it\. A capture does not write into the checkout\.$/;
 
 const callCount = (f: Fixture): number =>
@@ -152,6 +152,7 @@ test("an adapter that writes a file git does not ignore into the worktree stops 
       fakeCapture(f, "echo written > written-1.txt\nexit 1\n");
     }
     const out = assertStopped(captureAt(f), "source-changed");
+    assert.match((out.next as { instruction: string }).instruction, /差分/);
     const match = TREE_DETAIL.exec(String(out.detail));
     assert.ok(match, String(out.detail));
     assert.equal(match[1], out.tree);

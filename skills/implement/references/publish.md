@@ -10,7 +10,7 @@ PR 本文は `launch.ts` が記録から組み立てる。旧記録で `media-un
 2. 本文に節 `## Media` があれば、PR の page で、media が表示されるか再生されること、path と中身が合うことを確かめる (rendered_media_check)。page を開けない場合は、本文の HTML を読む。`gh api repos/<repository>/pulls/<n> -H "Accept: application/vnd.github.html+json" --jq .body_html` で読める。media ごとの画像か動画があることを確かめる。page では確かめていないこととして控える。
 3. 確認の comment を、worktree の外の file に書く。中身は、下の表の順にする。追記も含め、担当 AI が投稿前に全文を読む。評価、自己・独立レビュー、実装の返事、`report` のどこにあっても、未採用の指摘、範囲外の一致、候補や起票結果を載せない。混入したり、伏せると達成状況を誤って伝えたりする場合は投稿せず人に示す。`@名前` と `#数字` をコードの書式で囲む。`gh pr comment <n> --body-file <file>` で投稿する。
 4. Phase 1 で控えた確認のうち、公開の後に行うものを行い、結果を PR の comment に足す。worktree の file は変えない。
-5. CI が終わるのを待つ。終わったら、`launch.ts ready --worktree "<worktree>"` を呼ぶ。`ready` は、PR の head、本文、閉じる Issue、Issue の版を照合する。本文の照合に必要な記録があり、check が 1 件以上ですべて成功し、直前にも draft である場合だけ ready に切り替え、読み戻す (mark_ready)。`ok` が true で `switched` が true なら、切り替わっている。`switched` が false なら、PR は呼ぶ前から ready で、`ready` は閉じる Issue と CI を確かめていない。そのことを人に伝える。止まったら、JSON の `reason` で [launch-stops.md](launch-stops.md) の表を引き、該当する扱いに従う。
+5. CI が終わるのを待つ。終わったら、`launch.ts ready --worktree "<worktree>"` を呼ぶ。`ready` は、PR の head、本文、閉じる Issue、Issue の版を照合する。本文の照合に必要な記録があり、check が 1 件以上ですべて成功し、直前にも draft である場合だけ ready に切り替え、読み戻す (mark_ready)。`ok` が true で `switched` が true なら、切り替わっている。`switched` が false なら、PR は呼ぶ前から ready で、`ready` は閉じる Issue と CI を確かめていない。そのことを人に伝える。止まったら SKILL.md § 停止条件に従う。
 
 確認の comment は、次の中身を、この順に持つ。当たるものがない行は、書かない。
 

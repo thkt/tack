@@ -9,7 +9,7 @@ import { endAll } from "./claude-child.ts";
 import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import { isMainModule } from "../../_lib/entry-point.ts";
-import { digestOf, gateAt, isDigest, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, runnerOf, setHolding, stopped, openIssueOf, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { digestOf, gateAt, isDigest, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, runnerOf, setHolding, guide, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { capture, endCapture, filesOf } from "./capture.ts";
 import { checkCommandOf } from "./check.ts";
 import { endProofs } from "./proof.ts";
@@ -98,22 +98,22 @@ const prepareCall = (argv: string[]): PrepareCall | null => {
   return fits ? call : null;
 };
 
-const prepareStop = (issue: number, reason: string, detail: string): Result =>
-  stopped("prepare", reason, detail, { issue });
+const prepareStop = (issue: number, problem: Problem): Result =>
+  stopped("prepare", problem, { issue });
 
 const planOf = ({ repo, issue, description }: PrepareCall): Plan | Result => {
   const source = remoteRepository(repo);
-  if ("reason" in source) return prepareStop(issue, source.reason, source.detail);
+  if ("reason" in source) return prepareStop(issue, source);
   const { repository } = source;
   const opened = openIssueOf(issue, repository, repo);
-  if ("reason" in opened) return prepareStop(issue, opened.reason, opened.detail);
+  if ("reason" in opened) return prepareStop(issue, opened);
   const { found, type } = opened;
   const words = description ?? descriptionOf(found.title);
   if (words === null) {
-    return prepareStop(issue, "no-description", `The title of Issue #${issue} has fewer than 2 English words; pass --description.`);
+    return prepareStop(issue, { reason: "no-description", next: guide("prepare", "小文字の英単語 2〜4 語をハイフンで結び --description に渡す。"), detail: `The title of Issue #${issue} has fewer than 2 English words; pass --description.` });
   }
   const target = publishTargetOf(repository, repo);
-  if ("reason" in target) return prepareStop(issue, target.reason, target.detail);
+  if ("reason" in target) return prepareStop(issue, target);
   const branch = `${type}/${issue}-${words}`;
   const worktree = join(repo, ".claude", "worktrees", `implement-${issue}`);
   return { repository, baseBranch: target.defaultBranch, branch, worktree, issueDigest: digestOf(found) };
@@ -123,36 +123,39 @@ const fetchBase = (repo: string, branch: string) => {
   const ref = `refs/remotes/${REMOTE}/${branch}`;
   const fetched = runShown("git", ["-C", repo, "fetch", REMOTE, `refs/heads/${branch}:${ref}`], repo);
   const base = fetched.status === 0 ? git(["rev-parse", "--verify", `${ref}^{commit}`], repo) : null;
-  return base ?? { reason: "fetch-failed", detail: `git fetch ${REMOTE} ${branch} ${exitOf(fetched)}; no verified commit.` };
+  return base ?? { reason: "fetch-failed", next: retryRead, detail: `git fetch ${REMOTE} ${branch} ${exitOf(fetched)}; no verified commit.` };
 };
 
 const preflight = (argv: string[]): Result | null => {
   const directory = readFlags(argv, ["--repo"])?.["--repo"];
   if (!directory) return null;
   const repo = git(["rev-parse", "--show-toplevel"], directory);
-  if (!repo) return stopped("preflight", "repo-unreadable", `No worktree at ${directory}.`);
+  if (!repo) return stopped("preflight", { reason: "repo-unreadable", detail: `No worktree at ${directory}.` });
   const source = remoteRepository(repo);
-  if ("reason" in source) return stopped("preflight", source.reason, source.detail);
+  if ("reason" in source) return stopped("preflight", source);
   const target = publishTargetOf(source.repository, repo);
-  if ("reason" in target) return stopped("preflight", target.reason, target.detail);
+  if ("reason" in target) return stopped("preflight", target);
   const base = fetchBase(repo, target.defaultBranch);
-  if (typeof base !== "string") return stopped("preflight", base.reason, base.detail);
+  if (typeof base !== "string") return stopped("preflight", base);
   const files = filesOf(repo, base);
-  if (!files) return stopped("preflight", "fetch-failed", `Cannot list files of ${base}.`);
+  if (!files) return stopped("preflight", { reason: "fetch-failed", next: retryRead, detail: `Cannot list files of ${base}.` });
   return { action: "preflight", ok: true, repo, repository: source.repository, base_branch: target.defaultBranch, base, check: checkCommandOf(repo, { sha: base, files }) };
 };
 
+const inspectExisting = guide("inspect", "<repo>/.claude/worktrees/implement-<番号> を inspect。repository・issue が依頼と一致し、現在の branch も記録どおりなら run。他は削除せず人に示す。");
+const keepWorktree = guide("ask", "残った branch・worktree と失敗箇所を示す。run は呼ばず、削除や再作成は人が決める。");
+
 const createWorktree = ({ repo, issue, base: expected }: PrepareCall, { baseBranch, branch, worktree }: Plan): string | Result => {
   const base = fetchBase(repo, baseBranch);
-  if (typeof base !== "string") return prepareStop(issue, base.reason, base.detail);
-  if (expected && base !== expected) return prepareStop(issue, "base-changed", `Expected ${expected}, found ${base}. Repeat preflight.`);
+  if (typeof base !== "string") return prepareStop(issue, base);
+  if (expected && base !== expected) return prepareStop(issue, { reason: "base-changed", next: guide("preflight", "依頼先と検査条件を再確認し、合えば新しい base を prepare --base に渡す。他は /scoping に戻す。"), detail: `Expected ${expected}, found ${base}. Repeat preflight.` });
   if (git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo) !== null) {
-    return prepareStop(issue, "branch-exists", `The branch ${branch} already exists in ${repo}.`);
+    return prepareStop(issue, { reason: "branch-exists", next: inspectExisting, detail: `The branch ${branch} already exists in ${repo}.` });
   }
-  if (existsSync(worktree)) return prepareStop(issue, "worktree-exists", `${worktree} already exists.`);
+  if (existsSync(worktree)) return prepareStop(issue, { reason: "worktree-exists", next: inspectExisting, detail: `${worktree} already exists.` });
   const added = runShown("git", ["-C", repo, "worktree", "add", "-b", branch, worktree, base], repo);
   if (added.status === 0 && git(["rev-parse", "HEAD"], worktree) === base) return base;
-  return prepareStop(issue, "worktree-failed", `git worktree add for ${branch} at ${worktree} ${exitOf(added)}.`);
+  return prepareStop(issue, { reason: "worktree-failed", next: keepWorktree, detail: `git worktree add for ${branch} at ${worktree} ${exitOf(added)}.` });
 };
 
 const prepare = (argv: string[]): Result | null => {
@@ -173,11 +176,11 @@ const prepare = (argv: string[]): Result | null => {
   const { repository, baseBranch, branch, worktree, issueDigest } = plan;
   const kept = `The worktree ${worktree} and the branch ${branch} are left in place.`;
   const submoduleFailure = fetchSubmodules(worktree);
-  if (submoduleFailure !== null) return prepareStop(issue, "submodule-failed", `${submoduleFailure}. ${kept}`);
+  if (submoduleFailure !== null) return prepareStop(issue, { reason: "submodule-failed", next: keepWorktree, detail: `${submoduleFailure}. ${kept}` });
   const installFailure = installDependencies(worktree);
-  if (installFailure !== null) return prepareStop(issue, "install-failed", `${installFailure}. ${kept}`);
+  if (installFailure !== null) return prepareStop(issue, { reason: "install-failed", next: keepWorktree, detail: `${installFailure}. ${kept}` });
   const gate = gateLocation(worktree);
-  if (gate === null) return prepareStop(issue, "worktree-failed", `git could not locate the record directory of ${worktree}. ${kept}`);
+  if (gate === null) return prepareStop(issue, { reason: "worktree-failed", next: keepWorktree, detail: `git could not locate the record directory of ${worktree}. ${kept}` });
   mkdirSync(gate.dir, { recursive: true });
   const launch: Launch = { issue, repository, branch, base, base_branch: baseBranch, issue_digest: issueDigest, ...(call.capture ? { capture_required: true } : {}) };
   writeLaunch(join(gate.dir, LAUNCH_FILE), launch);
@@ -248,7 +251,10 @@ const gateDirOf = (worktree: string): string | null => {
 
 const holderStopped = (action: string, call: WorktreeCall, { reason, detail, holder }: HolderStop): Result => {
   const extra = action === "run" ? runFields(call.worktree, [], runProviderOf(call)) : {};
-  return stopped(action, reason, detail, holder === undefined ? extra : { ...extra, holder });
+  const next = reason === "busy" ? guide("retry", "別の launch.ts を止めず、終了を待ってから呼び直す。")
+    : reason === "holder-write-failed" ? guide("retry", "記録先の権限を確認する。許可がある場合だけ sandbox 外で呼び直す。")
+    : guide("ask", "残った process の停止や記録の削除は人が決める。");
+  return stopped(action, { reason, detail, next }, holder === undefined ? extra : { ...extra, holder });
 };
 
 const actOn = async (action: string, argv: string[]): Promise<Result | null> => {

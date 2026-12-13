@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { treeHash } from "../../_lib/gate_record.ts";
 import { isCaptureMedia } from "../harness/scripts/shared/media.ts";
 import { endGroup } from "./claude-child.ts";
-import { implementedAt, isPositiveInteger, listOf, notDoneOf, objectOf, type Prepared, type Problem, type Result, runQuiet, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { implementedAt, isPositiveInteger, listOf, notDoneOf, objectOf, type Prepared, type Problem, type Result, runQuiet, guide, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 
+const showChanges = guide("ask", "撮影中に変わった worktree または撮影スクリプトの差分を示し、判断を待つ。");
+const retryCapture = guide("run", "detail と、あれば last_capture.log_tail を読む。担当 AI が撮影スクリプトと tack の Chromium を確認し、原因解消後に run。");
 const ADAPTER = join(import.meta.dirname, "../harness/scripts/capture/capture.ts");
 const CAPTURE_TIMEOUT_MS = 570_000;
 export const CAPTURE_KILL_DELAY_MS = 2_000;
@@ -150,18 +152,18 @@ export const logTailOf = (text: string): string => text.replace(/\n+$/, "").spli
 
 const shotOutcomeOf = (shot: Shot, tree: string, after: string | null, timeoutMs: number): { outcome: string; stop: Problem | null } => {
   if (shot.timedOut) {
-    return { outcome: "timed_out", stop: { reason: "capture-timeout", detail: `The capture did not end within ${timeoutMs} ms.` } };
+    return { outcome: "timed_out", stop: { reason: "capture-timeout", next: retryCapture, detail: `The capture did not end within ${timeoutMs} ms.` } };
   }
   if (shot.code === 78) {
     const detail = "The capture command reported that the capture cannot run here (exit 78).";
-    return { outcome: "unavailable", stop: { reason: "capture-unavailable", detail } };
+    return { outcome: "unavailable", stop: { reason: "capture-unavailable", next: retryCapture, detail } };
   }
   if (after !== tree) {
     const detail = `The working tree was ${tree} before the capture and ${after} after it. A capture does not write into the checkout.`;
-    return { outcome: "source_changed", stop: { reason: "source-changed", detail } };
+    return { outcome: "source_changed", stop: { reason: "source-changed", next: showChanges, detail } };
   }
   if (shot.code !== 0) {
-    return { outcome: "failed", stop: { reason: "capture-failed", detail: `The capture command exited ${shot.code ?? shot.signal}.` } };
+    return { outcome: "failed", stop: { reason: "capture-failed", next: guide("run", "last_capture.log_tail を確認する。スクリプトの誤りは担当 AI が直して run。実装の修正が進まなければ人に示す。"), detail: `The capture command exited ${shot.code ?? shot.signal}.` } };
   }
   return { outcome: "passed", stop: null };
 };
@@ -170,12 +172,12 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   const stop = stopped.bind(null, "capture");
 
   const prepared = implementedAt(worktree);
-  if ("reason" in prepared) return stop(prepared.reason, prepared.detail);
+  if ("reason" in prepared) return stop(prepared);
   const { gate, launchPath, stored, launch } = prepared;
   const notDone = notDoneOf(worktree, stored, launch);
-  if (notDone !== null) return stop(notDone.reason, notDone.detail);
+  if (notDone !== null) return stop(notDone);
   const tree = treeHash(gate.root);
-  if (tree === null) return stop("capture-unavailable", `The working tree of ${worktree} has no tree id.`);
+  if (tree === null) return stop({ reason: "capture-unavailable", next: retryCapture, detail: `The working tree of ${worktree} has no tree id.` });
 
   const state = captureStateOf(prepared, tree);
   const { decision } = state;
@@ -183,34 +185,34 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   if (decision === "not_required") return result;
   if (decision === "reused") return { ...result, n: state.passed.n };
   const { script, digest } = state;
-  if (!digest) return stop("capture-unavailable", `Cannot read the harness script ${script} as a regular file.`);
+  if (!digest) return stop({ reason: "capture-unavailable", next: guide("run", "担当 AI が Phase 2 手順 1 に従い指定パスに撮影スクリプトを書いてから run。"), detail: `Cannot read the harness script ${script} as a regular file.` });
   const adapter = adapterOf();
-  if (!statSync(adapter, { throwIfNoEntry: false })?.isFile()) return stop("capture-unavailable", `Missing adapter: ${adapter}`);
+  if (!statSync(adapter, { throwIfNoEntry: false })?.isFile()) return stop({ reason: "capture-unavailable", next: retryCapture, detail: `Missing adapter: ${adapter}` });
   const captures = listOf(stored, "captures");
   const n = nextCaptureNumber(captures);
   const output = mkdtempSync(join(gate.dir, "media-"));
   const timeoutMs = captureTimeoutMs();
   const shot = await runInGroup([process.execPath, adapter, script, output], worktree, timeoutMs);
-  if ("error" in shot) return stop("capture-unavailable", shot.error);
+  if ("error" in shot) return stop({ reason: "capture-unavailable", next: retryCapture, detail: shot.error });
   const exitCode = shot.timedOut ? null : shot.code;
   const record = (outcome: string, extra: Record<string, unknown> = {}) => {
     const entry = { n, tree, output, script_digest: digest, issue_digest: launch.issue_digest, outcome, exit_code: exitCode, ...extra, at: new Date().toISOString() };
     writeLaunch(launchPath, { ...stored, captures: [...captures, entry] });
   };
-  const stopAfterStart = (outcome: string, { reason, detail }: Problem) => {
+  const stopAfterStart = (outcome: string, problem: Problem) => {
     const entry = { log_tail: logTailOf(shot.text) };
     record(outcome, entry);
-    return stop(reason, detail, { tree, n, output, exit_code: exitCode, log_tail: entry.log_tail });
+    return stop(problem, { tree, n, output, exit_code: exitCode, log_tail: entry.log_tail });
   };
 
   const shotResult = shotOutcomeOf(shot, tree, treeHash(gate.root), timeoutMs);
   if (shotResult.stop !== null) return stopAfterStart(shotResult.outcome, shotResult.stop);
-  if (digest !== scriptDigest(script)) return stopAfterStart("source_changed", { reason: "source-changed", detail: "Capture script changed during capture." });
+  if (digest !== scriptDigest(script)) return stopAfterStart("source_changed", { reason: "source-changed", next: showChanges, detail: "Capture script changed during capture." });
   let files;
   try {
     files = captureFiles(output);
   } catch (error) {
-    return stopAfterStart("invalid_media", { reason: "invalid-capture", detail: String(error) });
+    return stopAfterStart("invalid_media", { reason: "invalid-capture", next: guide("run", "媒体の形式・内容を確認し、原因解消後に撮り直して再レビューする。"), detail: String(error) });
   }
   record("passed", { files, log_tail: "" });
   return { ...result, n, output, files };

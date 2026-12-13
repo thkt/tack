@@ -4,6 +4,10 @@
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
   "dependencies": [
     {
+      "inputs": ["skills/use-cli-scout/scripts/fetch.ts"],
+      "tests": ["skills/use-cli-scout/tests/fetch.test.ts"]
+    },
+    {
       "inputs": ["skills/use-cli-scout/scripts/thread.ts"],
       "tests": ["skills/use-cli-scout/tests/thread.test.ts"]
     },

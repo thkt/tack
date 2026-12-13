@@ -4,6 +4,10 @@
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
   "dependencies": [
     {
+      "inputs": ["skills/use-cli-scout/scripts/thread.ts"],
+      "tests": ["skills/use-cli-scout/tests/thread.test.ts"]
+    },
+    {
       "inputs": ["skills/**/*.md", "global/**/*.md", "README.md"],
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
     },
@@ -122,10 +126,6 @@
         "skills/implement/references/publish.md"
       ],
       "tests": ["skills/_lib/tests/lib-docs.test.ts"]
-    },
-    {
-      "inputs": ["README.md"],
-      "tests": ["skills/_lib/tests/readme-counts.test.ts"]
     }
   ]
 }

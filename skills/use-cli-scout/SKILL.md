@@ -5,66 +5,38 @@ description: Use scout for web search, supplied URLs, current documentation, and
 
 # use-cli-scout
 
-## When to use
+Read `scout --help` once per task and `scout <subcommand> --help` before first using each subcommand. Installed help takes precedence over examples.
 
-Reach for scout whenever the answer depends on something on the web. It returns the page body itself, so the answer can rest on the primary source. For a supplied URL, use the matching route below before answering.
+Run scout data requests outside the sandbox. In Codex, use `exec_command` with `sandbox_permissions="require_escalated"`. Run each command alone with the subcommand immediately after `scout`.
 
-## Commands
+## Finding sources
 
-### When a URL is given
+For Parallel, use 2–3 short queries. In `--objective`, name expected APIs and pages to exclude, e.g. “Find fast-check API docs for fc.commands and fc.modelRun, excluding READMEs and tutorials.”
 
-`repo-overview` and `repo-read` accept a full URL as well as `owner/repo`.
+## Supplied URLs
 
-| URL shape                                     | Command                               |
-| --------------------------------------------- | ------------------------------------- |
-| `github.com/<owner>/<repo>`                   | `scout repo-overview <url>`           |
-| `github.com/<owner>/<repo>/blob/<ref>/<path>` | `scout repo-read <owner/repo> <path>` |
-| Slack message or reply permalink              | Slack MCP                             |
-| Other web URLs                                | `scout fetch <url>`                   |
+Read the linked source before answering.
 
-For a Slack reply, use `slack_read_thread` with the channel ID and parent `thread_ts`. If the URL omits the parent timestamp, search for the exact permalink with Slack MCP to identify the parent. Match the reply timestamp in the link to the returned message, paging as needed. If Slack MCP is unavailable or lacks access, report that limitation.
+- GitHub — Use `repo-overview` for repositories, `repo-read` for `/blob/` and `repo-tree` for `/tree/`. Preserve the full branch, tag or SHA with `--ref`. Resolve ambiguous branch names containing slashes before splitting the path. Use `-l 42-42` for `#L42` (`-l 42` returns the first 42 lines) and `-l 4-8` for `#L4-L8`. Cite scout's printed line numbers.
+- GitHub wikis — `scout fetch --raw https://raw.githubusercontent.com/wiki/<owner>/<repo>/<Page>.md` to avoid losing content.
+- GitLab files — `scout fetch https://gitlab.com/<owner>/<repo>/-/raw/<ref>/<path>`.
+- Slack — Use Slack MCP. For replies, call `slack_read_thread` with channel ID and parent `thread_ts`. Find missing parent timestamps by searching Slack for the exact permalink. Page until the reply timestamp matches. Report unavailable MCP or missing access.
+- X — Follow the steps below.
+- Other pages — `scout fetch <url>`.
 
-### Researching
+## Missing or distorted content
 
-`-l ja` and `-l en` pin the search language, which is auto by default. Add `--js` for a page that renders through JavaScript, `--raw` for the whole page rather than the extracted article.
+Check the body even on exit 0. Watch for escaped code (`=\>`), doubled fences, broken lists and missing table separators. Neither `--raw` nor `--json` guarantees literal text. Verify escapes before removing them. Backticks can make reconstruction ambiguous.
 
-For `search` and `research`, write the goal in `--objective` and pass two or three keyword queries of 3-6 words each. In the objective, name the API, identifiers, or terms you expect on the target page, and name the pages to avoid. A query alone ranks pages that match its words, such as READMEs and getting-started guides, first. Restating the query as the objective changes nothing; only what the query leaves out moves the ranking.
+- docs.rs source cluttered with line links — Use `repo-read` on the matching GitHub release.
+- crates.io returns 404 even with `--js` — Fetch `https://docs.rs/crate/<name>/<version>`. Use `latest` only for an unversioned request.
+- builder.aws.com returns only a title — Run `agent-browser open <URL>`, then `agent-browser read`. Retry once at `Loading`. Start at the first heading.
+- zenn.dev book cuts off despite success — Retry and compare line counts and chapter endings. Keep stderr visible. Exit 66 means the chapter was not found.
+- zenn.dev article or scrap has a bare heading marker — Read the next line for its title.
 
-| Query shape | Example                                                                                                                                                                                                          |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- -----|
-| Bad         | `scout search "fast-check model-based testing TypeScript"`                                                                                                                                                       |
-| Good        | `scout search "fast-check model based testing" "fc.commands modelRun" --objective "fast-check API pages for model-based testing, such as fc.commands and fc.modelRun, not the README or getting-started guides"` |
+## X posts and articles
 
-| What you want     | Command                                                       | What comes back                        |
-| ----------------- | ------------------------------------------------------------- | -------------------------------------- |
-| Candidate sources | `scout search "<keywords>" "<keywords>" --objective "<goal>"` | One URL per line                       |
-| A topic's bodies  | `scout research "<keywords>" --objective "<goal>" -d <1-10>`  | Markdown report over the top N fetched |
-| One page's body   | `scout fetch <url>`                                           | Extracted body as Markdown             |
-
-### Walking a GitHub repo
-
-`--ref` selects a branch, tag, or commit SHA.
-
-| Step                                                              | Command                                                      |
-| ----------------------------------------------------------------- | ------------------------------------------------------------ |
-| The repo at a glance (description, issues, PRs, releases, README) | `scout repo-overview <owner/repo>`                           |
-| File layout                                                       | `scout repo-tree <owner/repo> [-p <dir>] [--pattern '*.rs']` |
-| A file's contents                                                 | `scout repo-read <owner/repo> <path> [-l 1-80]`              |
-
-## Prerequisites
-
-| Environment variable | What its absence costs                            |
-| -------------------- | ------------------------------------------------- |
-| `GITHUB_TOKEN`       | The GitHub rate limit drops; fetching still works |
-
-## Sandbox
-
-Run `search`, `fetch`, `research`, `repo-tree`, `repo-read`, and `repo-overview` outside the sandbox. In Codex, call the command alone through `exec_command` with `sandbox_permissions="require_escalated"`, and put the subcommand right after the command name.
-
-## Pitfalls
-
-`fetch` exits 0 even when the body never arrives. Read [references/fetch-failures.md](references/fetch-failures.md) when any of these shows up in the returned Markdown. The body is short. The table separator rows are gone. Headings run into the body text. Line numbers do not line up. The way around crates.io, builder.aws.com, zenn.dev, GitHub wikis, GitLab, the docs.rs source viewer, and x.com is there too.
-
-## The help output is authoritative
-
-Environment variables, options, the `--json` envelope, exit codes and stdin input live in `scout --help` and `scout <subcommand> --help`. Where help and memory differ, help is right. The Environment section of `scout --help` answers why a run exited 64.
+1. Run `xr article <URL>` for articles. For posts or exit 2 (article missing), save the output of `xr tweet <URL> --thread` to a temporary YAML file. Check the exit status before continuing.
+2. From this skill directory, run `bun scripts/thread.ts <URL> < thread.yaml` with the saved file. It returns all posts by the requested author in thread order. If the target or author is missing (including `@unknown`), report the gap and read the requested post directly.
+3. Threads can omit images and quoted posts. If text ends in a `t.co` link or a reference is unclear, run `xr tweet <URL>` for that specific post without `--thread`.
+4. For speech in an attached video, run `xr tweet <URL> --transcribe`. Allow up to 600 seconds per download before conversion and transcription. If ffmpeg, whisper-cli or the local model is unavailable, or download or transcription fails or times out, use the post text and say the speech could not be verified.

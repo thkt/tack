@@ -16,81 +16,44 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 
 | 道具 | 使う skill |
 | --- | --- |
-| `bun` | `scoping`、`implement`、`sweep` の script |
+| `bun` | `scoping`、`implement`、`sweep` の script と、`use-cli-scout` の X 投稿選別用 script |
 | `git` と、認証を済ませた `gh` | `scoping`、`implement`、`sweep` |
 | `claude`（Claude Code の CLI） | `implement` を Claude Code から呼ぶとき。`launch.ts` が、実装とレビューの session を `claude` で起動する |
 | `codex`（Codex の CLI） | `implement` を Codex から呼ぶとき。`launch.ts` が、実装とレビューの session を `codex` で起動する |
 | `agy`（Antigravity CLI） | `implement` を agy から呼ぶとき。`launch.ts` が、実装とレビューの session を `agy` で起動する |
 | `scout` | `use-cli-scout` と、`scoping` の出典の確認 |
+| `xr` | `use-cli-scout` で X の投稿や記事を読むとき |
 | `recall` | `use-cli-recall` |
 
 ## 入れ方
 
-1. tack を clone する。clone した場所を、以下では `<tack>` と書く。
-2. 使う agent の skill の directory に、tack の skill の directory への symlink を張る。
-
-Claude Code では、次の 7 行を実行する。
+tack を clone し、repo のルートで使う agent を `agent=codex`、`agent=claude`、`agent=agy` のいずれかで指定してから、次を実行する。既存の設定は先に確認し、必要な内容を残す。リンク先はこの作業ツリーなので、編集や branch の切り替えはすぐに反映される。
 
 ```sh
-ln -s <tack>/skills/scoping ~/.claude/skills/scoping
-ln -s <tack>/skills/implement ~/.claude/skills/implement
-ln -s <tack>/skills/use-cli-scout ~/.claude/skills/use-cli-scout
-ln -s <tack>/skills/use-cli-recall ~/.claude/skills/use-cli-recall
-ln -s <tack>/skills/sweep ~/.claude/skills/sweep
-mkdir -p ~/.claude/skills/_lib
-ln -s <tack>/skills/_lib/prose.md ~/.claude/skills/_lib/prose.md
+(
+  set -e
+  case "$agent" in
+    claude) skills=~/.claude/skills; rules=~/.claude/rules/global.md ;;
+    codex)  skills=~/.agents/skills; rules=~/.codex/AGENTS.md ;;
+    agy)    skills=~/.gemini/config/skills; rules=~/.gemini/AGENTS.md ;;
+    *) echo "agent=claude, agent=codex, agent=agy のいずれかを指定する" >&2; exit 1 ;;
+  esac
+  mkdir -p "$skills/_lib" "${rules%/*}"
+  for name in scoping implement use-cli-scout use-cli-recall sweep; do
+    ln -s "$PWD/skills/$name" "$skills/"
+  done
+  ln -s "$PWD/skills/_lib/prose.md" "$skills/_lib/"
+  ln -s "$PWD/global/AGENTS.md" "$rules"
+  if [ "$agent" = claude ]; then
+    ln -s "$PWD/global/settings.json" ~/.claude/
+    ln -s "$PWD/hooks" ~/.claude/
+  fi
+)
 ```
-
-Codex では、次の 7 行を実行する。
-
-```sh
-ln -s <tack>/skills/scoping ~/.agents/skills/scoping
-ln -s <tack>/skills/implement ~/.agents/skills/implement
-ln -s <tack>/skills/use-cli-scout ~/.agents/skills/use-cli-scout
-ln -s <tack>/skills/use-cli-recall ~/.agents/skills/use-cli-recall
-ln -s <tack>/skills/sweep ~/.agents/skills/sweep
-mkdir -p ~/.agents/skills/_lib
-ln -s <tack>/skills/_lib/prose.md ~/.agents/skills/_lib/prose.md
-```
-
-agy（Antigravity CLI）では、次の 7 行を実行する。
-
-```sh
-ln -s <tack>/skills/scoping ~/.gemini/config/skills/scoping
-ln -s <tack>/skills/implement ~/.gemini/config/skills/implement
-ln -s <tack>/skills/use-cli-scout ~/.gemini/config/skills/use-cli-scout
-ln -s <tack>/skills/use-cli-recall ~/.gemini/config/skills/use-cli-recall
-ln -s <tack>/skills/sweep ~/.gemini/config/skills/sweep
-mkdir -p ~/.gemini/config/skills/_lib
-ln -s <tack>/skills/_lib/prose.md ~/.gemini/config/skills/_lib/prose.md
-```
-
-3. 3 つの agent が読む全体の指示を、`<tack>/global/AGENTS.md` への symlink にする。Claude Code は `~/.claude/rules/global.md` を、Codex は `~/.codex/AGENTS.md` を、agy は `~/.gemini/AGENTS.md` を読む。
-
-```sh
-ln -s <tack>/global/AGENTS.md ~/.claude/rules/global.md
-ln -s <tack>/global/AGENTS.md ~/.codex/AGENTS.md
-ln -s <tack>/global/AGENTS.md ~/.gemini/AGENTS.md
-```
-
-4. Claude Code の設定と、その設定が呼ぶ hook を、tack への symlink にする。`<tack>/global/settings.json` は、hook を `~/.claude/hooks/` の path で呼ぶ。次の 2 行を実行する。
-
-```sh
-ln -sf <tack>/global/settings.json ~/.claude/settings.json
-ln -s <tack>/hooks ~/.claude/hooks
-```
-
-symlink を張るときは、次の 2 点に注意する。
-
-- symlink の先は、`<tack>` の作業 tree である。そのため、`<tack>` で branch を切り替えたり編集したりすると、その内容がすぐ skill として読まれる。
-- `scoping`、`implement`、`sweep` は、`_lib/prose.md` へ相対リンクを持つ。このリンクを skill の symlink の置き場から辿っても読めるように、2 で `_lib/prose.md` の symlink を張る。
 
 ## 確かめた範囲
 
-- 2 の `scoping` と `implement` の symlink は、macOS の Claude Code 2.1.334 と codex-cli 0.173.0 で確かめた。
-- 2 のほかの 3 つの skill の symlink と、3 の手順は、Claude Code と Codex のどちらでも確かめていない。
-- 2 の agy の 5 つの skill の symlink、3 の `~/.gemini/AGENTS.md` の symlink は、macOS の agy 1.5.25 で確かめた。
-- 2 の `_lib/prose.md` の symlink は、どの agent でも確かめていない。
+- 空のホームで 3 通りの手順を実行し、各リンクの読み先をテストしている。実際の agent が読み込むことを確かめたのは、macOS の Claude Code 2.1.334 と codex-cli 0.173.0 では `scoping` と `implement`、agy 1.5.25 では 5 つの skill と全体の指示である。
 - `implement` の `launch.ts` が起動する `agy` について、CLI のオプション、git worktree の中での sandbox、2 つのレビューを並列に起動できることは、macOS の agy 1.5.25 で確かめた。実物の `agy` で `launch.ts` を 1 巡させることは、確かめていない。
 - pi と Cantle は、確かめていない。
 

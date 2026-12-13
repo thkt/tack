@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { quoteValidIn } from "../../_lib/issue.ts";
 import { objectOf } from "./launch-state.ts";
 import { PROOF_KINDS } from "./prompts.ts";
 import { introducedMatches, isProofPath, type Judgment, type Match, type Proof, runProof } from "./proof.ts";
@@ -36,54 +37,6 @@ export interface Treated {
 
 export const FINDINGS_UNACCEPTED =
   "`findings` must be an array whose every element is an object with a string `quote`, `location`, `condition`, `problem`, and `action`, and a `proof` object with a string `kind`, `path`, `content`, and `rule`.";
-
-const CITED_EXACTLY = "範囲";
-const CITED_PREFIXES = ["完了条件", "不変条件", "状態と遷移"];
-const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
-const FENCE = /^(```|~~~)/;
-const ONLY_TABLE_MARKS = /^[|\-:\s]*$/;
-const BULLET = /^(?:[-*]|\d+\.) /;
-
-const isCitedHeading = (text: string): boolean => text === CITED_EXACTLY || CITED_PREFIXES.some((prefix) => text.startsWith(prefix));
-
-const isTableLine = (line: string): boolean => line.trim().startsWith("|");
-
-const isTableSeparator = (line: string): boolean => isTableLine(line) && line.includes("-") && ONLY_TABLE_MARKS.test(line);
-
-export const citableLines = (body: string): string[] => {
-  const lines = body.split(/\r?\n/);
-  const cited: string[] = [];
-  let fence: string | null = null;
-  let section: number | null = null;
-  lines.forEach((line, index) => {
-    if (FENCE.test(line.trimStart())) {
-      const mark = line.trimStart()[0];
-      if (fence === null) fence = mark;
-      else if (fence === mark) fence = null;
-      return;
-    }
-    const heading = fence === null ? HEADING.exec(line) : null;
-    if (heading !== null) {
-      const level = heading[1].length;
-      if (section !== null && level <= section) section = null;
-      if (section === null && isCitedHeading(heading[2].trim())) section = level;
-      return;
-    }
-    if (section === null || ONLY_TABLE_MARKS.test(line) || isTableSeparator(lines[index + 1] ?? "")) return;
-    cited.push(line);
-  });
-  return cited;
-};
-
-const plainOf = (text: string): string => text.trim().replace(BULLET, "").trim();
-
-export const citedTextOf = (line: string): string => (isTableLine(line) ? line.trim() : plainOf(line));
-
-export const quoteValidIn = (body: string, quote: string): boolean => {
-  const plain = plainOf(quote);
-  if (plain === "") return false;
-  return citableLines(body).some((line) => citedTextOf(line) === (isTableLine(line) ? quote.trim() : plain));
-};
 
 const isText = (value: unknown): value is string => typeof value === "string";
 

@@ -34,10 +34,6 @@
       "inputs": [
         "skills/implement/SKILL.md",
         "skills/scoping/SKILL.md",
-        "skills/scoping/references/sufficiency.md",
-        "skills/scoping/references/verification.md",
-        "skills/scoping/references/issue.md",
-        "skills/scoping/references/dependencies.md",
         "global/AGENTS.md",
         "skills/implement/scripts/launch.ts",
         "README.md"

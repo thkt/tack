@@ -1,9 +1,11 @@
 /// <reference types="node" />
-import { type SpawnSyncReturns, spawnSync } from "node:child_process";
+import { type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { issueDraftOf } from "../../_lib/issue.ts";
+import { openDraftOf, viewIssue, type ViewedIssue } from "../../_lib/issue.ts";
+import { BRANCH_NAME, fixAccess, nonEmpty, objectOf, oneLine, outputOf, repositoryInfoOf, runQuiet } from "../../_lib/repository.ts";
+export { nonEmpty, objectOf, oneLine, outputOf, parseObject, REMOTE, remoteProblem, runQuiet } from "../../_lib/repository.ts";
 import { type GateLocation, gateLocation, LAUNCH_FILE, readJson } from "../../_lib/gate_record.ts";
 import { type Holding } from "./holders.ts";
 
@@ -51,48 +53,17 @@ export const stopped = (action: string, { reason, detail, next }: Problem, extra
   next: next ?? guide("ask", "状態を変えず、detail を人に示して判断を待つ。"),
 });
 
-export const oneLine = (text: string): string => text.trim().replace(/\s+/g, " ");
-
-export const outputOf = (run: SpawnSyncReturns<string>): string =>
-  oneLine(`${run.stdout ?? ""} ${run.stderr ?? ""} ${run.error?.message ?? ""}`);
-
 export const STDERR_LIMIT = 500;
 
 export const stderrOf = (run: SpawnSyncReturns<string>): string =>
   oneLine(`${run.stderr ?? ""} ${run.error?.message ?? ""}`).slice(0, STDERR_LIMIT);
-
-export const runQuiet = (file: string, args: string[], cwd: string): SpawnSyncReturns<string> =>
-  spawnSync(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 export const msFromEnv = (name: string, fallback: number): number => {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
 };
 
-const INSTALL_BY_LOCKFILE: [string, string, string[]][] = [
-  ["bun.lock", "bun", ["install", "--frozen-lockfile", "--ignore-scripts"]],
-  ["package-lock.json", "npm", ["ci", "--ignore-scripts"]],
-];
-
-export const runnerOf = (worktree: string, files?: readonly string[]): { file: string; install: string[] } | null => {
-  const found = INSTALL_BY_LOCKFILE.find(([lockfile]) => files ? files.includes(lockfile) : existsSync(join(worktree, lockfile)));
-  return found === undefined ? null : { file: found[1], install: found[2] };
-};
-
 export const proofTimeoutMs = (): number => msFromEnv("LAUNCH_PROOF_TIMEOUT_MS", 120_000);
-
-export const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
-
-export const objectOf = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-
-export const parseObject = (text: string): Record<string, unknown> | null => {
-  try {
-    return objectOf(JSON.parse(text));
-  } catch {
-    return null;
-  }
-};
 
 export const isDigest = (value: unknown): value is string => typeof value === "string" && DIGEST.test(value);
 
@@ -102,23 +73,13 @@ export const writeLaunch = (path: string, value: unknown): void => writeFileSync
 
 export const gateAt = (worktree: string): GateLocation | null => (existsSync(worktree) ? gateLocation(worktree) : null);
 
-type ViewedIssue = Record<string, unknown> & { title: string; state: string };
-
-export const viewIssue = (issue: number, repository: string, fields: string, cwd: string): ViewedIssue | string => {
-  const viewed = runQuiet("gh", ["issue", "view", String(issue), "--repo", repository, "--json", fields], cwd);
-  const found = viewed.status === 0 ? parseObject(viewed.stdout) : null;
-  if (!found || typeof found.title !== "string" || typeof found.state !== "string") {
-    return `gh could not read Issue #${issue} of ${repository}: ${outputOf(viewed)}`;
-  }
-  return found as ViewedIssue;
-};
-
 export const openIssueOf = (issue: number, repository: string, repo: string, comments = false): { found: ViewedIssue; type: string } | Problem => {
   const found = viewIssue(issue, repository, comments ? "number,title,body,state,url,comments" : "number,title,body,state", repo);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
-  if (found.state !== "OPEN") return { reason: "issue-not-open", next: guide("scoping", "再オープンするか人に確認する。"), detail: `Issue #${issue} is ${found.state}, not OPEN.` };
-  const draft = issueDraftOf(found.title, found.body);
-  return "reason" in draft ? { ...draft, next: guide("scoping", "題・本文の修正を人と合意する。") } : { found, type: draft.type };
+  const draft = openDraftOf(issue, found);
+  if (!("reason" in draft)) return { found, type: draft.type };
+  const instruction = draft.reason === "issue-not-open" ? "再オープンするか人に確認する。" : "題・本文の修正を人と合意する。";
+  return { ...draft, next: guide("scoping", instruction) };
 };
 
 export const digestOf = ({ title, body, state }: Record<string, unknown>): string =>
@@ -206,65 +167,18 @@ export const notDoneOf = (worktree: string, stored: Record<string, unknown>, lau
   return state.done ? null : { reason: "not-done", detail: state.detail, next: canContinue && !state.unreadable ? resumeWith(worktree) : undefined };
 };
 
-const REMOTE_LINE = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/;
-const GITHUB_URL = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/;
 const PUSH_PERMISSIONS = ["ADMIN", "MAINTAIN", "WRITE"];
-const BRANCH_NAME = /^\w[\w./-]*$/;
-
-export const REMOTE = "origin";
-
-const remoteRepositoryOf = (repo: string): string | null => {
-  const listed = runQuiet("git", ["-C", repo, "remote", "-v"], repo);
-  const lines = (listed.status === 0 ? listed.stdout : "")
-    .split("\n")
-    .map((line) => REMOTE_LINE.exec(line.trim()))
-    .filter((match): match is RegExpExecArray => match !== null && match[1] === REMOTE);
-  const kinds = new Set(lines.map((match) => match[3]));
-  const names = new Set(lines.map((match) => GITHUB_URL.exec(match[2])?.[1]));
-  const [name] = names;
-  return kinds.has("fetch") && kinds.has("push") && names.size === 1 && name !== undefined ? name : null;
-};
-
-
-const fixAccess = guide("ask", "remote URL、gh の host・認証と権限を人に確認する。別の主体に切り替えない。");
-
-export const remoteRepository = (repo: string): { repository: string } | Problem => {
-  const host = (process.env.GH_HOST ?? "").trim();
-  if (host !== "" && host !== "github.com") {
-    return { reason: "gh-host", next: fixAccess, detail: `GH_HOST points at ${host}. launch.ts handles only github.com.` };
-  }
-  const repository = remoteRepositoryOf(repo);
-  if (repository !== null) return { repository };
-  const detail = `The fetch and push URLs of remote ${REMOTE} in ${repo} do not all point at one repository on github.com. Fix the remote.`;
-  return { reason: "remote-mismatch", next: fixAccess, detail };
-};
-
-export const remoteProblem = (repo: string, repository: string): Problem | null => {
-  const found = remoteRepository(repo);
-  if ("reason" in found) return found;
-  if (found.repository === repository) return null;
-  const detail = `The fetch and push URLs of remote ${REMOTE} in ${repo} point at ${found.repository}, not at ${repository} on github.com. Fix the remote.`;
-  return { reason: "remote-mismatch", next: fixAccess, detail };
-};
 
 export const publishTargetOf = (repository: string, repo: string): { defaultBranch: string } | Problem => {
-  const viewed = runQuiet("gh", ["repo", "view", repository, "--json", "nameWithOwner,viewerPermission,defaultBranchRef"], repo);
-  const found = viewed.status === 0 ? parseObject(viewed.stdout) : null;
-  if (!found || typeof found.nameWithOwner !== "string") {
-    return { reason: "repo-unreadable", next: fixAccess, detail: `gh could not read the repository ${repository}: ${outputOf(viewed)}` };
-  }
-  const { nameWithOwner, viewerPermission } = found;
-  if (nameWithOwner !== repository) {
-    const detail = `GitHub names the repository ${nameWithOwner}, which differs from ${repository}, the repository that remote ${REMOTE} points at.`;
-    return { reason: "repository-mismatch", next: fixAccess, detail };
-  }
+  const info = repositoryInfoOf(repository, repo);
+  if ("reason" in info) return info;
+  const { viewerPermission, defaultBranch } = info;
   if (typeof viewerPermission !== "string" || !PUSH_PERMISSIONS.includes(viewerPermission)) {
     const permission = typeof viewerPermission === "string" && viewerPermission !== "" ? viewerPermission : "unknown";
     return { reason: "no-permission", next: fixAccess, detail: `The permission of the gh user on ${repository} is ${permission}, which cannot push.` };
   }
-  const defaultBranch = objectOf(found.defaultBranchRef)?.name;
   if (typeof defaultBranch === "string" && BRANCH_NAME.test(defaultBranch)) return { defaultBranch };
-  return { reason: "repo-unreadable", next: fixAccess, detail: `gh returned no default branch name for the repository ${repository}: ${outputOf(viewed)}` };
+  return { reason: "repo-unreadable", next: fixAccess, detail: `gh returned no default branch name for the repository ${repository}: ${info.output}` };
 };
 
 const launchOf = (value: unknown): Launch | null => {

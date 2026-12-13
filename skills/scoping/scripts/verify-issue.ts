@@ -1,25 +1,185 @@
 #!/usr/bin/env bun
 /// <reference types="node" />
 
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { issueDraftOf } from "../../_lib/issue.ts";
+import { isDeepStrictEqual } from "node:util";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { nonEmpty, objectOf, remoteProblem, repositoryInfoOf } from "../../_lib/repository.ts";
+import { check, packageInfo, trace } from "./investigate.ts";
+import { issueDraftOf, openDraftOf, requirementsOf, viewIssue } from "../../_lib/issue.ts";
 
 const args = process.argv.slice(2);
-const local = args[0] === "--draft";
-const [title, bodyFile] = args.slice(-2);
-if (args.length !== (local ? 3 : 4) || !title || !bodyFile) {
-  throw new Error("Usage: verify-issue.ts (--draft | OWNER/REPO ISSUE_URL) TITLE BODY_FILE");
+const [operation, repo, parameter] = args;
+const usage = new Map([
+  ["--check", "REF"],
+  ["--trace", "PATH TERM"],
+  ["--package", "NAME"],
+  ["--draft", "TITLE BODY_FILE"],
+  ["--view", "OWNER/REPO NUMBER"],
+  ["--search", "OWNER/REPO TERMS"],
+  ["--handoff", "OWNER/REPO NUMBER"],
+  ["--target", "OWNER/REPO"],
+  ["--create", "OWNER/REPO TARGET SEARCH TITLE BODY_FILE"],
+  ["--edit", "OWNER/REPO NUMBER TARGET VIEW TITLE BODY_FILE"],
+]);
+const help = [
+  "bun verify-issue.ts",
+  ...Array.from(usage, ([flag, params]) => `  ${flag} ${params}`),
+  "  OWNER/REPO ISSUE_URL TITLE BODY_FILE",
+  "Omit REF to fetch the default branch. Inspect the script, workflow triggers and job conditions at the returned commit.",
+  "--package reads npm registry metadata and root node_modules without installing packages.",
+  "--trace follows PATH to its introduction, lists co-added files, PRs and closing Issue references, and searches the checkout for literal TERM.",
+  "For publication append --save to --search or --view. Review target and snapshot, then append TITLE BODY_FILE to args only after approval.",
+  "Keep the returned temporary directory until verification finishes, then remove it.",
+  "--draft accepts incomplete plans. --handoff requires an OPEN Issue with a typed title and both required sections.",
+  ...requirementsOf("").missing_sections.map(name => "## " + name),
+  "VIEW, SEARCH and TARGET are paths to unchanged JSON snapshots. Quote multiword arguments. Use raw Markdown in BODY_FILE.",
+  "Only --create and --edit write to GitHub. Confirm approval and Issue access first. Only add a missing title prefix on edit.",
+  "--target also accepts ACTOR PERMISSION DEFAULT_BRANCH after OWNER/REPO to recheck access details.",
+].join("\n");
+if (operation === "--help") {
+  console.log(help);
+  process.exit(0);
+}
+const params = usage.get(operation);
+const length = params ? params.split(" ").length + 1 : 4;
+const save = (operation === "--view" || operation === "--search") && args.length === 4 && args[3] === "--save";
+const optional = save || (operation === "--check" && args.length === 1) || (operation === "--target" && args.length === 5);
+if (!args.every(nonEmpty) || (args.length !== length && !optional)) throw new Error(help);
+if (operation === "--package") {
+  console.log(JSON.stringify(packageInfo(repo)));
+  process.exit(0);
+}
+if (operation === "--check" || operation === "--trace") {
+  console.log(JSON.stringify(operation === "--check" ? check(repo) : trace(repo, parameter)));
+  process.exit(0);
 }
 
-const [repository, url] = args;
-if (!local) {
+function targetOf(repository: string) {
+  const problem = remoteProblem(process.cwd(), repository);
+  if (problem) throw new Error(problem.detail);
+  const info = repositoryInfoOf(repository, process.cwd());
+  if ("reason" in info) throw new Error(info.detail);
+  const { viewerPermission: permission, defaultBranch } = info;
+  if (!nonEmpty(defaultBranch) || !nonEmpty(permission)) throw new Error("Missing default branch or permission.");
+  const actor = execFileSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8" }).trim();
+  if (!actor || actor === "null") throw new Error(`Unexpected GitHub actor: ${actor}`);
+  return { repository, actor, permission, default_branch: defaultBranch };
+}
+
+if (operation === "--target") {
+  const [, repository, expected, role, branch] = args;
+  const target = targetOf(repository);
+  if (expected && (expected !== target.actor || role !== target.permission || branch !== target.default_branch)) {
+    throw new Error("GitHub actor, permission or default branch changed.");
+  }
+  console.log(JSON.stringify(target));
+  process.exit(0);
+}
+
+const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
+const issueFields = "url,title,body,state";
+const readIssueData = (params: string[]) =>
+  JSON.parse(execFileSync("gh", ["issue", ...params], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
+
+function checkUrl(repository: string, url: string) {
   const target = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/[1-9]\d*$/.exec(url);
   if (target?.[1].toLowerCase() !== repository.toLowerCase()) throw new Error(`Expected a github.com Issue URL for ${repository}.`);
 }
 
+function validateIssue(repository: string, issue: unknown, expected?: string) {
+  const value = objectOf(issue);
+  if (!value || typeof value.url !== "string" || typeof value.title !== "string" || typeof value.body !== "string" ||
+      (value.state !== "OPEN" && value.state !== "CLOSED")) throw new Error("Invalid GitHub Issue.");
+  checkUrl(repository, value.url);
+  if (expected && value.url.toLowerCase() !== expected.toLowerCase()) throw new Error(`GitHub returned a different Issue URL than ${expected}.`);
+  return { ...value, url: value.url, title: value.title, body: value.body, state: value.state };
+}
+
+function search(terms: string) {
+  if (!nonEmpty(terms)) throw new Error("Supply search terms.");
+  const issues = readIssueData(["list", "--repo", repo, "--state", "all", "--search", terms, "--limit", "1000", "--json", issueFields]);
+  if (!Array.isArray(issues) || issues.length >= 1000) throw new Error("Incomplete Issue search. Narrow the search terms.");
+  const candidates = issues.map(issue => validateIssue(repo, issue)).sort((a, b) => a.url.localeCompare(b.url));
+  return { repository: repo, terms, issues: candidates };
+}
+
+function view(number: string) {
+  if (!/^[1-9]\d*$/.test(number)) throw new Error("Supply an Issue number.");
+  const issue = viewIssue(number, repo, issueFields + ",comments", process.cwd());
+  if (typeof issue === "string") throw new Error(issue);
+  if (!Array.isArray(issue?.comments)) throw new Error("Missing Issue comments.");
+  return validateIssue(repo, issue, `https://github.com/${repo}/issues/${number}`);
+}
+
+function readback(repository: string, url: string, title: string, body: string) {
+  checkUrl(repository, url);
+  const issue = validateIssue(repository, readIssueData(["view", url, "--json", issueFields]), url);
+  if (issue.title !== title) throw new Error(`Title mismatch for ${url}.`);
+  if (issue.body !== body) throw new Error(`Body mismatch for ${url}.`);
+  return { url: issue.url, state: issue.state };
+}
+
+function publish(edit: boolean, title: string, body: string) {
+  const [targetFile, snapshotFile] = args.slice(-4);
+  const snapshot = readJson(snapshotFile);
+  if (!isDeepStrictEqual(targetOf(repo), readJson(targetFile))) throw new Error("Publication target changed. Recheck access.");
+  const current = edit ? view(parameter) : search(snapshot?.terms);
+  if (!isDeepStrictEqual(current, snapshot)) throw new Error("Issue or search results changed. Review the latest version.");
+  const command = edit ? ["edit", parameter] : ["create"];
+  if ("title" in current && title !== current.title) {
+    const prior = issueDraftOf(current.title, body);
+    if (!("reason" in prior) || title.replace(/^\[\w+\]\s+/, "") !== current.title) throw new Error("Only add a missing prefix.");
+  }
+  if (!("title" in current) || title !== current.title) command.push("--title", title);
+  const result = spawnSync("gh", ["issue", ...command, "--repo", repo, "--body-file", "-"], { input: body, encoding: "utf8" });
+  const reported = result.stdout?.trim();
+  const url = "url" in current ? current.url : reported;
+  try {
+    if (result.status !== 0 || !url) throw new Error(result.error?.message || result.stderr || "Missing Issue URL.");
+    if (reported && reported !== url) throw new Error(`Unexpected publication URL: ${reported}`);
+    return readback(repo, url, title, body);
+  } catch (error) {
+    throw new Error(`Publication unverified for ${url || repo}. Inspect GitHub before retrying. ${error}`);
+  }
+}
+
+if (operation === "--search" || operation === "--view" || operation === "--handoff") {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(help);
+  if (operation !== "--handoff") {
+    const snapshot = operation === "--search" ? search(parameter) : view(parameter);
+    if (!save) {
+      console.log(JSON.stringify(snapshot));
+      process.exit(0);
+    }
+    const target = targetOf(repo);
+    const dir = mkdtempSync(join(tmpdir(), "scoping-"));
+    const targetFile = join(dir, "target.json");
+    const snapshotFile = join(dir, "snapshot.json");
+    writeFileSync(targetFile, JSON.stringify(target));
+    writeFileSync(snapshotFile, JSON.stringify(snapshot));
+    const command = operation === "--search" ? ["--create", repo] : ["--edit", repo, parameter];
+    console.log(JSON.stringify({ dir, target, snapshot, args: [...command, targetFile, snapshotFile] }));
+    process.exit(0);
+  }
+  const issue = view(parameter);
+  const draft = openDraftOf(parameter, issue);
+  if ("reason" in draft) throw new Error(draft.detail);
+  const { citable_lines, missing_sections } = requirementsOf(issue.body);
+  if (missing_sections.length) throw new Error(`Missing requirements in ${missing_sections.join(", ")}.`);
+  console.log(JSON.stringify({ issue, ...draft, citable_lines }));
+  process.exit(0);
+}
+
+const local = operation === "--draft";
+const write = operation === "--create" || operation === "--edit";
+const [title, bodyFile] = args.slice(-2);
 const body = readFileSync(bodyFile, "utf8");
-if (local) {
+if (local || write) {
+  const draft = issueDraftOf(title, body);
+  if ("reason" in draft) throw new Error(draft.detail);
   const lines = body.trim().split(/\r\n?|\n/);
   const fence = /^(`{3,}|~{3,})/.exec(lines[0])?.[1];
   if (fence) {
@@ -28,18 +188,7 @@ if (local) {
       throw new Error("Remove the outer fence from the Issue body.");
     }
   }
-  const draft = issueDraftOf(title, body);
-  if (!("reason" in draft)) process.exit(0);
-  console.error(draft.detail);
-  process.exit(1);
+  console.log(JSON.stringify(local ? { ...draft, ...requirementsOf(body) } : publish(operation === "--edit", title, body)));
+} else {
+  console.log(JSON.stringify(readback(operation, repo, title, body)));
 }
-
-const reply = execFileSync("gh", ["issue", "view", url, "--json", "url,title,body,state"], { encoding: "utf8" });
-const issue = JSON.parse(reply);
-if (typeof issue?.url !== "string" || issue.url.toLowerCase() !== url.toLowerCase()) {
-  throw new Error(`GitHub returned a different Issue URL than ${url}.`);
-}
-if (issue.title !== title) throw new Error(`Title mismatch for ${url}.`);
-if (issue.body !== body) throw new Error(`Body mismatch for ${url}.`);
-if (issue.state !== "OPEN" && issue.state !== "CLOSED") throw new Error(`Unknown Issue state for ${url}.`);
-console.log(JSON.stringify({ url: issue.url, state: issue.state }));

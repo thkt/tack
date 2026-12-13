@@ -14,18 +14,25 @@ root=$(git rev-parse --show-cdup)
 cd "${root:-.}"
 options=(--no-optional-locks --literal-pathspecs -c core.fileMode=true -c core.symlinks=true -c core.ignoreCase=false -c core.ignoreStat=false -c core.sparseCheckout=false -c core.fsmonitor=false -c core.splitIndex=false)
 
+format=' M %s\n'
+status=(status --porcelain -uall --ignore-submodules=none)
+if [[ ${1:-} == -z ]]; then
+  format=' M %s\0'
+  status+=(-z --no-renames)
+fi
+
 inspect() {
   local repo=$1 prefix=$2 temp entry path changes
   local -a command=(git -C "$repo" "${options[@]}")
   temp=$(mktemp -d "$dir/repo-XXXXXX")
   local -x GIT_INDEX_FILE="$temp/index"
   "${command[@]}" read-tree HEAD
-  changes=$("${command[@]}" status --porcelain -uall --ignore-submodules=none)
-  if [[ -n "$changes" ]]; then
+  "${command[@]}" "${status[@]}" >"$temp/changes"
+  if [[ -s "$temp/changes" ]]; then
     if [[ -n "$prefix" ]]; then
-      printf ' M %s\n' "${prefix%/}"
+      printf "$format" "${prefix%/}"
     else
-      printf '%s\n' "$changes"
+      cat "$temp/changes"
     fi
   fi
   "${command[@]}" ls-files --stage -z >"$temp/entries"
@@ -38,7 +45,7 @@ inspect() {
     else
       changes=$(GIT_INDEX_FILE="$temp/empty" "${command[@]}" ls-files --others --exclude-standard -- "$path")
       if [[ -n "$changes" ]]; then
-        printf ' M %s\n' "$prefix$path"
+        printf "$format" "$prefix$path"
       fi
     fi
   done <"$temp/entries"

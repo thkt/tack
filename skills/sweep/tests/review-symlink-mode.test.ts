@@ -38,10 +38,7 @@ test("the post-preparation inspection detects executable and symlink changes", (
   chmodSync(join(f.cwd, "chosen"), 0o755);
   f.replace();
   assert.equal(f.git("--no-optional-locks", "status", "--porcelain", "-uall"), "");
-  const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
-  const inspection = doc.match(/依存関係を用意する。.*?`git ([^`]*status[^`]*)`/);
-  assert.ok(inspection);
-  assert.equal(f.git(...inspection[1].split(" ")), " M chosen\n T link");
+  assert.deepEqual(f.inspect(f.cwd).map(({ path, index }) => [path, index]), [["chosen", " M"], ["link", " T"]]);
 });
 
 test("tree and publish reject an unlisted symlink replaced with a regular file", (t) => {
@@ -81,9 +78,6 @@ test("initial inspection detects a type change even with core.symlinks disabled"
   writeFileSync(link, "target");
   const index = join(f.source, ".git/index");
   const before = readFileSync(index);
-  const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
-  const inspection = doc.match(/^1\. `git ([^`]+)`/m);
-  assert.ok(inspection);
-  assert.match(git(...inspection[1].split(" ")), / T link/);
+  assert.equal(f.inspect(f.source).find((row) => row.path === "link")?.index, " T");
   assert.deepEqual(readFileSync(index), before);
 });

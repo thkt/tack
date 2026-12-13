@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { setupLinked, setupPush } from "./push-fixture.ts";
@@ -38,14 +38,9 @@ test("publish stops before commit when a case variant appears after inspection",
 test("original and post-preparation inspections include case variants", (t) => {
   const f = setupLinked(t, { tracked: "original" });
   f.git("config", "core.ignoreCase", "true");
-  const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
-  const inspections = [doc.match(/^1\. .*/m)?.[0], doc.match(/依存関係を用意する。.*/)?.[0]];
-  for (const [i, root] of [f.source, f.cwd].entries()) {
+  for (const root of [f.source, f.cwd]) {
     caseVariant(root);
-    const inspection = inspections[i];
-    assert.ok(inspection);
-    const commands = [...inspection.matchAll(/`git ([^`]*status[^`]*)`/g)];
-    assert.equal(commands.length, 2);
-    for (const command of commands) assert.match(f.git("-C", root, ...command[1].split(" ")), /\?\? TRACKED/);
+    const variant = f.inspect(root).find((row) => row.path === "TRACKED");
+    assert.deepEqual(variant, { path: "TRACKED", index: "??", head: "??" });
   }
 });

@@ -24,20 +24,15 @@ test("initial inspection excludes a dirty submodule configured to ignore changes
   writeFileSync(join(f.source, "nested", "chosen"), "private");
   assert.equal(git("--no-optional-locks", "status", "--porcelain", "-uall"), "");
   assert.match(git("--no-optional-locks", "status", "--porcelain", "-uall", "--ignore-submodules=none"), / M nested/);
-  const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
-  const inspection = doc.match(/^1\. `git ([^`]+)`/m);
-  assert.ok(inspection);
   const index = join(f.source, ".git/index");
   const before = readFileSync(index);
-  assert.match(git(...inspection[1].split(" ")), / M nested/);
+  assert.equal(f.inspect(f.source).find((row) => row.path === "nested")?.index, " M");
   assert.match(git("sweep-status"), / M nested/);
   assert.deepEqual(readFileSync(index), before);
 
   writeFileSync(join(f.cwd, "nested", "chosen"), "unintended");
   assert.equal(f.git("--no-optional-locks", "status", "--porcelain", "-uall"), "");
-  const preparation = doc.match(/依存関係を用意する。.*?`git ([^`]*status[^`]*)`/);
-  assert.ok(preparation);
-  assert.match(f.git(...preparation[1].split(" ")), / M nested/);
+  assert.equal(f.inspect(f.cwd).find((row) => row.path === "nested")?.index, " M");
 });
 
 test("tree and publish reject a dirty submodule configured to ignore changes", (t) => {

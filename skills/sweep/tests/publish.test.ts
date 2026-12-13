@@ -161,9 +161,8 @@ test("the initial inspection records dirty files without refreshing the original
   utimesSync(join(f.source, "mode"), old, old);
   const index = join(f.source, ".git/index");
   const before = readFileSync(index);
-  const inspection = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8").match(/^1\. `git ([^`]+)`/m);
-  assert.ok(inspection);
-  assert.equal(f.git(...inspection[1].split(" ")), "MM src/i.ts\n?? private");
+  const changes = f.cli(0, "inspect").excluded;
+  assert.deepEqual(changes.map(({ path, index }: { path: string; index: string }) => [path, index]), [["src/i.ts", "MM"], ["private", "??"]]);
   assert.deepEqual(readFileSync(index), before);
 });
 
@@ -176,11 +175,8 @@ test("the initial inspection excludes hidden tracked edits without changing the 
   const index = join(f.source, ".git/index");
   const before = readFileSync(index);
   assert.equal(f.git("--no-optional-locks", "status", "--porcelain", "-uall"), "MM src/i.ts\n?? private");
-  const inspection = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8").match(/^1\. .*`git ([^`]*ls-files[^`]*)`/m);
-  assert.ok(inspection);
-  const entries = f.git(...inspection[1].split(" ")).split("\0");
-  const excluded = entries.filter((entry) => /^[a-zS] /.test(entry)).map((entry) => entry.slice(2));
-  assert.deepEqual(excluded, ["mode", "old"]);
+  const changes = f.cli(0, "inspect").excluded;
+  assert.deepEqual(changes.filter((row: { flag?: string }) => row.flag).map((row: { path: string }) => row.path), ["mode", "old"]);
   assert.deepEqual(readFileSync(index), before);
 });
 
@@ -953,10 +949,12 @@ exit 1`);
 });
 
 test("post-commit output exceeding the buffer reports the commit left on the branch", (t) => {
-  const f = setup(t);
+  const f = initialize(t);
+  f.begin();
+  f.write("-z", "after\n");
   f.hook("post-commit", `echo "post-commit diagnostic" >&2
 bun -e 'process.stderr.write("x".repeat(2000000))'`);
-  const failure = f.cli(1, ...f.prepare("[id].ts"));
+  const failure = f.cli(1, ...f.prepare("../-z"));
   assert.equal(failure.stage, "commit");
   assert.match(failure.detail, /post-commit diagnostic/);
   assert.match(failure.detail, /truncated/i);

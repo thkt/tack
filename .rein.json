@@ -44,33 +44,43 @@
       "tests": ["skills/implement/tests/workflow-contract.test.js"]
     },
     {
-      "inputs": ["skills/sweep/SKILL.md", "skills/sweep/scripts/publish.ts"],
-      "tests": ["skills/sweep/tests/publish-contract.test.ts", "skills/sweep/tests/publish.test.ts"]
+      "inputs": ["skills/sweep/SKILL.md", "skills/sweep/scripts/publish.ts", "skills/sweep/scripts/git-sweep-status"],
+      "tests": [
+        "skills/sweep/tests/publish-contract.test.ts",
+        "skills/sweep/tests/publish.test.ts",
+        "skills/sweep/tests/review-hidden-hook-status.test.ts",
+        "skills/sweep/tests/review-uninitialized-submodule.test.ts",
+        "skills/sweep/tests/review-status-root-newline.test.ts",
+        "skills/sweep/tests/review-status-tempdir.test.ts",
+        "skills/sweep/tests/review-case-collision.test.ts",
+        "skills/sweep/tests/lenses.test.ts",
+        "skills/sweep/tests/review-assume-unchanged.test.ts",
+        "skills/sweep/tests/review-original-submodule.test.ts",
+        "skills/sweep/tests/review-nested-assume-unchanged.test.ts",
+        "skills/sweep/tests/review-preparation-nested-index.test.ts",
+        "skills/sweep/tests/review-preparation-nested-status.test.ts",
+        "skills/sweep/tests/review-preparation-stat.test.ts",
+        "skills/sweep/tests/review-original-replacement.test.ts",
+        "skills/sweep/tests/review-original-filemode.test.ts",
+        "skills/sweep/tests/review-original-mode.test.ts",
+        "skills/sweep/tests/review-symlink-mode.test.ts"
+      ]
     },
     {
       "inputs": ["skills/sweep/scripts/publish.ts"],
       "tests": [
-        "skills/sweep/tests/review-uninitialized-submodule.test.ts",
         "skills/sweep/tests/review-checkout-whitespace.test.ts",
-        "skills/sweep/tests/review-nested-assume-unchanged.test.ts",
         "skills/sweep/tests/review-preflight-head-report.test.ts",
         "skills/sweep/tests/review-detached-head-report.test.ts",
         "skills/sweep/tests/review-preflight-renamed-head.test.ts",
-        "skills/sweep/tests/review-recreated-branch-at-commit.test.ts",
         "skills/sweep/tests/review-checkout-commit.test.ts",
-        "skills/sweep/tests/review-recreated-commit-branch.test.ts",
-        "skills/sweep/tests/review-renamed-checkout.test.ts",
         "skills/sweep/tests/review-checkout-rename.test.ts",
-        "skills/sweep/tests/review-renamed-commit.test.ts",
         "skills/sweep/tests/review-deleted-directory.test.ts",
         "skills/sweep/tests/review-body-final-newline.test.ts",
         "skills/sweep/tests/review-body-nul.test.ts",
-        "skills/sweep/tests/review-original-submodule.test.ts",
         "skills/sweep/tests/review-selected-index.test.ts",
-        "skills/sweep/tests/review-hidden-hook-status.test.ts",
         "skills/sweep/tests/review-split-index.test.ts",
         "skills/sweep/tests/review-failure-status.test.ts",
-        "skills/sweep/tests/review-case-collision.test.ts",
         "skills/sweep/tests/invalid-base.test.ts",
         "skills/sweep/tests/replacement-base.test.ts",
         "skills/sweep/tests/review-replace.test.ts",
@@ -92,14 +102,8 @@
         "skills/sweep/tests/review-tree-checkout-change.test.ts",
         "skills/sweep/tests/review-start-index-hook.test.ts",
         "skills/sweep/tests/review-unborn-branch.test.ts",
-        "skills/sweep/tests/review-original-replacement.test.ts",
-        "skills/sweep/tests/review-hook-output.test.ts",
-        "skills/sweep/tests/review-original-filemode.test.ts",
-        "skills/sweep/tests/review-original-mode.test.ts",
-        "skills/sweep/tests/review-symlink-mode.test.ts",
         "skills/sweep/tests/review-filemode.test.ts",
         "skills/sweep/tests/review-unreadable-directory.test.ts",
-        "skills/sweep/tests/review-assume-unchanged.test.ts",
         "skills/sweep/tests/review-index-descendant.test.ts",
         "skills/sweep/tests/review-pre-push-rename.test.ts",
         "skills/sweep/tests/review-successful-push-rename.test.ts",
@@ -107,23 +111,6 @@
         "skills/sweep/tests/review-push-source.test.ts",
         "skills/sweep/tests/review-tracking-main.test.ts",
         "skills/sweep/tests/review-tracking-tag.test.ts"
-      ]
-    },
-    {
-      "inputs": ["skills/sweep/SKILL.md", "skills/sweep/scripts/git-sweep-status"],
-      "tests": [
-        "skills/sweep/tests/review-hidden-hook-status.test.ts",
-        "skills/sweep/tests/review-uninitialized-submodule.test.ts",
-        "skills/sweep/tests/review-status-root-newline.test.ts",
-        "skills/sweep/tests/review-status-tempdir.test.ts",
-        "skills/sweep/tests/review-case-collision.test.ts",
-        "skills/sweep/tests/lenses.test.ts",
-        "skills/sweep/tests/review-assume-unchanged.test.ts",
-        "skills/sweep/tests/review-original-submodule.test.ts",
-        "skills/sweep/tests/review-nested-assume-unchanged.test.ts",
-        "skills/sweep/tests/review-preparation-nested-index.test.ts",
-        "skills/sweep/tests/review-preparation-nested-status.test.ts",
-        "skills/sweep/tests/review-preparation-stat.test.ts"
       ]
     },
     {

@@ -13,10 +13,7 @@ test("initial inspection excludes an executable-only original edit", (t) => {
   const index = join(f.source, ".git/index");
   const before = readFileSync(index);
   assert.match(git("--no-optional-locks", "-c", "core.fileMode=true", "status", "--porcelain", "-uall"), / M mode/);
-  const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
-  const inspection = doc.match(/^1\. `git ([^`]+)`/m);
-  assert.ok(inspection);
-  const status = git(...inspection[1].split(" "));
+  const changes = f.inspect(f.source);
   assert.deepEqual(readFileSync(index), before);
-  assert.match(status, / M mode/);
+  assert.deepEqual(changes, [{ path: "mode", index: " M", head: " M" }]);
 });

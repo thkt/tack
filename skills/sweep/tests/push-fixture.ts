@@ -54,7 +54,12 @@ esac
   cwd = worktree;
   const tree = (...paths: string[]) => run("tree", target, base, ...paths);
   const remote = (...args: string[]) => git("--git-dir", bare, ...args);
-  return { git, remote, cwd, source, branch, base, tree, target, run, dir };
+  const inspect = (path: string): { path: string; index?: string; head?: string; flag?: string }[] => {
+    const result = spawnSync(process.execPath, [script, "inspect"], { cwd: path, env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return JSON.parse(result.stdout).excluded;
+  };
+  return { git, remote, cwd, source, branch, base, tree, target, run, dir, inspect };
 }
 
 export function setupPush(t: TestContext, stale = false) {

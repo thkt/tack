@@ -11,7 +11,6 @@ import {
   publishedOnce,
   withPulls,
   matchingPull,
-  FEATURE_TITLE,
   ISSUE_REPLY,
   digestOf,
   fixture,
@@ -83,7 +82,8 @@ test("agree rejects a missing record or invalid Issue and leaves launch.json as 
 
   const cases: [string, Record<string, unknown> | null][] = [
     ["issue-unreadable", null],
-    ["issue-unreadable", { number: ISSUE, title: FEATURE_TITLE, state: "OPEN" }],
+    ["issue-unreadable", { ...CHANGED_BODY, url: "https://github.com/owner/repo/pull/42" }],
+    ["issue-unreadable", { ...ISSUE_REPLY, body: undefined }],
     ["issue-empty", { ...CHANGED_BODY, body: "" }],
     ["issue-untyped", { ...CHANGED_BODY, title: "No type" }],
     ["issue-not-open", { ...CHANGED_BODY, state: "CLOSED" }],

@@ -73,7 +73,7 @@ export const writeLaunch = (path: string, value: unknown): void => writeFileSync
 
 export const gateAt = (worktree: string): GateLocation | null => (existsSync(worktree) ? gateLocation(worktree) : null);
 
-export const openIssueOf = (issue: number, repository: string, repo: string, purpose: "preparation" | "start" = "preparation"): { found: ViewedIssue; type: string } | Problem => {
+export const openIssueOf = (issue: number, repository: string, repo: string, purpose?: "start"): { found: ViewedIssue; type: string } | Problem => {
   const found = viewIssue(issue, repository, repo, purpose);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   const draft = openDraftOf(issue, found);
@@ -86,7 +86,7 @@ export const digestOf = ({ title, body, state }: Record<string, unknown>): strin
   createHash("sha256").update(JSON.stringify([title, body, state])).digest("hex");
 
 export const agreedIssueOf = ({ issue, repository, issue_digest }: Launch, worktree: string): { found: ViewedIssue } | Problem => {
-  const found = viewIssue(issue, repository, worktree, "agreement");
+  const found = viewIssue(issue, repository, worktree);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   if (digestOf(found) === issue_digest) return { found };
   const detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;

@@ -5,11 +5,10 @@ import { shaped, committed, publishedReady, PR_URL, headOf, IMPLEMENTED, ISSUE_R
 
 useLaunchFixture();
 
-const issue = { ...ISSUE_REPLY, url: "https://github.com/owner/repo/issues/42" };
 const fresh = () => {
   const f = fixture();
   refusing(f, "claude");
-  fakeGh(f, { ...issue, comments: [] });
+  fakeGh(f, { ...ISSUE_REPLY, comments: [] });
   return f;
 };
 
@@ -26,14 +25,14 @@ const clean = (f: Fixture) => fakeRounds(f, { implement: [IMPLEMENTED], self: [{
 test("start refuses a PR or an Issue from another repository with the same number", () => {
   const f = fresh();
   for (const url of ["https://github.com/owner/repo/pull/42", "https://github.com/other/repo/issues/42"]) {
-    fakeGh(f, { ...issue, comments: [], url });
+    fakeGh(f, { ...ISSUE_REPLY, comments: [], url });
     assertStopped(run(f, ["start", "42", "--repo", f.repo]), "issue-unreadable");
   }
 });
 
 test("start shows comments before preparation and refuses another repository or changed agreement", () => {
   const f = fresh();
-  fakeGh(f, { ...issue, comments: [{ body: "decision" }] });
+  fakeGh(f, { ...ISSUE_REPLY, comments: [{ body: "decision" }] });
   assertStopped(run(f, ["start", "https://github.com/other/repo/issues/42", "--repo", f.repo]), "repository-mismatch");
   const plan = start(f);
   for (const flag of ["--require-check", "--capture"]) assert.ok(instruction(plan).includes(flag));
@@ -44,7 +43,7 @@ test("start shows comments before preparation and refuses another repository or 
   assert.deepEqual(plan.citable_lines, ISSUE_REPLY.body.split("\n").filter(line => line.startsWith("- ")));
   assert.match(instruction(plan), /CI だけ.*戻さない/);
   assert.equal(existsSync(worktreeOf(f)), false);
-  fakeGh(f, { ...issue, comments: [{ body: "revised" }] });
+  fakeGh(f, { ...ISSUE_REPLY, comments: [{ body: "revised" }] });
   assertStopped(run(f, args(plan)), "confirmation-mismatch");
   assert.equal(existsSync(worktreeOf(f)), false);
 });

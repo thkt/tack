@@ -209,6 +209,18 @@ test("implement stops with not-prepared in a worktree that prepare did not set u
   assert.ok(!existsSync(join(f.logs, "cwd")), "claude is not started");
 });
 
+test("an unchanged digest cannot authorize a different or unverifiable Issue", () => {
+  const f = prepared();
+  const before = launchRecord(worktreeOf(f));
+  fakeRounds(f, { implement: [IMPLEMENTED] });
+  for (const change of [{ number: 43 }, { number: undefined }, { url: "https://github.com/owner/repo/pull/42" }, { url: "https://github.com/owner/repo/issues/43" }]) {
+    fakeGh(f, { ...ISSUE_REPLY, ...change });
+    assertStopped(run(f, { action: "implement", worktree: worktreeOf(f) }), "issue-unreadable");
+    assert.deepEqual(roundCalls(f), []);
+    assert.deepEqual(launchRecord(worktreeOf(f)), before);
+  }
+});
+
 test("implement stops with requirements-changed, starts no claude, and keeps launch.json when the body, title, or state changed after prepare", () => {
   const changes: [string, Record<string, unknown>][] = [
     ["body", CHANGED_BODY],

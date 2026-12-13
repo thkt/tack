@@ -59,7 +59,7 @@ import {
 useLaunchFixture();
 
 const notAcceptedDetail = (f: Fixture, action: string): string =>
-  `run would call ${action} next for ${worktreeOf(f)}, so the current working tree has no accepted review against the agreed Issue. Call run first.`;
+  `run would call ${action} next for ${worktreeOf(f)}, so the current working tree has no accepted review against the agreed Issue. Resume the worktree first.`;
 
 test("publishable on a worktree whose reviewed tree is one commit on the base succeeds with the twelve publish fields in order, starts no claude, and keeps launch.json and HEAD", () => {
   const f = committed();
@@ -99,8 +99,8 @@ function assertBothStop(f: Fixture, reason: string, env: Record<string, string> 
   const path = join(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "agent-gate"), "launch.json");
   const record = () => existsSync(path) ? readFileSync(path, "utf8") : null;
   const before = record();
-  const check = (action: string) => {
-    const out = assertStopped(run(f, [action, "--worktree", worktree], env), reason);
+  const check = (action: "publishable" | "published") => {
+    const out = assertStopped(run(f, { action, worktree }, env), reason);
     assert.equal(out.action, action);
     assert.equal(record(), before, reason);
     return out;

@@ -5,6 +5,10 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   ASSET_A,
+  fakePublishGh,
+  ghCallsOf,
+  onOrigin,
+  run,
   ASSET_B,
   BRANCH,
   CLIP,
@@ -12,14 +16,12 @@ import {
   LIST,
   PNG,
   captureAt,
-  CLEAN,
-  fakeReviewer,
   git,
+  reused,
   review,
   PR_URL,
   SCREEN,
   assertStopped,
-  bodyFileOf,
   bodyText,
   bothAttached,
   capturedAndReviewed,
@@ -36,8 +38,12 @@ import {
   commitChange,
   publishable,
   published,
+  publishedOnce,
+  planCapture,
+  WRITE_PNG,
   publicationsOf,
   rewriteLaunch,
+  rewriteLastIndependent,
   sha256,
   twoMedia,
   videoAttached,
@@ -52,29 +58,6 @@ useLaunchFixture();
 
 const WRITE_TWO_PNGS = 'cp "$LOGS/shot.png" "$last/list.png"\ncp "$LOGS/shot.png" "$last/more.png"\nexit 0\n';
 
-const mediaBody = (commit: string, media: string[]): string =>
-  `${[
-    "Closes #42",
-    "## Changes and rationale",
-    "code reason",
-    "## Requirements coverage",
-    "requirements reason",
-    "## Verification and unverified items",
-    `Target commit: ${commit}`,
-    `launch.ts: the target commit holds the tree that the last review round accepted. Self review: accepted. Independent review: accepted.`,
-    "tests reason",
-    "## Documents and sources",
-    "documentation reason",
-    "## Media",
-    ...media.flatMap((path) => [`\`${path}\``, `![${path}](${path})`]),
-    "## Remaining work and owners",
-    "When this body was written, the draft publication, CI, the body and media checks, the switch to ready, and human approval were not complete.",
-    "- Assigned AI: publish this PR as a draft and confirm that every check reported on the same head succeeds, and that at least one check is reported.",
-    "- Assigned AI: confirm on the PR page that each attachment displays or plays and matches the reviewed capture (rendered_media_check).",
-    "- Assigned AI: compare the latest public body with the Issue, the target commit, the accepted review, and the verification results (published_body_check). After confirming the body, the media, and CI on the same head, recheck, switch to ready, and read it back (mark_ready). Keep the draft while anything is unconfirmed.",
-    "- Human: decide any change to requirements or permissions, and decide review, approval, and merge.",
-  ].join("\n\n")}\n`;
-
 const mismatchDetail = (names: string): string =>
   `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}. Show the differences to a human. Do not overwrite or repost.`;
 
@@ -84,24 +67,16 @@ function bodyOut(f: Fixture): Record<string, unknown> {
   return outputOf(result);
 }
 
-test("with one media, body puts the Media section between the documents and the remaining work, changes the three places of the remaining work, and prints the path as media", () => {
-  const f = withMedia();
-  const text = bodyText(f);
-  assert.equal(text, mediaBody(headOf(f), [LIST]));
-  assert.deepEqual(bodyOut(f).media, [LIST]);
-});
-
-test("with an image and a video, body lists both in filename order, and the video has the same reference as the image", () => {
-  const f = twoMedia();
-  assert.equal(bodyText(f), mediaBody(headOf(f), [CLIP, LIST]));
-  assert.deepEqual(bodyOut(f).media, [CLIP, LIST]);
-});
-
-test("without a capture, and with a commit that adds or changes no media, body is the body without media and media is empty", () => {
-  const none = committed();
-  assert.equal(bodyText(none), expectedBody({ commit: headOf(none) }));
-  assert.deepEqual(bodyOut(none).media, []);
-});
+for (const [build, media] of [[committed, []], [withMedia, [LIST]], [twoMedia, [CLIP, LIST]]] as const) {
+  test(`body and its ordered media list agree for ${media.join(", ") || "no capture"}`, () => {
+    const f = build();
+    const commit = headOf(f);
+    const out = bodyOut(f);
+    assert.equal(out.commit, commit);
+    assert.deepEqual(out.media, media);
+    assert.equal(out.body, expectedBody({ commit, media }));
+  });
+}
 
 test("pre-existing product media are left untouched and not attached", () => {
   const f = capturing();
@@ -113,17 +88,76 @@ test("pre-existing product media are left untouched and not attached", () => {
   commitChange(f);
   capturedAndReviewed(f);
   assert.ok(existsSync(join(worktreeOf(f), "capture-media", "old.png")));
-  assert.deepEqual(bodyOut(f).media, ["capture-media/list.png"]);
+  assert.deepEqual(bodyOut(f).media, [LIST]);
 });
 
-function publishedWithMedia(): Fixture {
+const publishedWithMedia = reused("publishedWithMedia", () => {
   const f = withMedia();
-  const attached = imageAttached(bodyText(f), "capture-media/list.png", ASSET_A);
+  const attached = imageAttached(bodyText(f), LIST, ASSET_A);
   withPulls(f, [matchingPull(f, { body: attached })]);
   const result = published(f);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   return f;
+});
+
+function draftWithBody(f: Fixture, body: string) {
+  fakePublishGh(f);
+  onOrigin(f, headOf(f), { number: 9, body });
+  const env = { PLAYWRIGHT_BROWSERS_PATH: join(f.logs, "no-browser") };
+  return (mediaChecked?: string) => run(f, { action: "ready", worktree: worktreeOf(f), mediaChecked }, env);
 }
+
+test("ready refuses an older PR without the capture reviewed on the same commit", () => {
+  const f = publishedOnce();
+  const commit = headOf(f);
+  const body = bodyText(f);
+  writeFileSync(join(f.logs, "shot.png"), PNG);
+  planCapture(f);
+  fakeCapture(f, WRITE_PNG);
+  capturedAndReviewed(f);
+  assert.equal(headOf(f), commit);
+  assert.deepEqual(bodyOut(f).media, [LIST]);
+  const ready = draftWithBody(f, body);
+  assertStopped(ready(), "media-mismatch", "ask");
+  assert.deepEqual(ghCallsOf(f, "ready"), []);
+});
+
+test("a manual media confirmation does not carry over to a new shot with the same name", () => {
+  const f = publishedWithMedia();
+  const body = imageAttached(bodyText(f), LIST, ASSET_A);
+  const ready = draftWithBody(f, body);
+  const stopped = assertStopped(ready(), "media-unverified");
+  planCapture(f, "export default async () => {}");
+  writeFileSync(join(f.logs, "shot.png"), Buffer.concat([PNG, Buffer.from("new")]));
+  capturedAndReviewed(f);
+  assertStopped(ready(String(stopped.confirmation)), "media-confirmation-mismatch");
+  assert.deepEqual(ghCallsOf(f, "ready"), []);
+});
+
+test("a Media heading in a handoff does not require a browser", () => {
+  const f = committed();
+  rewriteLastIndependent(f, review => ({ ...review, handoff: ["Check these headings\n## Media\nwhen writing docs"] }));
+  const body = bodyText(f);
+  assert.ok(body.includes("\n## Media\n"));
+  withPulls(f, [matchingPull(f, { body })]);
+  assert.equal(published(f).status, 0);
+  const ready = draftWithBody(f, body);
+  assert.equal(outputOf(ready()).switched, true);
+});
+
+test("ready keeps media drafts blocked until the exact published body is checked", () => {
+  const f = publishedWithMedia();
+  const body = imageAttached(bodyText(f), LIST, ASSET_A);
+  const ready = draftWithBody(f, body);
+  assertStopped(ready(sha256(body)), "media-confirmation-mismatch");
+  const stopped = assertStopped(ready(), "media-unverified", "verify");
+  assert.equal(stopped.commit, headOf(f));
+  assert.equal(stopped.url, PR_URL);
+  assertStopped(ready(sha256(body + "old")), "media-confirmation-mismatch");
+  assert.equal(run(f, ["resume", worktreeOf(f), "--verify", "a".repeat(64), "--media-checked", ""]).status, 2);
+  assert.deepEqual(ghCallsOf(f, "ready"), []);
+  assert.equal(outputOf(ready(String(stopped.confirmation))).switched, true);
+});
 
 test("on a stacked commit, body lists every media added from the base to HEAD in filename order", () => {
   const f = publishedWithMedia();
@@ -132,14 +166,15 @@ test("on a stacked commit, body lists every media added from the base to HEAD in
   fakeCapture(f, WRITE_TWO_PNGS);
   capturedAndReviewed(f);
   const out = bodyOut(f);
-  assert.deepEqual(out.media, ["capture-media/list.png", "capture-media/more.png"]);
+  assert.deepEqual(out.media, [LIST, "capture-media/more.png"]);
 });
 
-test("with a media path that has a space, body and published stop with media-path-unsupported, and body writes no file", () => {
+test("with a media path that has a space, body and published stop with media-path-unsupported, and no body is returned", () => {
   const f = withMedia('cp "$LOGS/shot.png" "$last/my shot.png"\nexit 0\n');
   const detail = 'The media path "capture-media/my shot.png" has a character that launch.ts does not write into a pull request body.';
-  assert.equal(assertStopped(writeBody(f), "media-path-unsupported").detail, detail);
-  assert.ok(!existsSync(bodyFileOf(f)));
+  const stopped = assertStopped(writeBody(f), "media-path-unsupported");
+  assert.equal(stopped.detail, detail);
+  assert.ok(!("body" in stopped));
   withPulls(f, [matchingPull(f, { body: "anything\n" })]);
   assert.equal(assertStopped(published(f), "media-path-unsupported").detail, detail);
 });
@@ -199,7 +234,7 @@ test("publishable on a stacked commit compares the pull request body with the di
   const f = publishedWithMedia();
   const [publication] = publicationsOf(f);
   const first = String(publication.commit);
-  const attached = imageAttached(bodyText(f), "capture-media/list.png", ASSET_A);
+  const attached = imageAttached(bodyText(f), LIST, ASSET_A);
   assert.equal(publication.body_digest, sha256(attached));
   writeFileSync(join(worktreeOf(f), "notes.md"), "notes\n");
   commitChange(f);
@@ -222,26 +257,17 @@ test("changing a reviewed image outside Git stops body generation", () => {
   assertStopped(writeBody(f), "not-accepted");
 });
 
-test("a legacy capture can supply committed media only on its successfully installed tree", () => {
+test("committed media cannot replace a reviewed capture", () => {
   const f = committed();
   const root = worktreeOf(f);
   mkdirSync(join(root, "capture-media"));
   writeFileSync(join(root, LIST), PNG);
   commitChange(f);
-  const tree = git(root, "rev-parse", "HEAD^{tree}");
-  const record = (outcome: string, installed: string) =>
-    rewriteLaunch(f, stored => ({ ...stored, captures: [{ n: 1, outcome, installed }] }));
-  record("passed", tree);
-  fakeReviewer(f, CLEAN);
-  assert.equal(outputOf(review(f)).verdict, "accepted");
-  assert.deepEqual(bodyOut(f).media, [LIST]);
-  withPulls(f, [matchingPull(f, { body: bodyText(f) })]);
-  const missing = assertStopped(published(f), "media-unattached", "verify");
-  assert.match((missing.next as { instruction: string }).instruction, /--attach/);
-  record("failed", tree);
+  const installed = git(root, "rev-parse", "HEAD^{tree}");
+  rewriteLaunch(f, stored => ({ ...stored, captures: [{ n: 1, outcome: "passed", installed }] }));
+  assertStopped(review(f), "not-captured");
   assertStopped(writeBody(f), "not-accepted");
-  record("passed", "a".repeat(40));
-  assertStopped(writeBody(f), "not-accepted");
+  assert.ok(existsSync(join(root, LIST)));
 });
 
 test("body accepts Playwright's default video filename", () => {

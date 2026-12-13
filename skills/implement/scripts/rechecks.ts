@@ -1,8 +1,8 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
-import { guide, objectOf, outputOf, type Problem } from "./launch-state.ts";
+import { recoverWith, objectOf, outputOf, type Problem } from "./launch-state.ts";
 import { introducedMatches, type Judgment, type Match, runProof } from "./proof.ts";
-import { type Found, isInScope, pathOfHeader } from "./scope.ts";
+import { type Found, pathOfHeader, splitByScope } from "./scope.ts";
 import { type ProofField, proofOf } from "./treatments.ts";
 
 export type RecheckState = "fixed" | "open" | "unrunnable";
@@ -84,7 +84,7 @@ export const suppressionOf = (root: string, earlier: unknown, now: string): Prob
   if (found.length === 0) return null;
   return {
     reason: "proof-suppressed",
-    next: guide("ask", "証明を抑制した変更なら人が戻してから run。誤検出なら人が引き取るか implement --fresh。"),
+    next: recoverWith(root, "fresh", "証明を抑制した変更なら人が戻してから再開する。誤検出で人が実装・レビュー記録の破棄を選んだ場合だけ新しく始める。"),
     detail: `After the last review round, the change made what can silence a proof: ${found.join("; ")}.`,
   };
 };
@@ -118,19 +118,6 @@ const IN_SCOPE_GONE = "The matches of the proof on the changed lines and in the 
 const inScopeSentence = (remaining: Match[]): string =>
   `The ast-grep proof that made the finding required still has ${remaining.length} match${remaining.length === 1 ? "" : "es"} on the changed lines or in the functions that contain them, or that the base commit did not have, on the current tree: ${remaining.map(({ file, line, text }) => `${file}:${line}: ${JSON.stringify(text)}`).join("; ")}.`;
 
-const inScopeRecheck = (key: string, entry: Record<string, unknown>, now: Judgment, found: Found): Recheck => {
-  if ("failed" in found) {
-    return { key, state: "unrunnable", current: now, reason: `launch.ts could not find the changed lines and the functions that contain them: ${found.failed}` };
-  }
-  const matches = now.verdict === "fails" ? (now.matches ?? []) : [];
-  const inScope = matches.filter((match) => isInScope(found.scope, match));
-  const introduced = new Set(introducedMatches(baseMatchesOf(entry.base), matches));
-  const remaining = matches.filter((match) => introduced.has(match) || inScope.includes(match));
-  const split = { in_scope: inScope, out_of_scope: matches.filter((match) => !inScope.includes(match)) };
-  if (remaining.length === 0) return { key, state: "fixed", current: now, reason: IN_SCOPE_GONE, ...split };
-  return { key, state: "open", current: now, reason: inScopeSentence(remaining), ...split };
-};
-
 const isScoped = (entry: Record<string, unknown>): boolean => entry.basis === "in-scope" && Array.isArray(entry.in_scope);
 
 export const recheckOf = async (entry: Record<string, unknown>, now: Judgment, scope: () => Promise<Found>): Promise<Recheck> => {
@@ -138,10 +125,21 @@ export const recheckOf = async (entry: Record<string, unknown>, now: Judgment, s
   if (now.verdict === "unrunnable") return { key, state: "unrunnable", current: now, reason: now.reason };
   if (now.verdict === "passes") return { key, state: "fixed", current: now, reason: PASSES_NOW, ...(isScoped(entry) ? { out_of_scope: [] } : {}) };
   if (objectOf(entry.proof)?.kind === "test") return { key, state: "open", current: now, reason: TEST_FAILS_NOW };
-  if (isScoped(entry)) return inScopeRecheck(key, entry, now, await scope());
   const base = baseMatchesOf(entry.base);
+  const matches = now.matches ?? [];
+  if (isScoped(entry)) {
+    const found = await scope();
+    if ("failed" in found) {
+      return { key, state: "unrunnable", current: now, reason: `launch.ts could not find the changed lines and the functions that contain them: ${found.failed}` };
+    }
+    const split = splitByScope(found.scope, matches);
+    const required = new Set([...split.in_scope, ...introducedMatches(base, matches)]);
+    const remaining = matches.filter(match => required.has(match));
+    if (remaining.length === 0) return { key, state: "fixed", current: now, reason: IN_SCOPE_GONE, ...split };
+    return { key, state: "open", current: now, reason: inScopeSentence(remaining), ...split };
+  }
   const madeRequired = introducedMatches(base, matchesOf(entry.current)).length > 0;
-  const remaining = madeRequired ? introducedMatches(base, now.matches ?? []) : (now.matches ?? []);
+  const remaining = madeRequired ? introducedMatches(base, matches) : matches;
   if (remaining.length === 0) return { key, state: "fixed", current: now, reason: INTRODUCED_GONE };
   return { key, state: "open", current: now, reason: remainingSentence(remaining) };
 };

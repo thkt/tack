@@ -121,7 +121,7 @@ test("repair starts claude in the worktree resuming the implement session withou
 test("repair passes --model to claude", () => {
   const f = rejected();
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
-  assert.equal(repair(f, "--model", "sonnet").status, 0);
+  assert.equal(repair(f, { model: "sonnet" }).status, 0);
   assert.equal(flagValue(readFileSync(join(f.logs, "repair-args"), "utf8").split("\n"), "--model"), "sonnet");
 });
 
@@ -218,7 +218,7 @@ test("repair after a new rejected review is round 2 and leaves two records in re
 test("repair stops with not-prepared, not-implemented, not-reviewed, or nothing-to-repair, starts no claude, and keeps launch.json", () => {
   const unprepared = fixture();
   fakeRepairer(unprepared, REPAIR_REPLY);
-  assertStopped(run(unprepared, ["repair", "--worktree", unprepared.repo]), "not-prepared");
+  assertStopped(run(unprepared, { action: "repair", worktree: unprepared.repo }), "not-prepared");
   assert.equal(repairCalls(unprepared), 0);
 
   const prepared = fixture();

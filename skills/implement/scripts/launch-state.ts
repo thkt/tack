@@ -15,21 +15,30 @@ export const SIDES = ["self", "independent"] as const;
 
 export type Side = (typeof SIDES)[number];
 
-type Action = "ask" | "run" | "inspect" | "retry" | "preflight" | "prepare" | "scoping" | "review" | "body" | "ready" | "report" | "verify";
-export const guide = (action: Action, instruction: string) => ({ action, instruction });
+type Action = "start" | "resume" | "ask" | "retry" | "scoping" | "report" | "verify";
+export const guide = (action: Action, instruction: string, args?: string[]) => ({ action, instruction, args });
 export type Problem = { reason: string; detail: string; next?: ReturnType<typeof guide> };
 export type Result = Record<string, unknown> & { ok: boolean; next?: Problem["next"] };
-export const runNext = guide("run", "run に次の操作を選ばせる。");
+export const resumeWith = (worktree: string, instruction = "同じ worktree で再開する。", ...args: string[]) =>
+  guide("resume", instruction, ["resume", worktree, ...args]);
+export type Recovery = "review" | "repair" | "continue" | "capture" | "fresh" | "published";
+export const recoverWith = (worktree: string, step: Recovery, instruction: string, action: "ask" | "verify" | "resume" = "ask", ...flags: string[]) =>
+  guide(action, instruction, ["resume", worktree, "--recover", step, ...flags]);
 export const retryRead = guide("retry", "対象・認証・通信と応答を確認し、原因を解消してから呼び直す。");
-export const retryCommit = guide("run", "Git の出力を人に示し、原因解消後に run で commit をやり直す。");
+export const retryCommit = (worktree: string) => resumeWith(worktree, "Git の出力を人に示し、原因解消後に再開して commit をやり直す。");
 
-export interface Launch {
+export interface Restrictions {
+  capture_required?: boolean;
+  no_publish?: boolean;
+  check_required?: boolean;
+}
+
+export interface Launch extends Restrictions {
   issue: number;
   repository: string;
   branch: string;
   base: string;
   base_branch: string;
-  capture_required?: boolean;
   issue_digest: string;
 }
 
@@ -104,8 +113,8 @@ export const viewIssue = (issue: number, repository: string, fields: string, cwd
   return found as ViewedIssue;
 };
 
-export const openIssueOf = (issue: number, repository: string, repo: string): { found: ViewedIssue; type: string } | Problem => {
-  const found = viewIssue(issue, repository, "number,title,body,state", repo);
+export const openIssueOf = (issue: number, repository: string, repo: string, comments = false): { found: ViewedIssue; type: string } | Problem => {
+  const found = viewIssue(issue, repository, comments ? "number,title,body,state,url,comments" : "number,title,body,state", repo);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   if (found.state !== "OPEN") return { reason: "issue-not-open", next: guide("scoping", "再オープンするか人に確認する。"), detail: `Issue #${issue} is ${found.state}, not OPEN.` };
   const draft = issueDraftOf(found.title, found.body);
@@ -120,7 +129,7 @@ export const agreedIssueOf = ({ issue, repository, issue_digest }: Launch, workt
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   if (digestOf(found) === issue_digest) return { found };
   const detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
-  return { reason: "requirements-changed", next: guide("verify", "Issue が OPEN で変更に合意済みなら agree → run。他は /scoping に戻す。"), detail };
+  return { reason: "requirements-changed", next: guide("verify", "Issue が OPEN で変更に合意済みなら start から合意を確認して再開。他は /scoping に戻す。"), detail };
 };
 
 const publishedCommitOf = (stored: Record<string, unknown>): string | null => {
@@ -153,12 +162,12 @@ export const uncommittedOf = (worktree: string): string | { unreadable: string }
 
 export const commitAll = (worktree: string, onto: string, message: () => string | Problem): Problem | null => {
   const head = runQuiet("git", ["rev-parse", "HEAD"], worktree);
-  if (head.status !== 0) return { reason: "commit-failed", next: retryCommit, detail: outputOf(head) };
+  if (head.status !== 0) return { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(head) };
   const said = head.stdout.trim() === onto ? message() : null;
   if (said !== null && typeof said !== "string") return said;
   for (const args of [["add", "-A"], said === null ? ["commit", "--amend", "--no-edit"] : ["commit", "-m", said]]) {
     const ran = runQuiet("git", args, worktree);
-    if (ran.status !== 0) return { reason: "commit-failed", next: retryCommit, detail: outputOf(ran) };
+    if (ran.status !== 0) return { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(ran) };
   }
   return null;
 };
@@ -194,7 +203,7 @@ export const worktreeStateOf = (worktree: string, stored: Record<string, unknown
 
 export const notDoneOf = (worktree: string, stored: Record<string, unknown>, launch: Launch, canContinue = true): Problem | null => {
   const state = worktreeStateOf(worktree, stored, launch);
-  return state.done ? null : { reason: "not-done", detail: state.detail, next: canContinue && !state.unreadable ? runNext : undefined };
+  return state.done ? null : { reason: "not-done", detail: state.detail, next: canContinue && !state.unreadable ? resumeWith(worktree) : undefined };
 };
 
 const REMOTE_LINE = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/;
@@ -264,7 +273,18 @@ const launchOf = (value: unknown): Launch | null => {
   const { issue, repository, branch, base, base_branch, issue_digest } = fields;
   if (!Number.isInteger(issue) || !nonEmpty(repository) || !nonEmpty(branch) || !nonEmpty(base) || !nonEmpty(base_branch)) return null;
   if (!isDigest(issue_digest)) return null;
-  return { issue: issue as number, repository, branch, base, base_branch, issue_digest, ...(fields.capture_required === true ? { capture_required: true } : {}) };
+  const session = objectOf(fields.implement)?.session_id;
+  if ((fields.provider !== undefined || nonEmpty(session)) && !isProvider(fields.provider)) return null;
+  if (nonEmpty(session) && fields.provider !== "claude" && implementStateOf(fields) === "finished" &&
+      !objectOf(objectOf(fields.thread_usage)?.[session])) return null;
+  const check = objectOf(listOf(fields, "checks").at(-1));
+  if (check?.outcome === "failed" && !nonEmpty(check.action)) return null;
+  const restrictions: Restrictions = {};
+  for (const key of ["no_publish", "check_required"] as const) {
+    if (fields[key] !== undefined && typeof fields[key] !== "boolean") return null;
+    if (fields[key]) restrictions[key] = true;
+  }
+  return { ...restrictions, issue: issue as number, repository, branch, base, base_branch, issue_digest, ...(fields.capture_required === true ? { capture_required: true } : {}) };
 };
 
 export type Provider = "claude" | "codex" | "agy";
@@ -274,7 +294,10 @@ export const PROVIDERS: readonly Provider[] = ["claude", "codex", "agy"];
 export const isProvider = (value: unknown): value is Provider => PROVIDERS.includes(value as Provider);
 
 export interface WorktreeCall {
+  runId?: string;
+  restrictions?: Restrictions;
   bodyDigest?: string;
+  mediaChecked?: string;
   worktree: string;
   model: string | undefined;
   effort: string | undefined;
@@ -302,7 +325,7 @@ export const preparedAt = (worktree: string): Prepared | null => {
 export const notPrepared = (worktree: string): Problem => ({
   reason: "not-prepared",
   detail: `${worktree} has no launch.json that prepare wrote.`,
-  next: guide("verify", "初回なら Phase 2 手順 1 の prepare から。既存作業の記録が読めない場合は再作成せず人に示す。"),
+  next: guide("verify", "初回なら start から。既存作業の記録が読めない場合は再作成せず人に示す。"),
 });
 
 type ImplementState = "none" | "unfinished" | "finished";
@@ -319,12 +342,10 @@ export const finishedSessionOf = (stored: Record<string, unknown>): string | nul
 export const notImplemented = (worktree: string, stored: Record<string, unknown>): string =>
   implementStateOf(stored) === "none"
     ? `launch.json of ${worktree} has no implement.session_id.`
-    : `The implementing session of ${worktree} has not finished. Call implement or run to resume it.`;
+    : `The implementing session of ${worktree} has not finished. Use launch.ts resume <worktree>.`;
 
-export const recordedProviderOf = (stored: Record<string, unknown>): Provider | null => {
-  if (isProvider(stored.provider)) return stored.provider;
-  return nonEmpty(objectOf(stored.implement)?.session_id) ? "claude" : null;
-};
+export const recordedProviderOf = (stored: Record<string, unknown>): Provider | null =>
+  isProvider(stored.provider) ? stored.provider : null;
 
 const providerFromEnv = (): Provider => {
   if ((process.env.CODEX_THREAD_ID ?? "") !== "") return "codex";
@@ -338,14 +359,14 @@ export const providerOf = (call: WorktreeCall, stored: Record<string, unknown>):
   if (recorded === null) return chosenProviderOf(call.provider);
   if (call.provider === undefined || call.provider === recorded) return recorded;
   const detail = `launch.json of ${call.worktree} records the provider ${recorded}, and --provider asks for ${call.provider}.`;
-  return { reason: "provider-mismatch", next: guide("retry", "記録と異なる --provider を外す。変更は人が選んだ場合だけ implement --fresh。"), detail };
+  return { reason: "provider-mismatch", next: recoverWith(call.worktree, "fresh", "通常は記録と異なる --provider を外して再開する。人が記録破棄と provider 変更を選んだ場合だけ next.args を使う。", "ask", "--provider", call.provider), detail };
 };
 
 export const implementedAt = (worktree: string): (Prepared & { implemented: string }) | Problem => {
   const prepared = preparedAt(worktree);
   if (prepared === null) return notPrepared(worktree);
   const implemented = finishedSessionOf(prepared.stored);
-  if (implemented === null) return { reason: "not-implemented", next: runNext, detail: notImplemented(worktree, prepared.stored) };
+  if (implemented === null) return { reason: "not-implemented", next: resumeWith(worktree), detail: notImplemented(worktree, prepared.stored) };
   return { ...prepared, implemented };
 };
 

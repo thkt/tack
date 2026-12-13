@@ -1,11 +1,12 @@
 /// <reference types="node" />
+import type { WorktreeStep } from "./_launch-step.ts";
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  SCRIPT,
+  stepArgs,
   ISSUE,
   FEATURE_TITLE,
   ISSUE_REPLY,
@@ -93,7 +94,7 @@ test("implement starts claude in the worktree and passes the prompt on stdin wit
   const f = fixture();
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  const result = run(f, ["implement", "--worktree", worktreeOf(f)]);
+  const result = run(f, { action: "implement", worktree: worktreeOf(f) });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(f.logs, "cwd"), "utf8").trim(), realpathSync(worktreeOf(f)));
   const args = readFileSync(join(f.logs, "args"), "utf8").split("\n");
@@ -109,7 +110,7 @@ test("implement passes --model to claude", () => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  assert.equal(run(f, ["implement", "--worktree", worktreeOf(f), "--model", "sonnet"]).status, 0);
+  assert.equal(run(f, { action: "implement", worktree: worktreeOf(f), model: "sonnet" }).status, 0);
   const args = readFileSync(join(f.logs, "args"), "utf8").split("\n");
   assert.equal(args[args.indexOf("--model") + 1], "sonnet");
 });
@@ -118,7 +119,7 @@ test("implement reports ok and records the session and tree when the child commi
   const f = fixture();
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY.replace('"result":"finished"', '"result":"pass reply"'));
-  const result = run(f, ["implement", "--worktree", worktreeOf(f)]);
+  const result = run(f, { action: "implement", worktree: worktreeOf(f) });
   assert.equal(result.status, 0, result.stderr);
   const out = outputOf(result);
   assert.equal(typeof out.tree, "string");
@@ -146,7 +147,7 @@ test("implement prints its JSON line whole through a pipe when the child's resul
   const long = "r".repeat(200_000);
   writeFileSync(join(f.logs, "reply.json"), JSON.stringify({ type: "result", session_id: "s-1", result: long, total_cost_usd: 0, duration_ms: 1 }));
   fakeClaude(f, `${SESSION_CHANGE}cat "$LOGS/reply.json"\n`);
-  const piped = spawnSync("/bin/sh", ["-c", '"$0" implement --worktree "$1" | cat', SCRIPT, worktreeOf(f)], {
+  const piped = spawnSync("/bin/sh", ["-c", '"$0" "$@" | cat', process.execPath, ...stepArgs({ action: "implement", worktree: worktreeOf(f) })], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     env: isolatedEnv({ PATH: `${f.bin}:${process.env.PATH}`, LOGS: f.logs, NODE: process.execPath }),
@@ -159,7 +160,7 @@ test("implement stops with not-done and still records the session when the child
   const f = fixture();
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, SESSION_REPLY.replace('"result":"finished"', '"result":"not-done reply"'));
-  const out = assertStopped(run(f, ["implement", "--worktree", worktreeOf(f)]), "not-done");
+  const out = assertStopped(run(f, { action: "implement", worktree: worktreeOf(f) }), "not-done");
   assert.equal(out.action, "implement");
   assert.equal(out.session_id, "s-1");
   assert.match(String(out.detail), /the commit to stack the change on, so the change is not committed\./);
@@ -172,7 +173,7 @@ test("implement exits 0 with an empty string result in its JSON and records an e
   const f = fixture();
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, `${SESSION_CHANGE}echo '{"type":"result","session_id":"s-1"}'\n`);
-  const result = run(f, ["implement", "--worktree", worktreeOf(f)]);
+  const result = run(f, { action: "implement", worktree: worktreeOf(f) });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).result, "");
   assert.equal((launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> }).implement.reply, "");
@@ -182,7 +183,7 @@ test("implement exits 0 with an empty string result in its JSON and records an e
   const f = fixture();
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, `${SESSION_CHANGE}echo '{"type":"result","session_id":"s-1","result":3}'\n`);
-  const result = run(f, ["implement", "--worktree", worktreeOf(f)]);
+  const result = run(f, { action: "implement", worktree: worktreeOf(f) });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).result, "");
   assert.equal((launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> }).implement.reply, "");
@@ -193,7 +194,7 @@ test("implement stops with child-failed when claude exits non-zero, prints no JS
     const f = fixture();
     assert.equal(prepare(f).status, 0);
     fakeClaude(f, body);
-    assertStopped(run(f, ["implement", "--worktree", worktreeOf(f)]), "child-failed");
+    assertStopped(run(f, { action: "implement", worktree: worktreeOf(f) }), "child-failed");
     const record = (launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> }).implement;
     assert.deepEqual(Object.keys(record).sort(), ["issue_digest", "session_id", "started_at"], body);
     const args = readFileSync(join(f.logs, "args"), "utf8").split("\n");
@@ -204,7 +205,7 @@ test("implement stops with child-failed when claude exits non-zero, prints no JS
 test("implement stops with not-prepared in a worktree that prepare did not set up", () => {
   const f = fixture();
   fakeClaude(f, SESSION_REPLY);
-  assertStopped(run(f, ["implement", "--worktree", f.repo]), "not-prepared");
+  assertStopped(run(f, { action: "implement", worktree: f.repo }), "not-prepared");
   assert.ok(!existsSync(join(f.logs, "cwd")), "claude is not started");
 });
 
@@ -219,7 +220,7 @@ test("implement stops with requirements-changed, starts no claude, and keeps lau
     const before = launchRecord(worktreeOf(f));
     fakeGh(f, reply);
     fakeRounds(f, { implement: [IMPLEMENTED] });
-    const out = assertStopped(run(f, ["implement", "--worktree", worktreeOf(f)]), "requirements-changed");
+    const out = assertStopped(run(f, { action: "implement", worktree: worktreeOf(f) }), "requirements-changed");
     assert.equal(out.action, "implement", label);
     assert.match(String(out.detail), /Issue #42 of owner\/repo/, label);
     assert.deepEqual(roundCalls(f), [], label);
@@ -228,7 +229,7 @@ test("implement stops with requirements-changed, starts no claude, and keeps lau
 });
 
 test("implement, review, and repair stop with issue-unreadable and start no claude when gh fails after prepare", () => {
-  const cases: [string, () => Fixture][] = [
+  const cases: [WorktreeStep["action"], () => Fixture][] = [
     ["implement", prepared],
     ["review", implemented],
     ["repair", rejected],
@@ -238,7 +239,7 @@ test("implement, review, and repair stop with issue-unreadable and start no clau
     const before = launchRecord(worktreeOf(f));
     fakeGh(f, null);
     fakeRounds(f, { implement: [IMPLEMENTED], repair: [REPAIRED] });
-    const out = assertStopped(run(f, [action, "--worktree", worktreeOf(f)]), "issue-unreadable");
+    const out = assertStopped(run(f, { action, worktree: worktreeOf(f) }), "issue-unreadable");
     assert.equal(out.action, action);
     assert.match(String(out.detail), /Issue #42 of owner\/repo: not found/, action);
     assert.deepEqual(roundCalls(f), [], action);
@@ -254,8 +255,8 @@ test("implement, review, repair, and run stop with not-prepared and start no cla
     rewriteLaunch(f, ({ issue_digest: _digest, ...rest }) => (value === undefined ? rest : { ...rest, issue_digest: value }));
     const before = launchRecord(worktreeOf(f));
     fakeRounds(f, { implement: [IMPLEMENTED], repair: [REPAIRED] });
-    for (const action of ["implement", "review", "repair", "run"]) {
-      const out = assertStopped(run(f, [action, "--worktree", worktreeOf(f)]), "not-prepared");
+    for (const action of ["implement", "review", "repair", "run"] as const) {
+      const out = assertStopped(run(f, { action, worktree: worktreeOf(f) }), "not-prepared");
       assert.equal(out.action, action, String(value));
     }
     assert.deepEqual(roundCalls(f), [], String(value));
@@ -312,7 +313,7 @@ test("implement on an unfinished worktree resumes the recorded session with --mo
   const f = interrupted();
   const id = interruptedId(f);
   fakeImplementer(f, [FINISHED]);
-  assert.equal(implementAt(f, "--model", "sonnet").status, 0);
+  assert.equal(implementAt(f, { model: "sonnet" }).status, 0);
   const calls = implementCalls(f);
   assert.equal(calls.length, 1);
   assert.equal(flagValue(calls[0].args, "--resume"), id);
@@ -372,8 +373,6 @@ test("a resumed implement that fails without the no-session message stops with c
 
 test("when the recorded session does not exist, implement starts a new session with a new id and the implement prompt in the same call", () => {
   const f = interrupted();
-  const filed = [{ state: "pending", fingerprint: "a".repeat(40), at: "interrupted" }];
-  rewriteLaunch(f, (stored) => ({ ...stored, filed }));
   const id = interruptedId(f);
   fakeImplementer(f, [
     { exit: 1, stderr: NO_SESSION(id), reply: { session_id: "s-old", result: "resumed reply" } },
@@ -383,7 +382,6 @@ test("when the recorded session does not exist, implement starts a new session w
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).resumed, undefined);
   assert.equal(implementRecordOf(f).reply, "new session reply");
-  assert.deepEqual(launchRecord(worktreeOf(f)).filed, filed);
   const calls = implementCalls(f);
   assert.equal(calls.length, 2);
   const fresh = flagValue(calls[1].args, "--session-id");
@@ -429,7 +427,7 @@ test("implement --fresh on an unfinished worktree starts a new session with a ne
   const f = interrupted();
   const id = interruptedId(f);
   fakeImplementer(f, [FINISHED]);
-  assert.equal(implementAt(f, "--fresh").status, 0);
+  assert.equal(implementAt(f, { fresh: true }).status, 0);
   const [call] = implementCalls(f);
   assert.ok(!call.args.includes("--resume"));
   assert.match(flagValue(call.args, "--session-id"), UUID);
@@ -446,7 +444,7 @@ test("implement on a finished worktree stops with already-implemented, starts no
     const out = assertStopped(implementAt(f), "already-implemented");
     assert.equal(
       out.detail,
-      `The implementing session of ${worktreeOf(f)} has finished. Call implement with --fresh to discard its records and start a new session.`,
+      `The implementing session of ${worktreeOf(f)} has finished.`,
     );
     assert.deepEqual(implementCalls(f), [], String(changeIssue));
     assert.equal(readFileSync(launchPathOf(f), "utf8"), text);
@@ -457,7 +455,7 @@ test("implement --fresh on a reviewed worktree starts a new session and drops re
   const f = accepted();
   rewriteLaunch(f, (stored) => ({ ...stored, repairs: [], rereads: [], continues: [] }));
   fakeImplementer(f, [FINISHED]);
-  const result = implementAt(f, "--fresh");
+  const result = implementAt(f, { fresh: true });
   assert.equal(result.status, 0, result.stderr);
   const [{ args, launch }] = implementCalls(f);
   assert.match(flagValue(args, "--session-id"), UUID);
@@ -494,7 +492,7 @@ test("each action called while implement waits stops with busy naming that recor
     const text = launchFile(f);
     const file = holderFile(f, waiting.pid);
     for (const action of HELD_CALLS) {
-      const out = assertStopped(run(f, [action, "--worktree", worktreeOf(f)]), "busy");
+      const out = assertStopped(run(f, { action, worktree: worktreeOf(f) }), "busy");
       assert.equal(out.action, action);
       assert.equal(out.detail, busyDetail(waiting.pid, "implement", record.at, worktreeOf(f), file), action);
       assert.deepEqual(out.holder, { file, pid: waiting.pid, action: "implement", at: record.at }, action);
@@ -518,8 +516,8 @@ test("an action called with a usage error while implement waits exits 2 and prin
   const f = prepared();
   const waiting = await implementWaiting(f);
   try {
-    for (const action of HELD_CALLS) {
-      const result = run(f, [action, "--worktree", worktreeOf(f), "--unknown", "x"]);
+    for (const action of ["start", "resume"]) {
+      const result = run(f, [action, action === "start" ? "42" : worktreeOf(f), "--unknown", "x"]);
       assert.equal(result.status, 2, action);
       assert.equal(result.stdout, "", action);
     }
@@ -531,7 +529,7 @@ test("an action called with a usage error while implement waits exits 2 and prin
 
 test("implement ended by SIGTERM leaves its two records, and agree after claude and its child end succeeds and leaves no record", async () => {
   const f = prepared();
-  const result = await signalWhileClaudeWaits(f, ["implement", "--worktree", worktreeOf(f)], "SIGTERM", 1);
+  const result = await signalWhileClaudeWaits(f, { action: "implement", worktree: worktreeOf(f) }, "SIGTERM", 1);
   assertEndedBySignal(result, 1);
   assert.equal(recordFilesOf(f).length, 2);
   assert.equal(agree(f).status, 0);
@@ -546,7 +544,7 @@ test("after launch.ts alone is killed by SIGKILL, implement stops with child-lef
     const claude = pidsIn(f, "hanging-claude-pids");
     const text = launchFile(f);
     const file = holderFile(f, waiting.pid);
-    const out = assertStopped(run(f, ["implement", "--worktree", worktreeOf(f)]), "child-left-running");
+    const out = assertStopped(run(f, { action: "implement", worktree: worktreeOf(f) }), "child-left-running");
     assert.equal(out.detail, leftDetail(waiting.pid, "implement", record.at, worktreeOf(f), claude.join(", "), file));
     assert.deepEqual(out.holder, { file, pid: waiting.pid, action: "implement", at: record.at, children: claude });
     assert.equal(pidsIn(f, "hanging-claude-pids").length, 1);
@@ -563,16 +561,13 @@ test("implement --fresh after published keeps publications unchanged between the
   const f = publishedReady();
   assert.equal(published(f).status, 0);
   const { publications } = launchRecord(worktreeOf(f));
-  const filed = [{ state: "pending", fingerprint: "b".repeat(40), at: "interrupted" }];
-  rewriteLaunch(f, (stored) => ({ ...stored, filed }));
   fakeImplementer(f, [FINISHED]);
-  const result = implementAt(f, "--fresh");
+  const result = implementAt(f, { fresh: true });
   assert.equal(result.status, 0, result.stdout);
   const [{ launch }] = implementCalls(f);
   const after = launchRecord(worktreeOf(f));
   for (const stored of [launch, after]) {
-    assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "publications", "filed", "provider", "implement"]);
-    assert.deepEqual(stored.filed, filed);
+    assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "publications", "provider", "implement"]);
     assert.deepEqual(stored.publications, publications);
   }
 });
@@ -580,7 +575,7 @@ test("implement --fresh after published keeps publications unchanged between the
 test("implement --fresh on a launch.json without publications keeps only the prepare keys and implement, while claude runs and after it ends", () => {
   const f = accepted();
   fakeImplementer(f, [FINISHED]);
-  const result = implementAt(f, "--fresh");
+  const result = implementAt(f, { fresh: true });
   assert.equal(result.status, 0, result.stdout);
   const [{ launch }] = implementCalls(f);
   for (const stored of [launch, launchRecord(worktreeOf(f))]) assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "provider", "implement"]);
@@ -590,7 +585,7 @@ const implementPrinting = (lines: string[]): { result: SpawnSyncReturns<string>;
   const f = fixture();
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, SESSION_CHANGE + printing(f, lines));
-  return { result: run(f, ["implement", "--worktree", worktreeOf(f)]), f };
+  return { result: run(f, { action: "implement", worktree: worktreeOf(f) }), f };
 };
 
 const implementReplyOf = (f: Fixture): unknown => (launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> }).implement.reply;
@@ -686,7 +681,7 @@ test("after a publication, launch.ts commits the change the session leaves on to
   const last = publications[publications.length - 1].commit;
   assert.notEqual(last, baseOf(f));
   fakeImplementer(f, [FINISHED]);
-  assert.equal(implementAt(f, "--fresh").status, 0);
+  assert.equal(implementAt(f, { fresh: true }).status, 0);
   assertCommittedOn(f, last);
 });
 
@@ -697,7 +692,7 @@ test("implement never asks for capture files in the product", () => {
     commitToBase(f, { [path]: "export default {};\n" });
     assert.equal(prepare(f).status, 0);
     fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-    assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
+    assert.equal(run(f, { action: "implement", worktree: worktreeOf(f) }).status, 0);
     const stdin = readFileSync(join(f.logs, "stdin"), "utf8");
     for (const token of tokens) assert.ok(!stdin.includes(token), `${path}: ${token}`);
   }

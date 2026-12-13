@@ -1,8 +1,8 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import {
   commitChange,
@@ -129,6 +129,12 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
     { action: "review", ok: true, round: 1, verdict: "accepted", required_keys: [], cost_usd: 2 },
   ]);
   assert.equal(out.cost_usd, 2.5);
+  const summary = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }));
+  assert.deepEqual(summary.recorded_runs, [{ provider: "claude", cost_usd: 2.5 }]);
+  assert.equal(Object.hasOwn(JSON.parse(launchFile(f)), "recorded_runs"), false);
+  assert.deepEqual(summary.verdicts, ["accepted"]);
+  assert.deepEqual(summary.report, out.report);
+  assert.equal(summary.capture_script, join(launchPathOf(f), "..", "capture.ts"));
 });
 
 const REJECTED_SCRIPT: Script = {
@@ -171,6 +177,18 @@ test("run writes one JSON line per action to stderr with the running total, and 
   const result = runLaunch(f);
   assert.equal(result.status, 0, result.stderr);
   const out = runOut(result);
+  const logs = () => outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).latest_run as string;
+  const first = logs();
+  assert.equal(dirname(first), dirname(launchPathOf(f)));
+  assert.match(first, /\/run-\d+-\d+-[a-zA-Z0-9]+$/);
+  assert.equal(readFileSync(join(first, "progress.jsonl"), "utf8"), result.stderr);
+  const again = runLaunch(f);
+  assert.equal(again.status, 0);
+  const second = logs();
+  assert.notEqual(second, first);
+  assert.equal(readFileSync(join(first, "result.json"), "utf8"), result.stdout);
+  assert.equal(readFileSync(join(second, "result.json"), "utf8"), again.stdout);
+  assert.equal(readFileSync(join(second, "progress.jsonl"), "utf8"), "");
   const lines = result.stderr.split("\n").filter(Boolean).map((line) => JSON.parse(line));
   let total = 0;
   assert.deepEqual(
@@ -382,7 +400,7 @@ test("run returns repeated failures without a base comparison to the user before
   const f = withHistory([[incomparable("a")], [incomparable("b")], [incomparable("c", "timeout")]]);
   const before = launchFile(f);
   const out = assertStopped(runLaunch(f), "not-settling", "ask");
-  assert.match((out.next as { instruction: string }).instruction, /repair/);
+  assert.deepEqual((out.next as { args: string[] }).args, ["resume", worktreeOf(f), "--recover", "repair"]);
   assert.match(String(out.detail), /cannot run on the base commit: round 1 \(a\), round 2 \(b\), round 3 \(c\)/);
   assert.deepEqual(out.steps, []);
   assert.equal(launchFile(f), before);
@@ -487,7 +505,7 @@ test("run stops with the reason and detail of an implement that fails, and imple
   assert.equal(out.rounds, 0);
   assert.equal(out.cost_usd, 0);
   assert.equal(out.launch_file, launchPathOf(f));
-  assert.equal(out.detail, outputOf(run(f, ["implement", "--worktree", worktreeOf(f)])).detail);
+  assert.equal(out.detail, outputOf(run(f, { action: "implement", worktree: worktreeOf(f) })).detail);
 });
 
 test("run stops with the reason and detail of a review that fails, and review is the last step", () => {
@@ -580,7 +598,7 @@ test("run starts with review when the tree changed and was committed after the l
 test("run stops with not-prepared in a worktree that prepare did not set up, and starts no claude", () => {
   const f = fixture();
   fakeRounds(f, { implement: [IMPLEMENTED] });
-  const out = assertStopped(run(f, ["run", "--worktree", f.repo]), "not-prepared", "verify") as unknown as RunOut;
+  const out = assertStopped(run(f, { action: "run", worktree: f.repo }), "not-prepared", "verify") as unknown as RunOut;
   assert.deepEqual(out.steps, []);
   assert.equal(out.rounds, 0);
   assert.equal(out.verdict, null);
@@ -591,13 +609,13 @@ test("run stops with not-prepared in a worktree that prepare did not set up, and
 
 test("run stops with not-prepared and a null launch_file when --worktree names a path that does not exist", () => {
   const f = fixture();
-  const out = assertStopped(run(f, ["run", "--worktree", join(f.root, "missing")]), "not-prepared") as unknown as RunOut;
+  const out = assertStopped(run(f, { action: "run", worktree: join(f.root, "missing") }), "not-prepared") as unknown as RunOut;
   assert.equal(out.launch_file, null);
 });
 
 test("run stops with not-prepared and a null launch_file when --worktree names a directory outside any git work tree", () => {
   const f = fixture();
-  const out = assertStopped(run(f, ["run", "--worktree", f.logs]), "not-prepared") as unknown as RunOut;
+  const out = assertStopped(run(f, { action: "run", worktree: f.logs }), "not-prepared") as unknown as RunOut;
   assert.equal(out.launch_file, null);
 });
 
@@ -613,7 +631,7 @@ const ROUND_TRIP_ROLES = ["implement", "independent", "independent", "repair", "
 test("run passes --model to every claude it starts", () => {
   const f = prepared();
   fakeRounds(f, ROUND_TRIP_SCRIPT);
-  assert.equal(runLaunch(f, "--model", "sonnet").status, 0);
+  assert.equal(runLaunch(f, { model: "sonnet" }).status, 0);
   const calls = roundCalls(f);
   assert.deepEqual(calls.map((call) => call.role).sort(), ROUND_TRIP_ROLES);
   for (const call of calls) assert.equal(flagValue(call.args, "--model"), "sonnet", call.role);
@@ -622,7 +640,7 @@ test("run passes --model to every claude it starts", () => {
 test("run passes the --effort level to every claude it starts", () => {
   const f = prepared();
   fakeRounds(f, ROUND_TRIP_SCRIPT);
-  assert.equal(runLaunch(f, "--effort", "high").status, 0);
+  assert.equal(runLaunch(f, { effort: "high" }).status, 0);
   const calls = roundCalls(f);
   assert.deepEqual(calls.map((call) => call.role).sort(), ROUND_TRIP_ROLES);
   for (const call of calls) assert.equal(flagValue(call.args, "--effort"), "high", call.role);
@@ -640,7 +658,7 @@ test("run without --effort starts every claude without --effort", () => {
 test("run with an --effort level outside low, medium, high, xhigh, and max prints the usage, exits 2, and starts no claude", () => {
   const f = prepared();
   fakeRounds(f, ROUND_TRIP_SCRIPT);
-  const result = runLaunch(f, "--effort", "fast");
+  const result = run(f, ["resume", worktreeOf(f), "--effort", "fast"]);
   assert.equal(result.status, 2);
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /^usage: /);
@@ -651,7 +669,10 @@ test("run calls implement once and stops with no-progress when the implement chi
   const f = prepared();
   const empty: Turn = { ...IMPLEMENTED, reply: { session_id: "", result: "finished", total_cost_usd: 0.5, duration_ms: 1200 } };
   fakeRounds(f, { implement: [empty, empty, empty] });
-  const out = assertStopped(runLaunch(f), "no-progress") as unknown as RunOut;
+  const result = runLaunch(f);
+  const out = assertStopped(result, "no-progress") as unknown as RunOut;
+  assert.equal(out.cost_usd, 0.5);
+  assert.equal(JSON.parse(result.stderr).total_cost_usd, 0.5);
   assert.deepEqual(out.steps, [{ action: "implement", ok: true, cost_usd: 0.5, duration_ms: 1200 }]);
   assert.match(String(out.detail), /\bimplement\b/);
   assert.deepEqual(roundCalls(f).map((call) => call.role), ["implement"]);
@@ -877,13 +898,14 @@ test("run stops with not-done after a continue that edits nothing and commits no
   fakeRounds(f, { continue: [CONTINUED_UNCHECKED, CONTINUED_UNCHECKED] });
   const first = assertStopped(runLaunch(f), "not-done", "ask") as unknown as RunOut;
   assert.deepEqual(actionsOf(first), ["continue"]);
+  assert.deepEqual(outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).recorded_runs, [{ provider: "claude", cost_usd: first.cost_usd }]);
   assert.equal(roundCalls(f).length, 1);
   const before = launchFile(f);
   const second = assertStopped(runLaunch(f), "not-done", "ask") as unknown as RunOut;
   assert.deepEqual(second.steps, []);
   assert.equal(
     second.detail,
-    "continue round 1 ended with the change still not committed onto its target commit, and the working tree has not changed since. Call continue directly to try again.",
+    "continue round 1 ended with the change still not committed onto its target commit, and the working tree has not changed since.",
   );
   assert.equal(roundCalls(f).length, 1);
   assert.equal(launchFile(f), before);
@@ -937,9 +959,49 @@ test("run on an unfinished worktree resumes implement, reviews, and completes, w
   assert.equal(flagValue(roundCalls(f)[0].args, "--resume"), id);
 });
 
+test("inspect selects only the interrupted run requested and keeps completed totals separate", () => {
+  const f = prepared();
+  const root = dirname(launchPathOf(f));
+  const inspectRun = (id: string) => outputOf(run(f, { action: "inspect", worktree: worktreeOf(f), runId: id }));
+  const interrupted = "run-1700000000000-42-abcdef";
+  const later = "run-1700000000001-42-fedcba";
+  mkdirSync(join(root, interrupted));
+  mkdirSync(join(root, later));
+  const progress = join(root, interrupted, "progress.jsonl");
+  writeFileSync(progress, '{"total_cost_usd":1}\n{"total_cost_usd":2}\n{"total_cost');
+  writeFileSync(join(root, later, "result.json"), JSON.stringify({ action: "run", provider: "claude", steps: [{}], cost_usd: 3 }));
+  const summary = inspectRun(interrupted);
+  assert.deepEqual(summary.interrupted, { total_cost_usd: 2 });
+  assert.deepEqual(summary.recorded_runs, [{ provider: "claude", cost_usd: 3 }]);
+  assert.equal(inspectRun(later).interrupted, null);
+  assert.equal(inspectRun("run-1700000000000-43-abcdef").interrupted, null);
+  const usage = { input_tokens: 6, cached_input_tokens: 1, output_tokens: 4 };
+  writeFileSync(progress, JSON.stringify({ total_usage: usage }) + "\n");
+  assert.deepEqual(inspectRun(interrupted).interrupted, { total_usage: usage });
+  writeFileSync(progress, '{"total_cost_usd":2}\ninvalid\n');
+  assert.equal(inspectRun(interrupted).interrupted, null);
+});
+
+test("a run reaching its time limit leaves progress but no completed result", () => {
+  const f = prepared();
+  fakeClaude(f, "sleep 4\n" + SESSION_CHANGE + SESSION_REPLY);
+  const result = run(f, { action: "run", worktree: worktreeOf(f) }, { LAUNCH_RUN_TIMEOUT_MS: "1000" });
+  assert.equal(result.status, 143);
+  assert.equal(result.stdout, "");
+  const latest = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).latest_run as string;
+  assert.ok(existsSync(join(latest, "progress.jsonl")));
+  assert.ok(!existsSync(join(latest, "result.json")));
+  const { run_id, next } = JSON.parse(result.stderr.trim());
+  assert.deepEqual(next.args, ["resume", worktreeOf(f), "--run-id", run_id]);
+  assert.equal(join(dirname(launchPathOf(f)), run_id), latest);
+  const snapshot = outputOf(run(f, next.args));
+  assert.equal((snapshot.summary as Record<string, unknown>).interrupted, null);
+  assert.match(String(snapshot.local_report), /中断分.*未確認/);
+});
+
 test("run stopped by SIGTERM while implement waits resumes the same session on the next run", async () => {
   const f = prepared();
-  const result = await signalWhileClaudeWaits(f, ["run", "--worktree", worktreeOf(f)], "SIGTERM", 1);
+  const result = await signalWhileClaudeWaits(f, { action: "run", worktree: worktreeOf(f) }, "SIGTERM", 1);
   assertEndedBySignal(result, 1);
   const first = readFileSync(join(f.logs, "hanging-args"), "utf8").split("\n");
   fakeRounds(f, { implement: [IMPLEMENTED], self: [{ reply: shaped("self-1") }], independent: [{ reply: shaped("ind-1") }] });
@@ -952,7 +1014,7 @@ test("run stopped by SIGTERM while implement waits resumes the same session on t
 test("while run waits for the implement claude, its record has action run and holds that claude's pid, and agree stops with busy naming run", async () => {
   const f = prepared();
   fakeHangingClaude(f);
-  const waiting = await startWaiting(f, ["run", "--worktree", worktreeOf(f)]);
+  const waiting = await startWaiting(f, { action: "run", worktree: worktreeOf(f) });
   try {
     assert.equal((readHolder(f, waiting.pid) as Record<string, unknown>).action, "run");
     assert.deepEqual(readHolder(f, waiting.pid, ".children"), pidsIn(f, "hanging-claude-pids"));
@@ -984,12 +1046,18 @@ wait
 `,
     { mode: 0o755 },
   );
-  const waiting = await startWaiting(f, ["run", "--worktree", worktreeOf(f)], 2);
+  const waiting = await startWaiting(f, { action: "run", worktree: worktreeOf(f) }, 2);
   try {
     const children = readHolder(f, waiting.pid, ".children") as number[];
     assert.deepEqual([...children].sort(), [...pidsIn(f, "hanging-claude-pids")].sort());
     assert.equal(children.length, 2);
     assert.ok(!children.includes(pidsIn(f, "implement-pid")[0]));
+    waiting.child.kill("SIGTERM");
+    assert.equal((await waiting.closed).code, 143);
+    const { run_id } = JSON.parse(waiting.output.stderr.trim().split("\n").at(-1)!);
+    const summary = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f), runId: run_id }));
+    assert.deepEqual(summary.interrupted, { total_cost_usd: 0.5 });
+    assert.equal(summary.recorded_runs, null);
   } finally {
     endWaiting(f, waiting);
   }
@@ -998,7 +1066,7 @@ wait
 test("no record is left after an action succeeds, an action stops, run completes, or agree ends", () => {
   const succeeded = prepared();
   fakeClaude(succeeded, SESSION_CHANGE + SESSION_REPLY);
-  assert.equal(run(succeeded, ["implement", "--worktree", worktreeOf(succeeded)]).status, 0);
+  assert.equal(run(succeeded, { action: "implement", worktree: worktreeOf(succeeded) }).status, 0);
   assert.deepEqual(recordFilesOf(succeeded), []);
 
   const stoppedOne = prepared();
@@ -1126,7 +1194,7 @@ test("run whose implement fails without a reply has a null report", () => {
 
 test("run on a --worktree path that does not exist has a null report", () => {
   const f = fixture();
-  const out = assertStopped(run(f, ["run", "--worktree", join(f.root, "missing")]), "not-prepared") as unknown as RunOut;
+  const out = assertStopped(run(f, { action: "run", worktree: join(f.root, "missing") }), "not-prepared") as unknown as RunOut;
   assert.equal(out.report, null);
 });
 

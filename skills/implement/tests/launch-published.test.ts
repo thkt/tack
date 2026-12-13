@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import test from "node:test";
 import {
   ISSUE,
@@ -33,7 +33,6 @@ import {
   pullWithHead,
   recordedNoPrDetail,
   writeBody,
-  bodyFileOf,
   expectedBody,
   headOf,
   bodyText,
@@ -76,7 +75,8 @@ test("published on a committed worktree whose open draft pull request matches su
   const out = outputOf(result);
   const at = String(out.at);
   assert.equal(new Date(at).toISOString(), at);
-  assert.deepEqual(Object.entries(out), [
+  const fields = out;
+  assert.deepEqual(Object.entries(fields), [
     ["action", "published"],
     ["ok", true],
     ["issue", ISSUE],
@@ -144,7 +144,7 @@ test("published stops with no-pr when no open pull request of the repository use
   for (const pullsOf of arrangements) {
     const f = committed();
     withPulls(f, pullsOf(f));
-    const out = assertPublishedStops(f, "no-pr", "body");
+    const out = assertPublishedStops(f, "no-pr", "resume");
     assert.equal(out.detail, noPrDetail);
   }
 });
@@ -282,18 +282,15 @@ test("published names every differing field as draft, author, head, base, body, 
   assert.equal(assertPublishedStops(once, "pr-mismatch").detail, mismatchDetail("number, draft, author, head, base, body"));
 });
 
-test("published compares the pull request body with the body it builds, not with pr-body.md, and leaves pr-body.md as it is", () => {
+test("published rejects a rewritten PR body after recording the reviewed body", () => {
   const f = committed();
   const text = bodyText(f);
   const rewritten = "a body someone rewrote\n";
-  writeFileSync(bodyFileOf(f), rewritten);
   withPulls(f, [matchingPull(f, { body: text })]);
   const result = published(f);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  assert.equal(readFileSync(bodyFileOf(f), "utf8"), rewritten);
   withPulls(f, [matchingPull(f, { body: rewritten })]);
   assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail("body"));
-  assert.equal(readFileSync(bodyFileOf(f), "utf8"), rewritten);
 });
 
 test("published stops with the reason and detail body gives when it cannot build the body, even when another field differs, and keeps launch.json", () => {

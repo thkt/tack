@@ -88,7 +88,7 @@ const checksOf = (f: Fixture): Record<string, unknown>[] => launchRecord(worktre
 
 const headOf = (f: Fixture, rev = "HEAD"): string => git(worktreeOf(f), "rev-parse", rev);
 
-const implementAt = (f: Fixture) => run(f, ["implement", "--worktree", worktreeOf(f)]);
+const implementAt = (f: Fixture) => run(f, { action: "implement", worktree: worktreeOf(f) });
 
 const assertOneCommitOnBase = (f: Fixture): void => {
   assert.equal(headOf(f, "HEAD^"), baseOf(f));
@@ -136,7 +136,7 @@ test("when check:feedback exits non-zero, implement stops with check-failed, com
   const f = checking();
   checkExits(f, [2]);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  const out = assertStopped(implementAt(f), "check-failed", "run");
+  const out = assertStopped(implementAt(f), "check-failed", "resume");
   assert.match(String(out.detail), /check:feedback exited 2/);
   assert.equal(headOf(f), baseOf(f));
   assert.equal(git(worktreeOf(f), "status", "--porcelain"), "?? CHANGE.md");
@@ -145,7 +145,7 @@ test("when check:feedback exits non-zero, implement stops with check-failed, com
   assert.equal(checks[0].outcome, "failed");
   assert.equal(checks[0].exit_code, 2);
   assert.match(String(out.detail), /last_check.log_tail/);
-  assert.deepEqual(outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)])).last_check, checks[0]);
+  assert.deepEqual(outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).last_check, checks[0]);
   assert.match(String(checks[0].log_tail), /check 1 started/);
   assert.match(String(checks[0].log_tail), /lint error in src\.ts on run 1/);
   assert.equal(typeof (launchRecord(worktreeOf(f)).implement as Record<string, unknown>).at, "string");
@@ -271,27 +271,18 @@ test("after agree, a failed reread check on the same tree gets an automatic corr
   assert.equal(reread.action, "reread");
 });
 
-for (const unfinished of [true, false]) {
-  test(`a legacy failure with unfinished continue = ${unfinished} keeps its history and waits only for unfinished continue`, () => {
-    const f = checking();
-    checkExits(f, [1]);
-    fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-    const out = unfinished ? failedContinue(f) : assertStopped(implementAt(f), "check-failed");
-    const legacy = checksOf(f);
-    for (const check of legacy) delete check.action;
-    rewriteLaunch(f, (stored) => ({ ...stored, checks: legacy }));
-    if (unfinished) {
-      assertWaiting(f, out.detail);
-      retryAndReview(f);
-    } else {
-      fakeRounds(f, { continue: [CONTINUED], ...REVIEWS });
-      const reviewed = outputOf(runLaunch(f));
-      assert.deepEqual(actionsOf(reviewed), ["continue", "review"]);
-      assert.equal(reviewed.verdict, "accepted");
-    }
-    assert.deepEqual(checksOf(f).slice(0, -1), legacy);
-  });
-}
+test("a failed check with missing action cannot trigger an automatic retry", () => {
+  const f = checking();
+  checkExits(f, [1]);
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+  assertStopped(implementAt(f), "check-failed");
+  const checks = checksOf(f);
+  delete checks[0].action;
+  rewriteLaunch(f, stored => ({ ...stored, checks }));
+  const before = launchFile(f);
+  assertStopped(runLaunch(f), "not-prepared");
+  assert.equal(launchFile(f), before);
+});
 
 for (const [path, edit, original] of [
   ["package.json", "echo '{}' > package.json", MANIFEST],
@@ -369,4 +360,22 @@ test("a repair amends the one commit on the base, and a later turn on the same t
   assert.equal(checkCalls(f).length, 2);
   assert.equal(checksOf(f).length, 2);
   assert.equal(headOf(f), repairedCommit);
+});
+
+test("a passed check with a nonzero exit code cannot skip verification on the same tree", () => {
+  const f = checking();
+  checkExits(f, [0, 2]);
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+  assert.equal(implementAt(f).status, 0);
+  fakeReviewer(f, REJECTED);
+  assert.equal(review(f).status, 0);
+  const [passed] = checksOf(f);
+  rewriteLaunch(f, stored => ({ ...stored, checks: [{ ...passed, exit_code: 1 }] }));
+  assert.equal(outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).review_check, null);
+
+  fakeRepairer(f, REPAIR_REPLY);
+  assertStopped(repair(f), "check-failed");
+  const [, retried] = checksOf(f);
+  assert.equal(retried.tree, passed.tree);
+  assert.equal(retried.exit_code, 2);
 });

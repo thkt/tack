@@ -108,7 +108,7 @@ test("a required finding preserves mixed matches in order, including repeated ma
   git(f.repo, "push", "-q", "origin", "main");
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, `printf '%s' '${edited}' > mixed.ts\n${SESSION_REPLY}`);
-  assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
+  assert.equal(run(f, { action: "implement", worktree: worktreeOf(f) }).status, 0);
   fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ ...findingOf(callRule("mixed")) }]) } });
   const result = reviewOut(f);
   assert.equal(result.verdict, "rejected");

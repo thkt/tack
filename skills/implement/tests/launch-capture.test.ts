@@ -91,7 +91,7 @@ test("capture stops before starting the adapter and keeps launch.json when the s
   assert.equal(launchFile(f), text);
 
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
+  assert.equal(run(f, { action: "implement", worktree: worktreeOf(f) }).status, 0);
   writeFileSync(join(worktreeOf(f), "README.md"), "edited without a commit\n");
   text = launchFile(f);
   const unchecked = assertStopped(captureAt(f), "not-done");
@@ -199,16 +199,16 @@ test("LAUNCH_CAPTURE_TIMEOUT_MS that is not a positive integer up to 2147483647 
 test("launch.ts ended by SIGTERM during a capture exits 143 with nothing on stdout, ends the adapter and its child, and keeps captures", async () => {
   const f = capturing('echo $$ >> "$LOGS/capture-pids"\nsleep 60 &\necho $! >> "$LOGS/capture-pids"\nwait\n');
   const text = launchFile(f);
-  const result = await signalWhileCommandWaits(f, ["capture", "--worktree", worktreeOf(f)], "capture-pids", 2);
+  const result = await signalWhileCommandWaits(f, { action: "capture", worktree: worktreeOf(f) }, "capture-pids", 2);
   assert.equal(result.code, 143);
   assert.equal(result.stdout, "");
   assert.deepEqual(result.survivors, [], `still running: ${result.survivors.join(" ")}`);
   assert.equal(launchFile(f), text);
 });
 
-test("capture with a flag other than --worktree prints the usage on stderr, nothing on stdout, and exits 2", () => {
+test("--capture without agreement prints the usage on stderr, nothing on stdout, and exits 2", () => {
   const f = capturing();
-  const result = run(f, ["capture", "--worktree", worktreeOf(f), "--model", "x"]);
+  const result = run(f, ["resume", worktreeOf(f), "--capture"]);
   assert.equal(result.status, 2);
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /^usage: /);

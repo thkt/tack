@@ -15,6 +15,6 @@ test("ready rejects an issue with the same number in another repository using th
   }];
   fakePublishGh(f, { view: { stdout: JSON.stringify({ closingIssuesReferences: refs }) } });
   onOrigin(f, commit, { number: 9, body: String(builtBodyAt(f, commit)) });
-  assertStopped(run(f, ["ready", "--worktree", worktreeOf(f)]), "closes-mismatch");
+  assertStopped(run(f, { action: "ready", worktree: worktreeOf(f) }), "closes-mismatch");
   assert.deepEqual(ghCallsOf(f, "ready"), []);
 });

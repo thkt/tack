@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 const [script, output] = process.argv.slice(2);
 if (!script || !output || !isAbsolute(script) || !isAbsolute(output)) {
-  throw Error("Usage: bun capture.ts ABSOLUTE_SCRIPT ABSOLUTE_OUTPUT");
+  throw Error("Usage: bun capture-runner.ts ABSOLUTE_SCRIPT ABSOLUTE_OUTPUT");
 }
 
 const browser = await import("playwright")

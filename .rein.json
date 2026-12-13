@@ -12,7 +12,7 @@
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
     },
     {
-      "inputs": ["skills/implement/harness/scripts/**"],
+      "inputs": ["skills/implement/scripts/capture-runner.ts", "skills/implement/scripts/media.ts"],
       "tests": [
         "skills/implement/tests/capture-adapter.test.ts",
         "skills/implement/tests/launch-capture.test.ts"
@@ -22,7 +22,6 @@
       "inputs": [
         "skills/implement/SKILL.md",
         "skills/scoping/SKILL.md",
-        "skills/implement/references/publish.md",
         "skills/implement/scripts/launch.ts"
       ],
       "tests": ["skills/implement/tests/skill-contract.test.ts"]

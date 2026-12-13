@@ -1,6 +1,7 @@
 /// <reference types="node" />
+import type { LaunchStep, PrepareOptions, WorktreeStep } from "./_launch-step.ts";
 import assert from "node:assert/strict";
-import { type ChildProcess, type SpawnSyncReturns, spawn, spawnSync } from "node:child_process";
+import { type SpawnSyncReturns, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   cpSync,
@@ -181,19 +182,11 @@ export const fixture = reused("fixture", (config: Record<string, unknown> | null
 
 const GH_REPLY = "gh-reply.json";
 
-const GH_REPO_REPLY = "gh-repo-reply.json";
-
 const GIT_REMOTES = "git-remotes.txt";
-
-const GH_USER_REPLY = "gh-user-reply.txt";
-
-const GH_PULLS_REPLY = "gh-pulls-reply.json";
 
 const GH_PULLS_ARGS = "gh-pulls-args";
 
 const ghReplyPath = (f: Fixture): string => join(f.logs, GH_REPLY);
-
-const ghRepoReplyPath = (f: Fixture): string => join(f.logs, GH_REPO_REPLY);
 
 const remotesPath = (f: Fixture): string => join(f.logs, GIT_REMOTES);
 
@@ -201,10 +194,6 @@ const FAIL = "echo 'not found' >&2\nexit 1\n";
 
 const onAdjacent = (first: string, second: string, body: string): string =>
   `prev=""\nfor arg in "$@"; do\n  if [ "$prev" = "${first}" ] && [ "$arg" = "${second}" ]; then\n${body}  fi\n  prev="$arg"\ndone\n`;
-
-const ghUserReplyPath = (f: Fixture): string => join(f.logs, GH_USER_REPLY);
-
-const ghPullsReplyPath = (f: Fixture): string => join(f.logs, GH_PULLS_REPLY);
 
 export const ghPullsArgsPath = (f: Fixture): string => join(f.logs, GH_PULLS_ARGS);
 
@@ -222,36 +211,44 @@ export function fakeGh(
   repoReply: Record<string, unknown> | null = REPO_REPLY,
   { user = "launch-test\n", pulls = "[]" }: ApiReplies = {},
 ): void {
+  function answer(name: string, value: string | Record<string, unknown> | null): string {
+    if (value === null) return FAIL;
+    writeFileSync(join(f.logs, name), typeof value === "string" ? value : JSON.stringify(value));
+    return reply === null ? FAIL : `cat "$LOGS/${name}"\nexit 0\n`;
+  }
+  const userBody = answer("gh-user-reply.txt", user);
+  const pullsBody = `printf '%s\\n' "$@" > "$LOGS/${GH_PULLS_ARGS}"\n${answer("gh-pulls-reply.json", pulls)}`;
+  const repoBody = answer("gh-repo-reply.json", repoReply);
   if (reply !== null) writeFileSync(ghReplyPath(f), JSON.stringify(reply));
-  if (repoReply !== null) writeFileSync(ghRepoReplyPath(f), JSON.stringify(repoReply));
-  if (user !== null) writeFileSync(ghUserReplyPath(f), user);
-  if (pulls !== null) writeFileSync(ghPullsReplyPath(f), pulls);
-  const answer = (name: string, value: unknown) => (reply === null || value === null ? FAIL : `cat "$LOGS/${name}"\nexit 0\n`);
-  const userBody = answer(GH_USER_REPLY, user);
-  const pullsBody = `printf '%s\\n' "$@" > "$LOGS/${GH_PULLS_ARGS}"\n${answer(GH_PULLS_REPLY, pulls)}`;
-  const repoBody = answer(GH_REPO_REPLY, repoReply);
   const body = reply === null ? FAIL : `cat "$LOGS/${GH_REPLY}"\n`;
-  writeFileSync(
-    join(f.bin, "gh"),
-    `#!/bin/sh\n${onAdjacent("api", "user", userBody)}${onPulls(pullsBody)}${onAdjacent("repo", "view", repoBody)}${body}`,
-    { mode: 0o755 },
-  );
+  executable(f, "gh", `#!/bin/sh\n${onAdjacent("api", "user", userBody)}${onPulls(pullsBody)}${onAdjacent("repo", "view", repoBody)}${body}`);
 }
 
 export function fakeGit(f: Fixture, remotes: string | null): void {
   if (remotes === null) rmSync(remotesPath(f), { force: true });
   else writeFileSync(remotesPath(f), remotes);
   const answer = `if [ -f "$LOGS/${GIT_REMOTES}" ]; then cat "$LOGS/${GIT_REMOTES}"; exit 0; fi\nexit 1\n`;
-  writeFileSync(join(f.bin, "git"), `#!/bin/sh\n${onAdjacent("remote", "-v", answer)}exec '${REAL_GIT}' "$@"\n`, { mode: 0o755 });
+  executable(f, "git", `#!/bin/sh\n${onAdjacent("remote", "-v", answer)}exec '${REAL_GIT}' "$@"\n`);
 }
 
-export function fakeClaude(f: Fixture, body: string): void {
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/bin/sh\npwd -P > "$LOGS/cwd"\nprintf '%s\\n' "$@" > "$LOGS/args"\nprompt_file="$LOGS/stdin"\ncat > "$prompt_file"\n${body}`,
-    { mode: 0o755 },
-  );
+function executable(f: Fixture, name: string, source: string): void {
+  writeFileSync(join(f.bin, name), source, { mode: 0o755 });
 }
+
+const shellClaude = (prefix: string) => (f: Fixture, body: string): void => {
+  const call = prefix ? `echo call >> "$LOGS/${prefix}calls"\n` : "";
+  executable(f, "claude", `#!/bin/sh
+${call}pwd -P > "$LOGS/${prefix}cwd"
+printf '%s\\n' "$@" > "$LOGS/${prefix}args"
+prompt_file="$LOGS/${prefix}stdin"
+cat > "$prompt_file"
+${body}`);
+};
+
+export const fakeClaude = shellClaude("");
+export const fakeRepairer = shellClaude("repair-");
+export const fakeRereader = shellClaude("reread-");
+export const fakeContinuer = shellClaude("continue-");
 
 export const SESSION_REPLY = `echo '{"type":"result","session_id":"s-1","result":"finished","total_cost_usd":0.5,"duration_ms":1200}'\n`;
 
@@ -268,8 +265,13 @@ export const launchEnv = (f: Fixture, extra: Record<string, string> = {}): NodeJ
     ...extra,
   });
 
-export function run(f: Fixture, args: string[], env: Record<string, string> = {}): SpawnSyncReturns<string> {
-  return spawnSync(SCRIPT, args, {
+type Options = Omit<WorktreeStep, "action" | "worktree">;
+
+export const stepArgs = (args: LaunchStep) => ["-e", `import { exercise } from ${JSON.stringify(join(HERE, "_launch-step.ts"))}; process.exitCode = await exercise(JSON.parse(process.argv[1]));`, JSON.stringify(args)];
+
+export function run(f: Fixture, args: LaunchStep | string[], env: Record<string, string> = {}): SpawnSyncReturns<string> {
+  const cli = Array.isArray(args);
+  return spawnSync(cli ? SCRIPT : process.execPath, cli ? args : stepArgs(args), {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     env: launchEnv(f, env),
@@ -293,16 +295,16 @@ mock.module("../scripts/launch-state.ts", () => ({
     return prepared;
   },
 }));
-const { launch } = await import("../scripts/launch.ts");
-process.exitCode = await launch(process.argv.slice(1));
+const { exercise } = await import("./_launch-step.ts");
+process.exitCode = await exercise(JSON.parse(process.argv[1]));
 `;
-  return spawnSync(process.execPath, ["-e", script, action, "--worktree", worktreeOf(f)], {
+  return spawnSync(process.execPath, ["-e", script, JSON.stringify({ action, worktree: worktreeOf(f) })], {
     cwd: HERE, encoding: "utf8", env: launchEnv(f, { REPLACEMENT: file }),
   });
 }
 
-export function prepare(f: Fixture, ...extra: string[]): SpawnSyncReturns<string> {
-  return run(f, ["prepare", "--repo", f.repo, "--issue", String(ISSUE), ...extra]);
+export function prepare(f: Fixture, extra: PrepareOptions = {}): SpawnSyncReturns<string> {
+  return run(f, { action: "prepare", repo: f.repo, issue: ISSUE, ...extra });
 }
 
 export function outputOf(result: SpawnSyncReturns<string>): Record<string, unknown> {
@@ -325,14 +327,25 @@ export function assertStopped(result: SpawnSyncReturns<string>, reason: string, 
 
 export const worktreeOf = (f: Fixture) => join(f.repo, ".claude", "worktrees", `implement-${ISSUE}`);
 
+const worktreeAction = (action: WorktreeStep["action"]) => (f: Fixture, extra: Options = {}, env: Record<string, string> = {}) =>
+  run(f, { action, worktree: worktreeOf(f), ...extra }, env);
+
+export const review = worktreeAction("review");
+export const repair = worktreeAction("repair");
+export const runLaunch = worktreeAction("run");
+export const agree = worktreeAction("agree");
+export const reread = worktreeAction("reread");
+export const continueWork = worktreeAction("continue");
+export const implementAt = worktreeAction("implement");
+
 export const baseOf = (f: Fixture): string => git(f.origin, "rev-parse", "main");
 
-export const launchPathOf = (f: Fixture): string =>
-  join(git(worktreeOf(f), "rev-parse", "--path-format=absolute", "--git-path", "agent-gate"), "launch.json");
+const gateDir = (worktree: string): string => git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "agent-gate");
+
+export const launchPathOf = (f: Fixture): string => join(gateDir(worktreeOf(f)), "launch.json");
 
 export function launchRecord(worktree: string): Record<string, unknown> {
-  const dir = git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "agent-gate");
-  return JSON.parse(readFileSync(join(dir, "launch.json"), "utf8"));
+  return JSON.parse(readFileSync(join(gateDir(worktree), "launch.json"), "utf8"));
 }
 
 export const REVIEW_SCHEMA = {
@@ -391,15 +404,18 @@ export const shaped = (session: string, findings: Record<string, unknown>[] = []
 
 export const CLEAN: Record<string, Step> = { self: { reply: shaped("self-1") }, independent: { reply: shaped("ind-1") } };
 
-export function fakeReviewer(f: Fixture, plan: Record<string, Step>): void {
-  writeFileSync(join(f.logs, "plan.json"), JSON.stringify(plan));
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/usr/bin/env bun
+function scriptedClaude(f: Fixture, script: string): void {
+  executable(f, "claude", `#!/usr/bin/env bun
 const fs = require("node:fs");
 const logs = process.env.LOGS;
 const args = process.argv.slice(2);
 const stdin = fs.readFileSync(0, "utf8");
+${script}`);
+}
+
+export function fakeReviewer(f: Fixture, plan: Record<string, Step>): void {
+  writeFileSync(join(f.logs, "plan.json"), JSON.stringify(plan));
+  scriptedClaude(f, `
 const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : null;
 const name = resumed === null ? "independent" : args.includes("--fork-session") ? "self" : "again-" + resumed;
 fs.appendFileSync(logs + "/calls", name + "\\n");
@@ -419,16 +435,14 @@ for (const argv of step.git || []) require("node:child_process").execFileSync("g
 if (step.issue) fs.writeFileSync(logs + "/gh-reply.json", JSON.stringify(step.issue));
 if (step.reply !== undefined) process.stdout.write(typeof step.reply === "string" ? step.reply : JSON.stringify(step.reply));
 process.exit(step.exit || 0);
-`,
-    { mode: 0o755 },
-  );
+`);
 }
 
 function buildImplemented(beforeCheck = ""): Fixture {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, beforeCheck + SESSION_CHANGE + SESSION_REPLY);
-  assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
+  assert.equal(run(f, { action: "implement", worktree: worktreeOf(f) }).status, 0);
   return f;
 }
 
@@ -450,12 +464,10 @@ export const proofImplemented = reused("proofImplemented", (): Fixture => {
   git(f.repo, "push", "-q", "origin", "main");
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, `printf '%s\\n' '${CHANGED_CALC}' > calc.ts\nprintf 'console.log(2);\\n' > b.ts\n${SESSION_REPLY}`);
-  const result = run(f, ["implement", "--worktree", worktreeOf(f)]);
+  const result = run(f, { action: "implement", worktree: worktreeOf(f) });
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   return f;
 });
-
-export const review = (f: Fixture, ...extra: string[]) => run(f, ["review", "--worktree", worktreeOf(f), ...extra]);
 
 export const callOf = (f: Fixture, name: string): { cwd: string; args: string[]; stdin: string } =>
   JSON.parse(readFileSync(join(f.logs, `${name}.json`), "utf8"));
@@ -482,16 +494,6 @@ export const REJECTED: Record<string, Step> = {
 export const REPAIR_REPLY = `echo '{"type":"result","session_id":"s-1","result":"repaired","total_cost_usd":0.7,"duration_ms":900}'\n`;
 
 export const EDIT_FILE = "echo fixed >> README.md\n";
-
-export function fakeRepairer(f: Fixture, body: string): void {
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/bin/sh\necho call >> "$LOGS/repair-calls"\npwd -P > "$LOGS/repair-cwd"\nprintf '%s\\n' "$@" > "$LOGS/repair-args"\nprompt_file="$LOGS/repair-stdin"\ncat > "$prompt_file"\n${body}`,
-    { mode: 0o755 },
-  );
-}
-
-export const repair = (f: Fixture, ...extra: string[]) => run(f, ["repair", "--worktree", worktreeOf(f), ...extra]);
 
 function buildRejected(): Fixture {
   const f = implemented();
@@ -553,8 +555,7 @@ export const JUDGING_SCHEMA = {
 };
 
 export function rewriteLaunch(f: Fixture, change: (stored: Record<string, unknown>) => Record<string, unknown>): void {
-  const dir = git(worktreeOf(f), "rev-parse", "--path-format=absolute", "--git-path", "agent-gate");
-  writeFileSync(join(dir, "launch.json"), `${JSON.stringify(change(launchRecord(worktreeOf(f))), null, 2)}\n`);
+  writeFileSync(launchPathOf(f), `${JSON.stringify(change(launchRecord(worktreeOf(f))), null, 2)}\n`);
 }
 
 export function moveBaseToParent(f: Fixture): string {
@@ -589,7 +590,6 @@ export interface Turn {
   exit?: number;
   edit?: boolean;
   screen?: boolean;
-  spec?: string;
   change?: boolean;
   issue?: Record<string, unknown>;
 }
@@ -598,30 +598,19 @@ export type Script = Partial<Record<"implement" | "self" | "independent" | "repa
 
 export function fakeRounds(f: Fixture, script: Script): void {
   writeFileSync(join(f.logs, "script.json"), JSON.stringify(script));
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/usr/bin/env bun
-const fs = require("node:fs");
-const logs = process.env.LOGS;
-const args = process.argv.slice(2);
-const stdin = fs.readFileSync(0, "utf8");
-const schema = args.includes("--json-schema");
-const resumed = args.includes("--resume");
-const role = schema
-  ? resumed
-    ? args.includes("--fork-session")
-      ? "self"
-      : "again"
-    : "independent"
-  : stdin.includes("changed after you last read it")
-    ? "reread"
-    : stdin.includes("judged it not done") || stdin.includes("CAPTURE_OUTPUT_BEGIN") || stdin.includes("CHECK_OUTPUT_BEGIN")
-      ? "continue"
-      : stdin.includes("was interrupted")
-        ? "implement"
-        : resumed
-          ? "repair"
-          : "implement";
+  scriptedClaude(f, `
+function roleOf() {
+  const resumed = args.includes("--resume");
+  if (args.includes("--json-schema")) {
+    if (!resumed) return "independent";
+    return args.includes("--fork-session") ? "self" : "again";
+  }
+  if (stdin.includes("changed after you last read it")) return "reread";
+  if (stdin.includes("judged it not done") || stdin.includes("CAPTURE_OUTPUT_BEGIN") || stdin.includes("CHECK_OUTPUT_BEGIN")) return "continue";
+  if (stdin.includes("was interrupted")) return "implement";
+  return resumed ? "repair" : "implement";
+}
+const role = roleOf();
 const log = logs + "/run-calls";
 const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : []).filter((line) => line.startsWith(role + " ")).length;
 fs.appendFileSync(log, role + " " + JSON.stringify(args) + "\\n");
@@ -629,14 +618,11 @@ fs.writeFileSync(logs + "/" + role + "-" + index + "-stdin", stdin);
 const turn = (JSON.parse(fs.readFileSync(logs + "/script.json", "utf8"))[role] || [])[index] || {};
 if (turn.edit) fs.appendFileSync("README.md", role + " " + index + "\\n");
 if (turn.screen) fs.appendFileSync("app.tsx", role + " " + index + "\\n");
-if (turn.spec) fs.writeFileSync(turn.spec, "spec " + role + " " + index + "\\n");
 if (turn.change) fs.appendFileSync("CHANGE.md", role + " " + index + "\\n");
 if (turn.issue) fs.writeFileSync(logs + "/gh-reply.json", JSON.stringify(turn.issue));
 if (turn.reply !== undefined) process.stdout.write(typeof turn.reply === "string" ? turn.reply : JSON.stringify({ type: "result", ...turn.reply }));
 process.exit(turn.exit || 0);
-`,
-    { mode: 0o755 },
-  );
+`);
 }
 
 export const roundCalls = (f: Fixture): { role: string; args: string[] }[] =>
@@ -650,8 +636,6 @@ export const roundCalls = (f: Fixture): { role: string; args: string[] }[] =>
 export const IMPLEMENTED: Turn = { change: true, reply: { session_id: "s-1", result: "finished", total_cost_usd: 0.5, duration_ms: 1200 } };
 
 export const REPAIRED: Turn = { edit: true, change: true, reply: { session_id: "s-1", result: "repaired", total_cost_usd: 0.25, duration_ms: 900 } };
-
-export const runLaunch = (f: Fixture, ...extra: string[]) => run(f, ["run", "--worktree", worktreeOf(f), ...extra]);
 
 export const prepared = reused("prepared", (): Fixture => {
   const f = fixture();
@@ -670,15 +654,15 @@ export const assertIssueInPrompt = (stdin: string, issue: { title: string; body:
 };
 
 export function fakeHangingClaude(f: Fixture): void {
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/bin/sh\nprintf '%s\\n' "$@" > "$LOGS/hanging-args"\necho $$ >> "$LOGS/hanging-claude-pids"\nsleep 60 &\necho $! >> "$LOGS/hanging-sleep-pids"\nwait\n`,
-    { mode: 0o755 },
-  );
+  executable(f, "claude", `#!/bin/sh\nprintf '%s\\n' "$@" > "$LOGS/hanging-args"\necho $$ >> "$LOGS/hanging-claude-pids"\nsleep 60 &\necho $! >> "$LOGS/hanging-sleep-pids"\nwait\n`);
 }
 
-export const pidsIn = (f: Fixture, name: string): number[] =>
-  existsSync(join(f.logs, name)) ? readFileSync(join(f.logs, name), "utf8").split("\n").filter(Boolean).map(Number) : [];
+const logLines = (f: Fixture, name: string): string[] => {
+  const path = join(f.logs, name);
+  return existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
+};
+
+export const pidsIn = (f: Fixture, name: string): number[] => logLines(f, name).map(Number);
 
 export const isRunning = (pid: number): boolean => {
   try {
@@ -698,115 +682,81 @@ export async function waitFor(condition: () => boolean, limitMs: number): Promis
   return true;
 }
 
-interface Signalled {
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: string;
-  stderr: string;
-  pids: number[];
-  survivors: number[];
-}
-
-export async function signalWhileClaudeWaits(f: Fixture, args: string[], signal: NodeJS.Signals, claudes: number): Promise<Signalled> {
-  fakeHangingClaude(f);
-  const child = spawn(SCRIPT, args, {
-    stdio: ["ignore", "pipe", "pipe"],
-    env: launchEnv(f),
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-    stdout += chunk;
-  });
-  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-    stderr += chunk;
-  });
+function spawnLaunch(f: Fixture, args: WorktreeStep, env: Record<string, string> = {}) {
+  const child = spawn(process.execPath, stepArgs(args), { stdio: ["ignore", "pipe", "pipe"], env: launchEnv(f, env) });
+  const output = { stdout: "", stderr: "" };
+  for (const stream of ["stdout", "stderr"] as const) {
+    child[stream].setEncoding("utf8").on("data", (chunk: string) => {
+      output[stream] += chunk;
+    });
+  }
   const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) =>
     child.on("close", (code, signal) => done({ code, signal })),
   );
-  const pids = (): number[] => [...pidsIn(f, "hanging-claude-pids"), ...pidsIn(f, "hanging-sleep-pids")];
+  return { pid: child.pid as number, child, closed, output };
+}
+
+type Waiting = ReturnType<typeof spawnLaunch>;
+
+function terminate({ child }: Waiting, pids: number[]): void {
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  killPids(pids);
+}
+
+export function killPids(pids: number[]): void {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
+}
+
+async function signalWhileWaiting(
+  waiting: Waiting, signal: NodeJS.Signals, f: Fixture, pidFile: string, count: number, parentFile?: string,
+) {
+  const children = () => pidsIn(f, pidFile);
+  const pids = () => parentFile ? [...pidsIn(f, parentFile), ...children()] : children();
   try {
-    const started = await waitFor(() => pidsIn(f, "hanging-sleep-pids").length >= claudes, 20_000);
-    assert.ok(started, `${claudes} claude started before the signal: ${stderr}`);
-    child.kill(signal);
-    const ended = await closed;
+    const started = await waitFor(() => children().length >= count, 20_000);
+    assert.ok(started, `Timed out waiting for ${count} pids in ${pidFile}: ${waiting.output.stderr}`);
+    waiting.child.kill(signal);
+    const ended = await waiting.closed;
     await waitFor(() => pids().every((pid) => !isRunning(pid)), 5_000);
-    return { ...ended, stdout, stderr, pids: pids(), survivors: pids().filter(isRunning) };
+    return { ...ended, ...waiting.output, pids: pids(), survivors: pids().filter(isRunning) };
   } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    for (const pid of pids()) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {}
-    }
+    terminate(waiting, pids());
   }
 }
 
-interface CommandSignalled {
-  code: number | null;
-  stdout: string;
-  pids: number[];
-  survivors: number[];
+export function signalWhileClaudeWaits(f: Fixture, args: WorktreeStep, signal: NodeJS.Signals, claudes: number) {
+  fakeHangingClaude(f);
+  return signalWhileWaiting(spawnLaunch(f, args), signal, f, "hanging-sleep-pids", claudes, "hanging-claude-pids");
 }
 
-export async function signalWhileCommandWaits(
-  f: Fixture, args: string[], pidFile: string, count: number, env: Record<string, string> = {},
-): Promise<CommandSignalled> {
-  const child = spawn(SCRIPT, args, {
-    stdio: ["ignore", "pipe", "pipe"],
-    env: launchEnv(f, env),
-  });
-  let stdout = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-    stdout += chunk;
-  });
-  const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
-  try {
-    assert.ok(await waitFor(() => pidsIn(f, pidFile).length >= count, 20_000), `${count} pids in ${pidFile} before the signal`);
-    child.kill("SIGTERM");
-    const code = await closed;
-    const pids = pidsIn(f, pidFile);
-    await waitFor(() => pids.every((pid) => !isRunning(pid)), 5_000);
-    return { code, stdout, pids, survivors: pids.filter(isRunning) };
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    for (const pid of pidsIn(f, pidFile)) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {}
-    }
-  }
+export function signalWhileCommandWaits(
+  f: Fixture, args: WorktreeStep, pidFile: string, count: number, env: Record<string, string> = {},
+) {
+  return signalWhileWaiting(spawnLaunch(f, args, env), "SIGTERM", f, pidFile, count);
 }
 
-export function assertEndedBySignal(result: Signalled, claudes: number): void {
+export function assertEndedBySignal(result: Awaited<ReturnType<typeof signalWhileWaiting>>, claudes: number): void {
   assert.equal(result.code, 143, `exit ${result.code} signal ${result.signal}: ${result.stderr}`);
   assert.equal(result.stdout, "");
   assert.equal(result.pids.length, claudes * 2);
   assert.deepEqual(result.survivors, []);
 }
 
-export const launchFile = (f: Fixture): string =>
-  readFileSync(join(git(worktreeOf(f), "rev-parse", "--path-format=absolute", "--git-path", "agent-gate"), "launch.json"), "utf8");
-
-export const agree = (f: Fixture, ...extra: string[]) => run(f, ["agree", "--worktree", worktreeOf(f), ...extra]);
-
-export const reread = (f: Fixture, ...extra: string[]) => run(f, ["reread", "--worktree", worktreeOf(f), ...extra]);
+export const launchFile = (f: Fixture): string => readFileSync(launchPathOf(f), "utf8");
 
 export const AGREED_DIGEST = digestOf(CHANGED_BODY);
 
 export const REREAD_REPLY = `echo '{"type":"result","session_id":"s-1","result":"reread","total_cost_usd":0.3,"duration_ms":700}'\n`;
 
-export function fakeRereader(f: Fixture, body: string): void {
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/bin/sh\necho call >> "$LOGS/reread-calls"\npwd -P > "$LOGS/reread-cwd"\nprintf '%s\\n' "$@" > "$LOGS/reread-args"\nprompt_file="$LOGS/reread-stdin"\ncat > "$prompt_file"\n${body}`,
-    { mode: 0o755 },
-  );
-}
-
 export function agreedAfterChange(arrange: () => Fixture = implemented): Fixture {
   const f = arrange();
-  fakeGh(f, CHANGED_BODY);
+  const last = publicationsOf(f)?.at(-1);
+  const pulls = last ? [pullWithHead(f, String(last.commit))] : [];
+  fakeGh(f, CHANGED_BODY, REPO_REPLY, { pulls: JSON.stringify(pulls) });
   const result = agree(f);
   assert.equal(result.status, 0, result.stderr);
   return f;
@@ -821,22 +771,12 @@ function buildAccepted(): Fixture {
 
 export const accepted = reused("accepted", buildAccepted);
 
-export const continueWork = (f: Fixture, ...extra: string[]) => run(f, ["continue", "--worktree", worktreeOf(f), ...extra]);
-
 export const CONTINUE_REPLY = `echo '{"type":"result","session_id":"s-1","result":"continued","total_cost_usd":0.4,"duration_ms":800}'\n`;
-
-export function fakeContinuer(f: Fixture, body: string): void {
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/bin/sh\necho call >> "$LOGS/continue-calls"\npwd -P > "$LOGS/continue-cwd"\nprintf '%s\\n' "$@" > "$LOGS/continue-args"\nprompt_file="$LOGS/continue-stdin"\ncat > "$prompt_file"\n${body}`,
-    { mode: 0o755 },
-  );
-}
 
 function buildUnfinished(): Fixture {
   const f = prepared();
   fakeClaude(f, SESSION_REPLY);
-  assertStopped(run(f, ["implement", "--worktree", worktreeOf(f)]), "not-done");
+  assertStopped(run(f, { action: "implement", worktree: worktreeOf(f) }), "not-done");
   return f;
 }
 
@@ -870,13 +810,7 @@ export const FINISHED: ImplementTurn = { change: true, reply: { session_id: "s-2
 export function fakeImplementer(f: Fixture, turns: ImplementTurn[]): void {
   writeFileSync(join(f.logs, "implement-plan.json"), JSON.stringify(turns));
   rmSync(join(f.logs, "implement-calls"), { force: true });
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/usr/bin/env bun
-const fs = require("node:fs");
-const logs = process.env.LOGS;
-const args = process.argv.slice(2);
-const stdin = fs.readFileSync(0, "utf8");
+  scriptedClaude(f, `
 const log = logs + "/implement-calls";
 const index = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n").filter(Boolean).length : 0;
 const launch = JSON.parse(fs.readFileSync(${JSON.stringify(launchPathOf(f))}, "utf8"));
@@ -886,9 +820,7 @@ if (turn.change) fs.appendFileSync("CHANGE.md", "implement " + index + "\\n");
 if (turn.stderr) process.stderr.write(turn.stderr);
 if (turn.reply !== undefined) process.stdout.write(JSON.stringify({ type: "result", ...turn.reply }));
 process.exit(turn.exit || 0);
-`,
-    { mode: 0o755 },
-  );
+`);
 }
 
 export const implementCalls = (f: Fixture): ImplementCall[] =>
@@ -898,8 +830,6 @@ export const implementCalls = (f: Fixture): ImplementCall[] =>
         .filter(Boolean)
         .map((line) => JSON.parse(line))
     : [];
-
-export const implementAt = (f: Fixture, ...extra: string[]) => run(f, ["implement", "--worktree", worktreeOf(f), ...extra]);
 
 export const implementRecordOf = (f: Fixture): Record<string, unknown> => (launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> }).implement;
 
@@ -916,7 +846,7 @@ export const interrupted = reused("interrupted", buildInterrupted);
 export const interruptedId = (f: Fixture): string => String(implementRecordOf(f).session_id);
 
 export const holdersOf = (f: Fixture): string =>
-  join(git(worktreeOf(f), "rev-parse", "--path-format=absolute", "--git-path", "agent-gate"), "launch-holders");
+  join(gateDir(worktreeOf(f)), "launch-holders");
 
 export const recordFilesOf = (f: Fixture): string[] =>
   existsSync(holdersOf(f)) ? readdirSync(holdersOf(f)).filter((name) => /^\d+(\.children)?\.json$/.test(name)).sort() : [];
@@ -927,57 +857,32 @@ export const readHolder = (f: Fixture, pid: number, kind = ""): unknown => JSON.
 
 export const groupRunning = (pid: number): boolean => isRunning(-pid);
 
-interface Waiting {
-  pid: number;
-  closed: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
-  child: ChildProcess;
-}
-
-export async function startWaiting(f: Fixture, args: string[], claudes = 1): Promise<Waiting> {
-  const child = spawn(SCRIPT, args, {
-    stdio: ["ignore", "ignore", "pipe"],
-    env: launchEnv(f),
-  });
-  let stderr = "";
-  child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
-    stderr += chunk;
-  });
-  const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) =>
-    child.on("close", (code, signal) => done({ code, signal })),
-  );
+export async function startWaiting(f: Fixture, args: WorktreeStep, claudes = 1): Promise<Waiting> {
+  const waiting = spawnLaunch(f, args);
   const recorded = (): boolean => {
     try {
-      const children = readHolder(f, child.pid as number, ".children");
+      const children = readHolder(f, waiting.pid, ".children");
       return Array.isArray(children) && pidsIn(f, "hanging-claude-pids").every((pid) => children.includes(pid));
     } catch {
       return false;
     }
   };
   const started = await waitFor(() => pidsIn(f, "hanging-sleep-pids").length >= claudes && recorded(), 20_000);
-  assert.ok(started, `${claudes} claude started and recorded: ${stderr}`);
-  return { pid: child.pid as number, closed, child };
+  assert.ok(started, `${claudes} claude started and recorded: ${waiting.output.stderr}`);
+  return waiting;
 }
 
 export function endWaiting(f: Fixture, waiting: Waiting): void {
-  if (waiting.child.exitCode === null && waiting.child.signalCode === null) waiting.child.kill("SIGKILL");
-  for (const pid of pidsIn(f, "hanging-claude-pids")) {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {}
-  }
-  for (const pid of pidsIn(f, "hanging-sleep-pids")) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {}
-  }
+  const groups = pidsIn(f, "hanging-claude-pids").map((pid) => -pid);
+  terminate(waiting, [...groups, ...pidsIn(f, "hanging-sleep-pids")]);
 }
 
 export async function implementWaiting(f: Fixture): Promise<Waiting> {
   fakeHangingClaude(f);
-  return startWaiting(f, ["implement", "--worktree", worktreeOf(f)]);
+  return startWaiting(f, { action: "implement", worktree: worktreeOf(f) });
 }
 
-export const HELD_CALLS = ["inspect", "implement", "review", "repair", "agree", "reread", "continue", "run", "publishable", "published", "body", "capture"];
+export const HELD_CALLS = ["inspect", "implement", "review", "repair", "agree", "reread", "continue", "run", "publishable", "published", "body", "capture"] as const;
 
 export async function killedLaunch(f: Fixture): Promise<Waiting> {
   const waiting = await implementWaiting(f);
@@ -988,13 +893,13 @@ export async function killedLaunch(f: Fixture): Promise<Waiting> {
 
 export const BRANCH = `feat/${ISSUE}-publish-gate-ts`;
 
-export const publishable = (f: Fixture, env: Record<string, string> = {}) => run(f, ["publishable", "--worktree", worktreeOf(f)], env);
+export const publishable = (f: Fixture, env: Record<string, string> = {}) => run(f, { action: "publishable", worktree: worktreeOf(f) }, env);
 
 function buildAcceptedWithChanges(config: Record<string, unknown> | null = null, plan: Record<string, Step> = CLEAN): Fixture {
   const f = fixture(config);
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, `echo changed >> README.md\necho new > NEW.md\n${SESSION_CHANGE}${SESSION_REPLY}`);
-  assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
+  assert.equal(run(f, { action: "implement", worktree: worktreeOf(f) }).status, 0);
   fakeReviewer(f, plan);
   assert.equal(review(f).status, 0);
   assert.equal(lastReview(f).verdict, "accepted");
@@ -1010,11 +915,7 @@ export const PR_URL = "https://github.com/owner/repo/pull/9";
 const builtBodies = new WeakMap<Fixture, Map<string, string>>();
 
 function builtBody(f: Fixture): string {
-  const result = run(f, ["body", "--worktree", worktreeOf(f)]);
-  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  const file = join(dirname(launchPathOf(f)), "pr-body.md");
-  const text = readFileSync(file, "utf8");
-  rmSync(file);
+  const text = bodyText(f);
   const bodies = builtBodies.get(f) ?? new Map<string, string>();
   bodies.set(git(worktreeOf(f), "rev-parse", "HEAD"), text);
   builtBodies.set(f, bodies);
@@ -1045,7 +946,7 @@ function buildPublishedReady(): Fixture {
 
 export const publishedReady = reused("publishedReady", buildPublishedReady);
 
-export const published = (f: Fixture, env: Record<string, string> = {}) => run(f, ["published", "--worktree", worktreeOf(f)], env);
+export const published = (f: Fixture, env: Record<string, string> = {}) => run(f, { action: "published", worktree: worktreeOf(f) }, env);
 
 export const PULL_UNREADABLE_DETAIL = `gh listed an open pull request for the branch ${BRANCH} that lacks a positive integer number or a non-empty html_url.`;
 
@@ -1099,11 +1000,10 @@ export const printing = (f: Fixture, lines: string[]): string => {
   return `cat "$LOGS/turns.out"\n`;
 };
 
-export const writeBody = (f: Fixture, worktree = worktreeOf(f), env: Record<string, string> = {}) => run(f, ["body", "--worktree", worktree], env);
-
-export const bodyFileOf = (f: Fixture): string => join(dirname(launchPathOf(f)), "pr-body.md");
+export const writeBody = (f: Fixture, worktree = worktreeOf(f), env: Record<string, string> = {}) => run(f, { action: "body", worktree }, env);
 
 interface ExpectedBody {
+  media?: readonly string[];
   commit: string;
   code?: string;
   findings?: string[];
@@ -1111,7 +1011,7 @@ interface ExpectedBody {
   handoff?: string[];
 }
 
-export const expectedBody = ({ commit, code = "code reason", findings = [], documents = [], handoff = [] }: ExpectedBody): string =>
+export const expectedBody = ({ commit, media = [], code = "code reason", findings = [], documents = [], handoff = [] }: ExpectedBody): string =>
   `${[
     "Closes #42",
     "## Changes and rationale",
@@ -1126,11 +1026,10 @@ export const expectedBody = ({ commit, code = "code reason", findings = [], docu
     "## Documents and sources",
     "documentation reason",
     ...documents,
+    ...(media.length ? ["## Media", ...media.flatMap(path => [`\`${path}\``, `![${path}](${path})`])] : []),
     "## Remaining work and owners",
-    "When this body was written, the draft publication, CI, the body check, the switch to ready, and human approval were not complete.",
-    "- Assigned AI: publish this PR as a draft and confirm that every check reported on the same head succeeds, and that at least one check is reported.",
     ...handoff,
-    "- Assigned AI: compare the latest public body with the Issue, the target commit, the accepted review, and the verification results (published_body_check). After confirming the body and CI on the same head, recheck, switch to ready, and read it back (mark_ready). Keep the draft while anything is unconfirmed.",
+    `- launch.ts: verify the published commit, body, ${media.length ? "media, " : ""}closing Issue and CI before marking the draft ready.`,
     "- Human: decide any change to requirements or permissions, and decide review, approval, and merge.",
   ].join("\n\n")}\n`;
 
@@ -1139,8 +1038,11 @@ export const headOf = (f: Fixture): string => git(worktreeOf(f), "rev-parse", "H
 export function bodyText(f: Fixture, env: Record<string, string> = {}): string {
   const result = writeBody(f, worktreeOf(f), env);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  assert.equal(outputOf(result).commit, headOf(f));
-  return readFileSync(bodyFileOf(f), "utf8");
+  const { commit, body, body_digest } = outputOf(result);
+  assert.equal(commit, headOf(f));
+  assert.ok(typeof body === "string");
+  assert.equal(body_digest, sha256(body));
+  return body;
 }
 
 export function rewriteLastIndependent(f: Fixture, change: (independent: Record<string, unknown>) => Record<string, unknown>): void {
@@ -1167,11 +1069,7 @@ export const SCREEN = "app.tsx";
 export const WRITE_SCREEN = `echo screen >> ${SCREEN}\n`;
 
 export function fakeCapture(f: Fixture, body: string): void {
-  writeFileSync(
-    join(f.bin, FAKE),
-    `#!/bin/sh\necho call >> "$LOGS/capture-calls"\npwd -P > "$LOGS/capture-cwd"\nprintf '%s\\n' "$@" > "$LOGS/capture-args"\nfor last; do :; done\nif [ -d "$last" ]; then ls -A "$last"; else echo missing; fi > "$LOGS/capture-listing"\n${body}`,
-    { mode: 0o755 },
-  );
+  executable(f, FAKE, `#!/bin/sh\necho call >> "$LOGS/capture-calls"\npwd -P > "$LOGS/capture-cwd"\nprintf '%s\\n' "$@" > "$LOGS/capture-args"\nfor last; do :; done\nif [ -d "$last" ]; then ls -A "$last"; else echo missing; fi > "$LOGS/capture-listing"\n${body}`);
 }
 
 export function commitToBase(f: Fixture, files: Record<string, string>): void {
@@ -1194,14 +1092,14 @@ function buildCapturing(body = WRITE_PNG, session = WRITE_SCREEN): Fixture {
   assert.equal(prepare(f).status, 0);
   planCapture(f);
   fakeClaude(f, session + SESSION_CHANGE + SESSION_REPLY);
-  assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
+  assert.equal(run(f, { action: "implement", worktree: worktreeOf(f) }).status, 0);
   fakeCapture(f, body);
   return f;
 }
 
 export const capturing = reused("capturing", buildCapturing);
 
-export const captureAt = (f: Fixture, env: Record<string, string> = {}) => run(f, ["capture", "--worktree", worktreeOf(f)], env);
+export const captureAt = (f: Fixture, env: Record<string, string> = {}) => run(f, { action: "capture", worktree: worktreeOf(f) }, env);
 
 export function commitChange(f: Fixture): void {
   const worktree = worktreeOf(f);
@@ -1304,9 +1202,7 @@ export function fakePublishGh(f: Fixture, plan: PublishGh = {}): void {
     image: ASSET_A,
     video: ASSET_B,
   };
-  writeFileSync(
-    join(f.bin, "gh"),
-    `#!/usr/bin/env bun
+  executable(f, "gh", `#!/usr/bin/env bun
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const s = ${JSON.stringify(settings)};
@@ -1414,9 +1310,7 @@ if (call === "issue") {
   process.stderr.write("unknown gh call\\n");
   process.exit(1);
 }
-`,
-    { mode: 0o755 },
-  );
+`);
 }
 
 export const ghCallsOf = (f: Fixture, call: GhCall): RecordedGh[] =>
@@ -1439,7 +1333,7 @@ export const originBranchOf = (f: Fixture): string | null => {
 
 export const publish = (f: Fixture, env: Record<string, string> = {}, digest?: string) => {
   const reviewed = digest ?? outputOf(writeBody(f, worktreeOf(f), env)).body_digest;
-  return run(f, ["publish", "--worktree", worktreeOf(f), "--body-digest", String(reviewed)], env);
+  return run(f, { action: "publish", worktree: worktreeOf(f), bodyDigest: String(reviewed) }, env);
 };
 
 export function assertIncludesAll(text: string, parts: string[], label = ""): void {
@@ -1464,10 +1358,45 @@ export const astGrepProof = (pattern: string) => ({
 
 export const USAGE = { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 };
 
-export function answeringClaude(f: Fixture): void {
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/bin/sh\necho called >> "$LOGS/claude-calls"\ncat > /dev/null\necho change >> CHANGE.md\necho '{"type":"result","session_id":"s-1","result":"finished","total_cost_usd":0.5,"duration_ms":1200}'\n`,
-    { mode: 0o755 },
+export type Usage = typeof USAGE;
+
+export const sumOf = (usages: Usage[]): Usage =>
+  usages.reduce(
+    (sum, usage) => ({
+      input_tokens: sum.input_tokens + usage.input_tokens,
+      cached_input_tokens: sum.cached_input_tokens + usage.cached_input_tokens,
+      output_tokens: sum.output_tokens + usage.output_tokens,
+    }),
+    { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 },
   );
+
+export function refusing(f: Fixture, name: "claude" | "codex"): void {
+  executable(f, name, `#!/bin/sh\necho called >> "$LOGS/${name}-calls"\nexit 9\n`);
+}
+
+export const callCount = (f: Fixture, name: "claude" | "codex"): number =>
+  logLines(f, `${name}-calls`).length;
+
+
+export const findingsOf = (findings: Record<string, unknown>[], extra: Record<string, unknown> = {}) => ({
+  findings, verified: "checked", ...PUBLISHED, ...extra,
+});
+
+export interface ProviderCall {
+  role: string;
+  args: string[];
+  env: Record<string, unknown>;
+  n: number;
+  own: Usage;
+  total: Usage;
+}
+
+export const providerCalls = (f: Fixture, name: "agy" | "codex") =>
+  logLines(f, `${name}-calls`).map(line => {
+    const at = line.indexOf(" ");
+    return { role: line.slice(0, at), ...JSON.parse(line.slice(at + 1)) };
+  });
+
+export function answeringClaude(f: Fixture): void {
+  executable(f, "claude", `#!/bin/sh\necho called >> "$LOGS/claude-calls"\ncat > /dev/null\n${SESSION_CHANGE}${SESSION_REPLY}`);
 }

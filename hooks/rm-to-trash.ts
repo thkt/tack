@@ -8,9 +8,10 @@ const FIND_DELETE_TAIL = String.raw`(?:\S*/)?find(?=[ \t])[^;&|\n]*[ \t]-delete(
 const DELETE_VERB = new RegExp(COMMAND_HEAD + DELETE_VERB_TAIL);
 const FIND_DELETE = new RegExp(COMMAND_HEAD + FIND_DELETE_TAIL);
 const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g;
+const SHELL_SCRIPT = String.raw`(?:/[^\s;&|()]*/|/)?(?:bash|sh|zsh)(?:\s+(?:--norc|--noprofile|--login|--posix|-[a-bd-zA-Z]+))*\s+-[A-Za-z]*c[A-Za-z]*\s+''`;
 const NESTED_SCRIPT = new RegExp(
   COMMAND_HEAD +
-    String.raw`(?:(?:bash|sh|zsh)\s+-[A-Za-z]*c[A-Za-z]*\s+''|eval\s+(?:(?<find>${FIND_DELETE_TAIL})|(?<verb>${DELETE_VERB_TAIL})|''))`,
+    String.raw`(?:${SHELL_SCRIPT}|eval\s+(?:--\s+)?(?:(?<find>${FIND_DELETE_TAIL})|(?<verb>${DELETE_VERB_TAIL})|''))`,
   "g",
 );
 const FIND_DELETE_REASON = "rm-to-trash: find -delete はファイルを消す。`find ... -exec trash {} +` に置き換える。";
@@ -41,7 +42,7 @@ function denyReason(command: string): string | null {
     if (match.groups?.find) return FIND_DELETE_REASON;
     if (match.groups?.verb) return TRASH_REASON;
     const script = quotedAt.get(match.index + match[0].length - 2) ?? "";
-    const nestedReason = deleteReason(unquote(script).unquoted);
+    const nestedReason = denyReason(script);
     if (nestedReason) return nestedReason;
   }
   return null;

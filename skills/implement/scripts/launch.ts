@@ -9,14 +9,13 @@ import { endAll } from "./claude-child.ts";
 import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import { isMainModule } from "../../_lib/entry-point.ts";
-import { digestOf, gateAt, isDigest, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, runnerOf, setHolding, stopped, viewIssue, type WorktreeCall, writeLaunch } from "./launch-state.ts";
-import { capture, endCapture } from "./capture.ts";
+import { digestOf, gateAt, isDigest, isProvider, type Launch, publishTargetOf, REMOTE, remoteRepository, type Result, runnerOf, setHolding, stopped, openIssueOf, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { capture, endCapture, filesOf, hasPlaywrightConfig } from "./capture.ts";
+import { checkCommandOf } from "./check.ts";
 import { endProofs } from "./proof.ts";
-import { agree, continueWork, implement, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
+import { agree, continueWork, implement, inspect, repair, reread, review, runFields, runProviderOf, runRounds } from "./rounds.ts";
 import { body, publish, publishable, published, ready } from "./publish.ts";
 import { sweepAgeOf, sweepPlacesOf, sweepTempDirs } from "./sweep-temp-dirs.ts";
-
-export const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
 
 const DESCRIPTION = /^[a-z0-9]+(-[a-z0-9]+){1,3}$/;
 
@@ -69,6 +68,7 @@ interface PrepareCall {
   repo: string;
   issue: number;
   description: string | undefined;
+  base?: string;
 }
 
 interface Plan {
@@ -80,15 +80,17 @@ interface Plan {
 }
 
 const prepareCall = (argv: string[]): PrepareCall | null => {
-  const flags = readFlags(argv, ["--repo", "--issue", "--description"]);
+  const flags = readFlags(argv, ["--repo", "--issue", "--description", "--base"]);
   if (flags === null) return null;
   const call = {
     repo: flags["--repo"] ?? "",
     issue: Number(flags["--issue"]),
     description: flags["--description"],
+    base: flags["--base"],
   };
   const fits =
     isAbsolute(call.repo) &&
+    (call.base === undefined || /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(call.base)) &&
     /^[1-9]\d*$/.test(flags["--issue"] ?? "") &&
     (call.description === undefined || DESCRIPTION.test(call.description));
   return fits ? call : null;
@@ -101,35 +103,54 @@ const planOf = ({ repo, issue, description }: PrepareCall): Plan | Result => {
   const source = remoteRepository(repo);
   if ("reason" in source) return prepareStop(issue, source.reason, source.detail);
   const { repository } = source;
-  const found = viewIssue(issue, repository, "number,title,body,state", repo);
-  if (typeof found === "string") return prepareStop(issue, "issue-unreadable", found);
-  if (found.state !== "OPEN") return prepareStop(issue, "issue-not-open", `Issue #${issue} is ${found.state}, not OPEN.`);
-  const prefix = (/^\[(\w+)\]/.exec(found.title)?.[1] ?? "").toLowerCase();
-  if (!Object.hasOwn(TYPE_BY_PREFIX, prefix)) {
-    const accepted = Object.keys(TYPE_BY_PREFIX).map((key) => `[${key[0].toUpperCase()}${key.slice(1)}]`);
-    return prepareStop(issue, "issue-untyped", `The title of Issue #${issue} starts with none of ${accepted.join(", ")}.`);
-  }
+  const opened = openIssueOf(issue, repository, repo);
+  if ("reason" in opened) return prepareStop(issue, opened.reason, opened.detail);
+  const { found, type } = opened;
   const words = description ?? descriptionOf(found.title);
   if (words === null) {
     return prepareStop(issue, "no-description", `The title of Issue #${issue} has fewer than 2 English words; pass --description.`);
   }
   const target = publishTargetOf(repository, repo);
   if ("reason" in target) return prepareStop(issue, target.reason, target.detail);
-  const branch = `${TYPE_BY_PREFIX[prefix]}/${issue}-${words}`;
+  const branch = `${type}/${issue}-${words}`;
   const worktree = join(repo, ".claude", "worktrees", `implement-${issue}`);
   return { repository, baseBranch: target.defaultBranch, branch, worktree, issueDigest: digestOf(found) };
 };
 
-const createWorktree = ({ repo, issue }: PrepareCall, { baseBranch, branch, worktree }: Plan): string | Result => {
-  const fetched = runShown("git", ["-C", repo, "fetch", REMOTE, baseBranch], repo);
-  if (fetched.status !== 0) return prepareStop(issue, "fetch-failed", `git fetch ${REMOTE} ${baseBranch} ${exitOf(fetched)}.`);
+const fetchBase = (repo: string, branch: string) => {
+  const ref = `refs/remotes/${REMOTE}/${branch}`;
+  const fetched = runShown("git", ["-C", repo, "fetch", REMOTE, `refs/heads/${branch}:${ref}`], repo);
+  const base = fetched.status === 0 ? git(["rev-parse", "--verify", `${ref}^{commit}`], repo) : null;
+  return base ?? { reason: "fetch-failed", detail: `git fetch ${REMOTE} ${branch} ${exitOf(fetched)}; no verified commit.` };
+};
+
+const preflight = (argv: string[]): Result | null => {
+  const directory = readFlags(argv, ["--repo"])?.["--repo"];
+  if (!directory) return null;
+  const repo = git(["rev-parse", "--show-toplevel"], directory);
+  if (!repo) return stopped("preflight", "repo-unreadable", `No worktree at ${directory}.`);
+  const source = remoteRepository(repo);
+  if ("reason" in source) return stopped("preflight", source.reason, source.detail);
+  const target = publishTargetOf(source.repository, repo);
+  if ("reason" in target) return stopped("preflight", target.reason, target.detail);
+  const base = fetchBase(repo, target.defaultBranch);
+  if (typeof base !== "string") return stopped("preflight", base.reason, base.detail);
+  const files = filesOf(repo, base);
+  if (!files) return stopped("preflight", "fetch-failed", `Cannot list files of ${base}.`);
+  return { action: "preflight", ok: true, repo, repository: source.repository, base_branch: target.defaultBranch, base, check: checkCommandOf(repo, { sha: base, files }), playwright: hasPlaywrightConfig(files) };
+};
+
+const createWorktree = ({ repo, issue, base: expected }: PrepareCall, { baseBranch, branch, worktree }: Plan): string | Result => {
+  const base = fetchBase(repo, baseBranch);
+  if (typeof base !== "string") return prepareStop(issue, base.reason, base.detail);
+  if (expected && base !== expected) return prepareStop(issue, "base-changed", `Expected ${expected}, found ${base}. Repeat preflight.`);
   if (git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo) !== null) {
     return prepareStop(issue, "branch-exists", `The branch ${branch} already exists in ${repo}.`);
   }
   if (existsSync(worktree)) return prepareStop(issue, "worktree-exists", `${worktree} already exists.`);
-  const added = runShown("git", ["-C", repo, "worktree", "add", "-b", branch, worktree, `refs/remotes/${REMOTE}/${baseBranch}`], repo);
-  const base = added.status === 0 ? git(["rev-parse", "HEAD"], worktree) : null;
-  return base ?? prepareStop(issue, "worktree-failed", `git worktree add for ${branch} at ${worktree} ${exitOf(added)}.`);
+  const added = runShown("git", ["-C", repo, "worktree", "add", "-b", branch, worktree, base], repo);
+  if (added.status === 0 && git(["rev-parse", "HEAD"], worktree) === base) return base;
+  return prepareStop(issue, "worktree-failed", `git worktree add for ${branch} at ${worktree} ${exitOf(added)}.`);
 };
 
 const prepare = (argv: string[]): Result | null => {
@@ -137,7 +158,7 @@ const prepare = (argv: string[]): Result | null => {
   if (call === null) return null;
   const { uid } = userInfo();
   sweepTempDirs({
-    places: sweepPlacesOf(process.env.LAUNCH_SWEEP_PLACES, uid),
+    places: sweepPlacesOf(process.env.LAUNCH_SWEEP_PLACES),
     now: Date.now(),
     ageMs: sweepAgeOf(process.env.LAUNCH_SWEEP_AGE_MS),
     uid,
@@ -185,6 +206,7 @@ const HELD_ACTIONS: Record<string, HeldAction> = {
   implement: { flags: CHILD_FLAGS, switches: ["--fresh"], act: implement, starts: true },
   review: { flags: CHILD_FLAGS, act: review, starts: true },
   repair: { flags: CHILD_FLAGS, act: repair, starts: true },
+  inspect: { flags: WORKTREE_FLAGS, act: inspect },
   agree: { flags: WORKTREE_FLAGS, act: agree },
   reread: { flags: CHILD_FLAGS, act: reread, starts: true },
   continue: { flags: CHILD_FLAGS, act: continueWork, starts: true },
@@ -197,7 +219,8 @@ const HELD_ACTIONS: Record<string, HeldAction> = {
   publish: { flags: [...WORKTREE_FLAGS, "--body-digest"], act: publish, starts: true },
 };
 
-const USAGE = "usage: launch.ts prepare --repo <abs path> --issue <number> [--description <words>]\n" +
+const USAGE = "usage: launch.ts prepare --repo <abs path> --issue <number> [--base <sha>] [--description <words>]\n" +
+  "       launch.ts preflight --repo <path>\n" +
   Object.entries(HELD_ACTIONS).map(([name, { flags, switches = [] }]) => {
     const options = [...flags, ...switches].map((flag) => FLAG_USAGE[flag]).join(" ");
     return `       launch.ts ${name} ${options}\n`;
@@ -227,6 +250,7 @@ const holderStopped = (action: string, call: WorktreeCall, { reason, detail, hol
 };
 
 const actOn = async (action: string, argv: string[]): Promise<Result | null> => {
+  if (action === "preflight") return preflight(argv);
   if (action === "prepare") return prepare(argv);
   if (!Object.hasOwn(HELD_ACTIONS, action)) return null;
   const spec = HELD_ACTIONS[action];

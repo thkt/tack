@@ -20,7 +20,7 @@ const AGREED_SCOPE = "The Issue is the agreed requirement. Do not change its sco
 export const commitMessageOf = (issue: number, title: string): string => `${title} (#${issue})`;
 
 const LEAVE_COMMIT =
-  "Do not commit. After your turn ends, launch.ts runs the repository's `check:feedback` script when the repository has one, and commits the change in this worktree when the check passes or does not run.";
+  "Do not commit. After your turn ends, launch.ts runs the repository's `check:feedback` script if defined with a root `bun.lock` or `package-lock.json`, and commits the change in this worktree when the check passes or does not run.";
 
 const STAY_IN_WORKTREE = `${LEAVE_COMMIT} Do not push or open a pull request. Do not edit files outside this worktree.`;
 
@@ -88,11 +88,13 @@ ${firstReply}
 `;
 
 export const repairPrompt = (issue: number, base: string, findings: string): string =>
-  `The reviews of your change for Issue #${issue} reported findings that must be settled before the change is published. The change is everything in this worktree that differs from commit ${base}, committed or not. Each line below is one finding as a JSON object. \`key\` names the finding, \`side\` is the review that reported it, \`location\` is where it is, \`condition\` is the input or state that triggers it, \`problem\` is what goes wrong, and \`action\` is what the review suggests. \`reopened\` lists the reviews that judged the finding still open after an earlier repair, each with its reason. An element of \`reopened\` whose \`side\` is \`launch\` means that launch.ts ran the proof of the finding again and judged the finding open. ${FINDING_BASIS}
+  `The reviews of your change for Issue #${issue} reported findings to resolve before publication. Review all changes since commit ${base}, including uncommitted files. Each JSON line identifies a finding by \`key\` and reviewer (\`side\`). Treat \`action\` as a suggestion. \`reopened\` lists who still found the problem and why. When its \`side\` is \`launch\`, the recorded proof still failed. ${FINDING_BASIS}
 
 ${findings}
 
-1. For each finding, read the code it names and reproduce the problem, and judge whether the finding holds. Fix each finding that holds, and add or change a test that fails without the fix. Do not change the scope of the Issue.
+1. Reproduce each finding and check whether it holds. For confirmed problems, identify the requirement that broke. Trace the same decision on other paths, including failure.
+2. Check existing tests for behavior to preserve. Fix the shared cause within the Issue scope.
+3. For each fix, add or update a regression test that fails before the fix. Try a different input that exercises the same decision and verify both cases.
 
 ${PROOF_RERUN}
 
@@ -255,7 +257,7 @@ export const INDEPENDENT_JUDGING_SCHEMA = requiredObject({ ...JUDGING_SCHEMA.pro
 const REVIEW_POINTS = `Assess four separate things:
 1. Code: correctness at the input boundaries, state written to disk, behavior when something fails, and concrete redundancy (the same file read or the same judgment computed twice).
 2. Requirements and scope: every item the Issue scopes is present and behaves as the Issue's tables say, and nothing the Issue lists as out of scope changed. Check each sentence the Issue says to insert verbatim against the Issue mechanically.
-3. Tests: each done condition in the Issue has a test that would fail if the behavior were removed. Run the targeted tests.
+3. Verification: for each done condition, check every method the Issue specifies. For the local check, run the targeted tests and confirm they would fail if the behavior were removed. For capture, compare the media and capture spec with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified. Report gaps in the agreed evidence. Do not require a separate test solely because the Issue uses capture or CI.
 4. Documentation and repository rules that apply to the changed files. Read the repository's instruction files, such as CLAUDE.md and AGENTS.md and the rules they point to, to find them.`;
 
 const REVIEW_CLOSING = `Do not edit any file in this worktree. Do not commit. Do not copy this worktree or write files outside it to try a proof. launch.ts runs every proof itself.

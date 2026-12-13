@@ -21,6 +21,7 @@ import {
   publishedOnce,
   reread,
   review,
+  rewriteLaunch,
   run,
   type Fixture,
   type PublishGh,
@@ -79,6 +80,11 @@ for (const [stdout, status, stderr, reason] of [
   ["[]", 0, "", "no-checks"],
   ["", 1, "", "pulls-unreadable"],
   ["{}", 0, "", "pulls-unreadable"],
+  [checks("pass"), 1, "", "pulls-unreadable"],
+  [checks("pass", "cancel"), 1, "", "checks-failed"],
+  [checks("skipping"), 0, "", "checks-failed"],
+  [checks("unknown"), 0, "", "pulls-unreadable"],
+  [checks(""), 0, "", "pulls-unreadable"],
   [checks("fail"), 1, "", "checks-failed"],
   [checks("pending"), 0, "", "checks-pending"],
   [checks("pending"), 8, "", "checks-pending"],
@@ -89,10 +95,20 @@ for (const [stdout, status, stderr, reason] of [
   });
 }
 
-test("ready accepts cancel and skipping in a JSON array even on nonzero exit", () => {
-  const f = draft({ checks: { stdout: checks("cancel", "skipping"), status: 1 } });
-  assert.equal(outputOf(ready(f)).switched, true);
+test("ready leaves a PR alone if somebody switched it during CI", () => {
+  blocked(draft({ pulls: ["live", { live: { draft: false } }] }), "pr-mismatch");
 });
+
+for (const digest of [undefined, "invalid"]) {
+  test(`ready preserves the record and refuses an unverifiable body with digest ${digest}`, () => {
+    const f = draft({ pulls: [{ live: { body: "different" } }] });
+    rewriteLaunch(f, (stored) => ({
+      ...stored,
+      publications: (stored.publications as object[]).map((record) => ({ ...record, body_digest: digest })),
+    }));
+    blocked(f, "publications-unreadable");
+  });
+}
 
 const repository = { owner: { login: "owner" }, name: "repo" };
 
@@ -112,9 +128,11 @@ for (const [stdout, status, reason] of [
 
 for (const [live, reason] of [
   [{ head: { ref: BRANCH, sha: "0".repeat(40), repo: { full_name: "owner/repo" } } }, "pr-mismatch"],
+  [{ draft: null }, "pulls-unreadable"],
+  [{ draft: "false" }, "pulls-unreadable"],
   [{ body: "changed" }, "body-changed"],
 ] as const) {
-  test(`ready detects ${reason} before checks and again immediately before switching`, () => {
+  test(`ready detects ${reason} for ${JSON.stringify(live)} before checks and again immediately before switching`, () => {
     const f = draft({ pulls: [{ live }] });
     blocked(f, reason);
     assert.deepEqual(ghCallsOf(f, "view"), []);

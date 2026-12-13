@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TYPE_BY_PREFIX } from "../scripts/launch.ts";
+import { TYPE_BY_PREFIX } from "../../_lib/issue.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const skill = readFileSync(join(root, "skills", "implement", "SKILL.md"), "utf8");
@@ -16,7 +16,7 @@ test("scoping names the three handlings of a step launch.ts cannot carry out, an
   const section = sufficiency.slice(sufficiency.indexOf(heading), sufficiency.indexOf("## 質問と再評価"));
   const rows = section.split("\n").filter((line) => line.startsWith("| ") && !/^\| (扱い|-)/.test(line));
   assert.equal(rows.length, 3, "the handlings an Issue may agree on");
-  assert.match(sufficiency, /`launch\.ts` の実行の中で走る検証は、`check`、撮影、公開するときの CI の 3 つだけ/);
+  assert.match(sufficiency, /受理前.*`check`.*撮影.*公開後.*CI/);
   const phase1 = skill.slice(skill.indexOf("## Phase 1"), skill.indexOf("## Phase 2"));
   assert.ok(phase1.includes("§ `launch.ts` が実行できない手順の扱い"), "Phase 1 does not name the section");
   for (const row of rows) {

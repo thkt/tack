@@ -91,6 +91,7 @@ for (const [name, prompt] of changingPrompts) {
   test(`the ${name} prompt forbids the commit, push, and pull requests, and says launch.ts runs check:feedback and commits after the turn`, () => {
     assert.ok(prompt.includes("Do not commit."), prompt);
     assert.ok(prompt.includes("launch.ts runs the repository's `check:feedback` script"), prompt);
+    assert.match(prompt, /bun\.lock.*package-lock\.json/);
     assert.ok(prompt.includes("commits the change in this worktree"), prompt);
     assert.ok(prompt.includes("Do not push or open a pull request."), prompt);
   });
@@ -120,6 +121,17 @@ test("the check prompt names the command and the exit code and puts the output t
   assert.ok(prompt.includes("\nCHECK_OUTPUT_BEGIN\nlint failed\nat a.ts:3\nCHECK_OUTPUT_END\n"), prompt);
   const timedOut = checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "npm run check:feedback", exitCode: null, logTail: "" });
   assert.ok(timedOut.includes("did not end with an exit code"), timedOut);
+});
+
+test("both reviewers use the Issue's verification methods and keep pending CI distinct from evidence", () => {
+  for (const opening of [selfOpening(ISSUE, TEXT, BASE), independentOpening(ISSUE, "o/r", TEXT, BASE)]) {
+    const prompt = reviewPrompt(opening, [], [], []);
+    assert.match(prompt, /each done condition.*methods? .*Issue/);
+    assert.match(prompt, /check.*test.*fail if/i);
+    assert.match(prompt, /capture.*media/i);
+    assert.match(prompt, /CI.*workflow.*unverified/);
+    assert.doesNotMatch(prompt, /each done condition .*has a test/);
+  }
 });
 
 test("the self-review and independent-review prompts forbid the commit and carry no commit command", () => {
@@ -179,18 +191,16 @@ test("the repair prompt says an in-scope finding is judged by the scope found ag
   }
 });
 
-test("the review prompt puts the in-scope row after the proven ast-grep row and before the optional observations", () => {
+test("the review prompt requires new ast-grep matches and distinguishes unknown scope from in-scope matches", () => {
   const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
-  const at = (word: string) => prompt.indexOf(word);
-  assert.ok(at("6. An `ast-grep` proof matches") < at("7. An `ast-grep` proof also matches on the base commit"), prompt);
-  assert.ok(at("(`in-scope`)") < at("(`fails-on-both`)"), prompt);
+  assert.match(prompt, /An `ast-grep` proof matches .*: required \(`proven`\)/);
+  assert.match(prompt, /An `ast-grep` proof also matches .*: not required \(`scope-unrunnable`\)/);
+  assert.match(prompt, /An `ast-grep` proof also matches .*: required \(`in-scope`\)/);
 });
 
-test("the review prompt puts the scope-unrunnable row after the proven ast-grep row and before the in-scope row", () => {
+test("reviewers consider new matches before scope and optional observations", () => {
   const prompt = reviewPrompt(selfOpening(ISSUE, TEXT, BASE), [], [], []);
-  const at = (word: string) => prompt.indexOf(word);
-  assert.ok(at("6. An `ast-grep` proof matches") < at("(`scope-unrunnable`)"), prompt);
-  assert.ok(at("(`scope-unrunnable`)") < at("(`in-scope`)"), prompt);
+  assert.match(prompt, /An `ast-grep` proof matches .*?`scope-unrunnable`.*?`in-scope`.*?`fails-on-both`/s);
 });
 
 test("the self-review prompt carries the Issue between the markers", () => {

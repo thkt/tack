@@ -375,6 +375,33 @@ const assertRepairs = (f: Fixture): void => {
 const settlingDetail = (line: string, hits: string): string =>
   `${hits.split(", ").length} review rounds reported a new required finding that quotes the specification line ${JSON.stringify(line)} with a test proof that fails on the base commit: ${hits}.`;
 
+const incomparable = (key: string, reason = "no-testcase") =>
+  counterexample(key, LINE, { base: { verdict: "unrunnable", reason } });
+
+test("run returns repeated failures without a base comparison to the user before another repair", () => {
+  const f = withHistory([[incomparable("a")], [incomparable("b")], [incomparable("c", "timeout")]]);
+  const before = launchFile(f);
+  const out = assertStopped(runLaunch(f), "not-settling");
+  assert.match(String(out.detail), /cannot run on the base commit: round 1 \(a\), round 2 \(b\), round 3 \(c\)/);
+  assert.deepEqual(out.steps, []);
+  assert.equal(launchFile(f), before);
+
+  fakeRepairer(f, REPAIR_REPLY);
+  assert.equal(repair(f).status, 0);
+  fakeRounds(f, { self: [judged("self-4", { c: "withdrawn" })], independent: [judged("ind-4", { c: "withdrawn" })] });
+  const next = runOut(runLaunch(f));
+  assert.deepEqual(actionsOf(next), ["review"]);
+  assert.equal(next.verdict, "accepted");
+});
+
+test("run counts distinct rounds for each base outcome and only counts observed failures", () => {
+  const first = [incomparable("a"), incomparable("b")];
+  const second = [incomparable("c")];
+  assertRepairs(withHistory([first, second, [counterexample("d")]]));
+  assertRepairs(withHistory([first, second, [{ ...incomparable("d"), current: { verdict: "unrunnable" } }]]));
+  assertRepairs(withHistory([first, second, [incomparable("d")]], ["another issue"]));
+});
+
 test("run repairs when two counterexamples quoting the same line come from only 2 rounds", () => {
   assertRepairs(withHistory([[counterexample("1-self-1")], [counterexample("2-self-1"), counterexample("2-independent-1", `- ${LINE}`)]]));
 });

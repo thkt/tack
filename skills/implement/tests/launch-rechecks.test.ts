@@ -106,6 +106,7 @@ test("a proven test finding whose proof passes after the repair is fixed in rech
     out.rechecks.map(({ key, state, current }) => [key, state, current.verdict]),
     [["1-self-1", "fixed", "passes"]],
   );
+  assert.deepEqual(outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)])).unresolved, []);
   assert.deepEqual(lastReview(f).rechecks, out.rechecks);
   for (const side of ["self", "independent"] as const) {
     const stdin = callOf(f, side).stdin;
@@ -376,6 +377,11 @@ test("an in-scope finding keeps in_scope and out_of_scope in launch.json, passes
   const out = nextRound(f);
   assert.deepEqual(out.rechecks.map(({ key, state }) => [key, state]), [["1-self-1", "fixed"]]);
   assert.deepEqual(out.required, []);
+  const summary = outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)]));
+  assert.deepEqual(summary.review_gaps, []);
+  assert.deepEqual((summary.unresolved as Record<string, unknown>[]).map(({ key, kind, matches }) => [key, kind, matches]), [
+    ["1-self-1", "out-of-scope", [A_MATCH]],
+  ]);
   const rechecked = callOf(f, "self").stdin.split("\n").find((line) => line.includes('"key":"1-self-1"'));
   assert.ok(rechecked?.includes(`"in_scope":${JSON.stringify([CALC_MATCH])}`), rechecked);
 });
@@ -439,6 +445,8 @@ test("a repair that changes the line of an out-of-scope match brings it into sco
   assert.equal(out.rechecks[0].state, "open");
   assert.ok(out.rechecks[0].reason.includes('a.ts:1: "console.log(1)"'), out.rechecks[0].reason);
   assert.deepEqual(out.required.map((entry) => [entry.in_scope, entry.out_of_scope]), [[[A_MATCH], []]]);
+  const summary = outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)]));
+  assert.deepEqual((summary.unresolved as Record<string, unknown>[]).map(({ kind }) => kind), ["required"]);
 });
 
 test("a repair that adds a line above an out-of-scope match records the match at its new line in the out_of_scope of the recheck", () => {
@@ -449,4 +457,6 @@ test("a repair that adds a line above an out-of-scope match records the match at
   assert.equal(out.rechecks[0].state, "fixed");
   assert.deepEqual(out.rechecks[0].out_of_scope, [{ ...A_MATCH, line: 2, end_line: 2 }]);
   assert.deepEqual(lastReview(f).rechecks, out.rechecks);
+  const summary = outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)]));
+  assert.deepEqual((summary.unresolved as Record<string, unknown>[]).map(({ round, matches }) => [round, matches]), [[2, out.rechecks[0].out_of_scope]]);
 });

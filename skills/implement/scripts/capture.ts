@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { treeHash } from "../../_lib/gate_record.ts";
 import { endGroup } from "./claude-child.ts";
-import { agreedIssueOf, commitAll, commitOntoOf, implementedAt, isPositiveInteger, type Launch, listOf, notDoneOf, objectOf, parseObject, type Prepared, type Problem, type Result, runQuiet, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
+import { agreedIssueOf, commitAll, commitOntoOf, implementedAt, isPositiveInteger, type Launch, listOf, notDoneOf, objectOf, parseObject, type Problem, type Result, runQuiet, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { commitMessageOf, NO_PLAYWRIGHT_NOTE } from "./prompts.ts";
 
 export const MEDIA_DIR = "capture-media";
@@ -24,14 +24,11 @@ const CAPTURE_SPEC = /(^|\/)capture\.spec\.(ts|js|mts|mjs|cts|cjs)$/;
 
 const REQUIRED_LAYOUT = `launch.ts needs exactly one capture spec in the repository, named capture.spec. followed by one of ${CONFIG_EXTENSIONS.join(", ")}, placed in the directory of a Playwright config file (playwright.config. followed by one of the same extensions) or below it.`;
 
-type PassedCapture = Record<string, unknown> & { installed: string };
-
-export type CaptureDecision = "reused" | "not_required" | "no_playwright" | "execute";
-
-interface CaptureState {
-  decision: CaptureDecision;
-  failed: Record<string, unknown> | null;
-}
+type CaptureState =
+  | { decision: "reused"; passed: Record<string, unknown> }
+  | { decision: "not_required" }
+  | { decision: "no_playwright" }
+  | { decision: "execute"; files: string[] | null; failed: Record<string, unknown> | null };
 
 export interface CaptureLocation {
   spec: string;
@@ -94,26 +91,16 @@ const layoutFailureOf = (specs: string[]): string => {
   return `${found}${above} ${REQUIRED_LAYOUT}`;
 };
 
-export const lastPassedOf = (captures: unknown[]): PassedCapture | null => {
-  const last = objectOf(captures[captures.length - 1]);
-  return last !== null && last.outcome === "passed" && typeof last.installed === "string" ? (last as PassedCapture) : null;
-};
-
-export const captureDecisionOf = (worktree: string, base: string, tree: string, passed: PassedCapture | null): CaptureDecision => {
-  if (passed?.installed === tree) return "reused";
-  if (!touchesCapture(worktree, passed?.installed ?? `${base}^{tree}`, tree)) return passed === null ? "not_required" : "reused";
+export const captureStateOf = (worktree: string, base: string, tree: string, stored: Record<string, unknown>): CaptureState => {
+  const last = objectOf(listOf(stored, "captures").at(-1));
+  const installed = last?.outcome === "passed" && typeof last.installed === "string" ? last.installed : null;
+  if (installed === tree || !touchesCapture(worktree, installed ?? `${base}^{tree}`, tree)) {
+    return installed !== null && last ? { decision: "reused", passed: last } : { decision: "not_required" };
+  }
   const files = filesOf(worktree, tree);
-  return files !== null && !hasPlaywrightConfig(files) ? "no_playwright" : "execute";
-};
-
-export const captureStateOf = (worktree: string, { gate, stored, launch }: Prepared): CaptureState | null => {
-  const tree = treeHash(gate.root);
-  if (tree === null) return null;
-  const captures = listOf(stored, "captures");
-  const decision = captureDecisionOf(worktree, launch.base, tree, lastPassedOf(captures));
-  const last = objectOf(captures[captures.length - 1]);
-  const unrepaired = decision === "execute" && last !== null && last.outcome === "failed" && last.tree === tree && isPositiveInteger(last.n);
-  return { decision, failed: unrepaired ? last : null };
+  if (files !== null && !hasPlaywrightConfig(files)) return { decision: "no_playwright" };
+  const failed = last?.outcome === "failed" && last.tree === tree && isPositiveInteger(last.n) ? last : null;
+  return { decision: "execute", files, failed };
 };
 
 const nextCaptureNumber = (captures: unknown[]): number =>
@@ -232,15 +219,16 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   const tree = treeHash(gate.root);
   if (tree === null) return stop("capture-unavailable", `The working tree of ${worktree} has no tree id.`);
 
-  const captures = listOf(stored, "captures");
-  const passed = lastPassedOf(captures);
-  const decision = captureDecisionOf(worktree, launch.base, tree, passed);
-  if (decision === "not_required") return { action: "capture", ok: true, decision, tree };
-  if (decision === "reused") return { action: "capture", ok: true, decision, tree, n: passed?.n };
-  if (decision === "no_playwright") return { action: "capture", ok: true, decision, tree, detail: NO_PLAYWRIGHT_NOTE };
-  const files = filesOf(worktree, tree);
+  const state = captureStateOf(worktree, launch.base, tree, stored);
+  const { decision } = state;
+  const result = { action: "capture", ok: true, decision, tree };
+  if (decision === "not_required") return result;
+  if (decision === "reused") return { ...result, n: state.passed.n };
+  if (decision === "no_playwright") return { ...result, detail: NO_PLAYWRIGHT_NOTE };
+  const { files } = state;
   if (files === null) return stop("capture-unavailable", `git could not list the files of the working tree ${tree} of ${worktree}.`);
 
+  const captures = listOf(stored, "captures");
   const n = nextCaptureNumber(captures);
   const output = `${worktree}-capture-${n}`;
   const record = (outcome: string, exitCode: number | null, logTail: string, extra: Record<string, unknown> = {}) => {
@@ -279,7 +267,7 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   record("passed", exitCode, "", { files: mediaFiles, installed });
   const uncommitted = installed === tree ? null : commitMedia(worktree, launch, stored);
   if (uncommitted !== null) return stop(uncommitted.reason, uncommitted.detail, { tree, n, output, files: mediaFiles, installed });
-  return { action: "capture", ok: true, decision, tree, n, output, files: mediaFiles, installed };
+  return { ...result, n, output, files: mediaFiles, installed };
 };
 
 export const endCapture = () => {

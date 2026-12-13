@@ -8,7 +8,7 @@ import { git } from "../../_lib/gate_record.ts";
 import { agreedIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, stopped, type WorktreeCall, writeLaunch } from "./launch-state.ts";
 import { quoteReferences } from "./quote.ts";
 import { MEDIA_FILE } from "../harness/scripts/shared/media.ts";
-import { captureDecisionOf, lastPassedOf, MEDIA_DIR } from "./capture.ts";
+import { captureStateOf, MEDIA_DIR } from "./capture.ts";
 import { NO_PLAYWRIGHT_NOTE } from "./prompts.ts";
 import { currentReviewOf, nextOf, publishedFieldsOf } from "./rounds.ts";
 
@@ -44,15 +44,10 @@ const lastPublicationOf = ({ stored, launchPath }: Prepared): Publication | null
 const headStateOf = (worktree: string, base: string, tree: unknown, last: Publication | null): HeadState | Problem => {
   const [head = null, ...parents] = (git(["rev-list", "--parents", "-n", "1", "HEAD"], worktree) ?? "").split(" ").filter((id) => id !== "");
   const holdsTree = git(["rev-parse", "--verify", "--quiet", "HEAD^{tree}"], worktree) === tree;
-  const onTopOf = (commit: string) => parents.length === 1 && parents[0] === commit && holdsTree;
-  if (last === null) {
-    if (onTopOf(base)) return "first";
-    const detail = `HEAD of ${worktree} is not one commit on top of ${base} that holds the reviewed tree ${String(tree)}. Commit the reviewed working tree as one commit, and nothing else.`;
-    return { reason: "commit-mismatch", detail };
-  }
-  if (head === last.commit && holdsTree) return "published";
-  if (onTopOf(last.commit)) return "stacked";
-  const detail = `HEAD of ${worktree} is neither the published commit ${last.commit} nor one commit on top of it, or it does not hold the reviewed tree ${String(tree)}. Commit the reviewed working tree as one commit on top of ${last.commit}, and nothing else.`;
+  const onto = last?.commit ?? base;
+  if (holdsTree && last && head === last.commit) return "published";
+  if (holdsTree && parents.length === 1 && parents[0] === onto) return last ? "stacked" : "first";
+  const detail = `HEAD ${head} in ${worktree} does not match the reviewed tree ${String(tree)} or the expected history at ${onto}. Leave the worktree and history unchanged and ask the user how to proceed.`;
   return { reason: "commit-mismatch", detail };
 };
 
@@ -185,9 +180,15 @@ const recordedPullOf = (worktree: string, facts: PublishFacts, last: Publication
   if (action === "publish" && headShaOf(pull) === facts.head) {
     return { reason: "already-pushed", detail: `The pull request ${pull.html_url} already has the commit ${facts.head} as its head. Call published.` };
   }
+  if (action === "ready" && typeof pull.draft !== "boolean") {
+    return { reason: "pulls-unreadable", detail: `Cannot determine whether ${last.url} is a draft.` };
+  }
   const differing = differingOf(pull, facts, last.commit, action === "publish");
   if (differing.length > 0) return recordedMismatchOf(pull, differing, facts.prepared.launch.repository);
-  if (!isDigest(last.bodyDigest) || (typeof pull.body === "string" && sha256Of(pull.body) === last.bodyDigest)) return { pull };
+  if (!isDigest(last.bodyDigest)) {
+    return { reason: "publications-unreadable", detail: `Missing or invalid body digest for ${last.url}. Cannot verify the published body.` };
+  }
+  if (typeof pull.body === "string" && sha256Of(pull.body) === last.bodyDigest) return { pull };
   return bodyChangedOf(pull);
 };
 
@@ -212,12 +213,13 @@ const checksOf = (worktree: string, target: string[]): { name: string; bucket: s
   for (const row of rows) {
     const check = objectOf(row);
     if (typeof check?.name !== "string" || typeof check.bucket !== "string") return unreadable;
+    if (!["pass", "fail", "pending", "cancel", "skipping"].includes(check.bucket)) return unreadable;
     checks.push({ name: check.name, bucket: check.bucket });
   }
-  const failed = checks.filter(({ bucket }) => bucket === "fail");
-  if (failed.length > 0) return { reason: "checks-failed", detail: `Failed checks: ${failed.map(({ name }) => name).join(", ")}` };
+  const failed = checks.filter(({ bucket }) => bucket !== "pass" && bucket !== "pending");
+  if (failed.length > 0) return { reason: "checks-failed", detail: `Unsuccessful checks: ${failed.map(({ name, bucket }) => `${name} (${bucket})`).join(", ")}` };
   if (checks.some(({ bucket }) => bucket === "pending")) return { reason: "checks-pending", detail: "Checks are still pending." };
-  return checks;
+  return result.status === 0 ? checks : unreadable;
 };
 
 export const ready = ({ worktree }: WorktreeCall): Result => {
@@ -249,6 +251,7 @@ export const ready = ({ worktree }: WorktreeCall): Result => {
   if ("reason" in checks) return stop(checks);
   const before = readPull();
   if ("reason" in before) return stop(before);
+  if (!before.pull.draft) return stop({ reason: "pr-mismatch", detail: `${last.url} became ready during verification.` });
   const switched = runQuiet("gh", ["pr", "ready", ...target], worktree);
   if (switched.status !== 0) return stop({ reason: "ready-failed", detail: `gh pr ready failed: ${outputOf(switched)}` });
   const after = readPull();
@@ -615,7 +618,7 @@ const mediaOf = (worktree: string, base: string, commit: string): string[] => {
 const uncapturedNoteOf = (worktree: string, stored: Record<string, unknown>, base: string, commit: string): string[] => {
   const tree = runQuiet("git", ["rev-parse", `${commit}^{tree}`], worktree);
   if (tree.status !== 0) return [];
-  const decision = captureDecisionOf(worktree, base, tree.stdout.trim(), lastPassedOf(listOf(stored, "captures")));
+  const { decision } = captureStateOf(worktree, base, tree.stdout.trim(), stored);
   return decision === "no_playwright" ? [NO_PLAYWRIGHT_NOTE] : [];
 };
 

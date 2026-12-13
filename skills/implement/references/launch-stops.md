@@ -1,87 +1,96 @@
-# launch.ts が止まったときの扱い
+# launch.ts が止まったとき
 
-`launch.ts` は、止まると、stdout に 1 行の JSON を書き、1 で終わる。JSON は、`action`、`ok` (false)、`reason`、`detail` を持つ。2 で終わった場合は、呼び方が読めなかった。stdout は空で、stderr に使い方が出る。呼び方を直す。143 で終わった場合は、signal で止められた。
+終了コード 1 では stdout の 1 行の JSON（`ok: false`）から `reason` と必要なら `action` で表を引く。2 は引数エラーで stdout は空。stderr の使い方に合わせて直す。143 は signal による停止。
 
-`reason` で、下の表の行を選ぶ。扱いは、行が決める。`detail` は人に示す。`detail` が command を述べていても、行がその command を使うと書いていない限り、使わない。`detail` の command には、push、PR を閉じること、process を止めること、記録を消すことがある。
+- `detail` は人に示す。記載のコマンドは該当行で指定したものだけ使う。push、PR の閉鎖、process の停止、記録の削除を独断で行わない。
+- worktree を自分で編集せず、条件や上限を変えない。人が決める場合は判断を待つ。呼び直して同じ理由が 2 回続いたら人に示す。
+- `implement --fresh` はレビューと撮影の記録を捨てるため、人が選んだ場合に限る。
 
-行が action で分けている場合は、JSON の `action` を見る。`run` の `steps` は今回実行した操作を示す。検査失敗の判断待ちでは、`steps` が空の場合もある。検査ができなくなった場合、`detail` は最後に失敗した検査を示す。
-
-止まった後に、条件や上限を変えて続けない。worktree を自分で編集しない。「人が決める」とある行では、決まるまで待つ。「呼び直す」とある行で、同じ理由が 2 回続いた場合は、人に示す。
-
-## 呼ぶ順と、同時の呼び出し
+## 呼び出し順と同時実行
 
 | 理由 | 扱い |
 | --- | --- |
-| `not-prepared` | `prepare` が済んでいない worktree である。まだ `prepare` を呼んでいなければ、呼ぶ。`prepare` が止まった後なら、`prepare` が返した理由の行に従う |
-| `not-implemented` `not-reviewed` `not-captured` `not-accepted` `nothing-to-repair` `nothing-to-reread` `nothing-to-continue` | 直に呼んだ action が、今の状態では走れない。`run` を呼ぶ。`run` が、次に要る action を決める |
-| `already-implemented` | 実装は済んでいる。`run` を呼ぶ。`--fresh` は、レビューと撮影の記録を捨てる。人が決めた場合にだけ使う |
-| `review-stale` `tree-changed` | レビューの後に、worktree か Issue が変わった。自分が worktree を編集していないことを確かめ、`run` を呼ぶ |
-| `head-moved` | レビューの間に、worktree の HEAD か branch が動いた。`git reflog` で動きを確かめ、detail の元の commit と branch に戻してから、`run` を呼ぶ |
-| `busy` | 別の `launch.ts` が、同じ worktree で動いている。止めずに、終わるのを待って、呼び直す |
-| `holder-write-failed` | `launch.ts` が、自分の記録を書けない。sandbox の中で呼んでいる。sandbox の外で呼び直す |
-| `child-left-running` `holder-unreadable` | 前の `launch.ts` が、process か記録を残している。`detail` を人に示す。process を止めるか、記録を消すかは、人が決める |
-| `provider-mismatch` | `--provider` が、`launch.json` に記録した provider と違う。`--provider` を外して呼び直す。provider を変えるかは人が決め、変えるなら `implement --fresh` を使う |
-| `no-progress` | `run` が、同じ action を続けて呼ぼうとした。レビューの指摘とは関わりがない。`detail` と `launch_file` を人に示す。呼び直さない |
+| `not-prepared` | 未実行なら `prepare` を呼ぶ。`prepare` が止まった後ならその理由に従う |
+| `not-implemented` `not-reviewed` `not-captured` `not-accepted` `nothing-to-repair` `nothing-to-reread` `nothing-to-continue` | 直接呼んだ操作を今は実行できない。次の操作を `run` に選ばせる |
+| `already-implemented` | 実装済み。`run` を呼ぶ |
+| `review-stale` `tree-changed` | レビュー後に worktree か Issue が変わった。自分が編集していないことを確かめて `run` を呼ぶ |
+| `head-moved` | レビュー中の移動を `git reflog` で確認し、`detail` の元の commit と branch に戻してから `run` を呼ぶ |
+| `busy` | 同じ worktree で動く別の `launch.ts` を止めず、終了を待って呼び直す |
+| `holder-write-failed` | 記録を書けない。許可があれば sandbox の外で呼び直す |
+| `child-left-running` `holder-unreadable` | 残った process を止めるか、記録を消すかは人が決める |
+| `provider-mismatch` | 記録と違う `--provider` を外して呼び直す。人が変更を選べば `implement --fresh` を使う |
+| `no-progress` | `run` が同じ操作を繰り返そうとした。レビュー指摘と無関係。`launch_file` も人に示し、呼び直さない |
 
 ## 起動の前
 
 | 理由 | 扱い |
 | --- | --- |
-| `gh-host` `remote-mismatch` `repo-unreadable` `repository-mismatch` `no-permission` `no-actor` | 公開先を人が直す。直すのは、remote の URL、gh の host と認証、repo の権限である。別の主体へ切り替えない |
-| `issue-unreadable` `fetch-failed` | gh の認証、network、Issue の番号を確かめて、呼び直す |
-| `issue-not-open` `issue-untyped` | Issue の state か題が、決まりに合わない。Issue を開き直すか、題を直すかは、人が決める。`/scoping` へ戻す |
-| `no-description` | Issue の題から branch の名前を作れない。小文字の英語の 2 語から 4 語を `-` でつなぎ、`--description` に渡して、`prepare` を呼び直す |
-| `branch-exists` `worktree-exists` | 前の起動の branch か worktree が残っている。対象 repo の `.claude/worktrees/implement-<Issue の番号>` があり、`run` が `not-prepared` を返さない場合に限り、`run` で続きを進める。他の場合は、消すかどうかを人が決める |
-| `worktree-failed` `submodule-failed` `install-failed` | 実行の環境か、対象 repo の lockfile の問題である。`detail` を人に示す。`submodule-failed` と `install-failed` の後は、worktree と branch が残る。`run` は呼ばない。消して `prepare` を呼び直すかを、人が決める |
+| `gh-host` `remote-mismatch` `repo-unreadable` `repository-mismatch` `no-permission` `no-actor` | remote URL、gh の host・認証、repo 権限は人が直す。別の主体に切り替えない |
+| `issue-unreadable` `fetch-failed` | gh の認証、通信、Issue 番号を確かめて呼び直す |
+| `issue-not-open` `issue-untyped` `issue-empty` | 再オープンや題・本文の修正は人が決める。`/scoping` へ戻す |
+| `base-changed` | 既定ブランチが進んだ。Phase 1 の手順 3 から撮影条件を確認し直す |
+| `no-description` | Phase 2 の実行手順 1 に従い `--description` 付きで `prepare` を呼び直す |
+| `branch-exists` `worktree-exists` | `.claude/worktrees/implement-<番号>` があり `run` が `not-prepared` を返さない場合だけ `run` で再開する。他は削除の可否を人が決める |
+| `worktree-failed` `submodule-failed` `install-failed` | 環境か lockfile を確認する。submodule・install の失敗では worktree と branch が残る。`run` は呼ばず、削除して `prepare` し直すか人が決める |
 
 ## 実装とレビュー
 
 | 理由 | 扱い |
 | --- | --- |
-| `requirements-changed` | 合意した版の後に、Issue の題、本文、state が変わった。人が合意した変更なら、`agree` を呼んでから `run` を呼ぶ。そうでなければ、`/scoping` へ戻す |
-| `child-failed` `review-failed` | 子の session が、結果を返さなかった。`detail` を人に示す。呼び直すかを、人が決める |
-| `not-done` | worktree に commit していない変更が残っているか、積む先の上に commit が無い。`detail` が `continue round` で始まる場合は、実装の session が、同じ tree のまま commit を済ませられなかった。人に示す。`publishable`、`publish`、`published`、`body`、`ready` が返した場合も、人に示し、`run` を呼ばない。他の場合は、`run` を呼ぶ。`run` が、実装の session に続きを行わせ、その turn の後に `launch.ts` が変更を commit する |
-| `check-failed` | 単独で呼んだ `implement`、`repair`、`reread` の検査が落ちたら、検査ができる状態で `run` を呼ぶ。`run` が `continue` で修正を試みる。`run` が止まった場合と、直接呼んだ `continue` が止まった場合、失敗後に検査ができなくなった場合は、`launch.json` の `checks` の末尾の `log_tail` を人に示し、判断があるまで再試行しない。検査の定義や lockfile が消えていたら、検査の復旧か要求の見直しを相談する。人が再試行を選んだら、検査ができる状態で `continue` を直接呼び、検査が通ってから `run` を呼ぶ |
-| `worktree-unreadable` | worktree の git の状態を読めない。`detail` を人に示す |
-| `disagreement` `not-converging` | 修理とレビューが、同じ指摘で進まない。`run` の `required` を人に示し、要求、範囲、権限についての判断を仰ぐ。判断は、`/scoping` の手順で Issue の本文へ書く。本文が変わったら、`agree` と `run` を呼ぶ。本文が変わった巡では、証明を持つ指摘のうち `quote` が空でないものも、レビュー役が判定する。`quote` が空の証明の指摘は、本文を変えても `launch.ts` が証明で判定し続ける。その指摘が残るときは、人が引き取るか、`implement --fresh` で始め直す |
-| `not-settling` | 最新のレビューと同じ Issue の本文で行った巡のうち、最新の巡を含む 3 巡以上で、同じ仕様行を引用し、`test` の証明が base の commit で落ちる新しい必須の指摘が出た。巡は続いていなくてもよい。`detail` が示す仕様行、巡、key と、`run` の `required` を人に示し、要求、範囲、方法を相談する。base でも証明が落ちることから、欠陥の原因を決めつけない。判断は、`/scoping` の手順で Issue の本文へ書く。本文が変わったら、`agree` と `run` を呼ぶ。本文を変えずに `run` を呼び直さない |
-| `proof-suppressed` | 前の巡のレビューの後の差分に、証明の結果を変えうる変更がある。`ast-grep-ignore` のコメント、`bunfig.toml` の `preload`、`.ignore` などである。`detail` を人に示し、抑制かどうかを人が決める。抑制なら、人が worktree で戻してから `run` を呼ぶ。抑制でなければ、`launch.ts` は続けられない。人が引き取るか、`implement --fresh` で始め直す |
-| `suppression-unchecked` | 前の巡のレビューの後の差分を、`launch.ts` が読めなかった。`detail` を人に示す。人が引き取るか、`implement --fresh` で始め直す |
+| `requirements-changed` | Issue の題・本文・state の変更に人が合意済みなら `agree` の後に `run` を呼ぶ。未合意なら `/scoping` に戻す |
+| `child-failed` `review-failed` | 子が結果を返さなかった。呼び直すか人が決める |
+| `not-done` | 未 commit の変更があるか、積む先の上に commit がない。`detail` が `continue round` で始まれば同じ tree で commit 未完了。人に示して止まる。`publishable`、`publish`、`published`、`body`、`ready` が返した場合も、人に示し、`run` を呼ばない。他は `run` で実装と commit を続ける |
+| `check-failed` | 単独の `implement`・`repair`・`reread` が失敗し、まだ検査できる場合だけ `run` で `continue` に修正させる。その他は下の「検査の再開」に従う |
+| `worktree-unreadable` | worktree の git の状態を読めないと人に示す |
+| `disagreement` `not-converging` | 同じ指摘で進まない。`required` を人に示し、要求・範囲・権限の判断を `/scoping` で本文に反映する。本文変更後は `agree`、`run` の順に呼ぶ。変更した巡では証明付きでも `quote` があればレビュー役が判定する。空なら引き続き `launch.ts` が証明で判定し、残れば人が引き取るか `implement --fresh` で始め直す |
+| `not-settling` | 同じ版の Issue で、最新を含む 3 巡以上にわたり、同じ仕様行を引用する新しい必須指摘が出た。テストが比較元でも失敗した巡と、現行版で失敗し比較元では実行できなかった巡は別々に数える。連続でなくてもよい。比較不能を失敗とみなさず、仕様行、巡、key、`required` を人に示す。自動で再開しない。要求や範囲を変えるなら `/scoping` で本文に反映してから `agree` と `run` を呼ぶ。比較不能で止まり、人が同じ要求で修正を続けると決めた場合だけ、`repair` を 1 回直接呼び、成功後に `run` で再レビューする |
+| `proof-suppressed` | 前巡後の変更（`ast-grep-ignore`、`bunfig.toml` の `preload`、`.ignore` など）が証明を抑制するか人が判断する。抑制なら人が worktree で戻してから `run`。違えば続行できず、人が引き取るか `implement --fresh` で始め直す |
+| `suppression-unchecked` | 前巡後の差分を読めない。人が引き取るか `implement --fresh` で始め直す |
+
+### 検査の再開
+
+`check-failed` で次のどれかに当たれば、`launch.ts inspect --worktree "<worktree>"` の `last_check.log_tail` を人に示し、判断を待つ。作業ファイルの編集や `run` の呼び直しでは再開しない。
+
+- `run` または直接呼んだ `continue` が止まった。未完了の作業を引き継いだ初回や、今回の操作を示す `steps` が空のときも含む。
+- 旧記録で最後の失敗に `action` がなく、`continues` の末尾が `done: false`。
+- 失敗後に検査定義や lockfile が消えた。commit せず元の失敗で止まるので、`detail` にある最後の検査失敗を示し、検査の復旧か要求の見直しを相談する。
+
+人が再試行を選び、検査を実行できる状態なら `continue` を直接呼ぶ。検査が通ってから `run` に戻る。
 
 ## 撮影
 
 | 理由 | 扱い |
 | --- | --- |
-| `capture-unavailable` `capture-timeout` | 撮影の環境の問題である。sandbox の外で呼んでいること、browser が入っていることを確かめて、`run` を呼び直す。`detail` が、adapter のファイルがないと述べる場合と、制限時間を変える場合は、人が決める |
-| `capture-failed` | `run` が返した場合は、撮影が落ち、実装の session が何も変えなかった。`launch.json` の `captures` の末尾の `log_tail` を人に示す。`capture` を直に呼ぶかは、人が決める。`capture` が返した場合は、`run` を呼ぶ。`run` が、実装の session に直させる |
-| `commit-failed` | `launch.ts` が、撮影の media か、積み直した変更を commit できなかった。`detail` の git の出力を人に示す。原因を直した後に `run` を呼ぶ。`run` が実装の session の turn を走らせ、その後に `launch.ts` が commit をやり直す |
-| `source-changed` | 撮影の command が、worktree に file を書いた。`run` を呼ばない。書かれた file をどうするかは、人が決める |
-| `capture-media-ignored` `invalid-capture` | 撮影の媒体が、決まりに合わない。git が `capture-media/` を無視しているか、撮影の出力が媒体でない。`detail` を人に示す。どう直すかは、人が決める |
+| `capture-unavailable` `capture-timeout` | adapter 不在や制限時間の変更は人が決める。ほかは sandbox の外での実行と browser の導入を確かめて `run` を呼び直す |
+| `capture-failed` | `capture` からなら `run` で修正させる。`run` からなら撮影失敗後に実装側が何も変えなかった。`launch.ts inspect --worktree "<worktree>"` の `last_capture.log_tail` を人に示し、`capture` を直接呼ぶか人が決める |
+| `commit-failed` | 媒体か積み直した変更の commit に失敗。git の出力を人に示し、原因解消後に `run` で実装と commit をやり直す |
+| `source-changed` | 撮影が worktree に書いたファイルの扱いは人が決める。`run` は呼ばない |
+| `capture-media-ignored` `invalid-capture` | git が `capture-media/` を無視したか出力が媒体でない。直し方は人が決める |
 
 ## 公開
 
-以下で `publish` を呼ぶときは毎回、Phase 3 の手順 4 から本文を読み直し、確認した `body_digest` を `--body-digest` で渡す。記録だけの `published` には渡さない。
+以下で `publish` を呼ぶときは毎回、Phase 3 の手順 3 から本文を読み直し、確認した `body_digest` を `--body-digest` で渡す。記録だけの `published` には渡さない。
 
 | 理由 | 扱い |
 | --- | --- |
-| `commit-mismatch` | `HEAD` が、受理された tree を持たないか、親が違う。受理された worktree を、変えずに 1 つの commit にする。親は、始めての公開では base の commit、公開の後では最後に公開した commit である |
-| `no-assessments` | 最後のレビューの記録が、PR の本文に載せる field を持たない。`review` を直に呼び、新しい巡の記録を作る |
-| `media-path-unsupported` | media の path が、PR の本文に書けない文字を持つ。撮影の定義を変えるかは、人が決める |
-| `not-published` | `HEAD` の公開の記録がない。`publish` を呼ぶ |
-| `closes-mismatch` | PR が閉じる Issue が、今回の Issue の 1 件だけでない。PR の本文を書き換えない。人が決める |
-| `no-checks` | check が 1 つも報告されていない。ready に切り替えない。draft のまま、check が報告されなかったことを人に伝えて終わる |
-| `checks-pending` | CI が終わっていない。終わるのを待って、`ready` を呼び直す |
-| `checks-failed` | CI が落ちた。draft のまま保つ。失敗した check の log から原因を調べる。成果物が原因なら、SKILL.md § 既存 PR の修正で直す。CI の環境が原因なら、人に伝える |
-| `ready-failed` | `gh pr ready` が落ちたか、切り替えた後も PR が draft のままである。`detail` の出力を人に示す。`gh pr view` で PR の状態を確かめてから、`ready` を呼び直す |
-| `already-published` | `HEAD` は、もう公開してある。CI の確認と、ready への切り替えに進む |
-| `already-pushed` | commit は push してあり、公開の記録がない。`publish` を呼ぶ |
-| `branch-pr-exists` | 同じ branch の PR が、もうある。この起動が作った PR なら、`published` を呼ぶ。そうでなければ、人が決める |
-| `not-pushed` | PR の head が、前に公開した commit のままである。`gh pr view` で head を確かめる。head が worktree の `HEAD` なら、`published` を呼ぶ。そうでなければ、`publish` を呼ぶ |
-| `no-pr` | 開いている PR がない。公開の記録がまだない場合は、`publish` を呼ぶ。記録がある場合は、PR が閉じたか、merge されている。人が決める |
-| `several-prs` | 同じ branch の開いた PR が、2 つ以上ある。閉じない。人が決める |
-| `pulls-unreadable` `remote-unreadable` | GitHub か remote を読めない。gh の認証と network を確かめて、呼び直す |
-| `push-failed` `pr-create-failed` `pr-edit-failed` | `detail` の出力を人に示す。remote の branch が分かれている場合は、人が直す。そうでなければ、`gh pr view` と `git ls-remote` で状態を確かめてから、`publish` を呼び直す |
-| `media-unattached` | PR の本文の media が、添付されていない。Phase 3 の手順 4 で添付前の本文を確認してから、`detail` の `gh pr edit` を使う。打った後に、`published` を呼ぶ |
-| `pr-mismatch` | PR が、記録と違う。旧版の PR 作成後に中断し、`published` で旧本文と一致しない場合も、差異を人に示し、上書きも再投稿もしない。違う項目が `draft` だけの場合は、PR が ready になっている。draft に戻して直すかは、人が決める。他の項目が違う場合は、上書きせず、人が決める |
+| `commit-mismatch` | `HEAD` の tree か親が違う。作業内容と履歴を変えず、`detail` を人に示して判断を待つ |
+| `no-assessments` | 最終レビューに PR 本文用の項目がない。`review` を直接呼び新しい巡を記録する |
+| `media-path-unsupported` | 媒体のパスに PR 本文で使えない文字がある。撮影定義を変えるか人が決める |
+| `not-published` | `HEAD` の公開記録がない。`publish` を呼ぶ |
+| `closes-mismatch` | PR が閉じる対象が今回の Issue 1 件と異なる。本文を変えず人の判断を待つ |
+| `no-checks` | 検査報告が 0 件と人に伝え、draft のまま終える |
+| `checks-pending` | CI 完了後に `ready` を呼び直す |
+| `checks-failed` | 失敗・取消・スキップした check がある。draft のまま、該当する検査の必要性と原因を確認する。成果物が原因なら、SKILL.md § 既存 PR の修正で直す。CI の環境が原因なら、人に伝える |
+| `ready-failed` | `gh pr ready` が失敗したか draft のまま。`gh pr view` で状態を確認してから `ready` を呼び直す |
+| `already-published` | `HEAD` は公開済み。CI 確認と ready への切り替えに進む |
+| `already-pushed` | push 済みで公開記録がない。`publish` を呼ぶ |
+| `branch-pr-exists` | 同じ branch の PR を今回の起動が作ったなら `published` を呼ぶ。他は人が決める |
+| `not-pushed` | PR の head が前回の公開 commit のまま。`gh pr view` で確認し、worktree の `HEAD` と一致すれば `published`、違えば `publish` を呼ぶ |
+| `no-pr` | 開いた PR がない。公開記録がなければ `publish`、あれば閉鎖・merge 済みなので人が決める |
+| `several-prs` | 同じ branch に開いた PR が複数ある。閉じずに人の判断を待つ |
+| `pulls-unreadable` `remote-unreadable` | GitHub か remote の応答を確認できない。認証、通信、返された値を確認し、原因を解消してから呼び直す |
+| `push-failed` `pr-create-failed` `pr-edit-failed` | remote の branch が分岐していれば人が直す。他は `gh pr view` と `git ls-remote` で確認してから `publish` を呼び直す |
+| `media-unattached` | 媒体が未添付。Phase 3 の手順 4 で添付前の本文を確認し、`detail` の `gh pr edit` を使ってから `published` を呼ぶ |
+| `pr-mismatch` | PR と記録の差異を人に示す。`ready` の確認中に他者が切り替えた場合も、上書き、再投稿、draft への差し戻しをしない。次の対応は人が決める |
 | `body-changed` | 生成本文の digest が違えば `body` から確認をやり直す。公開済み本文の変更なら上書きせず人に示す |
-| `publications-unreadable` | 公開の記録が、`launch.ts` が書いたものと違う。上書きしない。人が決める |
+| `publications-unreadable` | 公開記録が不足または不正で照合できない。上書きしない。人が再照合を選び、公開した commit が HEAD のままで本文の digest だけが欠けている場合は、`published` で draft と生成本文を照合し、一致した記録を追記できる |

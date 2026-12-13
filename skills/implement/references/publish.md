@@ -2,7 +2,7 @@
 
 `/implement` の Phase 3 が使う、`launch.ts publish` の後の手順。`publish` は、push、draft の PR の作成、media の添付、本文の確認、公開の記録までを済ませている。この手順は、本文を読むこと、確認の comment、CI の確認、ready への切り替えを担う。CI の成功だけで ready に切り替えない。人の承認と merge は含めない。
 
-PR の本文は、`launch.ts` が記録から組み立てたものである。手で書き換えない。書き換えると、次に直すときに、`launch.ts` が `body-changed` で止まる。launch-stops.md の `media-unattached` の行が述べる添付だけが、例外である。
+PR 本文は `launch.ts` が記録から組み立てる。`media-unattached` の添付を除き、手で書き換えない。追加の公開前は記録した digest で照合する。push 済みの変更を再開するときは、生成本文と添付状態でも照合できる。第三者の編集は上書きしない。
 
 ## 手順
 
@@ -10,7 +10,7 @@ PR の本文は、`launch.ts` が記録から組み立てたものである。�
 2. 本文に節 `## Media` があれば、PR の page で、media が表示されるか再生されること、path と中身が合うことを確かめる (rendered_media_check)。page を開けない場合は、本文の HTML を読む。`gh api repos/<repository>/pulls/<n> -H "Accept: application/vnd.github.html+json" --jq .body_html` で読める。media ごとの画像か動画があることを確かめる。page では確かめていないこととして控える。
 3. 確認の comment を、worktree の外の file に書く。中身は、下の表の順にする。文は、[prose.md](../../_lib/prose.md) に沿って書く。追記も含め、担当 AI が投稿前に全文を読む。評価、自己・独立レビュー、実装の返事、`report` のどこにあっても、未採用の指摘、範囲外の一致、候補や起票結果を載せない。混入したり、伏せると達成状況を誤って伝えたりする場合は投稿せず人に示す。`@名前` と `#数字` をコードの書式で囲む。`gh pr comment <n> --body-file <file>` で投稿する。
 4. Phase 1 で控えた確認のうち、公開の後に行うものを行い、結果を PR の comment に足す。worktree の file は変えない。
-5. CI が終わるのを待つ。待つ道具は問わない。終わったら、`launch.ts ready --worktree "<worktree>"` を呼ぶ。`ready` は、PR の head、本文、閉じる Issue、Issue の版、check の結果を確かめてから ready に切り替え、読み戻す (mark_ready)。`ok` が true で `switched` が true なら、切り替わっている。`switched` が false なら、PR は呼ぶ前から ready で、`ready` は閉じる Issue と CI を確かめていない。そのことを人に伝える。止まったら、JSON の `reason` で [launch-stops.md](launch-stops.md) の表を引き、該当する扱いに従う。
+5. CI が終わるのを待つ。終わったら、`launch.ts ready --worktree "<worktree>"` を呼ぶ。`ready` は、PR の head、本文、閉じる Issue、Issue の版を照合する。本文の照合に必要な記録があり、check が 1 件以上ですべて成功し、直前にも draft である場合だけ ready に切り替え、読み戻す (mark_ready)。`ok` が true で `switched` が true なら、切り替わっている。`switched` が false なら、PR は呼ぶ前から ready で、`ready` は閉じる Issue と CI を確かめていない。そのことを人に伝える。止まったら、JSON の `reason` で [launch-stops.md](launch-stops.md) の表を引き、該当する扱いに従う。
 
 確認の comment は、次の中身を、この順に持つ。当たるものがない行は、書かない。
 

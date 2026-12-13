@@ -5,10 +5,10 @@ import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts"
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, countOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
-import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, digestOf, implementedAt, gateAt, headShapeOf, holding, implementStateOf, isStackedOn, type Launch, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, type Side, SIDES, stopped, uncommittedOf, viewIssue, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
+import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, digestOf, implementedAt, gateAt, headShapeOf, holding, implementStateOf, isStackedOn, type Launch, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, openIssueOf, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, type Side, SIDES, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { capturedParagraph, captureFailedPrompt, NO_PLAYWRIGHT_NOTE, continuePrompt, earlierParagraph, recheckedParagraph, INDEPENDENT_JUDGING_SCHEMA, INDEPENDENT_REVIEW_SCHEMA, independentOpening, type IssueText, JUDGE_EARLIER, JUDGING_SCHEMA, notAcceptedPrompt, notCapturedParagraph, checkFailedPrompt, commitMessageOf, promptFor, PUBLISHED_FIELDS, repairPrompt, replyParagraph, reportOf, rereadPrompt, resumePrompt, REVIEW_SCHEMA, REVIEW_TOOLS, reviewPrompt, ROLES, selfOpening, STATES } from "./prompts.ts";
-import { checkCommandOf, checkFailure, checkTurn, failedCheckOf } from "./check.ts";
-import { capture, captureDecisionOf, captureLocationOf, captureStateOf, filesOf, hasPlaywrightConfig, lastPassedOf, MEDIA_DIR } from "./capture.ts";
+import { checkCommandOf, checkFailure, checkTurn, failedCheckOf, lastCheckOf } from "./check.ts";
+import { capture, captureLocationOf, captureStateOf, filesOf, hasPlaywrightConfig, MEDIA_DIR } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
 import { basisOf, citedTextOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
 import { type Recheck, recheckAll, rerunByProof, suppressionOf } from "./rechecks.ts";
@@ -448,8 +448,7 @@ const earlierLine = ({ key, side, location, condition, problem, action, basis, q
   JSON.stringify({ key, side, location, condition, problem, action, basis, quote, proof, in_scope, state });
 
 const repairAnswering = (stored: Record<string, unknown>, reviewRound: unknown): Record<string, unknown> | null => {
-  const repairs = listOf(stored, "repairs");
-  const last = objectOf(repairs[repairs.length - 1]);
+  const last = objectOf(listOf(stored, "repairs").at(-1));
   return last !== null && last.review_round === reviewRound ? last : null;
 };
 
@@ -459,6 +458,8 @@ const repairReplyTo = (stored: Record<string, unknown>, reviewRound: unknown): s
   const toReview = reportOf(reply)?.outside ?? reply;
   return toReview !== "" ? toReview : null;
 };
+
+const findingKey = (round: number, side: Side, index: number) => `${round}-${side}-${index + 1}`;
 
 const requiredAfter = (
   round: number, earlier: Record<string, unknown>[], settled: Recheck[], reviews: Record<Side, Review>, treated: Record<Side, Treated[]>,
@@ -483,7 +484,7 @@ const requiredAfter = (
       const { treatment, current, base, in_scope, out_of_scope } = treated[side][index];
       const basis = basisOf(treatment);
       if (basis === null) return [];
-      const key = `${round}-${side}-${index + 1}`;
+      const key = findingKey(round, side, index);
       const scoped = basis === "in-scope" ? { in_scope, out_of_scope } : {};
       return [{ key, side, location, condition, problem, action, reopened: [], basis, quote, proof, current, base, ...scoped }];
     }),
@@ -519,28 +520,12 @@ const treatAll = async (
 };
 
 const capturedReviewOf = (worktree: string, stored: Record<string, unknown>, launch: Launch, tree: string): string | Problem => {
-  const passed = lastPassedOf(listOf(stored, "captures"));
-  const decision = captureDecisionOf(worktree, launch.base, tree, passed);
-  if (decision === "reused" && passed !== null) return capturedParagraph(MEDIA_DIR, passed.files, passed.installed !== tree);
-  if (decision === "not_required") return notCapturedParagraph(MEDIA_DIR, launch.base);
-  if (decision === "no_playwright") return NO_PLAYWRIGHT_NOTE;
+  const state = captureStateOf(worktree, launch.base, tree, stored);
+  if (state.decision === "reused") return capturedParagraph(MEDIA_DIR, state.passed.files, state.passed.installed !== tree);
+  if (state.decision === "not_required") return notCapturedParagraph(MEDIA_DIR, launch.base);
+  if (state.decision === "no_playwright") return NO_PLAYWRIGHT_NOTE;
   const detail = `The change in the working tree ${tree} of ${worktree} touches capture-related files and has not been captured. Call capture, then review again.`;
   return { reason: "not-captured", detail };
-};
-
-interface ReviewStart {
-  tree: string;
-  captured: string[];
-  issueText: IssueText;
-}
-
-const reviewStartOf = (worktree: string, stored: Record<string, unknown>, launch: Launch, tree: string | null): ReviewStart | Problem => {
-  if (tree === null) return { reason: "capture-unavailable", detail: `The working tree of ${worktree} has no tree id.` };
-  const captured = capturedReviewOf(worktree, stored, launch, tree);
-  if (typeof captured === "object") return captured;
-  const issueText = agreedTextOf(launch, worktree);
-  if ("reason" in issueText) return issueText;
-  return { tree, captured: [captured], issueText };
 };
 
 export const review = async (call: WorktreeCall): Promise<Result> => {
@@ -553,9 +538,12 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const notDone = notDoneOf(worktree, stored, launch);
   if (notDone !== null) return stop(notDone.reason, notDone.detail);
   const head = headOf(gate.root);
-  const start = reviewStartOf(worktree, stored, launch, treeHash(gate.root));
-  if ("reason" in start) return stop(start.reason, start.detail);
-  const { tree, captured: capturedParagraphs, issueText } = start;
+  const tree = treeHash(gate.root);
+  if (tree === null) return stop("capture-unavailable", `The working tree of ${worktree} has no tree id.`);
+  const captured = capturedReviewOf(worktree, stored, launch, tree);
+  if (typeof captured === "object") return stop(captured.reason, captured.detail);
+  const issueText = agreedTextOf(launch, worktree);
+  if ("reason" in issueText) return stop(issueText.reason, issueText.detail);
 
   const earlier = listOf(stored, "reviews");
   const round = earlier.length + 1;
@@ -587,10 +575,10 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const common = { model, effort, cwd: worktree, timeoutMs: CHILD_TIMEOUT_MS, tools: REVIEW_TOOLS };
   const selfSchema = keys === null ? REVIEW_SCHEMA : JUDGING_SCHEMA;
   const independentSchema = keys === null ? INDEPENDENT_REVIEW_SCHEMA : INDEPENDENT_JUDGING_SCHEMA;
-  const selfPrompt = reviewPrompt(selfOpening(launch.issue, issueText, launch.base), capturedParagraphs, [...judging, ...closing], []);
+  const selfPrompt = reviewPrompt(selfOpening(launch.issue, issueText, launch.base), [captured], [...judging, ...closing], []);
   const independentJudging = [...judging, ...(reply === null ? [] : [replyParagraph(reply)]), ...closing];
   const independentOpened = independentOpening(launch.issue, launch.repository, issueText, launch.base);
-  const independentPrompt = reviewPrompt(independentOpened, capturedParagraphs, independentJudging, [PUBLISHED_FIELDS]);
+  const independentPrompt = reviewPrompt(independentOpened, [captured], independentJudging, [PUBLISHED_FIELDS]);
   const { body } = issueText;
   const [self, independent] = await Promise.all([
     runReview(
@@ -722,12 +710,9 @@ export const agree = ({ worktree }: WorktreeCall): Result => {
   const prepared = preparedAt(worktree);
   if (prepared === null) return stop("not-prepared", notPrepared(worktree));
   const { launchPath, stored, launch } = prepared;
-  const found = viewIssue(launch.issue, launch.repository, "title,body,state", worktree);
-  if (typeof found === "string") return stop("issue-unreadable", found);
-  if (typeof found.body !== "string") {
-    return stop("issue-unreadable", `gh returned no body string for Issue #${launch.issue} of ${launch.repository}.`);
-  }
-  if (found.state !== "OPEN") return stop("issue-not-open", `Issue #${launch.issue} is ${found.state}, not OPEN.`);
+  const opened = openIssueOf(launch.issue, launch.repository, worktree);
+  if ("reason" in opened) return stop(opened.reason, opened.detail);
+  const { found } = opened;
   const digest = digestOf(found);
   const changed = digest !== launch.issue_digest;
   if (changed) writeLaunch(launchPath, { ...stored, issue_digest: digest });
@@ -736,7 +721,7 @@ export const agree = ({ worktree }: WorktreeCall): Result => {
 
 const readDigestOf = (stored: Record<string, unknown>): unknown => {
   const rereads = listOf(stored, "rereads");
-  return rereads.length > 0 ? objectOf(rereads[rereads.length - 1])?.issue_digest : objectOf(stored.implement)?.issue_digest;
+  return rereads.length > 0 ? objectOf(rereads.at(-1))?.issue_digest : objectOf(stored.implement)?.issue_digest;
 };
 
 export const reread = async (call: WorktreeCall): Promise<Result> => {
@@ -784,7 +769,9 @@ export const continueWork = async (call: WorktreeCall, source: "direct" | "run" 
   const state = worktreeStateOf(worktree, stored, launch);
   if (!state.done && state.unreadable) return stop("worktree-unreadable", state.detail);
   const failedCheck = failedCheckOf(stored);
-  const unrepaired = state.done && failedCheck === null ? (captureStateOf(worktree, prepared)?.failed ?? null) : null;
+  const tree = state.done && failedCheck === null ? treeHash(gate.root) : null;
+  const plan = tree === null ? null : captureStateOf(worktree, launch.base, tree, stored);
+  const unrepaired = plan?.decision === "execute" ? plan.failed : null;
   const pending = failedCheck ?? (
     !state.done
       ? continuePrompt(launch.issue, launch.repository, launch.base, state.detail)
@@ -821,39 +808,21 @@ export const continueWork = async (call: WorktreeCall, source: "direct" | "run" 
   return resumeRound(child, prepared, prompt, before, commit, { action: "continue", failed: unrepaired ?? undefined });
 };
 
-type StepAction = "implement" | "reread" | "review" | "repair" | "continue" | "capture";
+const resumedFields = ["round", "changed", "cost_usd", "usage", "duration_ms"];
+const stepsByAction = {
+  implement: { run: implement, fields: ["cost_usd", "usage", "duration_ms", "resumed"], advanceOn: ["check-failed"] },
+  reread: { run: reread, fields: resumedFields, advanceOn: ["check-failed"] },
+  repair: { run: repair, fields: resumedFields, advanceOn: ["check-failed"] },
+  review: { run: review, fields: ["round", "verdict", "required_keys", "cost_usd", "usage"], advanceOn: [] },
+  continue: { run: (call: WorktreeCall) => continueWork(call, "run"), fields: resumedFields, advanceOn: ["nothing-to-continue"] },
+  capture: { run: capture, fields: ["decision", "n"], advanceOn: ["capture-failed", "not-done"] },
+};
+
+type StepAction = keyof typeof stepsByAction;
 type Next = { kind: "call"; action: StepAction } | { kind: "done" } | { kind: "stop"; reason: string; detail: string };
 
-const STEP_ACTIONS: Record<StepAction, (call: WorktreeCall) => Promise<Result>> = {
-  implement,
-  reread,
-  review,
-  repair,
-  continue: (call) => continueWork(call, "run"),
-  capture,
-};
-
-const STEP_FIELDS: Record<StepAction, readonly string[]> = {
-  implement: ["action", "ok", "cost_usd", "usage", "duration_ms", "resumed", "reason"],
-  reread: ["action", "ok", "round", "changed", "cost_usd", "usage", "duration_ms", "reason"],
-  review: ["action", "ok", "round", "verdict", "required_keys", "cost_usd", "usage", "reason"],
-  repair: ["action", "ok", "round", "changed", "cost_usd", "usage", "duration_ms", "reason"],
-  continue: ["action", "ok", "round", "changed", "cost_usd", "usage", "duration_ms", "reason"],
-  capture: ["action", "ok", "decision", "n", "reason"],
-};
-
-const CAPTURE_STOPS_FIXED_BY_CONTINUE = ["capture-failed", "not-done"];
-
-const CHECKED_TURNS: readonly StepAction[] = ["implement", "repair", "reread"];
-
-const advancesAfterStop = (action: StepAction, result: Result): boolean =>
-  (action === "capture" && CAPTURE_STOPS_FIXED_BY_CONTINUE.includes(String(result.reason))) ||
-  (CHECKED_TURNS.includes(action) && result.reason === "check-failed") ||
-  (action === "continue" && result.reason === "nothing-to-continue");
-
 export const currentReviewOf = (stored: Record<string, unknown>): (Record<string, unknown> & { required: unknown[] }) | null => {
-  const reviews = listOf(stored, "reviews");
-  const last = objectOf(reviews[reviews.length - 1]);
+  const last = objectOf(listOf(stored, "reviews").at(-1));
   return last !== null && Array.isArray(last.required) ? (last as Record<string, unknown> & { required: unknown[] }) : null;
 };
 
@@ -867,7 +836,7 @@ const reopenedAgain = (entry: unknown): boolean => {
   return Array.isArray(reopened) && reopened.length > 0;
 };
 
-type Counterexample = { line: string; key: string };
+type Counterexample = { line: string; key: string; base: "fails" | "unrunnable" };
 
 const counterexamplesOf = (record: Record<string, unknown> | null): Counterexample[] => {
   const required = record?.required;
@@ -876,25 +845,29 @@ const counterexamplesOf = (record: Record<string, unknown> | null): Counterexamp
     const entry = objectOf(value);
     if (entry === null || reopenedAgain(entry) || entry.basis !== "quoted") return [];
     if (typeof entry.quote !== "string" || entry.quote.trim() === "") return [];
-    if (objectOf(entry.proof)?.kind !== "test" || objectOf(entry.base)?.verdict !== "fails") return [];
-    return [{ line: citedTextOf(entry.quote), key: String(entry.key) }];
+    if (objectOf(entry.proof)?.kind !== "test") return [];
+    const base = objectOf(entry.base)?.verdict;
+    if (base !== "fails" && base !== "unrunnable") return [];
+    if (base === "unrunnable" && objectOf(entry.current)?.verdict !== "fails") return [];
+    return [{ line: citedTextOf(entry.quote), key: String(entry.key), base }];
   });
 };
 
 const settlingStop = (reviews: unknown[]): Next | null => {
   const records = reviews.map(objectOf);
-  const digest = records[records.length - 1]?.issue_digest;
+  const digest = records.at(-1)?.issue_digest;
   if (typeof digest !== "string" || digest === "") return null;
   const rounds = records
     .filter((record) => record?.issue_digest === digest)
     .map((record) => ({ round: String(record?.round), found: counterexamplesOf(record) }));
-  for (const { line } of rounds[rounds.length - 1].found) {
+  for (const { line, base } of rounds[rounds.length - 1].found) {
     const hits = rounds.flatMap(({ round, found }) => {
-      const hit = found.find((counterexample) => counterexample.line === line);
+      const hit = found.find((item) => item.line === line && item.base === base);
       return hit === undefined ? [] : [`round ${round} (${hit.key})`];
     });
     if (hits.length >= 3) {
-      const detail = `${hits.length} review rounds reported a new required finding that quotes the specification line ${JSON.stringify(line)} with a test proof that fails on the base commit: ${hits.join(", ")}.`;
+      const outcome = base === "fails" ? "fails" : "fails on the current tree but cannot run";
+      const detail = `${hits.length} review rounds reported a new required finding that quotes the specification line ${JSON.stringify(line)} with a test proof that ${outcome} on the base commit: ${hits.join(", ")}.`;
       return { kind: "stop", reason: "not-settling", detail };
     }
   }
@@ -921,14 +894,14 @@ const convergenceStop = (stored: Record<string, unknown>, current: { required: u
 };
 
 const reviewOrCapture = (worktree: string, prepared: Prepared, previous: StepAction | null): Next => {
-  const state = captureStateOf(worktree, prepared);
+  const tree = treeHash(prepared.gate.root);
+  const state = tree === null ? null : captureStateOf(worktree, prepared.launch.base, tree, prepared.stored);
   if (state === null || state.decision === "reused" || state.decision === "not_required") return { kind: "call", action: "review" };
   if (state.decision === "no_playwright") return { kind: "call", action: previous === "capture" ? "review" : "capture" };
   const { failed } = state;
   if (failed === null) return { kind: "call", action: "capture" };
-  const continues = listOf(prepared.stored, "continues");
-  if (objectOf(continues[continues.length - 1])?.capture === failed.n) {
-    const detail = `Capture ${String(failed.n)} failed on the working tree ${String(failed.tree)}, and the implementing session changed nothing after it. Read its log_tail in launch.json. Call capture directly to try again.`;
+  if (objectOf(listOf(prepared.stored, "continues").at(-1))?.capture === failed.n) {
+    const detail = `Capture ${String(failed.n)} failed on the working tree ${String(failed.tree)}, and the implementing session changed nothing after it. See last_capture.log_tail in launch.ts inspect. Call capture directly to try again.`;
     return { kind: "stop", reason: "capture-failed", detail };
   }
   return { kind: "call", action: "continue" };
@@ -939,8 +912,7 @@ const reviewOrContinue = (worktree: string, prepared: Prepared, previous: StepAc
   const state = worktreeStateOf(worktree, stored, prepared.launch);
   if (state.done) return reviewOrCapture(worktree, prepared, previous);
   if (state.unreadable) return { kind: "stop", reason: "not-done", detail: state.detail };
-  const continues = listOf(stored, "continues");
-  const last = objectOf(continues[continues.length - 1]);
+  const last = objectOf(listOf(stored, "continues").at(-1));
   if (last !== null && last.done === false && last.tree === treeHash(gate.root)) {
     const detail = `continue round ${String(last.round)} ended with the change still not committed onto its target commit, and the working tree has not changed since. Call continue directly to try again.`;
     return { kind: "stop", reason: "not-done", detail };
@@ -991,7 +963,8 @@ const stepOf = (provider: Provider, action: StepAction, result: Result): Record<
           ...(reviews === null ? {} : reviewSpentOf(provider, reviews)),
         }
       : result;
-  return Object.fromEntries(STEP_FIELDS[action].filter((name) => fields[name] !== undefined).map((name) => [name, fields[name]]));
+  const names = ["action", "ok", ...stepsByAction[action].fields, "reason"];
+  return Object.fromEntries(names.filter((name) => fields[name] !== undefined).map((name) => [name, fields[name]]));
 };
 
 const launchFileOf = (worktree: string): string | null => {
@@ -1016,6 +989,116 @@ const lastReplyOf = (stored: Record<string, unknown>): string | null => {
     return typeof reply === "string" && reply !== "" ? [{ reply, at: String(at ?? "") }] : [];
   });
   return replies.reduce<{ reply: string; at: string } | null>((latest, entry) => (latest === null || entry.at >= latest.at ? entry : latest), null)?.reply ?? null;
+};
+
+const unresolvedOf = (stored: Record<string, unknown>) => {
+  const reviews = listOf(stored, "reviews");
+  const gaps: { round: number; field: string; key?: string }[] = [];
+  const findings = new Map<string, { key: string; kind: string; location: unknown; problem: unknown }>();
+  const outside = new Map<string, Record<string, unknown>>();
+  let required: Iterable<string> = [];
+
+  for (const [index, value] of reviews.entries()) {
+    const record = objectOf(value) ?? {};
+    const round = index + 1;
+    const gap = (field: string, key?: string) => gaps.push({ round, field, key });
+    if (record.round !== round) gap("round");
+    if (!nonEmpty(record.tree)) gap("tree");
+    if (!Array.isArray(record.required)) gap("required");
+    const byKey = (field: string, entries: unknown[]) => {
+      const map = new Map<string, Record<string, unknown> | null>();
+      for (const entry of entries) {
+        const item = objectOf(entry);
+        if (!nonEmpty(item?.key)) {
+          gap(field);
+          continue;
+        }
+        if (map.has(item.key)) gap(field, item.key);
+        map.set(item.key, map.has(item.key) ? null : item);
+      }
+      return map;
+    };
+    const next = byKey("required", listOf(record, "required"));
+    const rechecks = byKey("rechecks", listOf(record, "rechecks"));
+    const previous = SIDES.map((side) => {
+      const field = `${side}.previous`;
+      return { field, votes: byKey(field, listOf(objectOf(record[side]) ?? {}, "previous")) };
+    });
+    for (const key of required) {
+      const item = findings.get(key);
+      if (!item) continue;
+      const check = rechecks.get(key);
+      if (Array.isArray(check?.out_of_scope)) {
+        if (check.out_of_scope.length) outside.set(key, { ...item, kind: "out-of-scope", round, matches: check.out_of_scope });
+        else outside.delete(key);
+      }
+      if (next.has(key)) continue;
+      let closed = check?.state === "fixed";
+      if (check === undefined || check?.state === "unrunnable") {
+        closed = true;
+        for (const { field, votes } of previous) {
+          const vote = votes.get(key);
+          if (vote?.state === "fixed" || vote?.state === "withdrawn") continue;
+          closed = false;
+          if (vote !== null) gap(field, key);
+        }
+      } else if (check && !closed) gap("rechecks", key);
+      if (closed) findings.delete(key);
+      else item.kind = "unconfirmed";
+    }
+
+    for (const side of SIDES) {
+      const review = objectOf(record[side]) ?? {};
+      const reported = listOf(review, "findings");
+      const treatments = listOf(review, "treatments");
+      if (!Array.isArray(review.findings)) gap(`${side}.findings`);
+      if (treatments.length > reported.length) gap(`${side}.treatments`);
+      for (const [position, entry] of reported.entries()) {
+        const finding = objectOf(entry);
+        const treated = objectOf(treatments[position]);
+        const key = findingKey(round, side, position);
+        const treatment = treated?.treatment;
+        const known = finding && nonEmpty(treatment);
+        if (!known) gap(`${side}.${finding ? "treatments" : "findings"}`, key);
+        const kind = next.has(key) ? "required" : known ? treatment : "unconfirmed";
+        const item = { key, kind, location: finding?.location, problem: finding?.problem };
+        findings.set(key, item);
+        const matches = treated?.out_of_scope ?? next.get(key)?.out_of_scope;
+        if (Array.isArray(matches) && matches.length) outside.set(key, { ...item, kind: "out-of-scope", round, matches });
+      }
+    }
+    for (const [key, entry] of next) {
+      if (findings.has(key)) continue;
+      gap("findings", key);
+      findings.set(key, { key, kind: "required", location: entry?.location, problem: entry?.problem });
+    }
+    required = next.keys();
+  }
+  return { unresolved: reviews.length ? [...findings.values(), ...outside.values()] : null, review_gaps: gaps };
+};
+
+const reviewCheckOf = (tree: unknown, check: Record<string, unknown> | null, capture: Record<string, unknown> | null) => {
+  if (!nonEmpty(tree) || !nonEmpty(check?.tree) || check?.outcome !== "passed" || check.exit_code !== 0) return null;
+  if (check.tree === tree) return "passed";
+  return capture?.outcome === "passed" && capture.tree === check.tree && capture.installed === tree
+    ? "before-capture" : null;
+};
+
+export const inspect = ({ worktree }: WorktreeCall): Result => {
+  const prepared = preparedAt(worktree);
+  if (!prepared) return stopped("inspect", "not-prepared", notPrepared(worktree));
+  const { stored, launch, launchPath } = prepared;
+  const lastCheck = lastCheckOf(stored);
+  const lastCapture = objectOf(listOf(stored, "captures").at(-1));
+  return {
+    action: "inspect", ok: true, launch_file: launchPath, branch: launch.branch, base: launch.base,
+    reviews: stored.reviews ?? null, filed: stored.filed ?? null, ...unresolvedOf(stored),
+    implement_reply: objectOf(stored.implement)?.reply ?? null,
+    latest_reply: lastReplyOf(stored),
+    last_check: lastCheck,
+    last_capture: lastCapture,
+    review_check: reviewCheckOf(currentReviewOf(stored)?.tree, lastCheck, lastCapture),
+  };
 };
 
 const reportFieldOf = (stored: Record<string, unknown>): Record<string, string> | null => {
@@ -1068,14 +1151,15 @@ export const runRounds = async (call: WorktreeCall): Promise<Result> => {
       return runOutput(worktree, steps, provider, { kind: "stop", reason: "no-progress", detail });
     }
     previous = next.action;
-    const result = await STEP_ACTIONS[next.action](childCall);
+    const { run, advanceOn } = stepsByAction[next.action];
+    const result = await run(childCall);
     if (next.action === "continue" && result.reason === "check-failed" && result.round === undefined) {
       return runOutput(worktree, steps, provider, { kind: "stop", reason: result.reason, detail: String(result.detail) });
     }
     const step = stepOf(provider, next.action, result);
     steps.push(step);
     process.stderr.write(`${JSON.stringify(progressOf(provider, step, steps))}\n`);
-    if (!result.ok && !advancesAfterStop(next.action, result)) {
+    if (!result.ok && !advanceOn.some((reason) => reason === result.reason)) {
       return runOutput(worktree, steps, provider, { kind: "stop", reason: String(result.reason), detail: String(result.detail) });
     }
     prepared = preparedAt(worktree);

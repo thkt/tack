@@ -3,6 +3,7 @@ import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { issueDraftOf } from "../../_lib/issue.ts";
 import { type GateLocation, gateLocation, LAUNCH_FILE, readJson } from "../../_lib/gate_record.ts";
 import { type Holding } from "./holders.ts";
 
@@ -56,8 +57,8 @@ const INSTALL_BY_LOCKFILE: [string, string, string[]][] = [
   ["package-lock.json", "npm", ["ci", "--ignore-scripts"]],
 ];
 
-export const runnerOf = (worktree: string): { file: string; install: string[] } | null => {
-  const found = INSTALL_BY_LOCKFILE.find(([lockfile]) => existsSync(join(worktree, lockfile)));
+export const runnerOf = (worktree: string, files?: readonly string[]): { file: string; install: string[] } | null => {
+  const found = INSTALL_BY_LOCKFILE.find(([lockfile]) => files ? files.includes(lockfile) : existsSync(join(worktree, lockfile)));
   return found === undefined ? null : { file: found[1], install: found[2] };
 };
 
@@ -93,6 +94,14 @@ export const viewIssue = (issue: number, repository: string, fields: string, cwd
     return `gh could not read Issue #${issue} of ${repository}: ${outputOf(viewed)}`;
   }
   return found as ViewedIssue;
+};
+
+export const openIssueOf = (issue: number, repository: string, repo: string) => {
+  const found = viewIssue(issue, repository, "number,title,body,state", repo);
+  if (typeof found === "string") return { reason: "issue-unreadable", detail: found };
+  if (found.state !== "OPEN") return { reason: "issue-not-open", detail: `Issue #${issue} is ${found.state}, not OPEN.` };
+  const draft = issueDraftOf(found.title, found.body);
+  return "reason" in draft ? draft : { found, type: draft.type };
 };
 
 export const digestOf = ({ title, body, state }: Record<string, unknown>): string =>

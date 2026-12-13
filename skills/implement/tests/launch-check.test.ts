@@ -112,6 +112,16 @@ test("after a session that does not commit, launch.ts runs check:feedback with n
   assert.equal(check.tree, outputOf(result).tree);
 });
 
+test("adding the missing lockfile during implementation enables the check on the new tree", () => {
+  const f = checking({ "package.json": MANIFEST }, "bun");
+  fakeClaude(f, "echo '{}' > bun.lock\n" + SESSION_CHANGE + SESSION_REPLY);
+  const result = implementAt(f);
+  assert.equal(result.status, 0, result.stdout);
+  const [check] = checksOf(f);
+  assert.equal(check.outcome, "passed");
+  assert.equal(check.tree, headOf(f, "HEAD^{tree}"));
+});
+
 test("in a repository with bun.lock, launch.ts runs check:feedback with bun in the worktree and records a passed check", () => {
   const f = checking({ "package.json": MANIFEST, "bun.lock": "{}\n" }, "bun");
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
@@ -134,6 +144,8 @@ test("when check:feedback exits non-zero, implement stops with check-failed, com
   assert.equal(checks.length, 1);
   assert.equal(checks[0].outcome, "failed");
   assert.equal(checks[0].exit_code, 2);
+  assert.match(String(out.detail), /last_check.log_tail/);
+  assert.deepEqual(outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)])).last_check, checks[0]);
   assert.match(String(checks[0].log_tail), /check 1 started/);
   assert.match(String(checks[0].log_tail), /lint error in src\.ts on run 1/);
   assert.equal(typeof (launchRecord(worktreeOf(f)).implement as Record<string, unknown>).at, "string");

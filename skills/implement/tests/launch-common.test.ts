@@ -41,6 +41,7 @@ import {
   isRunning,
   waitFor,
   launchFile,
+  launchPathOf,
   agree,
   FINISHED,
   fakeImplementer,
@@ -63,6 +64,131 @@ import {
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
+
+test("inspect reads all rounds, filing history and both replies without changing the record", () => {
+  const f = prepared();
+  const worktree = worktreeOf(f);
+  const inspect = () => {
+    const result = run(f, ["inspect", "--worktree", worktree]);
+    assert.equal(result.status, 0, result.stderr);
+    return outputOf(result);
+  };
+  const empty = inspect();
+  assert.equal(empty.latest_reply, null);
+  assert.equal(empty.reviews, null);
+  assert.equal(empty.unresolved, null);
+  assert.equal(empty.last_check, null);
+  assert.equal(empty.last_capture, null);
+  const record = {
+    ...JSON.parse(launchFile(f)),
+    implement: { reply: "first", at: "2026-01-01" },
+    repairs: [{ reply: "fix", at: "2026-01-02" }, { reply: "", at: "2026-01-05" }],
+    rereads: [{ reply: "latest", at: "2026-01-04" }],
+    continues: [{ reply: "continued", at: "2026-01-03" }],
+    checks: [{ log_tail: "old" }, { outcome: "failed", log_tail: "test failed" }],
+    captures: [{ log_tail: "old" }, { log_tail: "capture failed" }],
+    filed: [{ state: "pending" }],
+    reviews: [{ round: 1 }, { round: 2, independent: { verified: "checked" } }],
+  };
+  const before = JSON.stringify(record);
+  writeFileSync(launchPathOf(f), before);
+  const summary = inspect();
+  assert.equal(summary.base, record.base);
+  assert.deepEqual(summary.reviews, record.reviews);
+  assert.deepEqual([...new Set((summary.review_gaps as { round: number }[]).map(({ round }) => round))], [1, 2]);
+  assert.deepEqual(summary.filed, record.filed);
+  assert.deepEqual(summary.last_check, record.checks[1]);
+  assert.deepEqual(summary.last_capture, record.captures[1]);
+  assert.equal(summary.implement_reply, "first");
+  assert.equal(summary.latest_reply, "latest");
+  assert.equal(launchFile(f), before);
+  writeFileSync(launchPathOf(f), "{");
+  assertStopped(run(f, ["inspect", "--worktree", worktree]), "not-prepared");
+});
+
+test("inspect distinguishes a checked review tree from one with media added after the check", () => {
+  const f = prepared();
+  const initial = JSON.parse(launchFile(f));
+  const tree = "a".repeat(40);
+  const installed = "b".repeat(40);
+  const check = { tree, outcome: "passed", exit_code: 0 };
+  const capture = { tree, installed, outcome: "passed" };
+  const inspect = (reviewed: string | null, checks: object[], captures: object[] = []) => {
+    const reviews = [{ tree: reviewed, required: [], round: 1 }];
+    writeFileSync(launchPathOf(f), JSON.stringify({ ...initial, checks, captures, reviews }));
+    return outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)])).review_check;
+  };
+  assert.equal(inspect(tree, [check]), "passed");
+  assert.equal(inspect(installed, [check], [capture]), "before-capture");
+  assert.equal(inspect(installed, [check]), null);
+  assert.equal(inspect(installed, [check], [{ ...capture, tree: installed }]), null);
+  assert.equal(inspect(installed, [check], [{ ...capture, outcome: "failed" }]), null);
+  assert.equal(inspect(tree, [check, { tree, outcome: "failed" }]), null);
+  assert.equal(inspect(null, [{ ...check, tree: null }]), null);
+  assert.equal(inspect(tree, []), null);
+});
+
+test("inspect retains each unproven finding and only the required key still open after both reviews", () => {
+  const f = rejected();
+  fakeReviewer(f, {
+    self: { reply: judging("self-2", { "1-self-1": "open", "1-independent-1": "withdrawn" }, [SELF_OPTIONAL]) },
+    independent: { reply: judging("ind-2", allStates("fixed")) },
+  });
+  reviewOut(f);
+  const before = launchFile(f);
+  const summary = outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)]));
+  assert.deepEqual(summary.review_gaps, []);
+  assert.deepEqual((summary.unresolved as Record<string, unknown>[]).map(({ key, kind, problem }) => [key, kind, problem]), [
+    ["1-self-1", "required", "p1"],
+    ["1-self-2", "unproven", "p2"],
+    ["2-self-1", "unproven", "p2"],
+  ]);
+  assert.equal(launchFile(f), before);
+});
+
+test("inspect keeps missing judgments and incomplete treatments visible even after acceptance", () => {
+  const f = rejected();
+  const stored = JSON.parse(launchFile(f));
+  const first = stored.reviews[0];
+  first.self.treatments.pop();
+  const side = { findings: [], treatments: [], previous: [{ key: "1-self-1", state: "fixed" }] };
+  stored.reviews.push({ round: 2, tree: "later", verdict: "accepted", required: [], rechecks: [], self: side, independent: { ...side, previous: [] } });
+  writeFileSync(launchPathOf(f), JSON.stringify(stored));
+  const summary = outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)]));
+  assert.deepEqual(summary.review_gaps, [
+    { round: 1, field: "self.treatments", key: "1-self-2" },
+    { round: 2, field: "independent.previous", key: "1-self-1" },
+    { round: 2, field: "self.previous", key: "1-independent-1" },
+    { round: 2, field: "independent.previous", key: "1-independent-1" },
+  ]);
+  assert.deepEqual((summary.unresolved as Record<string, unknown>[]).map(({ key, kind }) => [key, kind]), [
+    ["1-self-1", "unconfirmed"], ["1-self-2", "unconfirmed"], ["1-independent-1", "unconfirmed"],
+  ]);
+});
+
+test("inspect never clears a finding on conflicting rechecks or loses remaining matches from an older record", () => {
+  const f = rejected();
+  const stored = JSON.parse(launchFile(f));
+  const first = stored.reviews[0];
+  const matches = [{ file: "old.ts", line: 4, text: "log()" }];
+  first.required[1].out_of_scope = matches;
+  first.independent.treatments = [];
+  const side = { findings: [], treatments: [], previous: [] };
+  const rechecks = [
+    { key: "1-self-1", state: "fixed" }, { key: "1-self-1", state: "open" },
+    { key: "1-independent-1", state: "fixed" },
+  ];
+  stored.reviews.push({ round: 2, tree: "later", required: [], self: side, independent: side, rechecks });
+  writeFileSync(launchPathOf(f), JSON.stringify(stored));
+  const summary = outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)]));
+  assert.deepEqual(summary.review_gaps, [
+    { round: 1, field: "independent.treatments", key: "1-independent-1" },
+    { round: 2, field: "rechecks", key: "1-self-1" },
+  ]);
+  assert.deepEqual((summary.unresolved as Record<string, unknown>[]).map(({ key, kind, matches }) => [key, kind, matches]), [
+    ["1-self-1", "unconfirmed", undefined], ["1-self-2", "unproven", undefined], ["1-independent-1", "out-of-scope", matches],
+  ]);
+});
 
 test("the session state and resumable id agree for every combination of the two record predicates", () => {
   for (const [session_id, validId] of [[undefined, false], [" ", false], [12, false], [" abc ", true]] as const) {

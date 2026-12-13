@@ -1,22 +1,24 @@
 /// <reference types="node" />
 import { join } from "node:path";
-import { readJson, treeHash } from "../../_lib/gate_record.ts";
+import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { logTailOf, runInGroup } from "./capture.ts";
-import { listOf, objectOf, type Problem, runnerOf } from "./launch-state.ts";
+import { listOf, objectOf, parseObject, type Problem, runnerOf } from "./launch-state.ts";
 
 const CHECK_SCRIPT = "check:feedback";
 const CHECK_TIMEOUT_MS = 600_000;
 
 export type CheckRecord = Record<string, unknown> & { n: number; outcome: string; exit_code: number | null; log_tail: string };
 
-export const checkCommandOf = (worktree: string): string[] | null => {
-  const scripts = objectOf(objectOf(readJson(join(worktree, "package.json")))?.scripts);
-  if (typeof scripts?.[CHECK_SCRIPT] !== "string") return null;
-  const runner = runnerOf(worktree);
-  return runner === null ? null : [runner.file, "run", CHECK_SCRIPT];
+export const checkCommandOf = (worktree: string, base?: { sha: string; files: string[] }): string[] | null => {
+  const runner = runnerOf(worktree, base?.files);
+  if (!runner) return null;
+  const manifest = base
+    ? parseObject(git(["show", `${base.sha}:package.json`], worktree) ?? "")
+    : objectOf(readJson(join(worktree, "package.json")));
+  return typeof objectOf(manifest?.scripts)?.[CHECK_SCRIPT] === "string" ? [runner.file, "run", CHECK_SCRIPT] : null;
 };
 
-const lastCheckOf = (stored: Record<string, unknown>): Record<string, unknown> | null => {
+export const lastCheckOf = (stored: Record<string, unknown>): Record<string, unknown> | null => {
   const checks = listOf(stored, "checks");
   return objectOf(checks[checks.length - 1]);
 };
@@ -47,6 +49,6 @@ export const checkTurn = async (worktree: string, root: string, stored: Record<s
 
 export const checkFailure = (worktree: string, { n, exit_code }: CheckRecord): Problem => {
   const how = exit_code === null ? "did not end with an exit code" : `exited ${exit_code}`;
-  const detail = `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit. The end of its output is the log_tail of check ${n} in launch.json.`;
+  const detail = `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit. See last_check.log_tail in launch.ts inspect for check ${n}.`;
   return { reason: "check-failed", detail };
 };

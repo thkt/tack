@@ -34,6 +34,7 @@ import {
   prepare,
   recordedBase,
   rewriteLaunch,
+  run,
   runLaunch,
   signalWhileCommandWaits,
   shaped,
@@ -159,11 +160,13 @@ function stuckAfterFailedCapture(): { f: Fixture; out: Record<string, unknown> }
 
 test("when a capture fails and the resumed session changes nothing, run stops with capture-failed after implement, capture, and continue, and the next run stops the same way with no steps", () => {
   const { f, out } = stuckAfterFailedCapture();
-  const detail = `Capture 1 failed on the working tree ${treeHash(worktreeOf(f))}, and the implementing session changed nothing after it. Read its log_tail in launch.json. Call capture directly to try again.`;
+  const detail = `Capture 1 failed on the working tree ${treeHash(worktreeOf(f))}, and the implementing session changed nothing after it. See last_capture.log_tail in launch.ts inspect. Call capture directly to try again.`;
   assert.equal(out.detail, detail);
   assert.deepEqual(actionsOf(out as RunOut), ["implement", "capture", "continue"]);
   const again = assertStopped(runLaunch(f), "capture-failed");
   assert.equal(again.detail, detail);
+  const { last_capture } = outputOf(run(f, ["inspect", "--worktree", worktreeOf(f)]));
+  assert.match(String((last_capture as Record<string, unknown>).log_tail), /failing/);
   assert.deepEqual(again.steps, []);
 });
 

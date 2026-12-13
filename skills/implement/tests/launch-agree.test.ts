@@ -66,13 +66,15 @@ test("agree on an unchanged Issue succeeds with changed false and leaves launch.
   assert.deepEqual(roundCalls(f), []);
 });
 
-test("agree stops with not-prepared, issue-unreadable, or issue-not-open and leaves launch.json as it was", () => {
+test("agree rejects a missing record or invalid Issue and leaves launch.json as it was", () => {
   const unprepared = fixture();
   assertStopped(run(unprepared, ["agree", "--worktree", unprepared.repo]), "not-prepared");
 
   const cases: [string, Record<string, unknown> | null][] = [
     ["issue-unreadable", null],
     ["issue-unreadable", { number: ISSUE, title: FEATURE_TITLE, state: "OPEN" }],
+    ["issue-empty", { ...CHANGED_BODY, body: "" }],
+    ["issue-untyped", { ...CHANGED_BODY, title: "No type" }],
     ["issue-not-open", { ...CHANGED_BODY, state: "CLOSED" }],
   ];
   for (const [reason, reply] of cases) {

@@ -38,3 +38,19 @@ exit "$GH_STATUS"
     }
   });
 });
+
+test("draft checks the Issue type and body locally without gh", () => {
+  withTempHome((home) => {
+    const file = join(home, "draft.md");
+    const script = join(import.meta.dirname, "../scripts/verify-issue.ts");
+    const draft = (title: string) => runCli(script, home, "", ["--draft", title, file]);
+    writeFileSync(file, "本文");
+    for (const type of ["Bug", "Feature", "Docs", "Chore"]) {
+      const result = draft(`[${type}] 題`);
+      assert.equal(result.status, 0, result.stderr);
+    }
+    for (const title of ["", "題", "[Idea] 題", "[constructor] 題"]) assert.notEqual(draft(title).status, 0);
+    writeFileSync(file, " \n");
+    assert.notEqual(draft("[Docs] 題").status, 0);
+  });
+});

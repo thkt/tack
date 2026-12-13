@@ -244,6 +244,19 @@ test("publish stops with pr-create-failed when gh pr create prints no pull reque
   assert.equal(publicationCount(f), 0);
 });
 
+test("publish preserves an edited PR and its branch when the stored body digest is missing", () => {
+  const { f, published } = stacked();
+  fakePublishGh(f);
+  onOrigin(f, published, { number: 9, body: "someone else's edit" });
+  rewriteLaunch(f, (stored) => ({ ...stored, publications: [{ ...publicationsOf(f)[0], body_digest: undefined }] }));
+  const before = publicationsOf(f);
+  const result = publish(f);
+  assert.equal(originBranchOf(f), published);
+  assert.deepEqual(ghCallsOf(f, "edit"), []);
+  assert.deepEqual(publicationsOf(f), before);
+  assertStopped(result, "publications-unreadable");
+});
+
 test("publish on one commit stacked on the published commit pushes it, edits the pull request once, and opens none", () => {
   const { f } = stackedOnOrigin();
   const out = succeeded(f);

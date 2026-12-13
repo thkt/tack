@@ -361,6 +361,27 @@ test("publishable succeeds as a first publication with the twelve fields when pu
   }
 });
 
+for (const stage of ["first", "stacked"]) {
+  test(`a hidden difference between the reviewed files and the ${stage} commit calls for human review`, () => {
+    const f = stage === "first" ? committed() : stacked().f;
+    const worktree = worktreeOf(f);
+    const path = join(worktree, "README.md");
+    const reviewed = readFileSync(path);
+    writeFileSync(path, "unreviewed\n");
+    git(worktree, "commit", "--amend", "--no-edit", "--", "README.md");
+    git(worktree, "update-index", "--assume-unchanged", "README.md");
+    writeFileSync(path, reviewed);
+    const head = git(worktree, "rev-parse", "HEAD");
+    for (const out of assertBothStop(f, "commit-mismatch")) {
+      assert.ok(String(out.detail).includes(String(lastReview(f).tree)));
+      assert.ok(String(out.detail).includes(head));
+      assert.match(String(out.detail), /\b(human|user)\b/i);
+    }
+    assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+    assert.deepEqual(readFileSync(path), reviewed);
+  });
+}
+
 test("publishable and published stop with not-done when no publication is recorded and HEAD is a merge commit whose first parent is the base", () => {
   const f = committed();
   const worktree = worktreeOf(f);
@@ -538,18 +559,11 @@ test("publishable on a stacked commit stops with pr-mismatch without naming body
   assert.equal(assertPublishableStops(f, "pr-mismatch").detail, stackedMismatchDetail("draft"));
 });
 
-test("publishable on a stacked commit does not check the body when the last publication has no body_digest or an uppercase one", () => {
-  const changes: [string, (record: Record<string, unknown>) => Record<string, unknown>][] = [
-    ["no body_digest", ({ body_digest: _, ...rest }) => rest],
-    ["uppercase", (record) => ({ ...record, body_digest: String(record.body_digest).toUpperCase() })],
-  ];
-  for (const [label, change] of changes) {
-    const { f, published: first } = stacked();
-    rewriteLaunch(f, (stored) => ({ ...stored, publications: (stored.publications as Record<string, unknown>[]).map(change) }));
-    for (const body of ["any other body\n", null]) {
-      withPulls(f, [pullWithHead(f, first, { body })]);
-      const result = publishable(f);
-      assert.equal(result.status, 0, `${label} ${String(body)}: ${result.stdout}`);
-    }
-  }
-});
+for (const digest of [undefined, "invalid"]) {
+  test(`publishable cannot verify a stacked change with digest ${digest}`, () => {
+    const { f, published } = stacked();
+    rewriteLaunch(f, (stored) => ({ ...stored, publications: [{ ...publicationsOf(f)[0], body_digest: digest }] }));
+    withPulls(f, [pullWithHead(f, published, { body: "someone else's edit" })]);
+    assertPublishableStops(f, "publications-unreadable");
+  });
+}

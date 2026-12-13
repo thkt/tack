@@ -129,7 +129,11 @@ test("repair passes every entry of the last review's required list in order as J
   const f = rejected();
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f).status, 0);
-  assertRepairPrompt(readFileSync(join(f.logs, "repair-stdin"), "utf8"), baseOf(f));
+  const prompt = readFileSync(join(f.logs, "repair-stdin"), "utf8");
+  assertRepairPrompt(prompt, baseOf(f));
+  assert.match(prompt, /same decision on other paths, including failure/);
+  assert.match(prompt, /existing tests/);
+  assert.match(prompt, /different input/);
 });
 
 test("repair gives claude the base commit that launch.json records, not HEAD or origin's main", () => {

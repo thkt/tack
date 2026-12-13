@@ -3,11 +3,25 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { issueDraftOf } from "../../_lib/issue.ts";
 
-const [repository, url, title, bodyFile] = process.argv.slice(2);
-if (process.argv.length !== 6 || !title || !bodyFile) {
-  throw new Error("Usage: verify-issue.ts OWNER/REPO ISSUE_URL TITLE BODY_FILE");
+const args = process.argv.slice(2);
+const local = args[0] === "--draft";
+const [title, bodyFile] = args.slice(-2);
+if (args.length !== (local ? 3 : 4) || !title || !bodyFile) {
+  throw new Error("Usage: verify-issue.ts (--draft | OWNER/REPO ISSUE_URL) TITLE BODY_FILE");
 }
+
+if (local) {
+  const draft = issueDraftOf(title, readFileSync(bodyFile, "utf8"));
+  if ("reason" in draft) {
+    console.error(draft.detail);
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+const [repository, url] = args;
 
 const target = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/[1-9]\d*$/.exec(url);
 if (!target || target[1].toLowerCase() !== repository.toLowerCase()) {

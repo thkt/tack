@@ -1066,7 +1066,8 @@ export const inspect = ({ worktree }: WorktreeCall): Result => {
   const lastCheck = lastCheckOf(stored);
   const lastCapture = objectOf(listOf(stored, "captures").at(-1));
   return {
-    action: "inspect", ok: true, launch_file: launchPath, branch: launch.branch, base: launch.base,
+    action: "inspect", ok: true, launch_file: launchPath,
+    repository: launch.repository, issue: launch.issue, branch: launch.branch, base: launch.base,
     reviews: stored.reviews ?? null, filed: stored.filed ?? null, ...unresolvedOf(stored),
     implement_reply: objectOf(stored.implement)?.reply ?? null,
     latest_reply: lastReplyOf(stored),

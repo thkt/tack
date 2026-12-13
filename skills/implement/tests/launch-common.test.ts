@@ -74,6 +74,8 @@ test("inspect reads all rounds, filing history and both replies without changing
     return outputOf(result);
   };
   const empty = inspect();
+  assert.equal(empty.repository, "owner/repo");
+  assert.equal(empty.issue, 42);
   assert.equal(empty.latest_reply, null);
   assert.equal(empty.reviews, null);
   assert.equal(empty.unresolved, null);

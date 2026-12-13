@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.3",
-    "@mizchi/mutator": "0.5.7",
+    "@mizchi/mutator": "0.5.8",
     "@types/node": "24.19.4",
     "oxlint": "1.95.0"
   }

@@ -137,9 +137,8 @@ function verify(target: string, base: string) {
   return origin;
 }
 
-function snapshot(branch: string, base: string, files: string[]) {
+function snapshot({ branch, base, worktree: root }: ReturnType<typeof verify>, files: string[]) {
   requireMatch(git("cat-file", "-t", base) === "commit", "Invalid BASE");
-  const root = git("rev-parse", "--show-toplevel");
   const missing = new Set<string>();
   const paths = files.map((file) => {
     const parts = file.split(sep);
@@ -184,6 +183,7 @@ function checkedTree(root: string, base: string, paths: string[]) {
     requireMatch(!result.stderr, `Cannot verify worktree changes: ${result.stderr}`);
     for (const entry of result.stdout.split("\0").filter(Boolean)) {
       requireMatch(allowed.has(entry.slice(3)), `Unlisted change: ${entry}`);
+      requireMatch(!env.GIT_INDEX_FILE || entry[1] === " ", `Worktree differs from staged change: ${entry}`);
     }
   }
   checkChanges(literal);
@@ -367,7 +367,7 @@ function publish([target, base, tree, subject, bodyFile, bodyDigest, ...files]: 
   const origin = verify(target, base);
   const { worktree, branch } = origin;
   requireMatch(/^\[(bug|chore|docs|feature)\] \S[^\r\n]*$/i.test(subject), "Invalid subject");
-  const { root, paths, tree: actual } = snapshot(branch, base, files);
+  const { root, paths, tree: actual } = snapshot(origin, files);
   requireMatch(actual === tree, "Checked tree changed");
   const path = realpathSync.native(bodyFile);
   requireMatch(worktrees().roots.every((dir) => !inside(relative(dir, path))) && lstatSync(path).isFile(), "Expected body file outside repository");
@@ -385,7 +385,10 @@ function publish([target, base, tree, subject, bodyFile, bodyDigest, ...files]: 
   const literal = fileOptions(root);
   const present = paths.filter((file) => lstatSync(join(root, file), { throwIfNoEntry: false }));
   checkIndex(root, paths, base, tree);
-  if (present.length) git(...literal, "add", "--", ...present);
+  if (present.length) {
+    git(...literal, "add", "--", ...present);
+    requireMatch(checkedTree(root, base, paths) === tree, "Checked tree changed during staging");
+  }
   checkHead(branch, base);
   let result;
   try {
@@ -433,8 +436,8 @@ function execute() {
   if (command === "start") return start(args[0]);
   if (command === "publish") return publish(args);
   const [target, base, ...files] = args;
-  const { branch } = verify(target, base);
-  return { tree: snapshot(branch, base, files).tree };
+  const origin = verify(target, base);
+  return { tree: snapshot(origin, files).tree };
 }
 
 const override = ["GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"].find((name) => process.env[name] !== undefined);
@@ -444,9 +447,11 @@ try {
   console.log(JSON.stringify({ ok: true, ...result }));
 } catch (error) {
   let detail = String(error);
-  if (progress.attemptedBranch && progress.worktree) {
+  if (command !== "start" && progress.worktree) {
     try {
       progress.branch = git("-C", progress.worktree, "branch", "--show-current") || undefined;
+      const head = optionalGit("rev-parse", "--verify", "--quiet", "HEAD");
+      if (head && head !== args[1]) progress.commit ??= head;
     } catch (inspection) {
       progress.branch = undefined;
       detail += `\nCannot verify local branch: ${inspection}`;

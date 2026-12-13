@@ -82,6 +82,7 @@ test("rein connects the sweep skill and publisher to their tests and the skill t
     "review-selected-index", "review-hidden-hook-status",
     "review-split-index", "review-failure-status", "review-case-collision",
     "review-path-bytes", "review-path-decoding",
+    "review-selected-late-edit", "review-inspection-failure-branch", "review-real-index-unlisted", "review-selected-temporary-index",
     "review-index-hook-unlisted", "review-tree-late-unlisted", "review-tree-checkout-change",
     "review-dangling-branch", "review-start-index-hook",
     "review-unborn-branch", "review-original-replacement", "review-hook-output",

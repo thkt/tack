@@ -1,11 +1,10 @@
 /// <reference types="node" />
-import { spawnSync } from "node:child_process";
 import { recoverWith, objectOf, outputOf, type Problem } from "./launch-state.ts";
 import { introducedMatches, type Judgment, type Match, runProof } from "./proof.ts";
-import { type Found, pathOfHeader, splitByScope } from "./scope.ts";
+import { diffOf, type Found, pathOfHeader, splitByScope } from "./scope.ts";
 import { type ProofField, proofOf } from "./treatments.ts";
 
-export type RecheckState = "fixed" | "open" | "unrunnable";
+type RecheckState = "fixed" | "open" | "unrunnable";
 
 export interface Recheck {
   key: string;
@@ -19,7 +18,6 @@ export interface Recheck {
 const IGNORE_MARK = "ast-grep-ignore";
 const COMMENT_STARTS = /\/\/|\/\*|#/;
 const SCANNER_FILES = [".ignore", "sgconfig.yml", "sgconfig.yaml", ".gitattributes"];
-const DIFF_BUFFER = 256 * 1024 * 1024;
 
 const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
@@ -32,7 +30,7 @@ const mayIgnoreMatches = (name: string): boolean => !name.includes(".test.") && 
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
-export const suppressionsIn = (diff: string): string[] => {
+const suppressionsIn = (diff: string): string[] => {
   const found: string[] = [];
   let path = "";
   let inHunk = false;
@@ -72,8 +70,7 @@ export const suppressionOf = (root: string, earlier: unknown, now: string): Prob
   if (typeof earlier !== "string") {
     return { reason: "suppression-unchecked", detail: "The last review round records no tree, so launch.ts cannot read what changed after it." };
   }
-  const args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", earlier, now];
-  const diff = spawnSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: DIFF_BUFFER });
+  const diff = diffOf(root, earlier, now);
   if (diff.status !== 0) {
     return {
       reason: "suppression-unchecked",

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { outputOf } from "./launch-state.ts";
 import { type Match, scanTree } from "./proof.ts";
 
-export interface Lines {
+interface Lines {
   line: number;
   end_line: number;
 }
@@ -13,7 +13,7 @@ interface Changed {
   gaps: number[];
 }
 
-export type Scope = Map<string, Lines[]>;
+type Scope = Map<string, Lines[]>;
 
 export type Found = { scope: Scope } | { failed: string };
 
@@ -32,10 +32,15 @@ const FUNCTION_RULE = ["TypeScript", "Tsx", "JavaScript"]
   .map((language) => `id: function-${language}\nlanguage: ${language}\nrule:\n  any:\n${FUNCTION_KINDS.map((kind) => `    - kind: ${kind}\n`).join("")}`)
   .join("---\n");
 
+const ESCAPES: Record<string, string> = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r" };
+
 export const pathOfHeader = (header: string): string => {
   const pair = header.slice("diff --git ".length);
   const first = pair.slice(0, (pair.length - 1) / 2);
-  const unquoted = first.startsWith('"') && first.endsWith('"') ? first.slice(1, -1) : first;
+  const unquoted = first.startsWith('"') && first.endsWith('"') ? first.slice(1, -1).replace(
+    /\\([0-7]{3}|.)/g,
+    (_, code: string) => code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : ESCAPES[code] ?? code,
+  ) : first;
   return unquoted.replace(/^[^/]*\//, "");
 };
 
@@ -69,9 +74,13 @@ const innermost = (functions: Lines[], from: number, to: number): Lines[] => {
   return [containing.reduce((narrowest, next) => (next.end_line - next.line < narrowest.end_line - narrowest.line ? next : narrowest))];
 };
 
-export const scopeOf = async (repo: string, base: string, tree: string): Promise<Found> => {
+export const diffOf = (repo: string, base: string, tree: string) => {
   const args = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, tree];
-  const diff = spawnSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: DIFF_BUFFER });
+  return spawnSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: DIFF_BUFFER });
+};
+
+export const scopeOf = async (repo: string, base: string, tree: string): Promise<Found> => {
+  const diff = diffOf(repo, base, tree);
   if (diff.status !== 0) return { failed: `git diff from ${base} to ${tree} did not exit with 0: ${outputOf(diff)}` };
   const changed = changedIn(diff.stdout);
   const sources = [...changed.keys()].filter((path) => FUNCTION_SOURCE.test(path));
@@ -79,10 +88,15 @@ export const scopeOf = async (repo: string, base: string, tree: string): Promise
   if (scanned?.verdict === "unrunnable") {
     return { failed: `ast-grep scan of the functions in ${tree} could not run (${scanned.reason}): ${scanned.output}` };
   }
-  const functions = scanned?.matches ?? [];
+  const functions = new Map<string, Lines[]>();
+  for (const match of scanned?.matches ?? []) {
+    const own = functions.get(match.file);
+    if (own) own.push(match);
+    else functions.set(match.file, [match]);
+  }
   const scope: Scope = new Map();
   for (const [path, { lines, gaps }] of changed) {
-    const own = functions.filter((found) => found.file === path);
+    const own = functions.get(path) ?? [];
     scope.set(path, [
       ...lines.map((line) => ({ line, end_line: line })),
       ...lines.flatMap((line) => innermost(own, line, line)),

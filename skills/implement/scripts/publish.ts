@@ -1,8 +1,9 @@
 /// <reference types="node" />
+import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
 import { agreedIssueOf, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
@@ -431,7 +432,7 @@ const sendBody = (worktree: string, args: string[], text: string): SpawnSyncRetu
 
 const editPull = (worktree: string, number: unknown, facts: PublishFacts, { text, attachments }: BuiltBody): Problem | null => {
   const args = ["pr", "edit", String(number), "--repo", facts.prepared.launch.repository];
-  const dir = attachments.size ? mkdtempSync(join(tmpdir(), "launch-media-")) : null;
+  const dir = attachments.size ? createTempDir("launch-media-") : null;
   try {
     for (const [path, bytes] of attachments) {
       const file = join(dir!, path);
@@ -442,7 +443,7 @@ const editPull = (worktree: string, number: unknown, facts: PublishFacts, { text
     const edited = sendBody(dir ?? worktree, args, text);
     return edited.status === 0 ? null : commandFailure(worktree, "pr-edit-failed", "gh pr edit", edited);
   } finally {
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    if (dir) removeTempDir(dir);
   }
 };
 

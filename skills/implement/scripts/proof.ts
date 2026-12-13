@@ -1,7 +1,7 @@
 /// <reference types="node" />
+import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CAPTURE_KILL_DELAY_MS } from "./capture.ts";
@@ -17,7 +17,7 @@ export interface Match {
   end_line: number;
 }
 
-export type UnrunnableReason = "expand" | "path" | "not-bun" | "install" | "timeout" | "no-testcase" | "no-ast-grep" | "rule" | "error";
+type UnrunnableReason = "expand" | "path" | "not-bun" | "install" | "timeout" | "no-testcase" | "no-ast-grep" | "rule" | "error";
 
 export type Judgment =
   | { verdict: "fails" | "passes"; output: string; matches?: Match[] }
@@ -48,7 +48,7 @@ const proofDirs = new Set<string>();
 
 export const endProofs = (): void => {
   for (const pid of runningGroups) endGroup(pid, "SIGKILL");
-  for (const dir of proofDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of proofDirs) removeTempDir(dir);
   proofDirs.clear();
 };
 
@@ -248,7 +248,7 @@ const judgeAstGrep = async (work: string, root: string, rule: string, paths: str
 const judgeInTree = async (repo: string, tree: string, judge: (work: string, root: string) => Promise<Judgment>): Promise<Judgment> => {
   let work: string;
   try {
-    work = mkdtempSync(join(process.env.LAUNCH_PROOF_DIR || tmpdir(), "launch-proof-"));
+    work = createTempDir("launch-proof-", process.env.LAUNCH_PROOF_DIR || undefined);
   } catch (error) {
     return unrunnable("expand", tailOf((error as Error).message));
   }
@@ -261,7 +261,7 @@ const judgeInTree = async (repo: string, tree: string, judge: (work: string, roo
     return unrunnable("error", tailOf((error as Error).message));
   } finally {
     try {
-      rmSync(work, { recursive: true, force: true });
+      removeTempDir(work);
     } catch {
     }
     proofDirs.delete(work);

@@ -1,10 +1,10 @@
 /// <reference types="node" />
+import { createTempDir, removeTempDir } from "./sweep-temp-dirs.ts";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const GATE_DIR_NAME = "agent-gate";
+const GATE_DIR_NAME = "agent-gate";
 export const LAUNCH_FILE = "launch.json";
 
 export function git(args: string[], cwd: string, env?: NodeJS.ProcessEnv, input?: string): string | null {
@@ -33,28 +33,25 @@ export function gateLocation(cwd: string): GateLocation | null {
 }
 
 export function treeHash(root: string): string | null {
-  const scratch = mkdtempSync(join(tmpdir(), "done-gate-index-"));
+  const scratch = createTempDir("done-gate-index-");
   try {
     const trackedButIgnored = git(["ls-files", "-z", "-ci", "--exclude-standard"], root);
     if (trackedButIgnored === null) {
       return null;
     }
-    const present = trackedButIgnored
-      .split("\0")
-      .filter((path) => path !== "" && existsSync(join(root, path)));
     const env = { ...process.env, GIT_INDEX_FILE: join(scratch, "index") };
     if (git(["add", "-A"], root, env) === null) {
       return null;
     }
     if (
-      present.length > 0 &&
-      git(["update-index", "--add", "-z", "--stdin"], root, env, `${present.join("\0")}\0`) === null
+      trackedButIgnored.length > 0 &&
+      git(["update-index", "--add", "--remove", "-z", "--stdin"], root, env, trackedButIgnored) === null
     ) {
       return null;
     }
     return git(["write-tree"], root, env) || null;
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    removeTempDir(scratch);
   }
 }
 

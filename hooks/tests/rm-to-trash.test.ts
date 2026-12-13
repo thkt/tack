@@ -30,6 +30,12 @@ test("deletions that the Bash(rm *) deny rule does not match are denied", () => 
   }
 });
 
+test("find deletion is denied with an absolute command, omitted path or adjacent shell separator", () => {
+  for (const command of ["/usr/bin/find . -delete", "find -delete", "find . -delete; echo done", "find . -delete&& echo done"]) {
+    assert.match(denyReason(command) ?? "", /find -delete/, command);
+  }
+});
+
 test("commands that only mention rm stay allowed", () => {
   for (const command of [
     "git commit -m 'remove rm calls from the test'",
@@ -38,6 +44,8 @@ test("commands that only mention rm stay allowed", () => {
     "git rm --cached settings.json",
     "npm run rm-cache",
     'find . -name "*.tmp"',
+    "find . -name suffix-delete",
+    "find . -print; echo -delete",
     "trash /tmp/x",
   ]) {
     assert.equal(denyReason(command), null, `${JSON.stringify(command)} must be allowed`);

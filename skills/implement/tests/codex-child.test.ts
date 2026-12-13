@@ -80,20 +80,20 @@ test("asking a review again runs codex exec resume <review id> --json --output-s
   assert.deepEqual(call.argv, ["exec", "resume", "t-review", "--json", "--output-schema", schemaFileOf(call.argv), "-c", 'sandbox_mode="read-only"', ...COMMON, "-"]);
 });
 
-test("every call passes -m only when a model is given, and model_reasoning_effort only when an effort is given", async () => {
-  for (const extra of [{}, { resume: "t-impl" }, { resume: "t-impl", fork: true, schema: SCHEMA }, { schema: SCHEMA }, { resume: "t-review", schema: SCHEMA }]) {
+for (const extra of [{}, { resume: "t-impl" }, { resume: "t-impl", fork: true, schema: SCHEMA }, { schema: SCHEMA }, { resume: "t-review", schema: SCHEMA }]) {
+  test(`codex passes -m and model_reasoning_effort only when given for ${JSON.stringify(extra)}`, async () => {
     const plain = (await callOf(extra)).argv;
-    assert.ok(!plain.includes("-m"), JSON.stringify(extra));
-    assert.ok(!plain.some((arg) => arg.startsWith("model_reasoning_effort")), JSON.stringify(extra));
+    assert.ok(!plain.includes("-m"));
+    assert.ok(!plain.some((arg) => arg.startsWith("model_reasoning_effort")));
     const given = (await callOf({ ...extra, model: "gpt-5.5", effort: "high" })).argv;
     const at = given.indexOf("-m");
-    assert.deepEqual(given.slice(at, at + 4), ["-m", "gpt-5.5", "-c", 'model_reasoning_effort="high"'], JSON.stringify(extra));
+    assert.deepEqual(given.slice(at, at + 4), ["-m", "gpt-5.5", "-c", 'model_reasoning_effort="high"']);
     assert.equal(given[given.length - 1], "-");
     for (const setting of ['approval_policy="never"', 'shell_environment_policy.inherit="core"']) {
       assert.equal(given[given.indexOf(setting) - 1], "-c", setting);
     }
-  }
-});
+  });
+}
 
 test("runCodexOnce calls onSession once with the thread_id of thread.started while the child is still running", async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "codex-run-session-")));

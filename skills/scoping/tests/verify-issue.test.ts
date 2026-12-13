@@ -69,6 +69,12 @@ test("draft shows the requirements implement can cite without blocking a plannin
       return JSON.parse(result.stdout);
     };
     const lines = (body: string) => draft(body).citable_lines;
+    for (const inner of ["~~~", "~~~~text", "    ~~~~"]) {
+      const example = ["Example", "~~~~md", inner, "## 範囲", "- Fake", "## 完了条件", "- Fake", "~~~~~"].join("\n");
+      assert.deepEqual(draft(example).missing_sections, ["範囲", "完了条件"]);
+      assert.deepEqual(lines("## 範囲\n" + example + "\n## Notes\n- No"), ["Example", inner, "## 範囲", "- Fake", "## 完了条件", "- Fake"]);
+    }
+    assert.deepEqual(draft("## 範囲\r- Form\r## 完了条件\r- Warn").missing_sections, []);
     assert.deepEqual(draft("## 範囲\n## 完了条件\n- Warn").missing_sections, ["範囲"]);
     assert.deepEqual(draft("~~~\n## 範囲\n- Fake\n~~~\n## 不変条件\n- Hold").missing_sections, ["範囲", "完了条件"]);
     assert.deepEqual(draft("## 範囲\n- Form\n## 完了条件 (UI)\n- Warn").missing_sections, []);

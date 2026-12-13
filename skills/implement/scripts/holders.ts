@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { LAUNCH_FILE } from "../../_lib/gate_record.ts";
 import { isProvider, objectOf } from "./launch-state.ts";
 
-export const HOLDERS_DIR = "launch-holders";
+const HOLDERS_DIR = "launch-holders";
 const RECORD_NAME = /^[1-9][0-9]*\.json$/;
 
 export interface HolderStop {

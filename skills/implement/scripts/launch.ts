@@ -15,7 +15,7 @@ import { requirementsOf } from "../../_lib/issue.ts";
 import { endProofs } from "./proof.ts";
 import { continueWork, implement, inspect, repair, review, runFields, runRounds } from "./rounds.ts";
 import { agree, body, publish, publishable, published, ready } from "./publish.ts";
-import { sweepTempDirs } from "./sweep-temp-dirs.ts";
+import { sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
 
 const DESCRIPTION = /^[a-z0-9]+(-[a-z0-9]+){1,3}$/;
 
@@ -240,7 +240,10 @@ const start = ([input, ...options]: string[]): Result | null => {
   const opened = openIssueOf(issue, repository, repo, "start");
   if ("reason" in opened) return stopped("start", opened);
   const { number, title, body, comments, url } = opened.found;
-  if (number !== issue || !Array.isArray(comments)) return stopped("start", { reason: "issue-unreadable", detail: "Cannot verify the requested Issue and comments." });
+  const expectedUrl = `https://github.com/${repository}/issues/${issue}`;
+  if (number !== issue || typeof url !== "string" || url.toLowerCase() !== expectedUrl.toLowerCase() || !Array.isArray(comments)) {
+    return stopped("start", { reason: "issue-unreadable", detail: `Cannot verify the requested Issue ${expectedUrl} and comments.` });
+  }
   const worktree = worktreeOf(repo, issue);
   const existing = currentWorktree(worktree);
   if (existsSync(worktree) && (!existing || existing.launch.repository !== repository || existing.launch.issue !== issue)) return mismatch();
@@ -253,7 +256,6 @@ const start = ([input, ...options]: string[]): Result | null => {
     "担当分を公開前・公開後・マージ後に分ける。必須のローカル検査が check: null で準備も合意外なら /scoping へ戻す。ローカル検査が必須なら --require-check を追加。CI だけで検証する条件は check: null でも戻さない。",
     "画面変更か必要媒体があれば --capture を追加。",
     existing?.launch.no_publish && !limits.length && "公開禁止の解除を明示的に依頼された場合だけ --allow-publish を追加。",
-    !existing && process.env.LAUNCH_SWEEP_PLACES && "LAUNCH_SWEEP_PLACES が共用・使用中なら準備前に止める。",
     !existing && !descriptionOf(title) && "--description に小文字の英単語 2〜4 語をハイフンで結んで渡す。",
   ].filter(Boolean).join("");
   return {

@@ -101,7 +101,7 @@ const publishedCommitOf = (stored: Record<string, unknown>): string | null => {
 
 export const commitOntoOf = (stored: Record<string, unknown>, { base }: Launch): string => publishedCommitOf(stored) ?? base;
 
-export interface HeadShape {
+interface HeadShape {
   head: string;
   parents: string[];
 }
@@ -203,7 +203,7 @@ const launchOf = (value: unknown): Launch | null => {
 
 export type Provider = "claude" | "codex" | "agy";
 
-export const PROVIDERS: readonly Provider[] = ["claude", "codex", "agy"];
+const PROVIDERS: readonly Provider[] = ["claude", "codex", "agy"];
 
 export const isProvider = (value: unknown): value is Provider => PROVIDERS.includes(value as Provider);
 
@@ -253,7 +253,7 @@ export const implementStateOf = (stored: Record<string, unknown>): ImplementStat
 export const finishedSessionOf = (stored: Record<string, unknown>): string | null =>
   implementStateOf(stored) === "finished" ? (objectOf(stored.implement)?.session_id as string) : null;
 
-export const notImplemented = (worktree: string, stored: Record<string, unknown>): string =>
+const notImplemented = (worktree: string, stored: Record<string, unknown>): string =>
   implementStateOf(stored) === "none"
     ? `launch.json of ${worktree} has no implement.session_id.`
     : `The implementing session of ${worktree} has not finished. Use launch.ts resume <worktree>.`;

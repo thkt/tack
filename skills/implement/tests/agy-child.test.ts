@@ -91,21 +91,21 @@ test("asking a review again resumes its conversation with --conversation <id> an
   assert.deepEqual(call.argv, [...COMMON, "--conversation", "c-review", "--json-schema", JSON.stringify(SCHEMA), ...settingsArgs(REVIEWING_SETTINGS)]);
 });
 
-test("every call passes --model only when a model is given and --effort only when an effort is given, and always ends with --settings", async () => {
-  for (const extra of [{}, { resume: "c-impl" }, { resume: "c-impl", fork: true, schema: SCHEMA }, { schema: SCHEMA }, { resume: "c-review", schema: SCHEMA }]) {
+for (const extra of [{}, { resume: "c-impl" }, { resume: "c-impl", fork: true, schema: SCHEMA }, { schema: SCHEMA }, { resume: "c-review", schema: SCHEMA }]) {
+  test(`agy passes --model and --effort only when given for ${JSON.stringify(extra)}`, async () => {
     const plain = (await callOf(extra)).argv;
-    assert.ok(!plain.includes("--model"), JSON.stringify(extra));
-    assert.ok(!plain.includes("--effort"), JSON.stringify(extra));
+    assert.ok(!plain.includes("--model"));
+    assert.ok(!plain.includes("--effort"));
     const given = (await callOf({ ...extra, model: "gemini-3-pro" })).argv;
-    assert.equal(given[given.indexOf("--model") + 1], "gemini-3-pro", JSON.stringify(extra));
-    assert.ok(!given.includes("--effort"), JSON.stringify(extra));
+    assert.equal(given[given.indexOf("--model") + 1], "gemini-3-pro");
+    assert.ok(!given.includes("--effort"));
     const both = (await callOf({ ...extra, model: "gemini-3-pro", effort: "high" })).argv;
     const at = both.indexOf("--model");
-    assert.deepEqual(both.slice(at, at + 4), ["--model", "gemini-3-pro", "--effort", "high"], JSON.stringify(extra));
-    assert.equal(both[both.length - 2], "--settings", JSON.stringify(extra));
+    assert.deepEqual(both.slice(at, at + 4), ["--model", "gemini-3-pro", "--effort", "high"]);
+    assert.equal(both[both.length - 2], "--settings");
     for (const flag of ["--sandbox", "--disable-slash-commands"]) assert.ok(both.includes(flag), flag);
-  }
-});
+  });
+}
 
 test("runAgyOnce calls onSession once with the conversation_id of the first init event while the child is still running", async () => {
   await withFakeAgy(

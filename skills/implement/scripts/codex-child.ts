@@ -1,6 +1,6 @@
 /// <reference types="node" />
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ChildOutcome, type ChildRun, runOnce } from "./claude-child.ts";
 import { nonEmpty, objectOf, parseObject } from "./launch-state.ts";
@@ -19,7 +19,7 @@ const commonOf = ({ model, effort }: ChildRun): string[] => [
   "-",
 ];
 
-export const codexArgv = (run: ChildRun, schemaFile: string | null): string[] => {
+const codexArgv = (run: ChildRun, schemaFile: string | null): string[] => {
   const sandbox = run.schema === undefined ? WRITES : READS;
   const output = schemaFile === null ? [] : ["--output-schema", schemaFile];
   if (run.resume) {
@@ -35,7 +35,7 @@ export const eventsOf = (text: string): Record<string, unknown>[] =>
 const threadIdOf = (event: Record<string, unknown>): string | null =>
   event.type === "thread.started" && nonEmpty(event.thread_id) ? event.thread_id : null;
 
-export const USAGE_KEYS = ["input_tokens", "cached_input_tokens", "output_tokens"] as const;
+const USAGE_KEYS = ["input_tokens", "cached_input_tokens", "output_tokens"] as const;
 
 export type Usage = Record<(typeof USAGE_KEYS)[number], number>;
 
@@ -81,12 +81,12 @@ export const codexReplyOf = (stdout: string): Record<string, unknown> | string =
 const schemaDirs = new Set<string>();
 
 export const removeSchemaDirs = (): void => {
-  for (const dir of schemaDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of schemaDirs) removeTempDir(dir);
   schemaDirs.clear();
 };
 
 export const runCodexOnce = async (run: ChildRun): Promise<ChildOutcome> => {
-  const dir = run.schema === undefined ? null : mkdtempSync(join(tmpdir(), `launch-codex-schema-`));
+  const dir = run.schema === undefined ? null : createTempDir("launch-codex-schema-");
   if (dir !== null) schemaDirs.add(dir);
   const schemaFile = dir === null ? null : join(dir, "schema.json");
   try {
@@ -94,7 +94,7 @@ export const runCodexOnce = async (run: ChildRun): Promise<ChildOutcome> => {
     return await runOnce("codex", codexArgv(run, schemaFile), run, { idOf: threadIdOf, noun: "thread id" });
   } finally {
     if (dir !== null) {
-      rmSync(dir, { recursive: true, force: true });
+      removeTempDir(dir);
       schemaDirs.delete(dir);
     }
   }

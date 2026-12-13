@@ -59,9 +59,10 @@ export function trace(path: string, term: string) {
       gap = "Empty reference search could not be verified against a known match.";
     }
   }
-  if (!commit) return { ...facts, gap: "Introduction not found in local history." };
+  const incomplete = (reason: string) => ({ ...facts, gap: gap ? gap + " " + reason : reason });
+  if (!commit) return incomplete("Introduction not found in local history.");
   const source = remoteRepository(process.cwd());
-  if ("reason" in source) return { ...facts, gap: source.detail };
+  if ("reason" in source) return incomplete(source.detail);
   try {
     const pulls = JSON.parse(execFileSync("gh", ["api", `repos/${source.repository}/commits/${commit}/pulls`], { encoding: "utf8" }));
     const linked = pulls.map(({ number, html_url, body }: Record<string, unknown>) => {
@@ -76,7 +77,7 @@ export function trace(path: string, term: string) {
     });
     return { ...facts, pulls: linked, gap };
   } catch (error) {
-    return { ...facts, gap: String(error) };
+    return incomplete(String(error));
   }
 }
 

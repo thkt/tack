@@ -1,12 +1,13 @@
 ---
 name: sweep
-description: コードベースを 1 観点で総点検し、修正・公開せずに指摘と検証案を報告する。
+description: Inspect a repository or path from one angle. Report findings, evidence, and verification steps without editing files or publishing anything.
 ---
 
 # /sweep
 
-1. 対象 repo で [inspect.ts](scripts/inspect.ts) を `bun <絶対パス> LENS [PATH]` で実行する。パスは実行場所から指定し、省略なら repo 全体。観点名と同名のパスには `./` を付ける。
-2. 観点が未指定なら引数なしで実行する。終了コード 2 なら、その出力の `lenses` から 1 つ選んでもらう。その他の失敗は原因を報告して止める。
-3. `instruction` に沿って `root` からの相対パス `files` を調べ、呼び出し元やテストで裏付ける。ファイルや履歴は変更しない。
-4. 頻度 × 深刻さ（各 1〜10）の降順に `file:line`、発生条件、影響、根拠、改善案、検証方法を示す。推測・未確認点を区別し、指摘がなければ調査範囲を書く。`files` が空なら「調査対象なし」とする。「見なかったもの」に `excluded` のパスと理由、未調査の範囲を含める。
-5. 報告で終了。利用者が選んだ指摘だけ根拠・検証案とともに `/scoping` へ渡す。Issue・PR の公開には別途依頼が必要。
+1. Use one preset or a custom focus. If the user gives several, ask them to choose one.
+2. In the target repo, run [inspect.ts](scripts/inspect.ts) as `bun <absolute-script-path> LENS [PATH]`. For a custom focus, replace `LENS` with `--focus "public API complexity"`, passing the user's wording as one argument. Paths are relative to the working directory. Omit the path for the whole repo. Prefix paths that match preset names with `./`.
+3. If no focus was given, run the script without arguments. On exit 2, show the returned `lenses` and ask for one preset or custom focus. On any other failure, report the cause and stop.
+4. Follow `instruction` for the listed `files` relative to `root`. Check callers or tests for evidence. Leave files and Git history untouched.
+5. Report in Japanese unless the user requests another language. For each finding, give `file:line`, trigger, impact, evidence, proposed fix, and verification steps. Label assumptions and unknowns. If there are no findings, state what you checked. If `files` is empty, say no files qualified. List `excluded` paths with reasons and any other unexamined areas.
+6. Stop after reporting. Pass only the findings the user selects to `/scoping` with evidence and verification steps. Publishing an issue or PR requires a separate request.

@@ -152,7 +152,7 @@ test("selects clean files in the requested scope and reports only relevant exclu
 
 test("offers all lenses on invalid input and returns just the selected instruction", t => {
   const { run } = setup(t);
-  const expected = { async: "直列", state: "遷移", modules: "責務", defense: "入力境界", dead: "保存データ", tests: "同じ失敗", suppressions: "@ts-expect-error", races: "イベント" };
+  const expected = { async: "sequential", state: "transitions", modules: "callers", defense: "input boundary", dead: "stored data", tests: "same failure", suppressions: "@ts-expect-error", races: "event order" };
   for (const args of [[], ["unknown"], ["constructor"], ["dead", "async"], ["tests", ".", "other"]]) {
     assert.deepEqual(Object.keys(run(args, 2).lenses), Object.keys(expected));
   }
@@ -164,11 +164,26 @@ test("offers all lenses on invalid input and returns just the selected instructi
   }
 });
 
+test("one custom focus uses the same scope and exclusions as a preset", t => {
+  const { run, write } = setup(t);
+  write("other", "edited");
+  const focus = "公開 API の複雑さ";
+  const result = run(["--focus", focus]);
+  assert.equal(result.lens, "custom");
+  assert.equal(result.instruction, focus);
+  assert.deepEqual(result.files, ["chosen"]);
+  assert.deepEqual(result.excluded, run(["modules"]).excluded);
+  assert.deepEqual(run(["--focus", focus, "other"]).files, []);
+  for (const args of [[], ["  "], [focus, "dead"], [focus, "--focus", "別の観点"]]) {
+    assert.ok(run(["--focus", ...args], 2).lenses);
+  }
+});
+
 test("sweep stops at the report and hands only selected findings to scoping", () => {
   const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
-  for (const term of ["scripts/inspect.ts", "excluded", "file:line", "見なかったもの", "/scoping"]) {
+  for (const term of ["scripts/inspect.ts", "excluded", "file:line", "unexamined", "Japanese", "/scoping"]) {
     assert.ok(doc.includes(term), term);
   }
-  assert.match(doc, /選んだ指摘だけ/);
-  assert.doesNotMatch(doc, /publish\.ts|git (?:commit|push)|gh pr|直したもの/);
+  assert.match(doc, /only the findings the user selects/);
+  assert.doesNotMatch(doc, /frequency × severity|publish\.ts|git (?:commit|push)|gh pr/i);
 });

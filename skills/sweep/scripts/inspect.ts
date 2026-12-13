@@ -5,19 +5,23 @@ import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:f
 import { dirname, join, relative, resolve } from "node:path";
 
 const lenses: Record<string, string> = {
-  async: "ホットパスで独立処理を直列に待つ箇所。並行化で変わる待ち時間と順序",
-  state: "真偽値の矛盾する組み合わせと、そこに至る遷移",
-  modules: "呼び出し側に漏れた特殊処理・検証・引数の導出と、統合による責務の変化",
-  defense: "重複検証・不要な例外処理。入力境界、失敗の形と確率、複雑さ",
-  dead: "未使用コード・不要な互換処理・資料との矛盾。参照元と保存データへの影響",
-  tests: "内部構造への依存や重複。削除候補には同じ条件で同じ失敗を検出する残りのテストと、対象を壊して確かめる方法を示す",
-  suppressions: "同じ規則の抑制が 2 か所以上（型の拒否を試す `@ts-expect-error` は除く）。規則別か原因別にまとめ、1 か所で直す案か難しい理由を示す。規則の無効化・ファイル除外は提案しない",
-  races: "await をまたぐ共有状態の読み書きと、呼び出し側の期待を破るイベントの順序",
+  async: "Find sequential waits on independent work in hot paths. Explain how concurrency would affect latency and execution order.",
+  state: "Find combinations of boolean flags that represent contradictory states. Trace the transitions that can reach them.",
+  modules: "Find special cases, validation, or argument derivation that leak into callers. Show how moving them into the module would change responsibilities.",
+  defense: "Find redundant validation and unnecessary exception handling. Identify the input boundary, possible failure, likelihood, and added complexity.",
+  dead: "Find unused code, obsolete compatibility logic, and documentation that contradicts the code. Check references and effects on stored data.",
+  tests: "Find duplicate tests and tests coupled to implementation details. Before proposing deletion, name a remaining test that detects the same failure under the same conditions and explain how to break the behavior to verify it.",
+  suppressions: "Find rules suppressed in at least two places. Exclude @ts-expect-error directives that test type rejection. Group by rule or cause. Propose a single fix or explain why none works. Never suggest disabling rules or excluding files.",
+  races: "Trace reads and writes to shared state across await. Show an event order that violates a caller's expectations.",
 };
 
-const [lens, target] = process.argv.slice(2);
-if (!Object.hasOwn(lenses, lens) || process.argv.length > 4 || Object.hasOwn(lenses, target)) {
-  console.log(JSON.stringify({ ok: false, usage: "inspect.ts LENS [PATH]", lenses }));
+const [mode, ...args] = process.argv.slice(2);
+const custom = mode === "--focus";
+const lens = custom ? "custom" : mode;
+const instruction = custom ? args[0]?.trim() : Object.hasOwn(lenses, mode) && lenses[mode];
+const [target, extra] = args.slice(custom ? 1 : 0);
+if (!instruction || args.includes("--focus") || extra !== undefined || Object.hasOwn(lenses, target)) {
+  console.log(JSON.stringify({ ok: false, usage: "inspect.ts (LENS | --focus TEXT) [PATH]", lenses }));
   process.exit(2);
 }
 
@@ -101,7 +105,7 @@ function inspect() {
 }
 
 try {
-  console.log(JSON.stringify({ ok: true, lens, instruction: lenses[lens], ...inspect() }));
+  console.log(JSON.stringify({ ok: true, lens, instruction, ...inspect() }));
 } catch (error) {
   console.log(JSON.stringify({ ok: false, reason: "inspect-failed", detail: String(error) }));
   process.exitCode = 1;

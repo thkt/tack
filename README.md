@@ -10,7 +10,7 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 | [`implement`](skills/implement/SKILL.md) | 合意済みの GitHub Issue を `launch.ts` で実装、検証、レビューし、draft PR の公開、CI の確認、ready への切り替えまで進める。 |
 | [`use-cli-scout`](skills/use-cli-scout/SKILL.md) | `scout` で、web の検索、渡された URL の取得、最新の文書の確認、GitHub の repo の調査をする。 |
 | [`use-cli-recall`](skills/use-cli-recall/SKILL.md) | `recall` で、索引を作った過去の session から以前の決定と繰り返す問題を探し、module に初めて触れるときの経緯を取り戻す。 |
-| [`sweep`](skills/sweep/SKILL.md) | 1 つの観点でコードを点検し、根拠と検証案を file:line 付きで返す。選んだ指摘は `/scoping` へ渡す。 |
+| [`sweep`](skills/sweep/SKILL.md) | 定義済みの 8 観点か自由記述から 1 つを選んでコードを点検し、根拠と検証案を file:line 付きで返す。選んだ指摘は `/scoping` へ渡す。 |
 
 ## 要るもの
 

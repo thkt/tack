@@ -124,10 +124,10 @@ test("a directory holding an unreadable directory stays without throwing, and th
   });
 });
 
-test("the places are /private/tmp and /private/tmp/claude/claude-<uid> when LAUNCH_SWEEP_PLACES is unset, its non-empty :-separated parts when set, and none when empty", () => {
-  assert.deepEqual(sweepPlacesOf(undefined, 501), ["/private/tmp", "/private/tmp/claude/claude-501"]);
-  assert.deepEqual(sweepPlacesOf("/a:/b", 501), ["/a", "/b"]);
-  assert.deepEqual(sweepPlacesOf("", 501), []);
+test("only explicitly configured places are swept, never shared temporary roots by default", () => {
+  assert.deepEqual(sweepPlacesOf(undefined), []);
+  assert.deepEqual(sweepPlacesOf("/a:/b"), ["/a", "/b"]);
+  assert.deepEqual(sweepPlacesOf(""), []);
 });
 
 test("the age threshold is 24 hours when LAUNCH_SWEEP_AGE_MS is unset or not all digits, and its value in milliseconds when all digits", () => {

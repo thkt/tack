@@ -13,8 +13,8 @@ export interface Sweep {
   uid: number;
 }
 
-export const sweepPlacesOf = (value: string | undefined, uid: number): string[] =>
-  value === undefined ? ["/private/tmp", `/private/tmp/claude/claude-${uid}`] : value.split(":").filter((place) => place !== "");
+export const sweepPlacesOf = (value: string | undefined): string[] =>
+  (value ?? "").split(":").filter((place) => place !== "");
 
 export const sweepAgeOf = (value: string | undefined): number =>
   value !== undefined && /^\d+$/.test(value) ? Number(value) : DAY_MS;

@@ -10,16 +10,10 @@ for (const flag of ["assume-unchanged", "skip-worktree"]) {
     const f = setupLinked(t, { chosen: "before" });
     f.git("update-index", "--" + flag, "chosen");
     writeFileSync(join(f.cwd, "chosen"), "unintended");
-    const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
-    const preparation = doc.match(/依存関係を用意する。.*?(?=対象 repo の `check:feedback`)/s)?.[0];
-    assert.ok(preparation);
-    const status = preparation.match(/`git ([^`]* status [^`]*)`/);
-    assert.ok(status);
-    assert.equal(f.git(...status[1].split(" ")), "");
-    assert.equal(f.git("sweep-status"), " M chosen");
-    const flags = preparation.match(/`git ([^`]*ls-files[^`]*)`/);
-    assert.ok(flags);
-    assert.equal(f.git(...flags[1].split(" ")), (flag === "assume-unchanged" ? "h" : "S") + " chosen\0");
+    assert.deepEqual(f.inspect(f.cwd), [{ path: "chosen", head: " M", flag }]);
+    const blocked = f.run("inspect", f.branch, f.base);
+    assert.equal(blocked.status, 1, blocked.stdout);
+    assert.ok(JSON.parse(blocked.stdout).detail.includes(flag));
   });
 
   test("tree rejects an unlisted tracked edit hidden by " + flag, (t) => {

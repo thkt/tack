@@ -15,9 +15,18 @@ import {
   launchRecord,
   outputOf,
   prepared,
-  PUBLISHED,
+  callCount,
+  findingsOf,
+  implementAt,
+  killPids,
+  pidsIn,
+  type ProviderCall,
+  providerCalls,
+  refusing,
+  sumOf,
+  type Usage,
   run,
-  SCRIPT,
+  stepArgs,
   waitFor,
   worktreeOf,
   useLaunchFixture,
@@ -48,7 +57,6 @@ interface AgyTurn {
 
 type AgyPlan = Record<string, AgyTurn[]>;
 
-type Usage = typeof USAGE;
 
 const AGY_ENV = { ANTIGRAVITY_CONVERSATION_ID: "parent-conversation", ANTIGRAVITY_AGENT: "1" };
 
@@ -118,62 +126,16 @@ process.exit(turn.exit || 0);
   );
 }
 
-interface AgyCall {
-  role: string;
-  args: string[];
+interface AgyCall extends ProviderCall {
   prompt: string;
   conv: string | null;
-  n: number;
-  own: Usage;
-  total: Usage;
-  env: Record<string, unknown>;
 }
 
-const agyCalls = (f: Fixture): AgyCall[] =>
-  existsSync(join(f.logs, "agy-calls"))
-    ? readFileSync(join(f.logs, "agy-calls"), "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => ({ role: line.slice(0, line.indexOf(" ")), ...JSON.parse(line.slice(line.indexOf(" ") + 1)) }))
-    : [];
-
+const agyCalls = (f: Fixture): AgyCall[] => providerCalls(f, "agy");
+const hangingPids = (f: Fixture) => pidsIn(f, "agy-hanging");
 const callsAs = (f: Fixture, role: string): AgyCall[] => agyCalls(f).filter((call) => call.role === role);
 
-const sumOf = (usages: Usage[]): Usage =>
-  usages.reduce(
-    (sum, usage) => ({
-      input_tokens: sum.input_tokens + usage.input_tokens,
-      cached_input_tokens: sum.cached_input_tokens + usage.cached_input_tokens,
-      output_tokens: sum.output_tokens + usage.output_tokens,
-    }),
-    { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 },
-  );
-
-function refusing(f: Fixture, name: "claude" | "codex"): void {
-  writeFileSync(join(f.bin, name), `#!/bin/sh\necho called >> "$LOGS/${name}-calls"\nexit 9\n`, { mode: 0o755 });
-}
-
-const callCount = (f: Fixture, name: "claude" | "codex"): number =>
-  existsSync(join(f.logs, `${name}-calls`)) ? readFileSync(join(f.logs, `${name}-calls`), "utf8").split("\n").filter(Boolean).length : 0;
-
-const implementAt = (f: Fixture, args: string[] = [], env: Record<string, string> = {}) => run(f, ["implement", "--worktree", worktreeOf(f), ...args], env);
-
-const hangingPids = (f: Fixture): number[] => {
-  const file = join(f.logs, "agy-hanging");
-  return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : [];
-};
-
-const endHanging = (f: Fixture): void => {
-  for (const pid of hangingPids(f)) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {}
-  }
-};
-
 const IMPLEMENTED: AgyTurn = { conv: "c-impl", change: true, response: "implemented the change" };
-
-const findingsOf = (findings: Record<string, unknown>[], extra: Record<string, unknown> = {}) => ({ findings, verified: "checked", ...PUBLISHED, ...extra });
 
 const PREVIOUS_FIXED = [{ key: "1-independent-1", state: "fixed", reason: "seen fixed" }];
 
@@ -182,7 +144,7 @@ const agyImplemented = (): Fixture => {
   refusing(f, "claude");
   refusing(f, "codex");
   fakeAgy(f, { implement: [IMPLEMENTED] });
-  const result = implementAt(f, ["--provider", "agy"]);
+  const result = implementAt(f, { provider: "agy" });
   assert.equal(result.status, 0, result.stdout);
   rmSync(join(f.logs, "agy-calls"));
   return f;
@@ -210,7 +172,7 @@ test("implement starts agy when ANTIGRAVITY_CONVERSATION_ID is set and no --prov
   refusing(f, "claude");
   refusing(f, "codex");
   fakeAgy(f, { implement: [IMPLEMENTED] });
-  const result = implementAt(f, [], AGY_ENV);
+  const result = implementAt(f, {}, AGY_ENV);
   assert.equal(result.status, 0, result.stdout);
   assert.deepEqual(agyCalls(f).map(({ role }) => role), ["implement"]);
   assert.equal(agyCalls(f)[0].env.ANTIGRAVITY_CONVERSATION_ID, "parent-conversation");
@@ -230,7 +192,7 @@ test("CODEX_THREAD_ID takes precedence over ANTIGRAVITY_CONVERSATION_ID when no 
   refusing(f, "claude");
   refusing(f, "codex");
   fakeAgy(f, { implement: [IMPLEMENTED] });
-  assertStopped(implementAt(f, [], { ...AGY_ENV, CODEX_THREAD_ID: "parent-thread" }), "child-failed");
+  assertStopped(implementAt(f, {}, { ...AGY_ENV, CODEX_THREAD_ID: "parent-thread" }), "child-failed");
   assert.equal(callCount(f, "codex"), 1);
   assert.deepEqual(agyCalls(f), []);
   assert.equal(storedOf(f).provider, "codex");
@@ -240,7 +202,7 @@ test("--provider overrides ANTIGRAVITY_CONVERSATION_ID and CODEX_THREAD_ID in bo
   const toClaude = prepared();
   answeringClaude(toClaude);
   fakeAgy(toClaude, { implement: [IMPLEMENTED] });
-  assert.equal(implementAt(toClaude, ["--provider", "claude"], AGY_ENV).status, 0);
+  assert.equal(implementAt(toClaude, { provider: "claude" }, AGY_ENV).status, 0);
   assert.equal(callCount(toClaude, "claude"), 1);
   assert.deepEqual(agyCalls(toClaude), []);
   assert.equal(storedOf(toClaude).provider, "claude");
@@ -249,7 +211,7 @@ test("--provider overrides ANTIGRAVITY_CONVERSATION_ID and CODEX_THREAD_ID in bo
   refusing(toAgy, "claude");
   refusing(toAgy, "codex");
   fakeAgy(toAgy, { implement: [IMPLEMENTED] });
-  assert.equal(implementAt(toAgy, ["--provider", "agy"], { CODEX_THREAD_ID: "parent-thread" }).status, 0);
+  assert.equal(implementAt(toAgy, { provider: "agy" }, { CODEX_THREAD_ID: "parent-thread" }).status, 0);
   assert.equal(callCount(toAgy, "codex"), 0);
   assert.deepEqual(agyCalls(toAgy).map(({ role }) => role), ["implement"]);
   assert.equal(storedOf(toAgy).provider, "agy");
@@ -258,34 +220,26 @@ test("--provider overrides ANTIGRAVITY_CONVERSATION_ID and CODEX_THREAD_ID in bo
 test("a --provider value that differs from agy only in case or spelling prints the usage naming agy and exits 2", () => {
   const f = prepared();
   for (const value of ["Agy", "antigravity"]) {
-    const result = run(f, ["run", "--worktree", worktreeOf(f), "--provider", value]);
+    const result = run(f, ["resume", worktreeOf(f), "--provider", value]);
     assert.equal(result.status, 2, value);
     assert.equal(result.stdout, "", value);
     assert.ok(result.stderr.includes("[--provider claude|codex|agy]"), result.stderr);
   }
 });
 
-for (const legacy of [false, true]) {
-  const name = legacy ? "a launch.json with implement.session_id and no provider" : "a worktree recorded as claude";
-  test(`${name} keeps starting claude under ANTIGRAVITY_CONVERSATION_ID, and --provider agy stops with provider-mismatch`, () => {
-    const f = prepared();
-    answeringClaude(f);
-    assert.equal(implementAt(f).status, 0);
-    if (legacy) {
-      editLaunch(f, (stored) => {
-        delete stored.provider;
-      });
-    }
-    fakeAgy(f, {});
-    const before = callCount(f, "claude");
-    run(f, ["review", "--worktree", worktreeOf(f)], AGY_ENV);
-    assert.ok(callCount(f, "claude") > before);
-    const out = assertStopped(run(f, ["review", "--worktree", worktreeOf(f), "--provider", "agy"], AGY_ENV), "provider-mismatch");
-    assert.match(String(out.detail), /claude/);
-    assert.match(String(out.detail), /agy/);
-    assert.deepEqual(agyCalls(f), []);
-  });
-}
+test("a worktree recorded as claude keeps starting claude under ANTIGRAVITY_CONVERSATION_ID, and --provider agy stops with provider-mismatch", () => {
+  const f = prepared();
+  answeringClaude(f);
+  assert.equal(implementAt(f).status, 0);
+  fakeAgy(f, {});
+  const before = callCount(f, "claude");
+  run(f, { action: "review", worktree: worktreeOf(f) }, AGY_ENV);
+  assert.ok(callCount(f, "claude") > before);
+  const out = assertStopped(run(f, { action: "review", worktree: worktreeOf(f), provider: "agy" }, AGY_ENV), "provider-mismatch");
+  assert.match(String(out.detail), /claude/);
+  assert.match(String(out.detail), /agy/);
+  assert.deepEqual(agyCalls(f), []);
+});
 
 test("a run that implements, reviews, repairs, and reviews again with agy totals exactly the own usage of every agy call, with the self review sharing the implementing conversation", () => {
   const f = prepared();
@@ -297,7 +251,7 @@ test("a run that implements, reviews, repairs, and reviews again with agy totals
     independent: [{ conv: "c-ind-1", response: findingsOf([SELF_REQUIRED]) }, { conv: "c-ind-2", response: findingsOf([], { previous: PREVIOUS_FIXED }) }],
     resume: [{ change: true, response: "repaired" }],
   });
-  const result = run(f, ["run", "--worktree", worktreeOf(f)], AGY_ENV);
+  const result = run(f, { action: "run", worktree: worktreeOf(f) }, AGY_ENV);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const out = outputOf(result) as Record<string, unknown> & { steps: Record<string, unknown>[] };
   assert.deepEqual(out.steps.map(({ action }) => action), ["implement", "review", "repair", "review"]);
@@ -330,10 +284,11 @@ test("a run that implements, reviews, repairs, and reviews again with agy totals
   assert.equal(stored.provider, "agy");
   assert.deepEqual(stored.implement.usage, implementCall.own);
   assert.deepEqual(stored.repairs[0].usage, repairCall.own);
-  assert.deepEqual(stored.repairs[0].thread_usage, repairCall.total);
+  assert.ok(!("thread_usage" in stored.repairs[0]));
   assert.deepEqual(stored.reviews[0].self.usage, selves[0].own);
   assert.equal(stored.reviews[0].self.session_id, "c-impl");
-  assert.deepEqual(stored.reviews[1].self.thread_usage, selves[1].total);
+  assert.deepEqual(stored.reviews[1].self.usage, selves[1].own);
+  assert.ok(!("thread_usage" in stored.reviews[1].self));
   assert.deepEqual(stored.thread_usage["c-impl"], selves[1].total);
   assert.deepEqual(stored.thread_usage["c-ind-2"], independents[1].total);
 });
@@ -347,7 +302,7 @@ test("a self review and an independent review asked once more each count both of
     "again:c-ind": [{ response: findingsOf([SELF_REQUIRED]) }],
     resume: [{ change: true, response: "repaired" }],
   });
-  const result = run(f, ["review", "--worktree", worktreeOf(f)]);
+  const result = run(f, { action: "review", worktree: worktreeOf(f) });
   assert.equal(result.status, 0, result.stdout);
   const out = outputOf(result) as Record<string, unknown> & { reviews: Record<string, Record<string, unknown>> };
   assert.equal(out.verdict, "rejected");
@@ -363,7 +318,7 @@ test("a self review and an independent review asked once more each count both of
   assert.deepEqual(stored.thread_usage["c-impl"], selfAgain.total);
   assert.deepEqual(stored.thread_usage["c-ind"], independentAgain.total);
 
-  const repaired = run(f, ["repair", "--worktree", worktreeOf(f)]);
+  const repaired = run(f, { action: "repair", worktree: worktreeOf(f) });
   assert.equal(repaired.status, 0, repaired.stdout);
   const [repairCall] = callsAs(f, "resume");
   assert.deepEqual(repairCall.total, sumOf([USAGE, self.own, selfAgain.own, repairCall.own]));
@@ -376,7 +331,7 @@ test("a run whose review has a readable self side and an agy independent side th
     self: [{ response: findingsOf([]) }],
     independent: [{ conv: "c-ind", status: "ERROR", error: "quota exhausted" }],
   });
-  const out = assertStopped(run(f, ["run", "--worktree", worktreeOf(f)]), "review-failed") as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const out = assertStopped(run(f, { action: "run", worktree: worktreeOf(f) }), "review-failed") as Record<string, unknown> & { steps: Record<string, unknown>[] };
   assert.match(String(out.detail), /agy/);
   assert.match(String(out.detail), /quota exhausted/);
   const [self] = callsAs(f, "self");
@@ -391,8 +346,8 @@ test("a run whose review has a readable self side and an agy independent side th
 test("continue after an agy implement that stopped with not-done counts only its own call and records the conversation total", () => {
   const f = prepared();
   fakeAgy(f, { implement: [{ conv: "c-impl", response: "nothing changed" }], resume: [{ change: true, response: "continued" }] });
-  assertStopped(implementAt(f, ["--provider", "agy"]), "not-done");
-  const result = run(f, ["continue", "--worktree", worktreeOf(f)]);
+  assertStopped(implementAt(f, { provider: "agy" }), "not-done");
+  const result = run(f, { action: "continue", worktree: worktreeOf(f) });
   assert.equal(result.status, 0, result.stdout);
   const [implementCall] = callsAs(f, "implement");
   const [continueCall] = callsAs(f, "resume");
@@ -400,7 +355,7 @@ test("continue after an agy implement that stopped with not-done counts only its
   const stored = storedOf(f);
   assert.deepEqual(stored.implement.usage, implementCall.own);
   assert.deepEqual(stored.continues[0].usage, continueCall.own);
-  assert.deepEqual(stored.continues[0].thread_usage, continueCall.total);
+  assert.ok(!("thread_usage" in stored.continues[0]));
   assert.deepEqual(stored.thread_usage["c-impl"], continueCall.total);
 });
 
@@ -411,11 +366,11 @@ test("a component of the agy total that is below the recorded total of the conve
     independent: [{ conv: "c-ind", response: findingsOf([SELF_REQUIRED]) }],
     resume: [{ change: true, response: "repaired" }],
   });
-  assert.equal(run(f, ["review", "--worktree", worktreeOf(f)]).status, 0);
+  assert.equal(run(f, { action: "review", worktree: worktreeOf(f) }).status, 0);
   editLaunch(f, (stored) => {
     stored.thread_usage["c-impl"].output_tokens = 1_000_000;
   });
-  const result = run(f, ["repair", "--worktree", worktreeOf(f)]);
+  const result = run(f, { action: "repair", worktree: worktreeOf(f) });
   assert.equal(result.status, 0, result.stdout);
   const [repairCall] = callsAs(f, "resume");
   assert.deepEqual(outputOf(result).usage, { ...repairCall.own, output_tokens: 0 });
@@ -426,18 +381,18 @@ test("after an agy reread stops with commit-failed, the reread of the next run c
   fakeAgy(f, { resume: [{ change: true, response: "reread once" }] });
   const hook = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit"], { cwd: worktreeOf(f), encoding: "utf8" }).stdout.trim();
   writeFileSync(hook, "#!/bin/sh\necho rejected by the hook >&2\nexit 1\n", { mode: 0o755 });
-  const first = assertStopped(run(f, ["run", "--worktree", worktreeOf(f)]), "commit-failed") as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const first = assertStopped(run(f, { action: "run", worktree: worktreeOf(f) }), "commit-failed") as Record<string, unknown> & { steps: Record<string, unknown>[] };
   assert.deepEqual(first.steps.map(({ action }) => action), ["reread"]);
   assert.ok(!("rereads" in storedOf(f)));
   rmSync(hook);
   fakeAgy(f, { resume: [{ change: true, response: "reread twice" }], self: [{ response: findingsOf([]) }], independent: [{ conv: "c-ind", response: findingsOf([]) }] });
   rmSync(join(f.logs, "agy-calls"));
-  const second = run(f, ["run", "--worktree", worktreeOf(f)]);
+  const second = run(f, { action: "run", worktree: worktreeOf(f) });
   const out = outputOf(second) as Record<string, unknown> & { steps: Record<string, unknown>[] };
   assert.equal(out.steps[0].action, "reread", second.stdout);
   const [rereadCall] = callsAs(f, "resume");
   assert.deepEqual(out.steps[0].usage, rereadCall.own);
-  assert.deepEqual(storedOf(f).rereads[0].thread_usage, rereadCall.total);
+  assert.deepEqual(storedOf(f).rereads[0].usage, rereadCall.own);
 });
 
 for (const grandchild of [false, true]) {
@@ -446,7 +401,7 @@ for (const grandchild of [false, true]) {
     if (grandchild && skipIfPsUnavailable(context)) return;
     const f = prepared();
     fakeAgy(f, { implement: [{ conv: "c-held", hang: true, grandchild }], resume: [{ change: true, response: "resumed" }] });
-    const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "agy"], { stdio: ["ignore", "ignore", "ignore"], env: launchEnv(f) });
+    const child = spawn(process.execPath, stepArgs({ action: "implement", worktree: worktreeOf(f), provider: "agy" }), { stdio: ["ignore", "ignore", "ignore"], env: launchEnv(f) });
     const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
     try {
       const recorded = () => hangingPids(f).length === 1 && implementRecordOf(f).session_id === "c-held";
@@ -457,7 +412,7 @@ for (const grandchild of [false, true]) {
       assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "the agy launch.ts started ends within 5 seconds");
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");
-      endHanging(f);
+      killPids(hangingPids(f));
       if (grandchild) cleanGrandchild(join(f.logs, "grandchild-implement"));
     }
     assert.ok(!("thread_usage" in storedOf(f)));
@@ -474,7 +429,7 @@ test("after launch.ts is ended by SIGTERM while both review agy runs wait, both 
   if (skipIfPsUnavailable(context)) return;
   const f = agyImplemented();
   fakeAgy(f, { self: [{ hang: true, grandchild: true }], independent: [{ conv: "c-ind", hang: true, grandchild: true }] });
-  const child = spawn(SCRIPT, ["review", "--worktree", worktreeOf(f)], { stdio: ["ignore", "ignore", "ignore"], env: launchEnv(f) });
+  const child = spawn(process.execPath, stepArgs({ action: "review", worktree: worktreeOf(f) }), { stdio: ["ignore", "ignore", "ignore"], env: launchEnv(f) });
   const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
   const grandchildren = ["self", "independent"].map((role) => join(f.logs, `grandchild-${role}`));
   try {
@@ -485,7 +440,7 @@ test("after launch.ts is ended by SIGTERM while both review agy runs wait, both 
     for (const file of grandchildren) await assertGrandchildEnded(file);
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");
-    endHanging(f);
+    killPids(hangingPids(f));
     for (const file of grandchildren) cleanGrandchild(file);
   }
 });
@@ -497,7 +452,7 @@ for (const [label, lost] of [
   test(`after a resume that ${label} for conversation "<the recorded id>" not found, implement starts a new agy conversation`, () => {
     const f = prepared();
     fakeAgy(f, { implement: [{ conv: "c-gone", exit: 3 }, { conv: "c-new", change: true, response: "started again" }], resume: [lost] });
-    assertStopped(implementAt(f, ["--provider", "agy"]), "child-failed");
+    assertStopped(implementAt(f, { provider: "agy" }), "child-failed");
     assert.equal(implementRecordOf(f).session_id, "c-gone");
     const result = implementAt(f);
     assert.equal(result.status, 0, result.stdout);
@@ -518,7 +473,7 @@ test("a resume that exits 0 with status ERROR for another reason, or for another
   ]) {
     const f = prepared();
     fakeAgy(f, { implement: [{ conv: "c-gone", exit: 3 }], resume: [turn] });
-    assertStopped(implementAt(f, ["--provider", "agy"]), "child-failed");
+    assertStopped(implementAt(f, { provider: "agy" }), "child-failed");
     const recorded = storedOf(f).thread_usage["c-gone"];
     const out = assertStopped(implementAt(f), "child-failed");
     assert.match(String(out.detail), /agy/, JSON.stringify(turn));
@@ -536,7 +491,7 @@ test("a resume that ends with status SUCCESS is kept even when its stderr mentio
     implement: [{ conv: "c-kept", exit: 3 }],
     resume: [{ change: true, response: "resumed", stderr: 'error: conversation "c-kept" not found\n' }],
   });
-  assertStopped(implementAt(f, ["--provider", "agy"]), "child-failed");
+  assertStopped(implementAt(f, { provider: "agy" }), "child-failed");
   const result = implementAt(f);
   assert.equal(result.status, 0, result.stdout);
   assert.equal(outputOf(result).resumed, true);
@@ -550,7 +505,7 @@ for (const grandchild of [false, true]) {
     if (grandchild && skipIfPsUnavailable(context)) return;
     const f = prepared();
     fakeAgy(f, { implement: [{ breakLaunch: launchPathOf(f), conv: "c-lost", hang: true, grandchild }] });
-    const child = spawn(SCRIPT, ["implement", "--worktree", worktreeOf(f), "--provider", "agy"], { stdio: ["ignore", "pipe", "ignore"], env: launchEnv(f) });
+    const child = spawn(process.execPath, stepArgs({ action: "implement", worktree: worktreeOf(f), provider: "agy" }), { stdio: ["ignore", "pipe", "ignore"], env: launchEnv(f) });
     let stdout = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;
@@ -567,7 +522,7 @@ for (const grandchild of [false, true]) {
       assert.match(String(out.detail), /launch\.ts ended agy/);
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");
-      endHanging(f);
+      killPids(hangingPids(f));
       if (grandchild) cleanGrandchild(join(f.logs, "grandchild-implement"));
     }
   });
@@ -576,8 +531,8 @@ for (const grandchild of [false, true]) {
 test("a --provider that differs from the recorded agy stops with provider-mismatch naming both, without starting a child", () => {
   const f = agyImplemented();
   fakeAgy(f, {});
-  for (const action of ["implement", "review", "repair", "reread", "continue", "run"]) {
-    const out = assertStopped(run(f, [action, "--worktree", worktreeOf(f), "--provider", "codex"]), "provider-mismatch");
+  for (const action of ["implement", "review", "repair", "reread", "continue", "run"] as const) {
+    const out = assertStopped(run(f, { action, worktree: worktreeOf(f), provider: "codex" }), "provider-mismatch");
     assert.match(String(out.detail), /agy/, action);
     assert.match(String(out.detail), /codex/, action);
     if (action === "run") assert.equal(out.provider, "agy");
@@ -591,14 +546,14 @@ test("implement --fresh switches between agy and claude in both directions and r
   const f = agyImplemented();
   assert.ok("thread_usage" in storedOf(f));
   answeringClaude(f);
-  const toClaude = implementAt(f, ["--fresh", "--provider", "claude"], AGY_ENV);
+  const toClaude = implementAt(f, { fresh: true, provider: "claude" }, AGY_ENV);
   assert.equal(toClaude.status, 0, toClaude.stdout);
   assert.equal(callCount(f, "claude"), 1);
   assert.equal(storedOf(f).provider, "claude");
   assert.ok(!("thread_usage" in storedOf(f)));
 
   fakeAgy(f, { implement: [{ conv: "c-again", change: true, response: "again" }] });
-  const toAgy = implementAt(f, ["--fresh"], AGY_ENV);
+  const toAgy = implementAt(f, { fresh: true }, AGY_ENV);
   assert.equal(toAgy.status, 0, toAgy.stdout);
   assert.equal(storedOf(f).provider, "agy");
   assert.equal(implementRecordOf(f).session_id, "c-again");
@@ -612,7 +567,7 @@ test("a launch.ts that ended leaving an agy group running makes the next action 
     mkdirSync(holdersOf(f), { recursive: true });
     writeFileSync(holderFile(f, pid), JSON.stringify({ pid, action: "implement", at: "2026-12-08T00:00:00.000Z" }));
     writeFileSync(holderFile(f, pid, ".children"), JSON.stringify([left.pid]));
-    const out = assertStopped(run(f, ["agree", "--worktree", worktreeOf(f)]), "child-left-running");
+    const out = assertStopped(run(f, { action: "agree", worktree: worktreeOf(f) }), "child-left-running");
     assert.match(String(out.detail), /ended and left agy running on /);
     for (const phrase of ["A agy that launch.ts ended", "end each group that is agy", "no process in those groups is agy."]) {
       assert.ok(String(out.detail).includes(phrase), phrase);
@@ -627,7 +582,7 @@ test("on a worktree whose launch.json records agy, holder-unreadable names agy a
   mkdirSync(holdersOf(f), { recursive: true });
   const pid = spawnSync("true").pid as number;
   writeFileSync(holderFile(f, pid), "not json");
-  const out = assertStopped(run(f, ["agree", "--worktree", worktreeOf(f)]), "holder-unreadable");
+  const out = assertStopped(run(f, { action: "agree", worktree: worktreeOf(f) }), "holder-unreadable");
   assert.ok(String(out.detail).includes("no launch.ts and no agy it started"), String(out.detail));
   assert.ok(!String(out.detail).includes("no claude it started"), String(out.detail));
 });

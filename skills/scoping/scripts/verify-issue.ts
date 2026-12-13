@@ -3,18 +3,29 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { issueDraftOf } from "../../_lib/issue.ts";
 
-const [repository, url, title, bodyFile] = process.argv.slice(2);
-if (process.argv.length !== 6 || !title || !bodyFile) {
-  throw new Error("Usage: verify-issue.ts OWNER/REPO ISSUE_URL TITLE BODY_FILE");
+const args = process.argv.slice(2);
+const local = args[0] === "--draft";
+const [title, bodyFile] = args.slice(-2);
+if (args.length !== (local ? 3 : 4) || !title || !bodyFile) {
+  throw new Error("Usage: verify-issue.ts (--draft | OWNER/REPO ISSUE_URL) TITLE BODY_FILE");
 }
 
-const target = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/[1-9]\d*$/.exec(url);
-if (!target || target[1].toLowerCase() !== repository.toLowerCase()) {
-  throw new Error(`Expected a github.com Issue URL for ${repository}.`);
+const [repository, url] = args;
+if (!local) {
+  const target = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/[1-9]\d*$/.exec(url);
+  if (target?.[1].toLowerCase() !== repository.toLowerCase()) throw new Error(`Expected a github.com Issue URL for ${repository}.`);
 }
 
 const body = readFileSync(bodyFile, "utf8");
+if (local) {
+  const draft = issueDraftOf(title, body);
+  if (!("reason" in draft)) process.exit(0);
+  console.error(draft.detail);
+  process.exit(1);
+}
+
 const reply = execFileSync("gh", ["issue", "view", url, "--json", "url,title,body,state"], { encoding: "utf8" });
 const issue = JSON.parse(reply);
 if (typeof issue?.url !== "string" || issue.url.toLowerCase() !== url.toLowerCase()) {

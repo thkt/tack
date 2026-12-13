@@ -1,21 +1,12 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
 import test from "node:test";
 import {
   ISSUE,
-  ISSUE_REPLY,
-  REPO_REPLY,
-  remotesOf,
   git,
   type Fixture,
-  fixture,
-  fakeGh,
-  fakeGit,
-  run,
-  prepare,
   outputOf,
   assertStopped,
   worktreeOf,
@@ -25,13 +16,9 @@ import {
   lastReview,
   fakeRounds,
   roundCalls,
-  CHANGED_BODY,
   launchFile,
-  indexBroken,
   holdersOf,
   BRANCH,
-  publishable,
-  acceptedWithChanges,
   committed,
   PR_URL,
   builtBodyAt,
@@ -46,7 +33,6 @@ import {
   pullWithHead,
   recordedNoPrDetail,
   writeBody,
-  bodyFileOf,
   expectedBody,
   headOf,
   bodyText,
@@ -64,20 +50,14 @@ const forkPull = (f: Fixture): Record<string, unknown> =>
     head: { ref: BRANCH, sha: git(worktreeOf(f), "rev-parse", "HEAD"), repo: { full_name: "fork/repo" } },
   });
 
-const launchTextAt = (worktree: string): string | null => {
-  const path = join(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "agent-gate"), "launch.json");
-  return existsSync(path) ? readFileSync(path, "utf8") : null;
-};
-
-const noPrDetail = (f: Fixture): string =>
-  `No open pull request of owner/repo uses the branch ${BRANCH}. If the commit ${git(worktreeOf(f), "rev-parse", "HEAD")} is not published yet, push it and open a draft pull request into main, then call again.`;
+const noPrDetail = `No open pull request of owner/repo uses the branch ${BRANCH}.`;
 
 const mismatchDetail = (names: string): string =>
   `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}. Show the differences to a human. Do not overwrite or repost.`;
 
-function assertPublishedStops(f: Fixture, reason: string): Record<string, unknown> {
+function assertPublishedStops(f: Fixture, reason: string, next?: string): Record<string, unknown> {
   const before = launchFile(f);
-  const out = assertStopped(published(f), reason);
+  const out = assertStopped(published(f), reason, next);
   assert.equal(out.action, "published");
   assert.equal(launchFile(f), before, reason);
   return out;
@@ -95,7 +75,8 @@ test("published on a committed worktree whose open draft pull request matches su
   const out = outputOf(result);
   const at = String(out.at);
   assert.equal(new Date(at).toISOString(), at);
-  assert.deepEqual(Object.entries(out), [
+  const fields = out;
+  assert.deepEqual(Object.entries(fields), [
     ["action", "published"],
     ["ok", true],
     ["issue", ISSUE],
@@ -154,114 +135,6 @@ test("published replaces a publications value that is not an array with one publ
   assert.equal(publications[0].at, outputOf(result).at);
 });
 
-test("published stops with the reason and detail publishable gives for each state publishable rejects before reading the actor, and keeps launch.json", () => {
-  const cases: [string, () => { f: Fixture; worktree: string; env?: Record<string, string> }][] = [
-    [
-      "not-prepared",
-      () => {
-        const f = fixture();
-        return { f, worktree: f.repo };
-      },
-    ],
-    [
-      "not-accepted",
-      () => {
-        const f = fixture();
-        assert.equal(prepare(f).status, 0);
-        return { f, worktree: worktreeOf(f) };
-      },
-    ],
-    [
-      "requirements-changed",
-      () => {
-        const f = publishedReady();
-        fakeGh(f, CHANGED_BODY);
-        return { f, worktree: worktreeOf(f) };
-      },
-    ],
-    [
-      "not-done",
-      () => {
-        const f = publishedReady();
-        indexBroken(f);
-        return { f, worktree: worktreeOf(f) };
-      },
-    ],
-    [
-      "not-done",
-      () => {
-        const f = acceptedWithChanges();
-        git(worktreeOf(f), "reset", "-q", "--soft", String(launchRecord(worktreeOf(f)).base));
-        return { f, worktree: worktreeOf(f) };
-      },
-    ],
-    [
-      "gh-host",
-      () => {
-        const f = publishedReady();
-        return { f, worktree: worktreeOf(f), env: { GH_HOST: "ghe.example.com" } };
-      },
-    ],
-    [
-      "remote-mismatch",
-      () => {
-        const f = publishedReady();
-        fakeGit(f, remotesOf("origin", "https://github.com/other/repo.git"));
-        return { f, worktree: worktreeOf(f) };
-      },
-    ],
-    [
-      "repo-unreadable",
-      () => {
-        const f = committed();
-        fakeGh(f, ISSUE_REPLY, null, { pulls: JSON.stringify([matchingPull(f)]) });
-        return { f, worktree: worktreeOf(f) };
-      },
-    ],
-    [
-      "repository-mismatch",
-      () => {
-        const f = committed();
-        fakeGh(f, ISSUE_REPLY, { ...REPO_REPLY, nameWithOwner: "other/repo" }, { pulls: JSON.stringify([matchingPull(f)]) });
-        return { f, worktree: worktreeOf(f) };
-      },
-    ],
-    [
-      "no-permission",
-      () => {
-        const f = committed();
-        fakeGh(f, ISSUE_REPLY, { ...REPO_REPLY, viewerPermission: "READ" }, { pulls: JSON.stringify([matchingPull(f)]) });
-        return { f, worktree: worktreeOf(f) };
-      },
-    ],
-    [
-      "no-actor",
-      () => {
-        const f = committed();
-        fakeGh(f, ISSUE_REPLY, REPO_REPLY, { user: null, pulls: JSON.stringify([matchingPull(f)]) });
-        return { f, worktree: worktreeOf(f) };
-      },
-    ],
-  ];
-  for (const [reason, arrange] of cases) {
-    const { f, worktree, env = {} } = arrange();
-    const before = launchTextAt(worktree);
-    const out = assertStopped(run(f, ["published", "--worktree", worktree], env), reason);
-    assert.equal(launchTextAt(worktree), before, reason);
-    const expected = outputOf(run(f, ["publishable", "--worktree", worktree], env));
-    assert.deepEqual(out, { ...expected, action: "published" }, reason);
-  }
-});
-
-test("published stops with pulls-unreadable and the detail publishable gives when listing the open pull requests fails or returns a JSON object", () => {
-  for (const pulls of [null, '{"message":"Not Found"}']) {
-    const f = committed();
-    fakeGh(f, ISSUE_REPLY, REPO_REPLY, { pulls });
-    const out = assertPublishedStops(f, "pulls-unreadable");
-    assert.deepEqual(out, { ...outputOf(publishable(f)), action: "published" }, String(pulls));
-  }
-});
-
 test("published stops with no-pr when no open pull request of the repository uses the branch", () => {
   const arrangements: ((f: Fixture) => unknown[])[] = [
     () => [],
@@ -271,8 +144,8 @@ test("published stops with no-pr when no open pull request of the repository use
   for (const pullsOf of arrangements) {
     const f = committed();
     withPulls(f, pullsOf(f));
-    const out = assertPublishedStops(f, "no-pr");
-    assert.equal(out.detail, noPrDetail(f));
+    const out = assertPublishedStops(f, "no-pr", "resume");
+    assert.equal(out.detail, noPrDetail);
   }
 });
 
@@ -282,13 +155,13 @@ test("published stops with several-prs naming the selected html_urls in list ord
   withPulls(f, [matchingPull(f), forkPull(f), matchingPull(f, { number: 11, html_url: second })]);
   assert.equal(
     assertPublishedStops(f, "several-prs").detail,
-    `2 open pull requests of owner/repo use the branch ${BRANCH}: ${PR_URL}, ${second}. Close all but the one this launch opened, then call again.`,
+    `2 open pull requests of owner/repo use the branch ${BRANCH}: ${PR_URL}, ${second}.`,
   );
   const missing = committed();
   withPulls(missing, [matchingPull(missing), matchingPull(missing, { number: 11, html_url: undefined })]);
   assert.equal(
     assertPublishedStops(missing, "several-prs").detail,
-    `2 open pull requests of owner/repo use the branch ${BRANCH}: ${PR_URL}, unknown. Close all but the one this launch opened, then call again.`,
+    `2 open pull requests of owner/repo use the branch ${BRANCH}: ${PR_URL}, unknown.`,
   );
 });
 
@@ -331,7 +204,7 @@ test("published names every differing field as draft, author, head, base in that
 });
 
 const notPushedDetail = (published: string, head: string): string =>
-  `The pull request ${PR_URL} still has the published commit ${published} as its head. Push the commit ${head} to the branch ${BRANCH} of origin, then call again.`;
+  `The pull request ${PR_URL} still has the published commit ${published} as its head. Reviewed commit: ${head}.`;
 
 test("published on a pushed stacked commit appends a second publication for HEAD and keeps the first one unchanged", () => {
   const { f } = stacked();
@@ -359,7 +232,7 @@ test("published on a stacked commit stops with not-pushed and keeps launch.json 
 test("published with a recorded publication stops with no-pr naming the recorded pull request when no open pull request uses the branch", () => {
   const f = publishedOnce();
   withPulls(f, []);
-  assert.equal(assertPublishedStops(f, "no-pr").detail, recordedNoPrDetail);
+  assert.equal(assertPublishedStops(f, "no-pr", "ask").detail, recordedNoPrDetail);
 });
 
 test("published with a recorded publication stops with pr-mismatch naming number when the pull request number differs from the record", () => {
@@ -409,18 +282,15 @@ test("published names every differing field as draft, author, head, base, body, 
   assert.equal(assertPublishedStops(once, "pr-mismatch").detail, mismatchDetail("number, draft, author, head, base, body"));
 });
 
-test("published compares the pull request body with the body it builds, not with pr-body.md, and leaves pr-body.md as it is", () => {
+test("published rejects a rewritten PR body after recording the reviewed body", () => {
   const f = committed();
   const text = bodyText(f);
   const rewritten = "a body someone rewrote\n";
-  writeFileSync(bodyFileOf(f), rewritten);
   withPulls(f, [matchingPull(f, { body: text })]);
   const result = published(f);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  assert.equal(readFileSync(bodyFileOf(f), "utf8"), rewritten);
   withPulls(f, [matchingPull(f, { body: rewritten })]);
   assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail("body"));
-  assert.equal(readFileSync(bodyFileOf(f), "utf8"), rewritten);
 });
 
 test("published stops with the reason and detail body gives when it cannot build the body, even when another field differs, and keeps launch.json", () => {

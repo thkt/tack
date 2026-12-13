@@ -15,11 +15,8 @@ test("the original inspection excludes staged edits hidden by a replacement comm
   assert.equal(git("--no-optional-locks", "status", "--porcelain", "-uall"), "");
   assert.equal(git("--no-replace-objects", "--no-optional-locks", "status", "--porcelain", "-uall"), "M  chosen");
   assert.equal(git("ls-files", "-v", "chosen"), "H chosen");
-  const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
-  const inspection = doc.match(/^1\. `git ([^`]+)`/m);
-  assert.ok(inspection);
   const index = join(f.source, ".git/index");
   const before = readFileSync(index);
-  assert.match(git(...inspection[1].split(" ")), /M  chosen/);
+  assert.equal(f.inspect(f.source).find((row) => row.path === "chosen")?.index, "M ");
   assert.deepEqual(readFileSync(index), before);
 });

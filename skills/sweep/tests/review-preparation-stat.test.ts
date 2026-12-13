@@ -21,17 +21,9 @@ for (const location of ["preparation", "original"]) {
     assert.equal(readFileSync(path, "utf8"), "edited");
     assert.equal(git("show", "HEAD:chosen"), "before");
     assert.equal(git("--no-optional-locks", "status", "--porcelain", "-uall"), "");
-    const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
-    const inspection = location === "preparation" ? doc.match(/依存関係を用意する。.*?(?=対象 repo の `check:feedback`)/s)?.[0] : doc.match(/^1\. .*/m)?.[0];
-    assert.ok(inspection);
-    const status = location === "preparation" ? inspection.match(/`git ([^`]*status[^`]*)`/) : inspection.match(/`git (sweep-status)`/);
-    const flags = inspection.match(/`git ([^`]*ls-files[^`]*)`/);
-    assert.ok(status && flags);
     const index = join(git("rev-parse", "--absolute-git-dir"), "index");
     const before = readFileSync(index);
-    const changes = git(...status[1].split(" "));
-    const entries = git(...flags[1].split(" "));
-    assert.ok(changes.includes("chosen") || /^[a-zS] chosen\0/.test(entries), JSON.stringify({ changes, entries }));
+    assert.equal(f.inspect(root).find((row) => row.path === "chosen")?.head, " M");
     assert.deepEqual(readFileSync(index), before);
   });
 }

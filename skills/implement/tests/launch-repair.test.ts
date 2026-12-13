@@ -121,7 +121,7 @@ test("repair starts claude in the worktree resuming the implement session withou
 test("repair passes --model to claude", () => {
   const f = rejected();
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
-  assert.equal(repair(f, "--model", "sonnet").status, 0);
+  assert.equal(repair(f, { model: "sonnet" }).status, 0);
   assert.equal(flagValue(readFileSync(join(f.logs, "repair-args"), "utf8").split("\n"), "--model"), "sonnet");
 });
 
@@ -129,7 +129,11 @@ test("repair passes every entry of the last review's required list in order as J
   const f = rejected();
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f).status, 0);
-  assertRepairPrompt(readFileSync(join(f.logs, "repair-stdin"), "utf8"), baseOf(f));
+  const prompt = readFileSync(join(f.logs, "repair-stdin"), "utf8");
+  assertRepairPrompt(prompt, baseOf(f));
+  assert.match(prompt, /same decision on other paths, including failure/);
+  assert.match(prompt, /existing tests/);
+  assert.match(prompt, /different input/);
 });
 
 test("repair gives claude the base commit that launch.json records, not HEAD or origin's main", () => {
@@ -167,6 +171,7 @@ test("repair stops with not-done and still records the round when the child drop
     "cost_usd",
     "detail",
     "duration_ms",
+    "next",
     "ok",
     "reason",
     "result",
@@ -213,7 +218,7 @@ test("repair after a new rejected review is round 2 and leaves two records in re
 test("repair stops with not-prepared, not-implemented, not-reviewed, or nothing-to-repair, starts no claude, and keeps launch.json", () => {
   const unprepared = fixture();
   fakeRepairer(unprepared, REPAIR_REPLY);
-  assertStopped(run(unprepared, ["repair", "--worktree", unprepared.repo]), "not-prepared");
+  assertStopped(run(unprepared, { action: "repair", worktree: unprepared.repo }), "not-prepared");
   assert.equal(repairCalls(unprepared), 0);
 
   const prepared = fixture();

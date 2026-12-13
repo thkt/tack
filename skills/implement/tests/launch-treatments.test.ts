@@ -202,7 +202,7 @@ test("SIGTERM to launch.ts during review ends the process group of the running p
     rule: "",
   };
   fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ quote: "", proof, ...FINDING }]) } });
-  const ended = await signalWhileCommandWaits(f, ["review", "--worktree", worktreeOf(f)], "proof-pids", 1, { LAUNCH_PROOF_DIR: proofDir });
+  const ended = await signalWhileCommandWaits(f, { action: "review", worktree: worktreeOf(f) }, "proof-pids", 1, { LAUNCH_PROOF_DIR: proofDir });
   assert.equal(ended.code, 143);
   assert.equal(ended.stdout, "");
   assert.deepEqual(ended.survivors, []);

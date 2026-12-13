@@ -207,7 +207,7 @@ test("review starts self as a fork of the implement session and independent as a
 test("review passes --model to both reviews", () => {
   const f = implemented();
   fakeReviewer(f, CLEAN);
-  assert.equal(review(f, "--model", "sonnet").status, 0);
+  assert.equal(review(f, { model: "sonnet" }).status, 0);
   assert.equal(flagValue(callOf(f, "self").args, "--model"), "sonnet");
   assert.equal(flagValue(callOf(f, "independent").args, "--model"), "sonnet");
 });
@@ -224,7 +224,7 @@ test("review gives both reviews the base commit that launch.json records, not HE
   const f = prepared();
   const base = moveBaseToParent(f);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  assert.equal(run(f, ["implement", "--worktree", worktreeOf(f)]).status, 0);
+  assert.equal(run(f, { action: "implement", worktree: worktreeOf(f) }).status, 0);
   fakeReviewer(f, CLEAN);
   assert.equal(review(f).status, 0);
   assertSelfPrompt(callOf(f, "self").stdin, base, false);
@@ -339,7 +339,8 @@ test("review stops with tree-changed and keeps launch.json when a review edits t
   const f = implemented();
   const before = launchRecord(worktreeOf(f));
   fakeReviewer(f, { ...CLEAN, self: { ...CLEAN.self, edit: "README.md" } });
-  const out = assertStopped(review(f), "tree-changed") as { reviews: Record<string, unknown> };
+  const out = assertStopped(review(f), "tree-changed", "verify") as { reviews: Record<string, unknown>; next: { args: string[] } };
+  assert.deepEqual(out.next.args, ["resume", worktreeOf(f)]);
   assert.deepEqual(Object.keys(out.reviews).sort(), ["independent", "self"]);
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
 });
@@ -349,7 +350,7 @@ test("review stops with head-moved and keeps launch.json when a review commits i
   const before = launchRecord(worktreeOf(f));
   const head = git(worktreeOf(f), "rev-parse", "HEAD");
   fakeReviewer(f, { ...CLEAN, self: { ...CLEAN.self, git: [["commit", "--allow-empty", "-m", "by the reviewer"]] } });
-  const out = assertStopped(review(f), "head-moved") as { detail: string; reviews: Record<string, unknown> };
+  const out = assertStopped(review(f), "head-moved", "ask") as { detail: string; reviews: Record<string, unknown> };
   assert.match(out.detail, new RegExp(`was ${head} on refs/heads/`));
   assert.notEqual(git(worktreeOf(f), "rev-parse", "HEAD"), head);
   assert.deepEqual(Object.keys(out.reviews).sort(), ["independent", "self"]);
@@ -360,7 +361,7 @@ test("review stops with head-moved rather than review-failed when a review commi
   const f = implemented();
   const before = launchRecord(worktreeOf(f));
   fakeReviewer(f, { ...CLEAN, self: { git: [["commit", "--allow-empty", "-m", "by the reviewer"]], exit: 4 } });
-  const out = assertStopped(review(f), "head-moved") as { reviews: Record<string, unknown> };
+  const out = assertStopped(review(f), "head-moved", "ask") as { reviews: Record<string, unknown> };
   assert.deepEqual(Object.keys(out.reviews), ["independent"]);
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
 });
@@ -369,7 +370,7 @@ test("review stops with head-moved naming both branches when a review switches t
   const f = implemented();
   const before = launchRecord(worktreeOf(f));
   fakeReviewer(f, { ...CLEAN, independent: { ...CLEAN.independent, git: [["branch", "reviewer-branch"], ["switch", "reviewer-branch"]] } });
-  const out = assertStopped(review(f), "head-moved") as { detail: string };
+  const out = assertStopped(review(f), "head-moved", "ask") as { detail: string };
   assert.match(out.detail, /on refs\/heads\/reviewer-branch after them/);
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
 });
@@ -377,7 +378,7 @@ test("review stops with head-moved naming both branches when a review switches t
 test("review stops with not-prepared, not-implemented, or not-done and starts no claude", () => {
   const unprepared = fixture();
   fakeReviewer(unprepared, CLEAN);
-  assertStopped(run(unprepared, ["review", "--worktree", unprepared.repo]), "not-prepared");
+  assertStopped(run(unprepared, { action: "review", worktree: unprepared.repo }), "not-prepared");
   assert.deepEqual(callsOf(unprepared), []);
 
   const prepared = fixture();
@@ -389,9 +390,9 @@ test("review stops with not-prepared, not-implemented, or not-done and starts no
   const unchecked = fixture();
   assert.equal(prepare(unchecked).status, 0);
   fakeClaude(unchecked, SESSION_REPLY);
-  assertStopped(run(unchecked, ["implement", "--worktree", worktreeOf(unchecked)]), "not-done");
+  assertStopped(run(unchecked, { action: "implement", worktree: worktreeOf(unchecked) }), "not-done");
   fakeReviewer(unchecked, CLEAN);
-  const out = assertStopped(review(unchecked), "not-done");
+  const out = assertStopped(review(unchecked), "not-done", "resume");
   assert.match(String(out.detail), /the commit to stack the change on, so the change is not committed\./);
   assert.deepEqual(callsOf(unchecked), []);
 });
@@ -697,9 +698,9 @@ test("review stops with requirements-changed, records nothing, and returns both 
 test("review, repair, reread, and continue on an unfinished worktree stop with not-implemented naming the unfinished session, start no claude, and keep launch.json", () => {
   const f = interrupted();
   const text = readFileSync(launchPathOf(f), "utf8");
-  for (const action of ["review", "repair", "reread", "continue"]) {
-    const out = assertStopped(run(f, [action, "--worktree", worktreeOf(f)]), "not-implemented");
-    assert.equal(out.detail, `The implementing session of ${worktreeOf(f)} has not finished. Call implement or run to resume it.`, action);
+  for (const action of ["review", "repair", "reread", "continue"] as const) {
+    const out = assertStopped(run(f, { action, worktree: worktreeOf(f) }), "not-implemented");
+    assert.equal(out.detail, `The implementing session of ${worktreeOf(f)} has not finished. Use launch.ts resume <worktree>.`, action);
     assert.deepEqual(implementCalls(f), [], action);
     assert.equal(readFileSync(launchPathOf(f), "utf8"), text, action);
   }

@@ -17,6 +17,7 @@ test("a renamed checkout retains the expected branch in the failure detail", (t)
   assert.equal(f.git("-C", reply.worktree, "rev-parse", "HEAD"), f.base);
   assert.equal(f.git("branch", "--list", "refactor/sweep-tests"), "");
   assert.equal(reply.branch, actual, result.stdout);
+  assert.match(reply.detail, /Unexpected worktree checkout/);
   assert.ok(reply.detail.includes("refactor/sweep-tests"));
 });
 

@@ -4,28 +4,22 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TYPE_BY_PREFIX } from "../scripts/launch.ts";
+import { TYPE_BY_PREFIX } from "../../_lib/issue.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const skill = readFileSync(join(root, "skills", "implement", "SKILL.md"), "utf8");
 
-test("scoping names the three handlings of a step launch.ts cannot carry out, and the launch check sends back any other", () => {
+test("implement links to the three choices for steps outside launch", () => {
   const sufficiency = readFileSync(join(root, "skills", "scoping", "references", "sufficiency.md"), "utf8");
   const heading = "### `launch.ts` が実行できない手順の扱い";
   assert.ok(sufficiency.includes(heading), "sufficiency.md lost the section");
   const section = sufficiency.slice(sufficiency.indexOf(heading), sufficiency.indexOf("## 質問と再評価"));
   const rows = section.split("\n").filter((line) => line.startsWith("| ") && !/^\| (扱い|-)/.test(line));
   assert.equal(rows.length, 3, "the handlings an Issue may agree on");
-  assert.match(sufficiency, /`launch\.ts` の実行の中で走る検証は、`check`、撮影、公開するときの CI の 3 つだけ/);
-  const phase1 = skill.slice(skill.indexOf("## Phase 1"), skill.indexOf("## Phase 2"));
-  assert.ok(phase1.includes("§ `launch.ts` が実行できない手順の扱い"), "Phase 1 does not name the section");
-  for (const row of rows) {
-    const name = row.split("|")[1].trim();
-    assert.ok(phase1.toLowerCase().includes(name.toLowerCase()), `Phase 1 does not name the handling "${name}"`);
-  }
-  const actors = /実行の中の誰かとは、(.+?) を指す/.exec(section)?.[1];
-  assert.ok(actors, "the section no longer says who is inside the run");
-  assert.ok(phase1.includes(`${actors} のどれかへ作業を割り当てている`), `Phase 1 does not return a cell that assigns work to ${actors}`);
+  assert.match(sufficiency, /受理前.*`check`.*撮影.*公開後.*CI/);
+  assert.ok(skill.includes("](../scoping/references/sufficiency.md)"));
+  assert.ok(skill.includes("`/scoping`"));
+  for (const name of ["`launch.ts`", "実装の session", "レビューの session"]) assert.ok(section.includes(name), name);
   assert.match(section, /人に示す選択肢にも/);
 });
 

@@ -92,5 +92,13 @@ export const scopeOf = async (repo: string, base: string, tree: string): Promise
   return { scope };
 };
 
-export const isInScope = (scope: Scope, { file, line, end_line }: Match): boolean =>
-  (scope.get(file) ?? []).some((lines) => lines.line <= end_line && line <= lines.end_line);
+export const splitByScope = (scope: Scope, matches: Match[]) => {
+  const in_scope: Match[] = [];
+  const out_of_scope: Match[] = [];
+  for (const match of matches) {
+    const lines = scope.get(match.file) ?? [];
+    if (lines.some(({ line, end_line }) => line <= match.end_line && match.line <= end_line)) in_scope.push(match);
+    else out_of_scope.push(match);
+  }
+  return { in_scope, out_of_scope };
+};

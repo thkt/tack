@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import type { WorktreeStep } from "./_launch-step.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -41,6 +42,7 @@ import {
   isRunning,
   waitFor,
   launchFile,
+  launchPathOf,
   agree,
   FINISHED,
   fakeImplementer,
@@ -64,6 +66,160 @@ import {
 
 useLaunchFixture();
 
+test("inspect reads all rounds and both replies without changing the record", () => {
+  const f = prepared();
+  const worktree = worktreeOf(f);
+  const inspect = () => {
+    const result = run(f, ["resume", worktree, "--inspect", "local"]);
+    assert.equal(result.status, 0, result.stderr);
+    const { summary, local_report } = outputOf(result);
+    return { ...summary as Record<string, unknown>, local_report } as Record<string, unknown>;
+  };
+  const empty = inspect();
+  assert.equal(empty.repository, "owner/repo");
+  assert.equal(empty.issue, 42);
+  assert.equal(empty.worktree, worktree);
+  assert.equal(empty.head, git(worktree, "rev-parse", "HEAD"));
+  assert.equal(empty.last_publication, null);
+  assert.deepEqual(empty.verified, { self: null, independent: null });
+  assert.equal(empty.latest_reply, null);
+  assert.equal(empty.reviews, null);
+  assert.equal(empty.recorded_runs, null);
+  assert.equal(empty.unresolved, null);
+  assert.equal(empty.last_check, null);
+  assert.equal(empty.last_capture, null);
+  const record = {
+    ...JSON.parse(launchFile(f)),
+    implement: { reply: "first", at: "2026-01-01" },
+    repairs: [{ reply: "fix", at: "2026-01-02" }, { reply: "", at: "2026-01-05" }],
+    rereads: [{ reply: "latest", at: "2026-01-04" }],
+    continues: [{ reply: "continued", at: "2026-01-03" }],
+    checks: [{ log_tail: "old" }, { outcome: "failed", action: "implement", log_tail: "test failed" }],
+    captures: [{ log_tail: "old" }, { log_tail: "capture failed" }],
+    publications: [{ commit: "old" }, { commit: "a".repeat(40), url: "https://github.com/owner/repo/pull/9", number: 9 }],
+    reviews: [{ round: 1, self: { verified: "old" } }, { round: 2, independent: { verified: "checked" } }],
+  };
+  const before = JSON.stringify(record);
+  writeFileSync(launchPathOf(f), before);
+  const summary = inspect();
+  const report = String(summary.local_report);
+  for (const term of [summary.head, record.publications[1].commit, "レビュー未確認", "未確認 → 未確認", "直近のローカル検査は失敗"]) assert.ok(report.includes(String(term)), String(term));
+  assert.equal(summary.base, record.base);
+  assert.deepEqual(summary.last_publication, record.publications[1]);
+  assert.deepEqual(summary.verified, { self: null, independent: "checked" });
+  assert.deepEqual(summary.reviews, record.reviews);
+  assert.deepEqual([...new Set((summary.review_gaps as { round: number }[]).map(({ round }) => round))], [1, 2]);
+  assert.deepEqual(summary.last_check, record.checks[1]);
+  assert.deepEqual(summary.last_capture, record.captures[1]);
+  assert.equal(summary.implement_reply, "first");
+  assert.equal(summary.latest_reply, "latest");
+  assert.equal(launchFile(f), before);
+  writeFileSync(launchPathOf(f), "{");
+  assertStopped(run(f, { action: "inspect", worktree }), "not-prepared");
+});
+
+test("inspect only accepts a check on the reviewed tree", () => {
+  const f = prepared();
+  const initial = JSON.parse(launchFile(f));
+  const tree = "a".repeat(40);
+  const installed = "b".repeat(40);
+  const check = { tree, outcome: "passed", exit_code: 0 };
+  const capture = { tree, installed, outcome: "passed" };
+  const inspect = (reviewed: string | null, checks: object[], captures: object[] = []) => {
+    const reviews = [{ tree: reviewed, required: [], round: 1 }];
+    writeFileSync(launchPathOf(f), JSON.stringify({ ...initial, checks, captures, reviews }));
+    return outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).review_check;
+  };
+  assert.equal(inspect(tree, [check]), "passed");
+  assert.equal(inspect(installed, [check], [capture]), null);
+  assert.equal(inspect(installed, [check]), null);
+  assert.equal(inspect(installed, [check], [{ ...capture, tree: installed }]), null);
+  assert.equal(inspect(installed, [check], [{ ...capture, outcome: "failed" }]), null);
+  assert.equal(inspect(tree, [check, { tree, action: "repair", outcome: "failed" }]), null);
+  assert.equal(inspect(null, [{ ...check, tree: null }]), null);
+  assert.equal(inspect(tree, []), null);
+});
+
+test("inspect retains each unproven finding and only the required key still open after both reviews", () => {
+  const f = rejected();
+  fakeReviewer(f, {
+    self: { reply: judging("self-2", { "1-self-1": "open", "1-independent-1": "withdrawn" }, [SELF_OPTIONAL]) },
+    independent: { reply: judging("ind-2", allStates("fixed")) },
+  });
+  reviewOut(f);
+  const before = launchFile(f);
+  const summary = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }));
+  assert.deepEqual(summary.review_gaps, []);
+  assert.deepEqual((summary.unresolved as Record<string, unknown>[]).map(({ key, kind, problem }) => [key, kind, problem]), [
+    ["1-self-1", "required", "p1"],
+    ["1-self-2", "unproven", "p2"],
+    ["2-self-1", "unproven", "p2"],
+  ]);
+  assert.equal(launchFile(f), before);
+});
+
+test("inspect joins later observations to a still required finding by key", () => {
+  const f = rejected();
+  const stored = JSON.parse(launchFile(f));
+  const first = stored.reviews[0];
+  const key = "1-self-1";
+  const side = { findings: [], treatments: [], previous: [] };
+  const recheck = { key, state: "open" };
+  stored.reviews.push({ round: 2, tree: "later", required: [{ key }], self: side, independent: side, rechecks: [recheck] });
+  writeFileSync(launchPathOf(f), JSON.stringify(stored));
+  const summary = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }));
+  const item = (summary.unresolved as Record<string, unknown>[]).find(x => x.key === key);
+  assert.deepEqual(item?.observations, [
+    { round: 1, tree: first.tree, treatment: first.self.treatments[0] },
+    { round: 2, tree: "later", recheck, self: null, independent: null },
+  ]);
+  assert.deepEqual(item?.proof, first.self.findings[0].proof);
+});
+
+test("inspect keeps missing judgments and incomplete treatments visible even after acceptance", () => {
+  const f = rejected();
+  const stored = JSON.parse(launchFile(f));
+  const first = stored.reviews[0];
+  first.self.treatments.pop();
+  const side = { findings: [], treatments: [], previous: [{ key: "1-self-1", state: "fixed" }] };
+  stored.reviews.push({ round: 2, tree: "later", verdict: "accepted", required: [], rechecks: [], self: side, independent: { ...side, previous: [] } });
+  writeFileSync(launchPathOf(f), JSON.stringify(stored));
+  const summary = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }));
+  assert.deepEqual(summary.review_gaps, [
+    { round: 1, field: "self.treatments", key: "1-self-2" },
+    { round: 2, field: "independent.previous", key: "1-self-1" },
+    { round: 2, field: "self.previous", key: "1-independent-1" },
+    { round: 2, field: "independent.previous", key: "1-independent-1" },
+  ]);
+  assert.deepEqual((summary.unresolved as Record<string, unknown>[]).map(({ key, kind }) => [key, kind]), [
+    ["1-self-1", "unconfirmed"], ["1-self-2", "unconfirmed"], ["1-independent-1", "unconfirmed"],
+  ]);
+});
+
+test("inspect never clears a finding on conflicting rechecks or loses remaining matches from an older record", () => {
+  const f = rejected();
+  const stored = JSON.parse(launchFile(f));
+  const first = stored.reviews[0];
+  const matches = [{ file: "old.ts", line: 4, text: "log()" }];
+  first.required[1].out_of_scope = matches;
+  first.independent.treatments = [];
+  const side = { findings: [], treatments: [], previous: [] };
+  const rechecks = [
+    { key: "1-self-1", state: "fixed" }, { key: "1-self-1", state: "open" },
+    { key: "1-independent-1", state: "fixed" },
+  ];
+  stored.reviews.push({ round: 2, tree: "later", required: [], self: side, independent: side, rechecks });
+  writeFileSync(launchPathOf(f), JSON.stringify(stored));
+  const summary = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }));
+  assert.deepEqual(summary.review_gaps, [
+    { round: 1, field: "independent.treatments", key: "1-independent-1" },
+    { round: 2, field: "rechecks", key: "1-self-1" },
+  ]);
+  assert.deepEqual((summary.unresolved as Record<string, unknown>[]).map(({ key, kind, matches }) => [key, kind, matches]), [
+    ["1-self-1", "unconfirmed", undefined], ["1-self-2", "unproven", undefined], ["1-independent-1", "out-of-scope", matches],
+  ]);
+});
+
 test("the session state and resumable id agree for every combination of the two record predicates", () => {
   for (const [session_id, validId] of [[undefined, false], [" ", false], [12, false], [" abc ", true]] as const) {
     for (const [at, hasCompletion] of [[undefined, false], [null, false], [1, false], ["", true], ["date", true]] as const) {
@@ -84,60 +240,21 @@ test("the script runs as a command", () => {
 
 test("--description replaces the words taken from the title in the branch name", () => {
   const f = fixture();
-  const result = prepare(f, "--description", "a-b");
+  const result = prepare(f, { description: "a-b" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).branch, `feat/${ISSUE}-a-b`);
 });
 
 test("a call the script cannot read prints the usage and nothing on stdout, and exits 2", () => {
   const f = fixture();
+  const w = worktreeOf(f);
   const calls = [
-    [],
-    ["prepare"],
-    ["prepare", "--issue", String(ISSUE)],
-    ["prepare", "--repo", "relative/repo", "--issue", String(ISSUE)],
-    ["prepare", "--repo", f.repo, "--issue", "x"],
-    ["prepare", "--repo", f.repo, "--issue", String(ISSUE), "--description", "A_B"],
-    ["prepare", "--repo", f.repo, "--issue", String(ISSUE), "--description", "one"],
-    ["prepare", "--repo", f.repo, "--issue", String(ISSUE), "--description", "a-b-c-d-e"],
-    ["prepare", "--repo", f.repo, "--issue", String(ISSUE), "--gate-mode", "off"],
-    ["implement"],
-    ["implement", "--worktree", "relative/worktree"],
-    ["review"],
-    ["review", "--model", "opus"],
-    ["review", "--worktree", "relative/worktree"],
-    ["launch", "--repo", f.repo],
-    ["agree"],
-    ["agree", "--worktree", "relative/worktree"],
-    ["agree", "--worktree", worktreeOf(f), "--model", "opus"],
-    ["reread"],
-    ["reread", "--model", "opus"],
-    ["reread", "--worktree", "relative/worktree"],
-    ["repair"],
-    ["repair", "--model", "opus"],
-    ["repair", "--worktree", "relative/worktree"],
-    ["continue"],
-    ["continue", "--model", "opus"],
-    ["continue", "--worktree", "relative/worktree"],
-    ["run"],
-    ["run", "--model", "opus"],
-    ["run", "--worktree", "relative/worktree"],
-    ["body"],
-    ["body", "--worktree", "relative/worktree"],
-    ["body", "--worktree", worktreeOf(f), "--model", "opus"],
-    ["publish"],
-    ["publish", "--worktree", worktreeOf(f)],
-    ["publish", "--worktree", worktreeOf(f), "--body-digest", "a".repeat(63)],
-    ["publish", "--worktree", worktreeOf(f), "--body-digest", "g".repeat(64)],
-    ["published", "--worktree", worktreeOf(f), "--body-digest", "a".repeat(64)],
-    ["publish", "--worktree", "relative/worktree"],
-    ["publish", "--worktree", worktreeOf(f), "--model", "opus"],
-    ["published"],
-    ["published", "--worktree", "relative/worktree"],
-    ["published", "--worktree", worktreeOf(f), "--model", "opus"],
-    ["publishable"],
-    ["publishable", "--worktree", "relative/worktree"],
-    ["publishable", "--worktree", worktreeOf(f), "--model", "opus"],
+    [], ["start"], ["start", "x"], ["start", "42", "--repo", ""],
+    ["resume"], ["resume", "relative"], ["resume", w, "--worktree", w],
+    ["resume", w, "--publish", "a".repeat(63)], ["resume", w, "--verify", "x"],
+    ["resume", w, "--ready", "g".repeat(64)], ["resume", w, "--inspect", "unknown"],
+    ["resume", w, "--allow-publish"], ["resume", w, "--media-checked", "a".repeat(64)],
+    ...["one", "a-b-c-d-e", "A_B"].map(name => ["resume", w, "--agree", "a".repeat(64), "--description", name]),
   ];
   for (const args of calls) {
     const result = run(f, args);
@@ -149,7 +266,7 @@ test("a call the script cannot read prints the usage and nothing on stdout, and 
 });
 
 interface SignalRow {
-  action: string;
+  action: WorktreeStep["action"];
   arrange: () => Fixture;
   claudes: number;
   signals: NodeJS.Signals[];
@@ -185,7 +302,7 @@ test("an action ended by a signal while its claude waits ends every claude and i
       await t.test(`${action} on ${signal}`, async () => {
         const f = arrange();
         const before = launchFile(f);
-        const result = await signalWhileClaudeWaits(f, [action, "--worktree", worktreeOf(f)], signal, claudes);
+        const result = await signalWhileClaudeWaits(f, { action, worktree: worktreeOf(f) }, signal, claudes);
         assertEndedBySignal(result, claudes);
         keeps(f, before);
       });
@@ -271,19 +388,13 @@ test("in round 2 the earlier finding still open comes before the new required fi
   });
 });
 
-test("--fresh twice, --fresh with a value, or --fresh on another action prints the usage and nothing on stdout, and exits 2", () => {
+test("invalid recovery choices cannot reset a session", () => {
   const f = prepared();
   const w = worktreeOf(f);
   const calls = [
-    ["implement", "--worktree", w, "--fresh", "--fresh"],
-    ["implement", "--worktree", w, "--fresh", "yes"],
-    ["review", "--worktree", w, "--fresh"],
-    ["repair", "--worktree", w, "--fresh"],
-    ["agree", "--worktree", w, "--fresh"],
-    ["reread", "--worktree", w, "--fresh"],
-    ["continue", "--worktree", w, "--fresh"],
-    ["run", "--worktree", w, "--fresh"],
-    ["prepare", "--repo", f.repo, "--issue", String(ISSUE), "--fresh"],
+    ["resume", w, "--recover", "fresh", "--recover", "fresh"],
+    ["resume", w, "--fresh"], ["resume", w, "--recover", "__proto__"],
+    ["resume", w, "--recover", "fresh", "--agree", "a".repeat(64)],
   ];
   fakeImplementer(f, []);
   for (const args of calls) {
@@ -293,7 +404,7 @@ test("--fresh twice, --fresh with a value, or --fresh on another action prints t
     assert.match(result.stderr, /^usage: /, args.join(" "));
   }
   assert.deepEqual(implementCalls(f), []);
-  assert.ok(run(f, []).stderr.includes("launch.ts implement --worktree <abs path> [--model <name>] [--effort <level>] [--provider claude|codex|agy] [--fresh]\n"));
+  assert.ok(run(f, []).stderr.includes("--recover "));
 });
 
 const deadPid = (): number => spawnSync("true").pid as number;
@@ -394,6 +505,6 @@ test("a file named launch-holders that is not a directory stops the action with 
 test("an action on a repo with no record directory stops with not-prepared and creates no directory", () => {
   const f = fixture();
   const gateDir = git(f.repo, "rev-parse", "--path-format=absolute", "--git-path", "agent-gate");
-  for (const action of HELD_CALLS) assertStopped(run(f, [action, "--worktree", f.repo]), "not-prepared");
+  for (const action of HELD_CALLS) assertStopped(run(f, { action, worktree: f.repo }), "not-prepared");
   assert.ok(!existsSync(gateDir));
 });

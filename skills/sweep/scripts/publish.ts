@@ -10,15 +10,19 @@ const [command, ...args] = process.argv.slice(2);
 const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const sha256 = /^[a-f0-9]{64}$/;
 const lens = /^refactor\/sweep-(async|state|modules|defense|dead|tests|suppressions|races)$/;
-const valid = (command === "start" && args.length === 1 && lens.test(args[0])) ||
+const separator = args.indexOf("--", 2);
+const valid = (command === "inspect" && (args.length === 0 || (args.length === 2 && objectId.test(args[1])))) ||
+  (command === "start" && args.length === 1 && lens.test(args[0])) ||
+  (command === "check" && separator >= 2 && separator < args.length - 1 && sha256.test(args[0]) && objectId.test(args[1])) ||
   (command === "tree" && args.length >= 3 && sha256.test(args[0]) && objectId.test(args[1])) ||
   (command === "publish" && args.length >= 7 && sha256.test(args[0]) &&
     objectId.test(args[1]) && objectId.test(args[2]) && sha256.test(args[5]));
 if (!valid || args.includes("")) {
-  console.error("Usage: publish.ts start BRANCH | tree TARGET BASE FILE... | publish TARGET BASE TREE SUBJECT BODY_FILE BODY_DIGEST FILE...");
+  console.error("Usage: publish.ts inspect [BRANCH BASE] | start BRANCH | check TARGET BASE [FILE...] -- COMMAND [ARG...] | tree TARGET BASE FILE... | publish TARGET BASE TREE SUBJECT BODY_FILE BODY_DIGEST FILE...");
   process.exit(2);
 }
 
+const checkEnv = { ...process.env };
 process.env.GIT_NO_REPLACE_OBJECTS = "1";
 
 const progress: { stage: string; worktree?: string; branch?: string; attemptedBranch?: string; commit?: string; url?: string } = { stage: command };
@@ -32,13 +36,15 @@ function requireMatch(condition: unknown, detail: string): asserts condition {
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function run(file: string, argv: string[], input?: string, env = process.env) {
-  const result = spawnSync(file, argv, { input, env });
+  const separator = argv.indexOf("--");
+  const nulDelimited = argv.slice(0, separator < 0 ? argv.length : separator).includes("-z");
+  const result = spawnSync(file, argv, nulDelimited ? { input, env, maxBuffer: 64 * 1024 * 1024 } : { input, env });
   if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOBUFS") {
     throw new Error(`${result.error} (output truncated)\n${result.stderr ?? ""}${result.stdout ?? ""}`);
   }
   if (result.error) throw result.error;
   requireMatch(result.status === 0, `${file} ${argv[0]} failed: ${result.stderr}${result.stdout}`);
-  const stdout = argv.includes("-z") ? utf8.decode(result.stdout) : result.stdout.toString();
+  const stdout = nulDelimited ? utf8.decode(result.stdout) : result.stdout.toString();
   return { stdout, stderr: result.stderr.toString() };
 }
 
@@ -79,14 +85,16 @@ function worktrees() {
   };
 }
 
-function checkHead(branch: string, base: string) {
-  const head = git("rev-parse", "--verify", "HEAD");
-  if (head !== base) progress.commit = head;
-  requireMatch(lens.test(branch.replace(/-(?:[2-9]|[1-9]\d+)$/, "")), "Expected a sweep branch");
+function checkHead(base: string, expected?: string) {
   const ref = optionalGit("symbolic-ref", "--quiet", "HEAD");
-  progress.branch = ref.replace(/^refs\/heads\//, "") || undefined;
-  requireMatch(ref === `refs/heads/${branch}` && head === base,
-    "Branch or HEAD changed");
+  const branch = ref.replace(/^refs\/heads\//, "");
+  const head = git("rev-parse", "--verify", "HEAD");
+  progress.branch = branch || undefined;
+  if (head !== base) progress.commit = head;
+  expected ??= branch;
+  requireMatch(lens.test(expected.replace(/-(?:[2-9]|[1-9]\d+)$/, "")), "Expected a sweep branch");
+  requireMatch(ref === `refs/heads/${expected}` && head === base, "Branch or HEAD changed");
+  return branch;
 }
 
 function start(requested: string) {
@@ -127,9 +135,7 @@ function start(requested: string) {
 function verify(target: string, base: string) {
   const worktree = realpathSync.native(git("rev-parse", "--show-toplevel"));
   progress.worktree = worktree;
-  const branch = git("branch", "--show-current");
-  if (branch) progress.branch = branch;
-  checkHead(branch, base);
+  const branch = checkHead(base);
   requireMatch(git("rev-parse", "--absolute-git-dir") !== git("rev-parse", "--path-format=absolute", "--git-common-dir") &&
     worktrees().roots.includes(worktree), "Expected a linked worktree");
   const origin = binding(destination(), worktree, branch);
@@ -163,12 +169,43 @@ function snapshot({ branch, base, worktree: root }: ReturnType<typeof verify>, f
     }
   }
   const tree = checkedTree(root, base, paths);
-  checkHead(branch, base);
-  return { root, paths, tree };
+  checkHead(base, branch);
+  return { paths, tree };
 }
 
 const fileSettings = ["-c", "core.fileMode=true", "-c", "core.symlinks=true", "-c", "core.ignoreCase=false"];
 const statusOptions = ["-uall", "--ignore-submodules=none"];
+
+const statusScript = fileURLToPath(new URL("./git-sweep-status", import.meta.url));
+const statusArgs = ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames", ...statusOptions];
+
+function entries(file: string, args: string[], env = process.env) {
+  const result = run(file, args, undefined, env);
+  requireMatch(!result.stderr, `Cannot inspect changes: ${result.stderr}`);
+  return result.stdout.split("\0").filter(Boolean);
+}
+
+function inspect(branch?: string, base?: string) {
+  const excluded = new Map<string, { path: string; index?: string; head?: string; flag?: string }>();
+  const options = fileOptions(git("rev-parse", "--show-toplevel"));
+  for (const entry of entries("git", [...options, ...statusArgs])) {
+    const path = entry.slice(3);
+    excluded.set(path, { path, index: entry.slice(0, 2) });
+  }
+  for (const entry of entries(statusScript, ["-z"])) {
+    const path = entry.slice(3);
+    excluded.set(path, { ...excluded.get(path), path, head: entry.slice(0, 2) });
+  }
+  for (const entry of entries("git", [...options, "--no-optional-locks", "ls-files", "-v", "-z", "--full-name"])) {
+    if (!/^[a-zS] /.test(entry)) continue;
+    const path = entry.slice(2);
+    const flag = entry[0].toUpperCase() === "S" ? "skip-worktree" : "assume-unchanged";
+    requireMatch(!branch, `${flag}: ${path}`);
+    excluded.set(path, { ...excluded.get(path), path, flag });
+  }
+  if (branch && base) checkHead(base, branch);
+  return { excluded: [...excluded.values()] };
+}
 
 function fileOptions(root: string) {
   return ["-C", root, "--literal-pathspecs", ...fileSettings];
@@ -176,12 +213,9 @@ function fileOptions(root: string) {
 
 function checkedTree(root: string, base: string, paths: string[]) {
   const allowed = new Set(paths);
-  const status = ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames", ...statusOptions];
   const literal = fileOptions(root);
   function checkChanges(options: string[], env = process.env) {
-    const result = run("git", [...options, ...status], undefined, env);
-    requireMatch(!result.stderr, `Cannot verify worktree changes: ${result.stderr}`);
-    for (const entry of result.stdout.split("\0").filter(Boolean)) {
+    for (const entry of entries("git", [...options, ...statusArgs], env)) {
       requireMatch(allowed.has(entry.slice(3)), `Unlisted change: ${entry}`);
       requireMatch(!env.GIT_INDEX_FILE || entry[1] === " ", `Worktree differs from staged change: ${entry}`);
     }
@@ -200,8 +234,7 @@ function checkedTree(root: string, base: string, paths: string[]) {
       requireMatch(changes.length && changes.every((path) => allowed.has(path)), "Empty change or paths outside the file list");
       tree = index("write-tree").trim();
     }
-    const entries = execFileSync("git", [...options, "ls-files", "--stage", "-z"], { env, maxBuffer: 64 * 1024 * 1024 });
-    for (const entry of utf8.decode(entries).split("\0")) {
+    for (const entry of entries("git", [...options, "ls-files", "--stage", "-z"], env)) {
       if (!entry.startsWith("160000 ")) continue;
       const path = entry.slice(entry.indexOf("\t") + 1);
       const nested = join(root, path);
@@ -288,8 +321,7 @@ function checkIndex(root: string, paths: string[], base: string, tree: string) {
   for (const path of paths) {
     for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) parents.add(path.slice(0, i));
   }
-  const index = utf8.decode(execFileSync("git", ["-C", root, "ls-files", "-z"], { maxBuffer: 64 * 1024 * 1024 }));
-  for (const entry of index.split("\0")) {
+  for (const entry of entries("git", ["-C", root, "ls-files", "-z"])) {
     if (selected.has(entry)) continue;
     requireMatch(!parents.has(entry), `Unlisted staged parent: ${entry}`);
     for (let i = entry.indexOf("/"); i >= 0; i = entry.indexOf("/", i + 1)) {
@@ -334,22 +366,13 @@ function draft(repository: string, base: string, head: string, commit: string, t
   return { commit, url, created: true };
 }
 
-function recordCommit(ref: string, base: string) {
+function verifyCommit(ref: string, base: string, tree: string, message: string) {
   const commit = optionalGit("rev-parse", "--verify", "--quiet", ref);
   const head = optionalGit("rev-parse", "--verify", "--quiet", "HEAD");
-  if (commit && commit !== base) {
-    progress.commit = commit;
-  } else if (head && head !== base) {
-    progress.commit = head;
-  }
-  progress.branch = git("branch", "--show-current") || undefined;
-  return { commit, head };
-}
-
-function verifyCommit(ref: string, base: string, tree: string, message: string) {
-  const { commit, head } = recordCommit(ref, base);
-  requireMatch(commit, `Commit branch changed: cannot resolve ${ref}`);
-  requireMatch(git("symbolic-ref", "HEAD") === ref && head === commit, "Commit branch changed");
+  if (commit && commit !== base) progress.commit = commit;
+  const actual = optionalGit("symbolic-ref", "--quiet", "HEAD");
+  requireMatch(commit && actual === ref && head === commit,
+    `Commit branch changed: expected ${ref} at ${commit || "missing"}, found ${actual || "detached HEAD"} at ${head || "missing"}`);
   const raw = execFileSync("git", ["cat-file", "commit", commit], { stdio: "pipe" });
   const separator = raw.indexOf("\n\n");
   requireMatch(separator > 0, "Missing commit header separator");
@@ -367,7 +390,7 @@ function publish([target, base, tree, subject, bodyFile, bodyDigest, ...files]: 
   const origin = verify(target, base);
   const { worktree, branch } = origin;
   requireMatch(/^\[(bug|chore|docs|feature)\] \S[^\r\n]*$/i.test(subject), "Invalid subject");
-  const { root, paths, tree: actual } = snapshot(origin, files);
+  const { paths, tree: actual } = snapshot(origin, files);
   requireMatch(actual === tree, "Checked tree changed");
   const path = realpathSync.native(bodyFile);
   requireMatch(worktrees().roots.every((dir) => !inside(relative(dir, path))) && lstatSync(path).isFile(), "Expected body file outside repository");
@@ -381,26 +404,17 @@ function publish([target, base, tree, subject, bodyFile, bodyDigest, ...files]: 
   progress.stage = "commit";
   const ref = `refs/heads/${branch}`;
   const guard = commitGuard(base, ref);
-  checkHead(branch, base);
-  const literal = fileOptions(root);
-  const present = paths.filter((file) => lstatSync(join(root, file), { throwIfNoEntry: false }));
-  checkIndex(root, paths, base, tree);
+  checkHead(base, branch);
+  const literal = fileOptions(worktree);
+  const present = paths.filter((file) => lstatSync(join(worktree, file), { throwIfNoEntry: false }));
+  checkIndex(worktree, paths, base, tree);
   if (present.length) {
     git(...literal, "add", "--", ...present);
-    requireMatch(checkedTree(root, base, paths) === tree, "Checked tree changed during staging");
+    requireMatch(checkedTree(worktree, base, paths) === tree, "Checked tree changed during staging");
+    checkIndex(worktree, paths, base, tree);
   }
-  checkHead(branch, base);
-  let result;
-  try {
-    result = run("git", [...literal, ...guard, "-c", "i18n.commitEncoding=UTF-8", "commit", "--only", "--cleanup=verbatim", "-F", "-", "--", ...paths], message);
-  } catch (error) {
-    try {
-      recordCommit(ref, base);
-    } catch (inspection) {
-      throw new Error(`${error}\nCannot inspect commit: ${inspection}`);
-    }
-    throw error;
-  }
+  checkHead(base, branch);
+  const result = run("git", [...literal, ...guard, "-c", "i18n.commitEncoding=UTF-8", "commit", "--only", "--cleanup=verbatim", "-F", "-", "--", ...paths], message);
   const output = result.stderr + result.stdout;
   let commit: string;
   try {
@@ -433,11 +447,23 @@ function publish([target, base, tree, subject, bodyFile, bodyDigest, ...files]: 
 }
 
 function execute() {
+  if (command === "inspect") return inspect(...args);
   if (command === "start") return start(args[0]);
   if (command === "publish") return publish(args);
-  const [target, base, ...files] = args;
-  const origin = verify(target, base);
-  return { tree: snapshot(origin, files).tree };
+  const [target, base, ...files] = command === "check" ? args.slice(0, separator) : args;
+  const treeOf = () => snapshot(verify(target, base), files).tree ?? git("rev-parse", `${base}^{tree}`);
+  const tree = treeOf();
+  if (command === "check") {
+    const [file, ...argv] = args.slice(separator + 1);
+    const result = spawnSync(file, argv, { cwd: progress.worktree, env: checkEnv, stdio: ["ignore", 2, 2] });
+    requireMatch(treeOf() === tree, "Checked tree changed during check");
+    requireMatch(result.status !== null, `Check interrupted: ${result.error ?? result.signal}`);
+    if (result.status !== 0) {
+      progress.stage = "command";
+      throw new Error(`Check exited ${result.status}`);
+    }
+  }
+  return { tree };
 }
 
 const override = ["GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"].find((name) => process.env[name] !== undefined);
@@ -449,16 +475,20 @@ try {
   let detail = String(error);
   if (command !== "start" && progress.worktree) {
     try {
-      progress.branch = git("-C", progress.worktree, "branch", "--show-current") || undefined;
+      if (progress.stage === "commit" && progress.branch && !progress.commit) {
+        const tip = optionalGit("rev-parse", "--verify", "--quiet", `refs/heads/${progress.branch}`);
+        if (tip && tip !== args[1]) progress.commit = tip;
+      }
       const head = optionalGit("rev-parse", "--verify", "--quiet", "HEAD");
       if (head && head !== args[1]) progress.commit ??= head;
+      progress.branch = git("-C", progress.worktree, "branch", "--show-current") || undefined;
     } catch (inspection) {
       progress.branch = undefined;
       detail += `\nCannot verify local branch: ${inspection}`;
     }
   }
   const reports: string[] = [];
-  function inspect(label: string, command: string, args: string[]) {
+  function appendStatus(label: string, command: string, args: string[]) {
     const result = spawnSync(command, args, { cwd: progress.worktree, encoding: "utf8" });
     if (result.stdout) reports.push(`${label}:\n${result.stdout}`);
     else if (result.status === 0 && !result.stderr) reports.push(`${label}: clean`);
@@ -467,8 +497,8 @@ try {
     }
   }
   if (!override) {
-    inspect("local index status", "git", [...fileSettings, "--no-optional-locks", "status", "--short", "--branch", ...statusOptions]);
-    inspect("worktree changes against HEAD", fileURLToPath(new URL("./git-sweep-status", import.meta.url)), []);
+    appendStatus("local index status", "git", [...fileSettings, "--no-optional-locks", "status", "--short", "--branch", ...statusOptions]);
+    appendStatus("worktree changes against HEAD", statusScript, []);
   }
   const status = override ? undefined : reports.join("\n");
   console.log(JSON.stringify({ ok: false, ...progress, reason: `${progress.stage}-failed`, detail, status }));

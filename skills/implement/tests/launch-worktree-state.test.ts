@@ -4,14 +4,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  agree,
+  agreedAfterChange,
   assertStopped,
   baseOf,
   CHANGED_BODY,
   FEATURE_TITLE,
   type Fixture,
   fakeClaude,
-  fakeGh,
   fakeRereader,
   git,
   ISSUE,
@@ -30,7 +29,7 @@ import {
 
 useLaunchFixture();
 
-const implementAt = (f: Fixture) => run(f, ["implement", "--worktree", worktreeOf(f)]);
+const implementAt = (f: Fixture) => run(f, { action: "implement", worktree: worktreeOf(f) });
 
 const headOf = (f: Fixture, rev = "HEAD"): string => git(worktreeOf(f), "rev-parse", rev);
 
@@ -41,13 +40,6 @@ const sessionTreeOf = (f: Fixture): string => readFileSync(join(f.logs, "session
 const commitEdit = (text: string, extra = ""): string => `echo '${text}' >> README.md\ngit commit -q ${extra}-am '${text}'\n`;
 
 const TWO_COMMITS = commitEdit("first") + commitEdit("second");
-
-const afterAgreedChange = (): Fixture => {
-  const f = publishedOnce();
-  fakeGh(f, CHANGED_BODY);
-  assert.equal(agree(f).status, 0);
-  return f;
-};
 
 const assertOneCommitOn = (f: Fixture, onto: string, files: string[]): void => {
   assert.equal(headOf(f, "HEAD^"), onto);
@@ -91,7 +83,7 @@ test("implement succeeds when the session stacks exactly one commit on the base 
 });
 
 test("reread after a publication succeeds when HEAD is the published commit and nothing is uncommitted", () => {
-  const f = afterAgreedChange();
+  const f = agreedAfterChange(publishedOnce);
   fakeRereader(f, REREAD_REPLY);
   const result = reread(f);
   assert.equal(result.status, 0, result.stdout);
@@ -99,7 +91,7 @@ test("reread after a publication succeeds when HEAD is the published commit and 
 });
 
 test("reread after a publication commits the change the session leaves as one commit on top of the published commit", () => {
-  const f = afterAgreedChange();
+  const f = agreedAfterChange(publishedOnce);
   const publishedCommit = String(publicationsOf(f).at(-1)?.commit);
   fakeRereader(f, `echo changed >> README.md\n${REREAD_REPLY}`);
   const result = reread(f);
@@ -119,7 +111,7 @@ test("implement folds two commits on the base into one commit with the Issue tit
 });
 
 test("reread restacks an amended published commit as one commit on top of the published commit, keeping the tree", () => {
-  const f = afterAgreedChange();
+  const f = agreedAfterChange(publishedOnce);
   const publishedCommit = String(publicationsOf(f).at(-1)?.commit);
   fakeRereader(f, commitEdit("amended", "--amend ") + SESSION_TREE + REREAD_REPLY);
   const result = reread(f);

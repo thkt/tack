@@ -1,8 +1,8 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import {
   ISSUE,
@@ -45,7 +45,6 @@ import {
   publishedOnce,
   stacked,
   writeBody,
-  bodyFileOf,
   expectedBody,
   headOf,
   bodyText,
@@ -57,7 +56,7 @@ useLaunchFixture();
 
 const homeOf = (f: Fixture): string => mkdtempSync(join(f.root, "home-"));
 
-test("body on an accepted and committed worktree writes the body to pr-body.md in the gate directory, returns the eleven fields in order, starts no claude, and keeps launch.json and HEAD", () => {
+test("body on an accepted and committed worktree returns the exact body and its digest without writing a file, starts no claude, and keeps launch.json and HEAD", () => {
   const f = committed();
   fakeRounds(f, {});
   const before = launchFile(f);
@@ -65,7 +64,8 @@ test("body on an accepted and committed worktree writes the body to pr-body.md i
   const result = writeBody(f);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   const text = expectedBody({ commit: head });
-  assert.deepEqual(Object.entries(outputOf(result)), [
+  const fields = outputOf(result);
+  assert.deepEqual(Object.entries(fields), [
     ["action", "body"],
     ["ok", true],
     ["issue", ISSUE],
@@ -73,13 +73,12 @@ test("body on an accepted and committed worktree writes the body to pr-body.md i
     ["branch", BRANCH],
     ["commit", head],
     ["tree", lastReview(f).tree],
-    ["body_file", bodyFileOf(f)],
-    ["body_digest", createHash("sha256").update(readFileSync(bodyFileOf(f))).digest("hex")],
+    ["body", text],
+    ["body_digest", createHash("sha256").update(text).digest("hex")],
     ["media", []],
     ["launch_file", launchPathOf(f)],
   ]);
-  assert.equal(readFileSync(bodyFileOf(f), "utf8"), text);
-  assert.equal(outputOf(result).body_digest, createHash("sha256").update(text).digest("hex"));
+  assert.ok(!existsSync(join(dirname(launchPathOf(f)), "pr-body.md")));
   assert.ok(!text.includes("## Findings and responses"));
   assert.deepEqual(roundCalls(f), []);
   assert.equal(launchFile(f), before);
@@ -136,7 +135,7 @@ test("body omits optional treatments and failure reasons", () => {
     treatments: [
       { treatment: "current-unrunnable", quote_valid: false, current: unrunnable("not-bun"), base: null },
       { treatment: "base-unrunnable", quote_valid: false, current: failed, base: unrunnable("install") },
-      { treatment: "preexisting", quote_valid: false, current: failed, base: failed },
+      { treatment: "fails-on-both", quote_valid: false, current: failed, base: failed },
       { treatment: "proven", quote_valid: false, current: failed, base: { verdict: "passes", output: "" } },
     ],
   }));
@@ -151,18 +150,6 @@ test("body omits scope failures", () => {
     findings: [{ ...UNQUOTED, ...CONCERN, condition: "c1" }],
     treatments: [
       { treatment: "scope-unrunnable", quote_valid: false, current: failed, base: failed, scope_reason: `git diff failed:\nfatal: bad object\r\n${worktreeOf(f)}/a.ts` },
-    ],
-  }));
-  assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
-});
-
-test("body omits legacy findings without treatments", () => {
-  const f = committed();
-  rewriteLastIndependent(f, ({ treatments: _, ...independent }) => ({
-    ...independent,
-    findings: [
-      { required: true, ...CONCERN, condition: "c1" },
-      { required: false, ...CONCERN, condition: "c2" },
     ],
   }));
   assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
@@ -500,7 +487,7 @@ test("body writes the NUL escape of a review text as the caret notation GitHub s
   assert.ok(!text.includes("\\u0000"), text);
 });
 
-test("body stops with the reason and detail publishable gives when the worktree is not prepared, not accepted, or not done, and writes no file", () => {
+test("body stops with the reason and detail publishable gives when the worktree is not prepared, not accepted, or not done, and returns no body", () => {
   const cases: [string, () => Fixture, string | null][] = [
     ["not-prepared", fixture, null],
     ["not-accepted", rejected, "worktree"],
@@ -509,16 +496,15 @@ test("body stops with the reason and detail publishable gives when the worktree 
   for (const [reason, arrange, at] of cases) {
     const f = arrange();
     const worktree = at === null ? f.repo : worktreeOf(f);
-    const expected = assertStopped(run(f, ["publishable", "--worktree", worktree]), reason);
+    const expected = assertStopped(run(f, { action: "publishable", worktree }), reason);
     const out = assertStopped(writeBody(f, worktree), reason);
     assert.equal(out.action, "body", reason);
     assert.equal(out.detail, expected.detail, reason);
-    const gateDir = git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "agent-gate");
-    assert.ok(!existsSync(join(gateDir, "pr-body.md")), reason);
+    assert.ok(!("body" in out), reason);
   }
 });
 
-test("body stops with no-assessments and writes no file when the last independent review lacks assessments or its handoff is a string", () => {
+test("body stops with no-assessments and returns no body when the last independent review lacks assessments or its handoff is a string", () => {
   const changes: [string, (independent: Record<string, unknown>) => Record<string, unknown>][] = [
     ["no assessments", ({ assessments: _, ...rest }) => rest],
     ["string handoff", (independent) => ({ ...independent, handoff: "a step" })],
@@ -527,21 +513,25 @@ test("body stops with no-assessments and writes no file when the last independen
     const f = committed();
     rewriteLastIndependent(f, change);
     const out = assertStopped(writeBody(f), "no-assessments");
+    assert.deepEqual((out.next as { args: string[] }).args, ["resume", worktreeOf(f), "--recover", "review"]);
     assert.equal(out.action, "body", label);
     assert.equal(
       out.detail,
-      `The last review round of ${worktreeOf(f)} has no assessments, documents, and handoff from the independent review. Call review to record them.`,
+      `The last review round of ${worktreeOf(f)} has no assessments, documents, and handoff from the independent review.`,
       label,
     );
-    assert.ok(!existsSync(bodyFileOf(f)), label);
+    assert.ok(!("body" in out), label);
   }
 });
 
-test("body called twice rewrites the file with the second call's body", () => {
+test("body called twice returns the current review without overwriting an existing file", () => {
   const f = committed();
-  bodyText(f);
+  const draft = join(dirname(launchPathOf(f)), "pr-body.md");
+  writeFileSync(draft, "local draft");
+  assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
   rewriteLastIndependent(f, (independent) => ({ ...independent, handoff: ["a later step"] }));
   assert.equal(bodyText(f), expectedBody({ commit: headOf(f), handoff: ["- a later step"] }));
+  assert.equal(readFileSync(draft, "utf8"), "local draft");
 });
 
 test("body succeeds on the published commit and on a commit stacked on it, with the HEAD of each as the target commit", () => {

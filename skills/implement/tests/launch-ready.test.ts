@@ -21,6 +21,7 @@ import {
   publishedOnce,
   reread,
   review,
+  rewriteLaunch,
   run,
   type Fixture,
   type PublishGh,
@@ -40,15 +41,21 @@ const draft = (plan: PublishGh = {}) => {
 
 const ready = (f: Fixture) => {
   const before = launchFile(f);
-  const result = run(f, ["ready", "--worktree", worktreeOf(f)]);
+  const result = run(f, { action: "ready", worktree: worktreeOf(f) });
   assert.equal(launchFile(f), before);
   return result;
 };
 
-const blocked = (f: Fixture, reason: string) => {
-  assertStopped(ready(f), reason);
+const blocked = (f: Fixture, reason: string, next?: string) => {
+  assertStopped(ready(f), reason, next);
   assert.deepEqual(ghCallsOf(f, "ready"), []);
 };
+
+test("a media confirmation for a previous version cannot switch a new draft without media", () => {
+  const f = draft();
+  assertStopped(run(f, { action: "ready", worktree: worktreeOf(f), mediaChecked: "a".repeat(64) }), "media-confirmation-mismatch");
+  assert.deepEqual(ghCallsOf(f, "ready"), []);
+});
 
 const target = ["9", "--repo", "owner/repo"];
 
@@ -56,7 +63,9 @@ test("ready switches the published draft after one passing check and reads it ba
   const f = draft();
   const result = ready(f);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.deepEqual(outputOf(result), {
+  const { next, ...fields } = outputOf(result);
+  assert.equal((next as { action: string }).action, "report");
+  assert.deepEqual(fields, {
     action: "ready", ok: true, number: 9, url: PR_URL, commit: headOf(f), switched: true, checks: [{ name: "check", bucket: "pass" }],
   });
   assert.deepEqual(ghCallsOf(f, "ready").map(({ args }) => args), [["pr", "ready", ...target]]);
@@ -66,7 +75,9 @@ test("ready skips closing issues, checks and switching for a ready PR", () => {
   const f = draft({ pulls: [{ live: { draft: false } }] });
   const result = ready(f);
   assert.equal(result.status, 0, result.stdout);
-  assert.deepEqual(outputOf(result), {
+  const { next, ...fields } = outputOf(result);
+  assert.equal((next as { action: string }).action, "report");
+  assert.deepEqual(fields, {
     action: "ready", ok: true, number: 9, url: PR_URL, commit: headOf(f), switched: false, checks: [],
   });
   for (const call of ["view", "checks", "ready"] as const) assert.deepEqual(ghCallsOf(f, call), []);
@@ -79,6 +90,11 @@ for (const [stdout, status, stderr, reason] of [
   ["[]", 0, "", "no-checks"],
   ["", 1, "", "pulls-unreadable"],
   ["{}", 0, "", "pulls-unreadable"],
+  [checks("pass"), 1, "", "pulls-unreadable"],
+  [checks("pass", "cancel"), 1, "", "checks-failed"],
+  [checks("skipping"), 0, "", "checks-failed"],
+  [checks("unknown"), 0, "", "pulls-unreadable"],
+  [checks(""), 0, "", "pulls-unreadable"],
   [checks("fail"), 1, "", "checks-failed"],
   [checks("pending"), 0, "", "checks-pending"],
   [checks("pending"), 8, "", "checks-pending"],
@@ -89,10 +105,20 @@ for (const [stdout, status, stderr, reason] of [
   });
 }
 
-test("ready accepts cancel and skipping in a JSON array even on nonzero exit", () => {
-  const f = draft({ checks: { stdout: checks("cancel", "skipping"), status: 1 } });
-  assert.equal(outputOf(ready(f)).switched, true);
+test("ready leaves a PR alone if somebody switched it during CI", () => {
+  blocked(draft({ pulls: ["live", { live: { draft: false } }] }), "pr-mismatch");
 });
+
+for (const digest of [undefined, "invalid"]) {
+  test(`ready preserves the record and refuses an unverifiable body with digest ${digest}`, () => {
+    const f = draft({ pulls: [{ live: { body: "different" } }] });
+    rewriteLaunch(f, (stored) => ({
+      ...stored,
+      publications: (stored.publications as object[]).map((record) => ({ ...record, body_digest: digest })),
+    }));
+    blocked(f, "publications-unreadable");
+  });
+}
 
 const repository = { owner: { login: "owner" }, name: "repo" };
 
@@ -112,9 +138,11 @@ for (const [stdout, status, reason] of [
 
 for (const [live, reason] of [
   [{ head: { ref: BRANCH, sha: "0".repeat(40), repo: { full_name: "owner/repo" } } }, "pr-mismatch"],
+  [{ draft: null }, "pulls-unreadable"],
+  [{ draft: "false" }, "pulls-unreadable"],
   [{ body: "changed" }, "body-changed"],
 ] as const) {
-  test(`ready detects ${reason} before checks and again immediately before switching`, () => {
+  test(`ready detects ${reason} for ${JSON.stringify(live)} before checks and again immediately before switching`, () => {
     const f = draft({ pulls: [{ live }] });
     blocked(f, reason);
     assert.deepEqual(ghCallsOf(f, "view"), []);
@@ -128,11 +156,13 @@ test("ready stops on an accepted commit stacked after agreeing to a changed Issu
   assert.equal(reread(f).status, 0);
   fakeReviewer(f, CLEAN);
   assert.equal(outputOf(review(f)).verdict, "accepted");
-  blocked(f, "not-published");
+  blocked(f, "not-published", "resume");
 });
 
 test("ready stops when the switch fails or the PR remains a draft", () => {
-  const failed = assertStopped(ready(draft({ failReady: true })), "ready-failed");
+  const f = draft({ failReady: true });
+  const failed = assertStopped(ready(f), "ready-failed", "verify");
+  assert.deepEqual((failed.next as { args: string[] }).args, ["resume", worktreeOf(f)]);
   assert.match(String(failed.detail), /on purpose/);
   assertStopped(ready(draft({ pulls: ["live", "live", { live: { draft: true } }] })), "ready-failed");
 });
@@ -140,5 +170,5 @@ test("ready stops when the switch fails or the PR remains a draft", () => {
 test("ready stops at not-done after a soft reset of the published commit", () => {
   const f = draft();
   git(worktreeOf(f), "reset", "--soft", "HEAD^");
-  blocked(f, "not-done");
+  blocked(f, "not-done", "ask");
 });

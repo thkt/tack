@@ -72,7 +72,7 @@ test("continue reports ok, appends round 1 to continues with done true, and pass
   const f = unfinished();
   const before = launchRecord(worktreeOf(f)) as Record<string, unknown> & { implement: Record<string, unknown> };
   fakeContinuer(f, EDIT_FILE + SESSION_CHANGE + CONTINUE_REPLY);
-  const result = continueWork(f, "--model", "sonnet");
+  const result = continueWork(f, { model: "sonnet" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(flagValue(readFileSync(join(f.logs, "continue-args"), "utf8").split("\n"), "--model"), "sonnet");
   const out = outputOf(result);
@@ -101,11 +101,11 @@ test("continue stops with not-done and appends a record with done false and chan
   for (const [label, body, changed] of [["no edit", CONTINUE_REPLY, false]] as const) {
     const f = unfinished();
     fakeContinuer(f, body);
-    const out = assertStopped(continueWork(f), "not-done");
+    const out = assertStopped(continueWork(f), "not-done", "ask");
     assert.match(String(out.detail), /^HEAD of the worktree |^The worktree .* has uncommitted changes: /, label);
     assert.deepEqual(
       Object.keys(out).sort(),
-      ["action", "changed", "cost_usd", "detail", "duration_ms", "ok", "reason", "result", "round", "session_id", "tree"],
+      ["action", "changed", "cost_usd", "detail", "duration_ms", "next", "ok", "reason", "result", "round", "session_id", "tree"],
       label,
     );
     assert.equal(out.action, "continue", label);
@@ -159,7 +159,7 @@ test("continue on a finished worktree with two commits on the base squashes them
 test("continue stops with not-prepared, not-implemented, worktree-unreadable, requirements-changed, issue-unreadable, or child-failed and leaves launch.json as it was", () => {
   const unprepared = fixture();
   fakeContinuer(unprepared, CONTINUE_REPLY);
-  assertStopped(run(unprepared, ["continue", "--worktree", unprepared.repo]), "not-prepared");
+  assertStopped(run(unprepared, { action: "continue", worktree: unprepared.repo }), "not-prepared");
   assert.equal(continueCalls(unprepared), 0);
 
   const withGh = (reply: Record<string, unknown> | null) => () => {
@@ -196,7 +196,7 @@ test("continue stops with not-prepared, not-implemented, worktree-unreadable, re
 test("continue starts claude when called directly after a continue that ended with done false and left the tree unchanged", () => {
   const f = unfinished();
   fakeContinuer(f, CONTINUE_REPLY);
-  assertStopped(continueWork(f), "not-done");
+  assertStopped(continueWork(f), "not-done", "ask");
   const result = continueWork(f);
   assert.equal(continueCalls(f), 2);
   assertStopped(result, "not-done");

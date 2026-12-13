@@ -9,7 +9,7 @@ test("ready does not switch for a closing issue in another repository identified
   const commit = headOf(f);
   fakePublishGh(f, { view: { stdout: JSON.stringify({ closingIssuesReferences: [{ number: ISSUE, url: `https://github.com/other/repo/issues/${ISSUE}` }] }) } });
   onOrigin(f, commit, { number: 9, body: String(builtBodyAt(f, commit)) });
-  const result = run(f, ["ready", "--worktree", worktreeOf(f)]);
+  const result = run(f, { action: "ready", worktree: worktreeOf(f) });
   assert.deepEqual(ghCallsOf(f, "ready"), []);
   assert.equal(result.status, 1);
 });

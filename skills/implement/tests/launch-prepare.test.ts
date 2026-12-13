@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
@@ -15,6 +15,7 @@ import {
   git,
   isolatedEnv,
   commitFile,
+  commitToBase,
   type Fixture,
   fixture,
   fakeGh,
@@ -32,7 +33,7 @@ import {
 useLaunchFixture();
 
 function prepareWithHost(f: Fixture, host: string): SpawnSyncReturns<string> {
-  return run(f, ["prepare", "--repo", f.repo, "--issue", String(ISSUE)], { GH_HOST: host });
+  return run(f, { action: "prepare", repo: f.repo, issue: ISSUE }, { GH_HOST: host });
 }
 
 test("prepare in a repo without .dotagents.json creates the branch and a worktree at origin's default branch, and records the repository of origin and the default branch of gh in launch.json", () => {
@@ -111,7 +112,7 @@ test("prepare removes an old temp directory from the places in LAUNCH_SWEEP_PLAC
   const dir = join(place, "launch-AbC123");
   mkdirSync(join(dir, "inner"), { recursive: true });
   writeFileSync(join(dir, "inner", "file.txt"), "content\n");
-  const result = run(f, ["prepare", "--repo", f.repo, "--issue", String(ISSUE)], { LAUNCH_SWEEP_PLACES: place, LAUNCH_SWEEP_AGE_MS: "0" });
+  const result = run(f, { action: "prepare", repo: f.repo, issue: ISSUE }, { LAUNCH_SWEEP_PLACES: place, LAUNCH_SWEEP_AGE_MS: "0" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).ok, true);
   assert.equal(existsSync(dir), false);
@@ -136,7 +137,7 @@ function fixtureWithSubmodule(): Fixture {
 
 test("prepare checks out the submodule files into the worktree and leaves its status clean when the repo has .gitmodules", () => {
   const f = fixtureWithSubmodule();
-  const result = run(f, ["prepare", "--repo", f.repo, "--issue", String(ISSUE)], ALLOW_FILE_PROTOCOL);
+  const result = run(f, { action: "prepare", repo: f.repo, issue: ISSUE }, ALLOW_FILE_PROTOCOL);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).ok, true);
   const worktree = worktreeOf(f);
@@ -182,7 +183,7 @@ test("prepare stops with no-description when the title gives fewer than 2 Englis
   const f = fixture();
   fakeGh(f, { number: ISSUE, title: "[Bug] launch が止まる", body: "body", state: "OPEN" });
   assertStopped(prepare(f), "no-description");
-  assert.equal(prepare(f, "--description", "launch-stops").status, 0);
+  assert.equal(prepare(f, { description: "launch-stops" }).status, 0);
 });
 
 test("prepare stops with fetch-failed when origin has no branch of the default branch name", () => {
@@ -363,7 +364,7 @@ test("prepare does not fetch when the publish target check stops it", () => {
 test("prepare stops with branch-exists when the branch is already local", () => {
   const f = fixture();
   git(f.repo, "branch", `feat/${ISSUE}-publish-gate-ts`);
-  assertStopped(prepare(f), "branch-exists");
+  assertStopped(prepare(f), "branch-exists", "start");
 });
 
 test("prepare stops with worktree-exists when the worktree directory is already there", () => {
@@ -464,4 +465,72 @@ test("prepare records issue_digest as the sha256 of the title, body, and state t
   const digest = launchRecord(worktreeOf(f)).issue_digest;
   assert.equal(digest, createHash("sha256").update(JSON.stringify([reply.title, reply.body, reply.state])).digest("hex"));
   assert.match(String(digest), /^[0-9a-f]{64}$/);
+});
+
+test("prepare rejects an empty Issue body before creating a worktree", () => {
+  const f = fixture();
+  fakeGh(f, { number: ISSUE, title: FEATURE_TITLE, body: " \n", state: "OPEN" });
+  assertStopped(prepare(f), "issue-empty");
+  assertNothingCreated(f);
+});
+
+test("preflight reports the check command from the base, never from uncommitted files", () => {
+  const f = fixture();
+  const check = () => outputOf(run(f, { action: "preflight", repo: f.repo })).check;
+  const manifest = JSON.stringify({ scripts: { "check:feedback": "exit 1" } });
+  writeFileSync(join(f.repo, "package.json"), manifest);
+  writeFileSync(join(f.repo, "bun.lock"), "");
+  assert.equal(check(), null);
+  commitToBase(f, { "package.json": manifest });
+  assert.equal(check(), null);
+  commitToBase(f, { "package-lock.json": "{}" });
+  assert.deepEqual(check(), ["npm", "run", "check:feedback"]);
+  commitToBase(f, { "bun.lock": "" });
+  assert.deepEqual(check(), ["bun", "run", "check:feedback"]);
+  commitToBase(f, { "package.json": "{}" });
+  assert.equal(check(), null);
+  assertNothingCreated(f);
+});
+
+test("preflight reads the fetched default branch, and prepare refuses a different base", () => {
+  const f = fixture();
+  const inspect = () => run(f, { action: "preflight", repo: f.repo });
+  assert.equal(run(f, ["start", "42", "--repo", ""]).status, 2);
+  writeFileSync(join(f.repo, "playwright.config.ts"), "local");
+  const first = inspect();
+  assert.equal(first.status, 0, first.stderr);
+  const before = outputOf(first);
+  assert.equal(before.playwright, undefined);
+  assert.equal(before.base, git(f.origin, "rev-parse", "main"));
+  assert.equal(before.repo, git(f.repo, "rev-parse", "--show-toplevel"));
+  assertNothingCreated(f);
+  commitToBase(f, { "web/playwright.config.mjs": "export default {}" });
+  const start = (base: string) => run(f, { action: "prepare", repo: f.repo, issue: ISSUE, base });
+  assertStopped(start(String(before.base)), "base-changed", "start");
+  assertNothingCreated(f);
+  const after = outputOf(inspect());
+  assert.equal(after.playwright, undefined);
+  assert.equal(after.base, git(f.origin, "rev-parse", "main"));
+  assert.equal(outputOf(start(String(after.base))).base, after.base);
+});
+
+test("a fetch of another branch cannot replace the default branch inspected by preflight", () => {
+  const f = fixture();
+  const main = git(f.repo, "rev-parse", "main");
+  git(f.repo, "switch", "-c", "other");
+  commitFile(f.repo, "playwright.config.ts", "other");
+  git(f.repo, "push", "-q", "origin", "other");
+  const wrapper = join(f.bin, "git");
+  const original = readFileSync(wrapper, "utf8");
+  writeFileSync(wrapper, `#!/bin/sh
+if [ "$3" = fetch ]; then
+  PATH=\${PATH#*:}
+  git "$@" && git fetch origin other
+  exit $?
+fi
+${original}`);
+  const result = run(f, { action: "preflight", repo: f.repo });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(outputOf(result).base, main);
+  assert.equal(outputOf(result).playwright, undefined);
 });

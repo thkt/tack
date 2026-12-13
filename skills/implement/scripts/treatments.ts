@@ -2,7 +2,7 @@
 import { objectOf } from "./launch-state.ts";
 import { PROOF_KINDS } from "./prompts.ts";
 import { introducedMatches, isProofPath, type Judgment, type Match, type Proof, runProof } from "./proof.ts";
-import { type Found, isInScope } from "./scope.ts";
+import { type Found, splitByScope } from "./scope.ts";
 
 export type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "fails-on-both" | "out-of-scope" | "in-scope" | "scope-unrunnable";
 
@@ -151,14 +151,9 @@ export const treat = async (
   if (introducedMatches(atBase.matches ?? [], matches).length > 0) return as("proven", current, atBase);
   const found = await scope();
   if ("failed" in found) return { ...as("scope-unrunnable", current, atBase), scope_reason: found.failed };
-  const inScope: Match[] = [];
-  const outOfScope: Match[] = [];
-  for (const match of matches) {
-    if (isInScope(found.scope, match)) inScope.push(match);
-    else outOfScope.push(match);
-  }
-  if (inScope.length === 0) return as("out-of-scope", current, atBase);
-  return { ...as("in-scope", current, atBase), in_scope: inScope, out_of_scope: outOfScope };
+  const split = splitByScope(found.scope, matches);
+  if (split.in_scope.length === 0) return as("out-of-scope", current, atBase);
+  return { ...as("in-scope", current, atBase), ...split };
 };
 
 export const basisOf = (treatment: Treatment): Basis | null =>

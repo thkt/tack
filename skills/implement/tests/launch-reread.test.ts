@@ -66,7 +66,7 @@ test("reread gives claude the base commit that launch.json records, not HEAD or 
 test("reread passes --model to claude", () => {
   const f = agreedAfterChange();
   fakeRereader(f, REREAD_REPLY);
-  assert.equal(reread(f, "--model", "sonnet").status, 0);
+  assert.equal(reread(f, { model: "sonnet" }).status, 0);
   assert.equal(flagValue(readFileSync(join(f.logs, "reread-args"), "utf8").split("\n"), "--model"), "sonnet");
 });
 
@@ -140,7 +140,7 @@ test("reread stops with requirements-changed and starts no claude when the Issue
 test("reread stops with not-prepared, not-implemented, issue-unreadable, child-failed, or not-done and leaves launch.json as it was", () => {
   const unprepared = fixture();
   fakeRereader(unprepared, REREAD_REPLY);
-  assertStopped(run(unprepared, ["reread", "--worktree", unprepared.repo]), "not-prepared");
+  assertStopped(run(unprepared, { action: "reread", worktree: unprepared.repo }), "not-prepared");
   assert.equal(rereadCalls(unprepared), 0);
 
   const cases: [string, () => Fixture, string][] = [
@@ -174,6 +174,7 @@ test("reread stops with not-prepared, not-implemented, issue-unreadable, child-f
         "detail",
         "duration_ms",
         "issue_digest",
+        "next",
         "ok",
         "reason",
         "result",

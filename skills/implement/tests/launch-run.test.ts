@@ -607,10 +607,11 @@ test("run stops with not-prepared in a worktree that prepare did not set up, and
   assert.deepEqual(roundCalls(f), []);
 });
 
-test("run stops with not-prepared and a null launch_file when --worktree names a path that does not exist", () => {
+test("run stops with not-prepared and returns null for launch_file and report when --worktree names a path that does not exist", () => {
   const f = fixture();
   const out = assertStopped(run(f, { action: "run", worktree: join(f.root, "missing") }), "not-prepared") as unknown as RunOut;
   assert.equal(out.launch_file, null);
+  assert.equal(out.report, null);
 });
 
 test("run stops with not-prepared and a null launch_file when --worktree names a directory outside any git work tree", () => {
@@ -1189,12 +1190,6 @@ test("run whose implement fails without a reply has a null report", () => {
   const f = prepared();
   fakeRounds(f, { implement: [{ exit: 3 }, { exit: 3 }] });
   const out = assertStopped(runLaunch(f), "child-failed") as unknown as RunOut;
-  assert.equal(out.report, null);
-});
-
-test("run on a --worktree path that does not exist has a null report", () => {
-  const f = fixture();
-  const out = assertStopped(run(f, { action: "run", worktree: join(f.root, "missing") }), "not-prepared") as unknown as RunOut;
   assert.equal(out.report, null);
 });
 

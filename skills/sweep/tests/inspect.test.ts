@@ -1,0 +1,174 @@
+/// <reference types="node" />
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+
+const script = join(import.meta.dirname, "../scripts/inspect.ts");
+
+function setup(t: TestContext, name = "checkout") {
+  const dir = mkdtempSync(join(tmpdir(), "sweep-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, name);
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", TMPDIR: root };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_NO_REPLACE_OBJECTS"]) delete env[key];
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args],
+    { cwd: root, env, encoding: "utf8" }).trimEnd();
+  const write = (path: string, text: string) => writeFileSync(join(root, path), text);
+  mkdirSync(root);
+  git("init", "-q");
+  write("chosen", "before");
+  write("other", "original");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  function run(args: string[], status = 0, cwd = root, overrides = {}) {
+    const index = join(root, ".git/index");
+    const before = readFileSync(index);
+    const entries = readdirSync(join(root, ".git"));
+    const result = spawnSync(process.execPath, [script, ...args], { cwd, env: { ...env, ...overrides }, encoding: "utf8" });
+    assert.equal(result.status, status, result.stderr + result.stdout);
+    assert.deepEqual(readFileSync(index), before);
+    assert.deepEqual(readdirSync(join(root, ".git")), entries);
+    const reply = JSON.parse(result.stdout);
+    assert.equal(reply.ok, status === 0);
+    return reply;
+  }
+  const inspect = (cwd = root): { path: string; index?: string; head?: string; flag?: string }[] =>
+    run(["dead"], 0, cwd).excluded;
+  return { root, git, write, run, inspect };
+}
+
+test("reports both rename paths, staged and unstaged edits and untracked files from a subdirectory", t => {
+  const { root, git, write, inspect } = setup(t, "checkout\n");
+  assert.deepEqual(inspect(), []);
+  const name = "新\n名 -> x ";
+  git("mv", "other", name);
+  write("chosen", "stage");
+  git("add", "chosen");
+  write("chosen", "edited");
+  mkdirSync(join(root, "src"));
+  write("src/private", "local");
+  const rows = inspect(join(root, "src"));
+  assert.deepEqual(rows.map(row => row.path).sort(), ["chosen", "other", "src/private", name]);
+  assert.deepEqual(rows.find(row => row.path === "chosen"), { path: "chosen", index: "MM", head: " M" });
+  assert.equal(rows.find(row => row.path === name)?.index, "A ");
+  assert.equal(rows.find(row => row.path === "other")?.index, "D ");
+  assert.equal(rows.find(row => row.path === "src/private")?.index, "??");
+});
+
+test("reports hidden edits and unchanged flagged paths without trusting cached timestamps", t => {
+  const { root, git, write, inspect } = setup(t);
+  git("update-index", "--assume-unchanged", "chosen");
+  git("update-index", "--skip-worktree", "other");
+  write("chosen", "hidden");
+  assert.deepEqual(inspect(), [{ path: "chosen", head: " M", flag: "assume-unchanged" }, { path: "other", flag: "skip-worktree" }]);
+  write("other", "hidden");
+  assert.equal(inspect().find(row => row.path === "other")?.head, " M");
+  git("update-index", "--no-assume-unchanged", "chosen");
+  git("config", "core.trustctime", "false");
+  git("config", "core.checkStat", "minimal");
+  const old = new Date("2001-01-01");
+  write("chosen", "before");
+  utimesSync(join(root, "chosen"), old, old);
+  git("update-index", "--refresh");
+  write("chosen", "edited");
+  utimesSync(join(root, "chosen"), old, old);
+  assert.equal(git("--no-optional-locks", "status", "--porcelain"), "");
+  assert.equal(inspect().find(row => row.path === "chosen")?.head, " M");
+});
+
+test("detects executable, symlink and case changes even when repository settings hide them", t => {
+  const { root, git, write, inspect } = setup(t);
+  git("config", "core.fileMode", "false");
+  git("config", "core.symlinks", "false");
+  git("config", "core.ignoreCase", "true");
+  chmodSync(join(root, "chosen"), 0o755);
+  rmSync(join(root, "other"));
+  symlinkSync("chosen", join(root, "other"));
+  assert.deepEqual(inspect().map(row => [row.path, row.index]), [["chosen", " M"], ["other", " T"]]);
+  if (existsSync(join(root, "CHOSEN"))) renameSync(join(root, "chosen"), join(root, "CHOSEN"));
+  else write("CHOSEN", "new");
+  assert.deepEqual(inspect().find(row => row.path === "CHOSEN"), { path: "CHOSEN", index: "??", head: "??" });
+});
+
+test("ignores replacement commits when comparing staged edits with HEAD", t => {
+  const { git, write, inspect } = setup(t);
+  write("chosen", "private");
+  git("add", "chosen");
+  git("replace", "HEAD", git("commit-tree", git("write-tree"), "-m", "replacement"));
+  assert.equal(git("--no-optional-locks", "status", "--porcelain"), "");
+  assert.deepEqual(inspect(), [{ path: "chosen", index: "M ", head: " M" }]);
+});
+
+test("checks ignored submodules, hidden edits and files in a deinitialized checkout", t => {
+  const { root, git, write, inspect } = setup(t);
+  git("-c", "protocol.file.allow=always", "submodule", "add", "-q", root, "nested");
+  git("commit", "-qm", "submodule");
+  git("config", "submodule.nested.ignore", "all");
+  assert.deepEqual(inspect(), []);
+  write("nested/chosen", "edited");
+  assert.equal(inspect().find(row => row.path === "nested")?.index, " M");
+  git("-C", "nested", "update-index", "--assume-unchanged", "chosen");
+  assert.equal(inspect().find(row => row.path === "nested")?.head, " M");
+  git("submodule", "deinit", "-f", "--", "nested");
+  write(".git/info/exclude", "nested/ignored\n");
+  write("nested/ignored", "ignored");
+  assert.deepEqual(inspect(), []);
+  write("nested/unlisted", "local");
+  assert.equal(inspect().find(row => row.path === "nested")?.head, " M");
+});
+
+test("rejects Git overrides and former commands without inspecting or changing the checkout", t => {
+  const { run, root } = setup(t);
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) {
+    run(["dead"], 1, root, { [key]: root });
+  }
+  for (const command of ["start", "check", "tree", "publish"]) run([command], 2);
+});
+
+test("selects clean files in the requested scope and reports only relevant exclusions", t => {
+  const { root, git, write, run } = setup(t);
+  mkdirSync(join(root, "src"));
+  write("src/a\nb", "tracked");
+  write("src/hidden", "tracked");
+  write("src2", "outside");
+  symlinkSync("../other", join(root, "src/link"));
+  git("add", ".");
+  git("commit", "-qm", "sources");
+  git("update-index", "--skip-worktree", "src/hidden");
+  write("src/private", "local");
+  write("chosen", "changed");
+  const read = (...args: string[]) => run(["tests", ...args], 0, join(root, "src"));
+  const scoped = read(".");
+  assert.deepEqual(scoped.files, ["src/a\nb"]);
+  assert.deepEqual(scoped.excluded.map((row: { path: string }) => row.path).sort(), ["src/hidden", "src/link", "src/private"]);
+  assert.deepEqual(read().files, ["other", "src/a\nb", "src2"]);
+  assert.deepEqual(read(join(root, "other")).files, ["other"]);
+  assert.deepEqual(read("../chosen").files, []);
+  for (const path of ["missing", "../..", ""]) run(["tests", path], 1, join(root, "src"));
+});
+
+test("offers all lenses on invalid input and returns just the selected instruction", t => {
+  const { run } = setup(t);
+  const expected = { async: "直列", state: "遷移", modules: "責務", defense: "入力境界", dead: "保存データ", tests: "同じ失敗", suppressions: "@ts-expect-error", races: "イベント" };
+  for (const args of [[], ["unknown"], ["constructor"], ["dead", "async"], ["tests", ".", "other"]]) {
+    assert.deepEqual(Object.keys(run(args, 2).lenses), Object.keys(expected));
+  }
+  for (const [lens, term] of Object.entries(expected)) {
+    const result = run([lens]);
+    assert.equal(result.lens, lens);
+    assert.ok(result.instruction.includes(term));
+    assert.equal(result.lenses, undefined);
+  }
+});
+
+test("sweep stops at the report and hands only selected findings to scoping", () => {
+  const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
+  for (const term of ["scripts/inspect.ts", "excluded", "file:line", "見なかったもの", "/scoping"]) {
+    assert.ok(doc.includes(term), term);
+  }
+  assert.match(doc, /選んだ指摘だけ/);
+  assert.doesNotMatch(doc, /publish\.ts|git (?:commit|push)|gh pr|直したもの/);
+});

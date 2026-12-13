@@ -10,14 +10,15 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 | [`implement`](skills/implement/SKILL.md) | 合意済みの GitHub Issue を `launch.ts` で実装、検証、レビューし、draft PR の公開、CI の確認、ready への切り替えまで進める。 |
 | [`use-cli-scout`](skills/use-cli-scout/SKILL.md) | `scout` で、web の検索、渡された URL の取得、最新の文書の確認、GitHub の repo の調査をする。 |
 | [`use-cli-recall`](skills/use-cli-recall/SKILL.md) | `recall` で、索引を作った過去の session から以前の決定と繰り返す問題を探し、module に初めて触れるときの経緯を取り戻す。 |
-| [`sweep`](skills/sweep/SKILL.md) | コードベース全体を1つの観点で総点検し、確実なものは直し、残りは file:line の一覧で返す。 |
+| [`sweep`](skills/sweep/SKILL.md) | 1 つの観点でコードを点検し、根拠と検証案を file:line 付きで返す。選んだ指摘は `/scoping` へ渡す。 |
 
 ## 要るもの
 
 | 道具 | 使う skill |
 | --- | --- |
-| `bun` | `scoping`、`implement`、`sweep` の script と、`use-cli-scout` の X 投稿選別用 script |
-| `git` と、認証を済ませた `gh` | `scoping`、`implement`、`sweep` |
+| `bun` | `scoping`、`implement`、`sweep`、`use-cli-scout` の script |
+| `git` | `scoping`、`implement`、`sweep` |
+| 認証を済ませた `gh` | `scoping`、`implement` |
 | `claude`（Claude Code の CLI） | `implement` を Claude Code から呼ぶとき。`launch.ts` が、実装とレビューの session を `claude` で起動する |
 | `codex`（Codex の CLI） | `implement` を Codex から呼ぶとき。`launch.ts` が、実装とレビューの session を `codex` で起動する |
 | `agy`（Antigravity CLI） | `implement` を agy から呼ぶとき。`launch.ts` が、実装とレビューの session を `agy` で起動する |

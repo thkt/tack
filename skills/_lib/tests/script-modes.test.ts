@@ -11,7 +11,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".."
 const CLI_SCRIPTS = [
   "skills/use-cli-scout/scripts/thread.ts",
   "skills/use-cli-scout/scripts/fetch.ts",
-  "skills/sweep/scripts/publish.ts",
+  "skills/sweep/scripts/inspect.ts",
   "skills/scoping/scripts/verify-issue.ts",
   "skills/implement/scripts/launch.ts",
 ];

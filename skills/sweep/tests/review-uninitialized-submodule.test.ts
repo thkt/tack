@@ -1,0 +1,42 @@
+/// <reference types="node" />
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { setupLinked } from "./push-fixture.ts";
+
+test("tree and publish reject unlisted files under an uninitialized gitlink", (t) => {
+  const f = setupLinked(t, { chosen: "before" });
+  const source = (...args: string[]) => f.git("-C", f.source, ...args);
+  source("-c", "protocol.file.allow=always", "submodule", "add", join(f.dir, "origin.git"), "nested");
+  source("commit", "-m", "add submodule");
+  source("push", "origin", "HEAD:refs/heads/main");
+  f.git("merge", "--ff-only", source("rev-parse", "HEAD"));
+  const base = f.git("rev-parse", "HEAD");
+  const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+  const target = hash(JSON.stringify({ repository: "team/project", id: "R1", defaultBranch: "main", base, worktree: f.cwd, branch: f.branch }));
+  assert.equal(f.git("sweep-status"), "");
+  writeFileSync(join(f.cwd, "chosen"), "reviewed");
+  const checked = f.run("tree", target, base, "chosen");
+  assert.equal(checked.status, 0, checked.stdout);
+  mkdirSync(join(f.cwd, "nested"), { recursive: true });
+  assert.equal(existsSync(join(f.cwd, "nested", ".git")), false);
+  writeFileSync(join(f.source, ".git/info/exclude"), "nested/ignored\n");
+  writeFileSync(join(f.cwd, "nested", "ignored"), "ignored dependency");
+  assert.equal(f.git("sweep-status"), " M chosen");
+  const ignored = f.run("tree", target, base, "chosen");
+  assert.equal(ignored.status, 0, ignored.stdout);
+  assert.equal(JSON.parse(ignored.stdout).tree, JSON.parse(checked.stdout).tree);
+  writeFileSync(join(f.cwd, "nested", "unlisted"), "unexpected dependency change");
+  const inspection = f.git("sweep-status");
+  const body = "Changed chosen. Tests passed.";
+  const path = join(f.dir, "body");
+  writeFileSync(path, body);
+  const results = [f.run("tree", target, base, "chosen"), f.run("publish", target, base, JSON.parse(checked.stdout).tree, "[Chore] dead 1", path, hash(body), "chosen")];
+  assert.deepEqual(results.map(r => [r.status, JSON.parse(r.stdout).stage]), [[1, "tree"], [1, "preflight"]], results.map(r => r.stdout).join("\n"));
+  assert.equal(f.git("rev-parse", "HEAD"), base);
+  assert.equal(f.remote("branch", "--list", f.branch), "");
+  assert.match(inspection, /nested/);
+  for (const result of results) assert.match(JSON.parse(result.stdout).status, /nested/);
+});

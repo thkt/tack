@@ -74,7 +74,7 @@ test("README symlink check reports a skills/_lib document that one agent does no
 test("the Issue, commit, PR, and PR-comment writing docs link to prose.md", () => {
   for (const rel of [
     "skills/scoping/references/issue.md",
-    "skills/_lib/publish.md",
+    "skills/sweep/SKILL.md",
     "skills/implement/references/publish.md",
   ]) {
     const targets = linkTargets(REPO_ROOT, rel);

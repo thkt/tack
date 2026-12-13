@@ -1,0 +1,47 @@
+#!/bin/bash
+set -eu
+
+if test -n "${GIT_DIR+x}${GIT_WORK_TREE+x}${GIT_INDEX_FILE+x}${GIT_COMMON_DIR+x}"; then
+  echo "Unset Git worktree and index overrides before inspection" >&2
+  exit 1
+fi
+
+git_dir=$(git rev-parse --absolute-git-dir)
+dir=$(mktemp -d "$git_dir/sweep-status-XXXXXX")
+trap 'rm -rf "$dir"' EXIT
+export GIT_NO_REPLACE_OBJECTS=1
+root=$(git rev-parse --show-cdup)
+cd "${root:-.}"
+options=(--no-optional-locks --literal-pathspecs -c core.fileMode=true -c core.symlinks=true -c core.ignoreCase=false -c core.ignoreStat=false -c core.sparseCheckout=false -c core.fsmonitor=false -c core.splitIndex=false)
+
+inspect() {
+  local repo=$1 prefix=$2 temp entry path changes
+  local -a command=(git -C "$repo" "${options[@]}")
+  temp=$(mktemp -d "$dir/repo-XXXXXX")
+  local -x GIT_INDEX_FILE="$temp/index"
+  "${command[@]}" read-tree HEAD
+  changes=$("${command[@]}" status --porcelain -uall --ignore-submodules=none)
+  if [[ -n "$changes" ]]; then
+    if [[ -n "$prefix" ]]; then
+      printf ' M %s\n' "${prefix%/}"
+    else
+      printf '%s\n' "$changes"
+    fi
+  fi
+  "${command[@]}" ls-files --stage -z >"$temp/entries"
+  while IFS= read -r -d '' entry; do
+    [[ "$entry" == "160000 "* ]] || continue
+    path=${entry#*$'\t'}
+    [[ ! -L "$repo/$path" && -d "$repo/$path" ]] || continue
+    if [[ -e "$repo/$path/.git" ]]; then
+      inspect "$repo/$path" "$prefix$path/"
+    else
+      changes=$(GIT_INDEX_FILE="$temp/empty" "${command[@]}" ls-files --others --exclude-standard -- "$path")
+      if [[ -n "$changes" ]]; then
+        printf ' M %s\n' "$prefix$path"
+      fi
+    fi
+  done <"$temp/entries"
+}
+
+inspect . ""

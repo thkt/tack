@@ -1,24 +1,8 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-
-const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "rm-to-trash.ts");
-
-function denyReason(command: string): string | null {
-  const result = spawnSync(process.execPath, [HOOK], {
-    input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
-    encoding: "utf8",
-  });
-  assert.equal(result.status, 0, `rm-to-trash.ts exited ${result.status}: ${result.stderr}`);
-  if (!result.stdout) return null;
-  const parsed = JSON.parse(result.stdout) as {
-    hookSpecificOutput?: { permissionDecisionReason?: string };
-  };
-  return parsed.hookSpecificOutput?.permissionDecisionReason ?? null;
-}
+import fc from "fast-check";
+import { denyReason } from "../rm-to-trash.ts";
 
 test("rm is denied with a reason that points to trash", () => {
   assert.match(denyReason("rm -rf /tmp/x") ?? "", /`trash <path>`/);
@@ -102,5 +86,32 @@ test("shell -c and eval forms that only mention deletion stay allowed", () => {
     "git commit -m \"$(cat <<'EOF'\nhook が `eval rm x` と `bash -c 'rm x'` を拒否する (#138)\nEOF\n)\"",
   ]) {
     assert.equal(denyReason(command), null, `${JSON.stringify(command)} must be allowed`);
+  }
+});
+
+test("a shell comment ends at the next newline, including in a script argument", { timeout: 60_000 }, () => {
+  const joinLine = "\\\n";
+  for (const command of [`echo ${joinLine}# ; rm x`, "echo hello # ; rm example", "# find . -delete", "true;# eval rm x", "find . # -delete", "bash -c 'echo hello # ; rm x'", "eval 'echo ok # ; rm x'"]) {
+    assert.equal(denyReason(command), null, command);
+  }
+  for (const command of [`echo x${joinLine}#; rm x`, `# comment ${joinLine}rm x`, "echo $(pwd)#suffix; rm x", "# 'ignore\nrm x # '", "echo hi # foo\nrm x", "echo x#y; rm x", "echo \\#; rm x", "echo \\ #; rm x", "echo '#'; rm x", "bash -c 'echo ok # foo\nrm x'"]) {
+    assert.ok(denyReason(command), command);
+  }
+  const prefix = fc.constantFrom("", "echo hi ", "echo x;", "true\n", "echo '#tag' ", "find . ");
+  const body = fc.array(fc.constantFrom("'", '"', "#", "\\", "; rm file", "find . -delete", " && ", "$(text)", "\t", "あ"), { maxLength: 10 });
+  fc.assert(fc.property(prefix, body, (head, parts) => {
+    const line = head + "#" + parts.join("");
+    assert.equal(denyReason(line), null);
+    assert.match(denyReason(line + "\nrm example") ?? "", /trash <path>/);
+  }), { numRuns: 2000, seed: 297 });
+});
+
+test("escaped newlines join words and escaped separators do not start commands", () => {
+  const joinLine = "\\\n";
+  for (const command of [`r${joinLine}m x`, `find . -del${joinLine}ete`, `bash -c 'r${joinLine}mdir x'`, "r\\m x"]) {
+    assert.ok(denyReason(command), command);
+  }
+  for (const command of [`echo a ${joinLine}rm x`, `echo "a${joinLine}; rm x"`, "echo a\\; rm x", "echo a\\| rm x", "echo a\\& rm x"]) {
+    assert.equal(denyReason(command), null, command);
   }
 });

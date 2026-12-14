@@ -63,4 +63,6 @@ tack を clone し、repo のルートで使う agent を `agent=codex`、`agent
 
 `bun install` で依存を入れる。コードやテストを変えたら、commit の前と作業を終える前に `bun run check:feedback` を走らせる。assurance のテストや、影響を判断できない変更では、`bun run check` も走らせる。
 
+[状態遷移と検証範囲](proofs/README.md) に、再開・再検査の判定順と反例をまとめた。elan と Lean 4.36.0 があれば `bun run check:proofs` で証明と再検査の照合を実行できる。
+
 license は MIT である（[LICENSE](LICENSE)）。

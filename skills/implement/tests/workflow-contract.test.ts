@@ -2,11 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { issueDraftOf, quoteValidIn, requirementsOf } from "../../_lib/issue.ts";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const root = join(import.meta.dirname, "..", "..", "..");
 const skill = readFileSync(join(root, "skills", "implement", "SKILL.md"), "utf8");
 
 const scoping = readFileSync(join(root, "skills/scoping/SKILL.md"), "utf8");
@@ -15,15 +14,19 @@ const result = spawnSync(process.execPath, ["skills/scoping/scripts/verify-issue
 assert.equal(result.status, 0, result.stderr);
 const help = result.stdout;
 
-function includesAll(doc, phrases) {
+function includesAll(doc: string, phrases: string[]) {
   for (const phrase of phrases) assert.ok(doc.includes(phrase), `Missing: ${phrase}`);
 }
 
 test("scoping and implement share three options for verification gaps", () => {
   includesAll(skill, ["](../scoping/SKILL.md#verification-and-handoff)", "`/scoping`"]);
   includesAll(scoping, ["independent review before design approval"]);
-  const handoff = scoping.split("## Verification and handoff")[1].split("\n## ")[0];
-  const options = [...handoff.matchAll(/^\|([^|]+)\|/gm)].map(match => match[1].trim()).filter(cell => !/^:?-+:?$/.test(cell)).slice(1);
+  const handoff = scoping.split("## Verification and handoff", 2)[1].split("\n## ", 1)[0];
+  const options = handoff.matchAll(/^\|([^|]+)\|/gm)
+    .map(match => match[1].trim())
+    .filter(cell => !/^:?-+:?$/.test(cell))
+    .drop(1)
+    .toArray();
   assert.deepEqual(options, ["check か撮影に入れる", "担当を決めて引き継ぐ", "今回の範囲から外す"]);
   includesAll(scoping, ["invariants", "uninvolved agent", "before review", "CI after publication", "Never assign deferred work", "implementation or review sessions"]);
 });
@@ -77,9 +80,10 @@ test("scoping gives the full workflow within 100 body lines", () => {
 test("each documented Issue title produces the expected branch type", () => {
   const prefixes = help.match(/\[\w+\]/g) ?? [];
   const untyped = issueDraftOf("Example", "Body");
+  assert.ok("reason" in untyped);
   assert.equal(untyped.reason, "issue-untyped");
-  assert.deepEqual(untyped.detail.match(/\[\w+\]/g).sort(), prefixes.sort());
-  const types = prefixes.map(prefix => [prefix, issueDraftOf(prefix + " Example", "Body")]);
+  assert.deepEqual(untyped.detail.match(/\[\w+\]/g)?.sort(), prefixes.toSorted());
+  const types = prefixes.values().map(prefix => [prefix, issueDraftOf(prefix + " Example", "Body")] as const);
   assert.deepEqual(Object.fromEntries(types), {
     "[Bug]": { type: "fix" },
     "[Feature]": { type: "feat" },

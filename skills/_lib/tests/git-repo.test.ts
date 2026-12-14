@@ -1,58 +1,50 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { git, treeHash } from "../gate_record.ts";
+import { gateLocation, git, treeHash } from "../gate_record.ts";
 import { withTempRepo } from "./_git-repo.ts";
 
-function readConfig(repo: string, key: string): string {
-  const result = spawnSync("git", ["-C", repo, "config", key], { encoding: "utf8" });
-  return result.status === 0 ? result.stdout.trim() : "";
-}
+test("helper repositories disable automatic GC and maintenance", () => {
+  withTempRepo(repo => {
+    assert.equal(git(["config", "gc.auto"], repo), "0");
+    assert.equal(git(["config", "maintenance.auto"], repo), "false");
+  });
+});
 
-test(
-  "a repository the helper creates answers 0 for gc.auto and false for maintenance.auto, " +
-    "read back through git config rather than from the helper's own constant",
-  () => {
-    withTempRepo((repo) => {
-      assert.equal(readConfig(repo, "gc.auto"), "0");
-      assert.equal(readConfig(repo, "maintenance.auto"), "false");
-    });
-  },
-);
+test("the helper removes the repository even when the body throws", () => {
+  let capturedRepo = "";
+  assert.throws(() => withTempRepo(repo => {
+    capturedRepo = repo;
+    throw new Error("body boom");
+  }), /body boom/);
+  assert.notEqual(capturedRepo, "");
+  assert.equal(existsSync(capturedRepo), false);
+});
 
-test(
-  "the helper removes the repository even when the body throws, and the path no longer " +
-    "exists afterwards",
-  () => {
-    let capturedRepo = "";
-    assert.throws(() => {
-      withTempRepo((repo) => {
-        capturedRepo = repo;
-        throw new Error("body boom");
-      });
-    }, /body boom/);
-    assert.notEqual(capturedRepo, "");
-    assert.equal(existsSync(capturedRepo), false);
-  },
-);
+test("a repository without the helper inherits gc.auto", () => {
+  const repo = mkdtempSync(join(tmpdir(), "git-repo-control-"));
+  try {
+    assert.equal(git(["init", "-q"], repo), "");
+    assert.notEqual(git(["config", "gc.auto"], repo), "0");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
 
-test(
-  "a repository created without the helper still answers the inherited gc.auto, " +
-    "so the assertion above is not vacuous",
-  () => {
-    const repo = mkdtempSync(join(tmpdir(), "git-repo-control-"));
-    try {
-      spawnSync("git", ["-C", repo, "init", "-q"], { encoding: "utf8" });
-      assert.notEqual(readConfig(repo, "gc.auto"), "0");
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
+test("gate paths from a subdirectory preserve spaces and embedded newlines", () => {
+  withTempRepo(repo => {
+    for (const name of ["two words", "two\nlines"]) {
+      const root = join(repo, name);
+      const nested = join(root, "nested");
+      mkdirSync(nested, { recursive: true });
+      assert.equal(git(["init", "-q"], root), "");
+      assert.deepEqual(gateLocation(nested), { root: realpathSync(root), dir: join(realpathSync(root), ".git", "agent-gate") });
     }
-  },
-);
+  });
+});
 
 test("a tracked ignored symlink belongs to the working tree even with a missing target", () => {
   withTempRepo(repo => {

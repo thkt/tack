@@ -1,26 +1,25 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
 import test from "node:test";
 import {
-  ISSUE,
   git,
   type Fixture,
+  assertSucceeded,
   outputOf,
   assertStopped,
+  publicationStop,
   worktreeOf,
-  launchPathOf,
   launchRecord,
   rewriteLaunch,
   lastReview,
   fakeRounds,
   roundCalls,
-  launchFile,
-  holdersOf,
+  assertUnlocked,
+  assertPublication,
   BRANCH,
   committed,
   PR_URL,
+  mismatchDetail,
   builtBodyAt,
   matchingPull,
   withPulls,
@@ -43,25 +42,19 @@ import {
 
 useLaunchFixture();
 
+const firstPull = (f: Fixture, extra: Record<string, unknown> = {}) =>
+  matchingPull(f, { body: expectedBody({ commit: headOf(f) }), ...extra });
+
 const forkPull = (f: Fixture): Record<string, unknown> =>
-  matchingPull(f, {
+  firstPull(f, {
     number: 10,
     html_url: "https://github.com/owner/repo/pull/10",
-    head: { ref: BRANCH, sha: git(worktreeOf(f), "rev-parse", "HEAD"), repo: { full_name: "fork/repo" } },
+    head: { ref: BRANCH, sha: headOf(f), repo: { full_name: "fork/repo" } },
   });
 
 const noPrDetail = `No open pull request of owner/repo uses the branch ${BRANCH}.`;
 
-const mismatchDetail = (names: string): string =>
-  `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}. Show the differences to a human. Do not overwrite or repost.`;
-
-function assertPublishedStops(f: Fixture, reason: string, next?: string): Record<string, unknown> {
-  const before = launchFile(f);
-  const out = assertStopped(published(f), reason, next);
-  assert.equal(out.action, "published");
-  assert.equal(launchFile(f), before, reason);
-  return out;
-}
+const assertPublishedStops = publicationStop("published");
 
 test("published on a committed worktree whose open draft pull request matches succeeds with the seventeen fields in order, appends one publication to launch.json, starts no claude, and keeps HEAD", () => {
   const f = publishedReady();
@@ -69,31 +62,12 @@ test("published on a committed worktree whose open draft pull request matches su
   fakeRounds(f, {});
   const before = launchRecord(worktree);
   const head = git(worktree, "rev-parse", "HEAD");
-  const digest = createHash("sha256").update(String(builtBodyAt(f, head))).digest("hex");
-  const result = published(f);
-  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  const out = outputOf(result);
+  const digest = sha256(String(builtBodyAt(f, head)));
+  const out = assertSucceeded(published(f));
   const at = String(out.at);
   assert.equal(new Date(at).toISOString(), at);
-  const fields = out;
-  assert.deepEqual(Object.entries(fields), [
-    ["action", "published"],
-    ["ok", true],
-    ["issue", ISSUE],
-    ["repository", "owner/repo"],
-    ["remote", "origin"],
-    ["base_branch", "main"],
-    ["branch", BRANCH],
-    ["base", before.base],
-    ["commit", head],
-    ["tree", lastReview(f).tree],
-    ["actor", "launch-test"],
-    ["number", 9],
-    ["url", PR_URL],
-    ["body_digest", digest],
-    ["at", at],
-    ["launch_file", launchPathOf(f)],
-  ]);
+  assertPublication(f, out, "published", head, before.base, { number: 9, url: PR_URL, body_digest: digest, at });
+  assertUnlocked(f);
   const after = launchRecord(worktree);
   assert.deepEqual(Object.keys(after), [...Object.keys(before), "publications"]);
   const record = { number: 9, url: PR_URL, commit: head, tree: lastReview(f).tree, base_branch: "main", actor: "launch-test", body_digest: digest, at };
@@ -102,12 +76,6 @@ test("published on a committed worktree whose open draft pull request matches su
   assert.deepEqual(Object.keys(stored), ["number", "url", "commit", "tree", "base_branch", "actor", "body_digest", "at"]);
   assert.deepEqual(roundCalls(f), []);
   assert.equal(git(worktree, "rev-parse", "HEAD"), head);
-});
-
-test("published leaves no file under launch-holders after it succeeds", () => {
-  const f = publishedReady();
-  assert.equal(published(f).status, 0);
-  assert.deepEqual(existsSync(holdersOf(f)) ? readdirSync(holdersOf(f)) : [], []);
 });
 
 test("published succeeding twice keeps two publications and leaves the first one unchanged", () => {
@@ -139,10 +107,10 @@ test("published stops with no-pr when no open pull request of the repository use
   const arrangements: ((f: Fixture) => unknown[])[] = [
     () => [],
     (f) => [forkPull(f)],
-    (f) => [matchingPull(f, { head: { ref: "feat/1-other-branch", sha: git(worktreeOf(f), "rev-parse", "HEAD"), repo: { full_name: "owner/repo" } } })],
+    (f) => [firstPull(f, { head: { ref: "feat/1-other-branch", sha: headOf(f), repo: { full_name: "owner/repo" } } })],
   ];
+  const f = committed();
   for (const pullsOf of arrangements) {
-    const f = committed();
     withPulls(f, pullsOf(f));
     const out = assertPublishedStops(f, "no-pr", "resume");
     assert.equal(out.detail, noPrDetail);
@@ -152,30 +120,30 @@ test("published stops with no-pr when no open pull request of the repository use
 test("published stops with several-prs naming the selected html_urls in list order, with unknown for one that is not a string", () => {
   const second = "https://github.com/owner/repo/pull/11";
   const f = committed();
-  withPulls(f, [matchingPull(f), forkPull(f), matchingPull(f, { number: 11, html_url: second })]);
+  withPulls(f, [firstPull(f), forkPull(f), firstPull(f, { number: 11, html_url: second })]);
   assert.equal(
     assertPublishedStops(f, "several-prs").detail,
     `2 open pull requests of owner/repo use the branch ${BRANCH}: ${PR_URL}, ${second}.`,
   );
-  const missing = committed();
-  withPulls(missing, [matchingPull(missing), matchingPull(missing, { number: 11, html_url: undefined })]);
+  withPulls(f, [firstPull(f), firstPull(f, { number: 11, html_url: undefined })]);
   assert.equal(
-    assertPublishedStops(missing, "several-prs").detail,
+    assertPublishedStops(f, "several-prs").detail,
     `2 open pull requests of owner/repo use the branch ${BRANCH}: ${PR_URL}, unknown.`,
   );
 });
 
-test("published stops with pulls-unreadable when the one selected pull request lacks a positive integer number or a non-empty html_url", () => {
-  const changes: Record<string, unknown>[] = [{ number: undefined }, { number: 0 }, { html_url: "" }, { html_url: "  " }];
+test("published stops with pulls-unreadable when the one selected pull request lacks a positive safe integer number or a non-empty html_url", () => {
+  const changes: Record<string, unknown>[] = [{ number: undefined }, { number: 0 }, { number: Number.MAX_SAFE_INTEGER + 1 }, { html_url: "" }, { html_url: "  " }];
+  const f = committed();
   for (const change of changes) {
-    const f = committed();
-    withPulls(f, [matchingPull(f, change)]);
+    withPulls(f, [firstPull(f, change)]);
     assert.equal(assertPublishedStops(f, "pulls-unreadable").detail, PULL_UNREADABLE_DETAIL, JSON.stringify(change));
   }
 });
 
 test("published stops with pr-mismatch naming only the one field that differs", () => {
   const cases: [string, Record<string, unknown>][] = [
+    ["state", { state: "closed" }],
     ["draft", { draft: false }],
     ["draft", { draft: undefined }],
     ["author", { user: { login: "someone-else" } }],
@@ -183,9 +151,9 @@ test("published stops with pr-mismatch naming only the one field that differs", 
     ["base", { base: { ref: "develop", repo: { full_name: "owner/repo" } } }],
     ["base", { base: { ref: "main", repo: { full_name: "other/repo" } } }],
   ];
+  const f = committed();
   for (const [name, change] of cases) {
-    const f = committed();
-    withPulls(f, [matchingPull(f, change)]);
+    withPulls(f, [firstPull(f, change)]);
     assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail(name), JSON.stringify(change));
   }
 });
@@ -193,7 +161,7 @@ test("published stops with pr-mismatch naming only the one field that differs", 
 test("published names every differing field as draft, author, head, base in that order", () => {
   const f = committed();
   withPulls(f, [
-    matchingPull(f, {
+    firstPull(f, {
       draft: false,
       user: { login: "someone-else" },
       head: { ref: BRANCH, sha: "0".repeat(40), repo: { full_name: "owner/repo" } },
@@ -209,7 +177,7 @@ const notPushedDetail = (published: string, head: string): string =>
 test("published on a pushed stacked commit appends a second publication for HEAD and keeps the first one unchanged", () => {
   const { f } = stacked();
   const [first] = publicationsOf(f);
-  const head = git(worktreeOf(f), "rev-parse", "HEAD");
+  const head = headOf(f);
   withPulls(f, [matchingPull(f)]);
   const result = published(f);
   assert.equal(result.status, 0, result.stdout);
@@ -222,7 +190,7 @@ test("published on a pushed stacked commit appends a second publication for HEAD
 
 test("published on a stacked commit stops with not-pushed and keeps launch.json when the pull request head is still the published commit, even when the pull request is not a draft", () => {
   const { f, published } = stacked();
-  const head = git(worktreeOf(f), "rev-parse", "HEAD");
+  const head = headOf(f);
   for (const extra of [{}, { draft: false }]) {
     withPulls(f, [pullWithHead(f, published, extra)]);
     assert.equal(assertPublishedStops(f, "not-pushed").detail, notPushedDetail(published, head), JSON.stringify(extra));

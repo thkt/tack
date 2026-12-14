@@ -1,6 +1,6 @@
 /// <reference types="node" />
-import { recoverWith, objectOf, outputOf, type Problem } from "./launch-state.ts";
-import { introducedMatches, type Judgment, type Match, runProof } from "./proof.ts";
+import { recoverWith, objectOf, type Problem } from "./launch-state.ts";
+import { introducedMatches, isTestName, type Judgment, type Match, runProof } from "./proof.ts";
 import { diffOf, type Found, pathOfHeader, splitByScope } from "./scope.ts";
 import { type ProofField, proofOf } from "./treatments.ts";
 
@@ -19,28 +19,29 @@ const IGNORE_MARK = "ast-grep-ignore";
 const COMMENT_STARTS = /\/\/|\/\*|#/;
 const SCANNER_FILES = [".ignore", "sgconfig.yml", "sgconfig.yaml", ".gitattributes"];
 
-const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
-
 const commentsIgnore = (text: string): boolean => {
   const at = text.lastIndexOf(IGNORE_MARK);
   return at >= 0 && COMMENT_STARTS.test(text.slice(0, at));
 };
-
-const mayIgnoreMatches = (name: string): boolean => !name.includes(".test.") && !name.includes(".spec.") && !name.endsWith(".md");
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
 const suppressionsIn = (diff: string): string[] => {
   const found: string[] = [];
   let path = "";
+  let checkIgnore = true;
+  let bunfig = false;
   let inHunk = false;
   let oldLine = 0;
   let newLine = 0;
   for (const line of diff.split("\n")) {
     if (line.startsWith("diff --git ")) {
       path = pathOfHeader(line);
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      checkIgnore = !isTestName(name) && !name.endsWith(".md");
+      bunfig = name === "bunfig.toml";
       inHunk = false;
-      if (SCANNER_FILES.includes(nameOf(path))) found.push(`${path} was added, changed, or deleted`);
+      if (SCANNER_FILES.includes(name)) found.push(`${path} was added, changed, or deleted`);
       continue;
     }
     const hunk = HUNK.exec(line);
@@ -51,15 +52,14 @@ const suppressionsIn = (diff: string): string[] => {
       continue;
     }
     if (!inHunk) continue;
-    const name = nameOf(path);
     const text = line.slice(1);
     if (line.startsWith("+")) {
-      if ((mayIgnoreMatches(name) && commentsIgnore(text)) || (name === "bunfig.toml" && text.includes("preload"))) {
+      if ((checkIgnore && commentsIgnore(text)) || (bunfig && text.includes("preload"))) {
         found.push(`${path}:${newLine} added ${JSON.stringify(text)}`);
       }
       newLine += 1;
     } else if (line.startsWith("-")) {
-      if (name === "bunfig.toml" && text.includes("preload")) found.push(`${path}:${oldLine} removed ${JSON.stringify(text)}`);
+      if (bunfig && text.includes("preload")) found.push(`${path}:${oldLine} removed ${JSON.stringify(text)}`);
       oldLine += 1;
     }
   }
@@ -71,13 +71,8 @@ export const suppressionOf = (root: string, earlier: unknown, now: string): Prob
     return { reason: "suppression-unchecked", detail: "The last review round records no tree, so launch.ts cannot read what changed after it." };
   }
   const diff = diffOf(root, earlier, now);
-  if (diff.status !== 0) {
-    return {
-      reason: "suppression-unchecked",
-      detail: `git diff from the tree ${earlier} of the last review round to the current tree ${now} did not exit with 0: ${outputOf(diff)}`,
-    };
-  }
-  const found = suppressionsIn(diff.stdout);
+  if (typeof diff !== "string") return { reason: "suppression-unchecked", detail: diff.failed };
+  const found = suppressionsIn(diff);
   if (found.length === 0) return null;
   return {
     reason: "proof-suppressed",
@@ -130,7 +125,7 @@ export const recheckOf = async (entry: Record<string, unknown>, now: Judgment, s
       return { key, state: "unrunnable", current: now, reason: `launch.ts could not find the changed lines and the functions that contain them: ${found.failed}` };
     }
     const split = splitByScope(found.scope, matches);
-    const required = new Set([...split.in_scope, ...introducedMatches(base, matches)]);
+    const required = new Set(Iterator.concat(split.in_scope, introducedMatches(base, matches)));
     const remaining = matches.filter(match => required.has(match));
     if (remaining.length === 0) return { key, state: "fixed", current: now, reason: IN_SCOPE_GONE, ...split };
     return { key, state: "open", current: now, reason: inScopeSentence(remaining), ...split };
@@ -141,11 +136,8 @@ export const recheckOf = async (entry: Record<string, unknown>, now: Judgment, s
   return { key, state: "open", current: now, reason: remainingSentence(remaining) };
 };
 
-export const recheckAll = async (root: string, tree: string, entries: Record<string, unknown>[], scope: () => Promise<Found>): Promise<Recheck[]> => {
-  const rechecks: Recheck[] = [];
-  for (const entry of entries) {
+export const recheckAll = (root: string, tree: string, entries: Record<string, unknown>[], scope: () => Promise<Found>): Promise<Recheck[]> =>
+  Array.fromAsync(entries, async entry => {
     const now = await runProof(root, tree, proofOf(entry.proof as ProofField));
-    rechecks.push(await recheckOf(entry, now, scope));
-  }
-  return rechecks;
-};
+    return recheckOf(entry, now, scope);
+  });

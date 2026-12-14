@@ -1,13 +1,32 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { TestContext } from "node:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { before, after, type TestContext } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { endAll, runClaudeOnce } from "../scripts/claude-child.ts";
+import { type ChildRun, endAll, runClaudeOnce } from "../scripts/claude-child.ts";
 import { runCodexOnce } from "../scripts/codex-child.ts";
 import { runAgyOnce } from "../scripts/agy-child.ts";
-import { waitFor } from "./_launch-fixture.ts";
+import { type Fixture, implementRecordOf, isRunning as isAlive, killPids, pidsIn, spawnLaunch, waitFor, worktreeOf } from "./_launch-fixture.ts";
+
+export function checkSessionCleanup() {
+  let previous: string | undefined;
+  let dir: string;
+  before(() => {
+    previous = process.env.TMPDIR;
+    dir = mkdtempSync(join(tmpdir(), "session-test-"));
+    process.env.TMPDIR = dir;
+  });
+  after(() => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    try {
+      assert.deepEqual(readdirSync(dir).filter(name => /^(claude|agy|codex|session|missed-grandchild|launch-codex-schema)-/.test(name)), []);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 export const skipIfPsUnavailable = (context: TestContext): boolean => {
   const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="]);
@@ -21,14 +40,59 @@ const grandchild = require("node:child_process").spawn(process.execPath, ["-e", 
 require("node:fs").writeFileSync(${JSON.stringify(file)}, String(grandchild.pid));
 `;
 
-export const isAlive = (pid: number): boolean => {
+export { isAlive };
+
+type Command = "agy" | "codex";
+const providers = { agy: runAgyOnce, codex: runCodexOnce };
+
+export const withProvider = async <T>(command: Command, script: string, body: (dir: string) => Promise<T>): Promise<T> => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `${command}-`)));
+  const before = process.env.PATH;
   try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+    writeFileSync(join(dir, command), `#!/usr/bin/env bun\nconst fs = require("node:fs");\n${script}`, { mode: 0o755 });
+    process.env.PATH = `${dir}:${before}`;
+    return await body(dir);
+  } finally {
+    process.env.PATH = before;
+    rmSync(dir, { recursive: true, force: true });
   }
 };
+
+type Call = { argv: string[]; stdin: string; cwd: string; schema: unknown; dir: string };
+
+export const callsFor = (command: Command) => (extra: Partial<ChildRun>): Promise<Call> =>
+  withProvider(command, `
+const argv = process.argv.slice(2);
+const at = argv.indexOf("--output-schema");
+const schema = at < 0 ? null : JSON.parse(fs.readFileSync(argv[at + 1], "utf8"));
+fs.writeFileSync("call.json", JSON.stringify({ argv, stdin: fs.readFileSync(0, "utf8"), cwd: process.cwd(), schema }));
+`, async dir => {
+    const outcome = await providers[command]({ prompt: "the prompt", model: undefined, effort: undefined, schema: undefined, cwd: dir, timeoutMs: 60_000, ...extra });
+    assert.equal(outcome.code, 0, outcome.stderr);
+    return { ...JSON.parse(readFileSync(join(dir, "call.json"), "utf8")), dir };
+  });
+
+export const checkSessionId = (command: Command, first: unknown[], later: unknown, expected: string) =>
+  withProvider(command, `
+fs.readFileSync(0, "utf8");
+for (const event of ${JSON.stringify(first)}) console.log(JSON.stringify(event));
+const until = Date.now() + 10000;
+while (!fs.existsSync("seen") && Date.now() < until) Bun.sleepSync(20);
+console.log(${JSON.stringify(JSON.stringify(later))});
+process.exit(fs.existsSync("seen") ? 0 : 7);
+`, async dir => {
+    const seen: string[] = [];
+    const outcome = await providers[command]({
+      prompt: "p", model: undefined, effort: undefined, schema: undefined, cwd: dir, timeoutMs: 60_000,
+      onSession: id => {
+        seen.push(id);
+        writeFileSync(join(dir, "seen"), "");
+      },
+    });
+    assert.equal(outcome.code, 0, outcome.stderr);
+    assert.deepEqual(seen, [expected]);
+    assert.equal(outcome.sessionError, undefined);
+  });
 
 const recordedPid = (file: string): number => {
   const pid = Number(readFileSync(file, "utf8"));
@@ -60,6 +124,35 @@ export async function waitForChildExit<T>(result: Promise<T>, command: string): 
   }
 }
 
+export async function checkImplementationExit(
+  f: Fixture, provider: "agy" | "codex", grandchild: string | undefined, expected: { interruptAfter: string } | { writeFailure: RegExp[] },
+) {
+  const pids = () => pidsIn(f, provider + "-hanging");
+  const { child, closed, output } = spawnLaunch(f, { action: "implement", worktree: worktreeOf(f), provider });
+  try {
+    if ("interruptAfter" in expected) {
+      const recorded = () => pids().length === 1 && implementRecordOf(f).session_id === expected.interruptAfter;
+      assert.ok(await waitFor(recorded, 20_000), `launch.json holds the session id while ${provider} still runs`);
+      child.kill("SIGTERM");
+      assert.equal((await waitForChildExit(closed, "launch.ts")).code, 143);
+    } else {
+      assert.ok(await waitFor(() => pids().length === 1, 20_000), `${provider} started and printed its pid`);
+    }
+    assert.ok(await waitFor(() => !pids().some(isAlive), 5_000), `${provider} ends within 5 seconds`);
+    if (grandchild) await assertGrandchildEnded(grandchild);
+    if ("writeFailure" in expected) {
+      assert.equal((await waitForChildExit(closed, "launch.ts")).code, 1);
+      const out = JSON.parse(output.stdout);
+      assert.equal(out.reason, "child-failed");
+      for (const pattern of expected.writeFailure) assert.match(out.detail, pattern);
+    }
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+    killPids(pids());
+    if (grandchild) cleanGrandchild(grandchild);
+  }
+}
+
 export const checkSessionStop = async (context: TestContext, command: "claude" | "codex" | "agy", stop: "timeout" | "endAll") => {
   if (skipIfPsUnavailable(context)) return;
   const dir = mkdtempSync(join(tmpdir(), "session-stop-"));
@@ -69,7 +162,7 @@ export const checkSessionStop = async (context: TestContext, command: "claude" |
   try {
     writeFileSync(join(dir, command), "#!/usr/bin/env bun\n" + spawnGrandchild(file) + "setTimeout(() => {}, 30000);", { mode: 0o755 });
     process.env.PATH = `${dir}:${before}`;
-    const run = { claude: runClaudeOnce, codex: runCodexOnce, agy: runAgyOnce }[command];
+    const run = { claude: runClaudeOnce, ...providers }[command];
     const result = run({
       prompt: "p", model: undefined, effort: undefined, schema: undefined, cwd: dir,
       timeoutMs: stop === "timeout" ? 1000 : 30000,

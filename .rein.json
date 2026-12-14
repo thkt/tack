@@ -1,6 +1,6 @@
 {
   "runner": "bun",
-  "testGlobs": ["skills/**/*.test.ts", "skills/**/*.test.js", "hooks/**/*.test.ts"],
+  "testGlobs": ["skills/**/*.test.ts", "hooks/**/*.test.ts"],
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
   "dependencies": [
     {
@@ -38,7 +38,7 @@
         "skills/implement/scripts/launch.ts",
         "README.md"
       ],
-      "tests": ["skills/implement/tests/workflow-contract.test.js"]
+      "tests": ["skills/implement/tests/workflow-contract.test.ts"]
     },
     {
       "inputs": ["skills/sweep/SKILL.md", "skills/sweep/scripts/inspect.ts"],

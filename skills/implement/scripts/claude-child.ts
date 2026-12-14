@@ -35,6 +35,7 @@ export interface ChildOutcome {
 
 const runningChildren = new Set<number>();
 export const endGroup = (pid: number, name: NodeJS.Signals) => {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return;
   try {
     process.kill(-pid, name);
   } catch {
@@ -42,32 +43,36 @@ export const endGroup = (pid: number, name: NodeJS.Signals) => {
 };
 export const sessionGroups = (listing: string, roots: Iterable<number>, launcherPid: number): Set<number> => {
   const groups = new Set(roots);
-  const pending = [...groups];
-  const children = new Map<number, { pid: number; group: number }[]>();
-  let launcherGroup = 0;
-  for (const line of listing.split("\n")) {
+  const pending = new Set(groups);
+  const rows = listing.split("\n").flatMap(line => {
     const row = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
-    if (!row) continue;
+    if (!row) return [];
     const [, pid, parent, group] = row.map(Number);
-    if (pid === launcherPid) launcherGroup = group;
-    const siblings = children.get(parent);
-    if (siblings) siblings.push({ pid, group });
-    else children.set(parent, [{ pid, group }]);
-  }
+    return [{ pid, parent, group }];
+  });
+  const launcherGroup = rows.findLast(({ pid }) => pid === launcherPid)?.group ?? 0;
+  const children = Map.groupBy(rows, row => row.parent);
   for (const parent of pending) {
-    for (const child of children.get(parent) ?? []) {
-      groups.add(child.group);
-      pending.push(child.pid);
+    for (const { pid, group } of children.get(parent) ?? []) {
+      groups.add(group);
+      pending.add(pid);
     }
-    children.delete(parent);
   }
   groups.delete(launcherGroup);
-  return new Set([...groups].filter((group) => group > 1));
+  return new Set(groups.values().filter((group) => group > 1));
 };
 
 const endSessions = (pids: Iterable<number>, name: NodeJS.Signals) => {
-  const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8" });
-  for (const group of sessionGroups(ps.status === 0 ? ps.stdout : "", pids, process.pid)) endGroup(group, name);
+  const roots = new Set(pids);
+  if (name === "SIGKILL") for (const pid of roots) endGroup(pid, "SIGSTOP");
+  try {
+    const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8", timeout: 2000, killSignal: "SIGKILL" });
+    if (ps.status === 0) {
+      for (const group of sessionGroups(ps.stdout, roots, process.pid)) if (!roots.has(group)) endGroup(group, name);
+    }
+  } finally {
+    for (const pid of roots) endGroup(pid, name);
+  }
 };
 
 export const endAll = () => {
@@ -103,7 +108,7 @@ const sandboxedSettingsOf = (given: Record<string, unknown>): Record<string, unk
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
-      network: { ...network, strictAllowlist: true, deniedDomains: [...new Set([...denied, ...GITHUB_HOSTS])] },
+      network: { ...network, strictAllowlist: true, deniedDomains: [...new Set(Iterator.concat(denied, GITHUB_HOSTS))] },
     },
   };
 };

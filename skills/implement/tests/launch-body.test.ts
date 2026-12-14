@@ -1,7 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
@@ -24,6 +23,7 @@ import {
   INDEPENDENT_REQUIRED,
   UNQUOTED,
   rewriteLaunch,
+  rewriteReview,
   REJECTED,
   REPAIR_REPLY,
   EDIT_FILE,
@@ -37,7 +37,7 @@ import {
   fakeRounds,
   roundCalls,
   launchFile,
-  holdersOf,
+  assertUnlocked,
   BRANCH,
   acceptedWithChanges,
   launchRecord,
@@ -49,7 +49,9 @@ import {
   headOf,
   bodyText,
   rewriteLastIndependent,
+  reused,
   useLaunchFixture,
+  sha256,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -74,7 +76,7 @@ test("body on an accepted and committed worktree returns the exact body and its 
     ["commit", head],
     ["tree", lastReview(f).tree],
     ["body", text],
-    ["body_digest", createHash("sha256").update(text).digest("hex")],
+    ["body_digest", sha256(text)],
     ["media", []],
     ["launch_file", launchPathOf(f)],
   ]);
@@ -83,7 +85,7 @@ test("body on an accepted and committed worktree returns the exact body and its 
   assert.deepEqual(roundCalls(f), []);
   assert.equal(launchFile(f), before);
   assert.equal(headOf(f), head);
-  assert.deepEqual(existsSync(holdersOf(f)) ? readdirSync(holdersOf(f)) : [], []);
+  assertUnlocked(f);
 });
 
 test("body names no local check or CI check name, whatever check and ciChecks the base .dotagents.json sets", () => {
@@ -131,25 +133,13 @@ test("body omits optional treatments and failure reasons", () => {
   const failed = { verdict: "fails", output: "" };
   rewriteLastIndependent(f, (independent) => ({
     ...independent,
-    findings: [1, 2, 3, 4].map((n) => ({ ...UNQUOTED, ...CONCERN, condition: `c${n}` })),
+    findings: [1, 2, 3, 4, 5].map((n) => ({ ...UNQUOTED, ...CONCERN, condition: `c${n}` })),
     treatments: [
+      { treatment: "scope-unrunnable", quote_valid: false, current: failed, base: failed, scope_reason: `git diff failed:\nfatal: bad object\r\n${worktreeOf(f)}/a.ts` },
       { treatment: "current-unrunnable", quote_valid: false, current: unrunnable("not-bun"), base: null },
       { treatment: "base-unrunnable", quote_valid: false, current: failed, base: unrunnable("install") },
       { treatment: "fails-on-both", quote_valid: false, current: failed, base: failed },
       { treatment: "proven", quote_valid: false, current: failed, base: { verdict: "passes", output: "" } },
-    ],
-  }));
-  assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
-});
-
-test("body omits scope failures", () => {
-  const f = committed();
-  const failed = { verdict: "fails", output: "" };
-  rewriteLastIndependent(f, (independent) => ({
-    ...independent,
-    findings: [{ ...UNQUOTED, ...CONCERN, condition: "c1" }],
-    treatments: [
-      { treatment: "scope-unrunnable", quote_valid: false, current: failed, base: failed, scope_reason: `git diff failed:\nfatal: bad object\r\n${worktreeOf(f)}/a.ts` },
     ],
   }));
   assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
@@ -163,7 +153,7 @@ function uncommittedAfterReview(): Fixture {
   return f;
 }
 
-function acceptedAfterRepair(roundOne: Record<string, Step> = REJECTED): Fixture {
+const acceptedAfterRepair = reused("acceptedAfterRepair", (roundOne: Record<string, Step> = REJECTED): Fixture => {
   const f = implemented();
   fakeReviewer(f, roundOne);
   assert.equal(reviewOut(f).verdict, "rejected");
@@ -175,7 +165,18 @@ function acceptedAfterRepair(roundOne: Record<string, Step> = REJECTED): Fixture
   });
   assert.equal(reviewOut(f).verdict, "accepted");
   return f;
+});
+
+function assertFindings(f: Fixture, findings: string[]): string {
+  const text = bodyText(f);
+  assert.equal(text, expectedBody({ commit: headOf(f), findings }));
+  return text;
 }
+
+const repairedFindings = (basis = "quoted") => [
+  `- reported by self / ${basis} / fixed: ind-2 saw 1-self-1 fixed`,
+  `- reported by independent / ${basis} / withdrawn: ind-2 saw 1-independent-1 withdrawn`,
+];
 
 test("body lists the required findings in the order their keys first appear, with the original side and the first matching judgment in the latest independent review", () => {
   const f = acceptedAfterRepair();
@@ -183,35 +184,16 @@ test("body lists the required findings in the order their keys first appear, wit
     ...independent,
     previous: [...(independent.previous as unknown[]), { key: "1-self-1", state: "open", reason: "later duplicate" }],
   }));
-  assert.equal(
-    bodyText(f),
-    expectedBody({
-      commit: headOf(f),
-      findings: [
-        "- reported by self / quoted / fixed: ind-2 saw 1-self-1 fixed",
-        "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
-      ],
-    }),
-  );
+  assertFindings(f, repairedFindings());
 });
 
 test("body labels a required finding of a record without basis as review", () => {
   const f = acceptedAfterRepair();
-  rewriteLaunch(f, (stored) => {
-    const [first, ...rest] = stored.reviews as Record<string, unknown>[];
+  rewriteReview(f, 0, (first) => {
     const required = (first.required as Record<string, unknown>[]).map(({ basis: _, ...entry }) => entry);
-    return { ...stored, reviews: [{ ...first, required }, ...rest] };
+    return { ...first, required };
   });
-  assert.equal(
-    bodyText(f),
-    expectedBody({
-      commit: headOf(f),
-      findings: [
-        "- reported by self / review / fixed: ind-2 saw 1-self-1 fixed",
-        "- reported by independent / review / withdrawn: ind-2 saw 1-independent-1 withdrawn",
-      ],
-    }),
-  );
+  assertFindings(f, repairedFindings("review"));
 });
 
 test("body includes required fixes and omits their out-of-scope matches", () => {
@@ -220,23 +202,16 @@ test("body includes required fixes and omits their out-of-scope matches", () => 
     { file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 },
     { file: "ü/é.ts", text: "console.log(1)", line: 4, end_line: 4 },
   ];
-  rewriteLaunch(f, (stored) => {
-    const [first, ...rest] = stored.reviews as Record<string, unknown>[];
+  rewriteReview(f, 0, (first) => {
     const required = (first.required as Record<string, unknown>[]).map((entry) =>
       entry.key === "1-self-1" ? { ...entry, basis: "in-scope", in_scope: [{ file: "b.ts", text: "console.log(1)", line: 2, end_line: 2 }], out_of_scope: outOfScope } : entry,
     );
-    return { ...stored, reviews: [{ ...first, required }, ...rest] };
+    return { ...first, required };
   });
-  assert.equal(
-    bodyText(f),
-    expectedBody({
-      commit: headOf(f),
-      findings: [
-        "- reported by self / in-scope / fixed: ind-2 saw 1-self-1 fixed",
-        "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
-      ],
-    }),
-  );
+  assertFindings(f, [
+    "- reported by self / in-scope / fixed: ind-2 saw 1-self-1 fixed",
+    "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
+  ]);
 });
 
 test("body keeps the recheck result and omits the moved out-of-scope match", () => {
@@ -264,27 +239,19 @@ test("body omits the worktree path of a required finding's judgment reason and q
       judgment.key === "1-self-1" ? { ...judgment, reason: `${worktreeOf(f)}/a.ts pings @someone about #7` } : judgment,
     ),
   }));
-  const text = bodyText(f);
-  assert.equal(
-    text,
-    expectedBody({
-      commit: headOf(f),
-      findings: [
-        "- reported by self / quoted / fixed: (internal path omitted) pings `@someone` about `#7`",
-        "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
-      ],
-    }),
-  );
+  const text = assertFindings(f, [
+    "- reported by self / quoted / fixed: (internal path omitted) pings `@someone` about `#7`",
+    "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
+  ]);
   assert.ok(!text.includes(worktreeOf(f)), text);
 });
 
 const withOutOfScope = (f: Fixture, change: Record<string, unknown>): void =>
-  rewriteLaunch(f, (stored) => {
-    const [first, ...rest] = stored.reviews as Record<string, unknown>[];
+  rewriteReview(f, 0, (first) => {
     const required = (first.required as Record<string, unknown>[]).map((entry) =>
       entry.key === "1-self-1" ? { ...entry, basis: "in-scope", in_scope: [], ...change } : entry,
     );
-    return { ...stored, reviews: [{ ...first, required }, ...rest] };
+    return { ...first, required };
   });
 
 test("body leaves the out-of-scope problem and match out of the public judgment", () => {
@@ -308,13 +275,7 @@ test("body omits the worktree path of an out-of-scope match's text", () => {
 
 test("body adds no out-of-scope concern for an in-scope finding whose out_of_scope is empty", () => {
   const f = acceptedAfterRepair();
-  rewriteLaunch(f, (stored) => {
-    const [first, ...rest] = stored.reviews as Record<string, unknown>[];
-    const required = (first.required as Record<string, unknown>[]).map((entry) =>
-      entry.key === "1-self-1" ? { ...entry, basis: "in-scope", in_scope: [{ file: "b.ts", text: "x", line: 2, end_line: 2 }], out_of_scope: [] } : entry,
-    );
-    return { ...stored, reviews: [{ ...first, required }, ...rest] };
-  });
+  withOutOfScope(f, { in_scope: [{ file: "b.ts", text: "x", line: 2, end_line: 2 }], out_of_scope: [] });
   assert.ok(!bodyText(f).includes("out of scope"));
 });
 
@@ -326,25 +287,13 @@ test("body uses the problem of a required finding whose judgment reason is only 
       judgment.key === "1-self-1" ? { ...judgment, reason: " \n " } : judgment,
     ),
   }));
-  assert.equal(
-    bodyText(f),
-    expectedBody({
-      commit: headOf(f),
-      findings: ["- reported by self / quoted / fixed: p1", "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn"],
-    }),
-  );
+  assertFindings(f, ["- reported by self / quoted / fixed: p1", "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn"]);
 });
 
 test("body marks a required finding that no round judged as unjudged with its problem, and still writes the body", () => {
   const f = acceptedAfterRepair();
   rewriteLastIndependent(f, (independent) => ({ ...independent, previous: [] }));
-  assert.equal(
-    bodyText(f),
-    expectedBody({
-      commit: headOf(f),
-      findings: ["- reported by self / quoted / unjudged: p1", "- reported by independent / quoted / unjudged: p3"],
-    }),
-  );
+  assertFindings(f, ["- reported by self / quoted / unjudged: p1", "- reported by independent / quoted / unjudged: p3"]);
 });
 
 test("body leaves out an optional finding that only an earlier round reported", () => {
@@ -352,110 +301,42 @@ test("body leaves out an optional finding that only an earlier round reported", 
     ...REJECTED,
     independent: { reply: shaped("ind-1", [INDEPENDENT_REQUIRED, { ...UNQUOTED, location: "", condition: "c6", problem: "p6", action: "a6" }]) },
   });
-  assert.equal(
-    bodyText(f),
-    expectedBody({
-      commit: headOf(f),
-      findings: [
-        "- reported by self / quoted / fixed: ind-2 saw 1-self-1 fixed",
-        "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
-      ],
-    }),
-  );
+  assertFindings(f, repairedFindings());
 });
 
-test("body replaces paths under the worktree and the repo root, file:///, ~/, and drive paths with the omission text, and keeps a path that only shares a prefix or follows a letter", () => {
-  const f = committed();
-  const omitted = "(internal path omitted)";
-  const code = [
-    `${worktreeOf(f)}/a.ts:1`,
-    `${f.repo}/README.md`,
-    "file:///tmp/x",
-    "~/notes.md",
-    "C:\\dir\\x",
-    `${f.repo}-other/x`,
-    "a~/b",
-    "xC:\\dir\\x",
-  ].join(" ");
-  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
-  const expected = [omitted, omitted, omitted, omitted, omitted, `${f.repo}-other/x`, "a~/b", "xC:\\dir\\x"].join(" ");
-  assert.equal(bodyText(f, { HOME: homeOf(f) }), expectedBody({ commit: headOf(f), code: expected }));
-});
+const omitted = "(internal path omitted)";
+type PathCase = [string, (repo: string, worktree: string, home: string) => [string, string?, string?]];
 
-test("body replaces the worktree and the repo root after a colon, a letter, and a slash with the omission text", () => {
-  const f = committed();
-  const worktree = worktreeOf(f);
-  const code = [
-    `PATH=/usr/bin:${worktree}/bin`,
-    `cwd:${f.repo}/a.ts`,
-    `file:${worktree}/a.ts`,
-    `file://${worktree}/a.ts`,
-    `vscode://file${worktree}/a.ts`,
-  ].join(" ");
-  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
-  const expected = [
-    "PATH=/usr/bin:(internal path omitted)",
-    "cwd:(internal path omitted)",
-    "file:(internal path omitted)",
-    "file://(internal path omitted)",
-    "vscode://file(internal path omitted)",
-  ].join(" ");
-  const text = bodyText(f, { HOME: homeOf(f) });
-  assert.equal(text, expectedBody({ commit: headOf(f), code: expected }));
-  assert.ok(!text.includes(f.repo), text);
-});
+const pathCases: PathCase[] = [
+  ["omits local paths but keeps prefix matches and paths after letters", (repo, tree) => [
+    `${tree}/a.ts:1 ${repo}/README.md file:///tmp/x ~/notes.md C:\\dir\\x ${repo}-other/x a~/b xC:\\dir\\x`,
+    `${omitted} ${omitted} ${omitted} ${omitted} ${omitted} ${repo}-other/x a~/b xC:\\dir\\x`,
+  ]],
+  ["omits repository and worktree paths after colons and slashes", (repo, tree) => [
+    `PATH=/usr/bin:${tree}/bin cwd:${repo}/a.ts file:${tree}/a.ts file://${tree}/a.ts vscode://file${tree}/a.ts`,
+    `PATH=/usr/bin:${omitted} cwd:${omitted} file:${omitted} file://${omitted} vscode://file${omitted}`,
+  ]],
+  ["omits HOME at a word boundary but keeps prefixes and URLs", (_, __, home) => [
+    `${home}/.claude/skills/x.md see:${home}/.bun/cache ${home}-other/x app${home}/layout.tsx https://example.com${home}/x`,
+    `${omitted} see:${omitted} ${home}-other/x app${home}/layout.tsx https://example.com${home}/x`,
+  ]],
+  ["keeps HOME after a slash", (_, __, home) => [`https://example.com/${home}/x`]],
+  ["keeps absolute paths when HOME is root", () => ["see /etc/hosts", undefined, "/"]],
+  ["keeps ~/ and a drive path after a colon", () => ["PATH=a:~/bin cwd:C:\\dir"]],
+  ["keeps the repository prefix followed by a dot", repo => [`${repo}.bak/x`]],
+  ["keeps the repository prefix followed by a digit", repo => [`${repo}2/x`]],
+  ["omits HOME with a trailing slash", (_, __, home) => [`${home}/.claude/skills/x.md`, omitted, `${home}/`]],
+];
 
-test("body replaces a path under HOME at the start and after a colon, and keeps one that only shares a prefix or follows a letter", () => {
-  const f = committed();
-  const home = homeOf(f);
-  const code = [`${home}/.claude/skills/x.md`, `see:${home}/.bun/cache`, `${home}-other/x`, `app${home}/layout.tsx`, `https://example.com${home}/x`].join(" ");
-  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
-  const expected = ["(internal path omitted)", "see:(internal path omitted)", `${home}-other/x`, `app${home}/layout.tsx`, `https://example.com${home}/x`].join(" ");
-  assert.equal(bodyText(f, { HOME: home }), expectedBody({ commit: headOf(f), code: expected }));
-});
-
-test("body keeps a path under HOME that follows a slash", () => {
-  const f = committed();
-  const home = homeOf(f);
-  const code = `https://example.com/${home}/x`;
-  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
-  assert.equal(bodyText(f, { HOME: home }), expectedBody({ commit: headOf(f), code }));
-});
-
-test("body keeps an absolute path when HOME is the root directory", () => {
-  const f = committed();
-  const code = "see /etc/hosts";
-  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
-  assert.equal(bodyText(f, { HOME: "/" }), expectedBody({ commit: headOf(f), code }));
-});
-
-test("body keeps ~/ and a drive path that follow a colon", () => {
-  const f = committed();
-  const code = "PATH=a:~/bin cwd:C:\\dir";
-  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
-  assert.equal(bodyText(f, { HOME: homeOf(f) }), expectedBody({ commit: headOf(f), code }));
-});
-
-test("body keeps a path that extends the repo root with a dot", () => {
-  const f = committed();
-  const code = `${f.repo}.bak/x`;
-  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
-  assert.equal(bodyText(f, { HOME: homeOf(f) }), expectedBody({ commit: headOf(f), code }));
-});
-
-test("body keeps a path that extends the repo root with a digit", () => {
-  const f = committed();
-  const code = `${f.repo}2/x`;
-  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
-  assert.equal(bodyText(f, { HOME: homeOf(f) }), expectedBody({ commit: headOf(f), code }));
-});
-
-test("body replaces a path under HOME that ends with a slash", () => {
-  const f = committed();
-  const home = homeOf(f);
-  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code: `${home}/.claude/skills/x.md` } }));
-  assert.equal(bodyText(f, { HOME: `${home}/` }), expectedBody({ commit: headOf(f), code: "(internal path omitted)" }));
-});
+for (const [label, paths] of pathCases) {
+  test(`body ${label}`, () => {
+    const f = committed();
+    const home = homeOf(f);
+    const [code, expected = code, HOME = home] = paths(f.repo, worktreeOf(f), home);
+    rewriteLastIndependent(f, independent => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
+    assert.equal(bodyText(f, { HOME }), expectedBody({ commit: headOf(f), code: expected }));
+  });
+}
 
 test("body quotes a mention, an Issue number, and a reference to an Issue of another repository from every review text as code, keeps the mention inside a URL and an email address, and leaves the Closes line as it is", () => {
   const f = committed();
@@ -543,12 +424,10 @@ test("body succeeds on the published commit and on a commit stacked on it, with 
 });
 
 const withRechecks = (f: Fixture, rechecks: Record<string, unknown>[], keptPrevious: string[]): void =>
-  rewriteLaunch(f, (stored) => {
-    const reviews = stored.reviews as Record<string, unknown>[];
-    const last = reviews[reviews.length - 1];
+  rewriteReview(f, -1, (last) => {
     const independent = last.independent as Record<string, unknown>;
     const previous = (independent.previous as Record<string, unknown>[]).filter((judgment) => keptPrevious.includes(String(judgment.key)));
-    return { ...stored, reviews: [...reviews.slice(0, -1), { ...last, rechecks, independent: { ...independent, previous } }] };
+    return { ...last, rechecks, independent: { ...independent, previous } };
   });
 
 test("body takes the state of a finding that launch.ts judged from rechecks and writes its problem followed by the recheck reason", () => {
@@ -561,26 +440,11 @@ test("body takes the state of a finding that launch.ts judged from rechecks and 
     ],
     [],
   );
-  assert.equal(
-    bodyText(f),
-    expectedBody({
-      commit: headOf(f),
-      findings: ["- reported by self / quoted / fixed: p1 proof passes now.", "- reported by independent / quoted / open: p3 proof still fails."],
-    }),
-  );
+  assertFindings(f, ["- reported by self / quoted / fixed: p1 proof passes now.", "- reported by independent / quoted / open: p3 proof still fails."]);
 });
 
 test("body ignores an unrunnable recheck and takes the state of that finding from the independent review of the same round", () => {
   const f = acceptedAfterRepair();
   withRechecks(f, [{ key: "1-self-1", state: "unrunnable", current: { verdict: "unrunnable", reason: "timeout", output: "" }, reason: "timeout" }], ["1-self-1", "1-independent-1"]);
-  assert.equal(
-    bodyText(f),
-    expectedBody({
-      commit: headOf(f),
-      findings: [
-        "- reported by self / quoted / fixed: ind-2 saw 1-self-1 fixed",
-        "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn",
-      ],
-    }),
-  );
+  assertFindings(f, repairedFindings());
 });

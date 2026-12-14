@@ -1,11 +1,13 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { treeHash } from "../../_lib/gate_record.ts";
 import {
   agreedAfterChange,
+  assertChildEnded,
+  BACKGROUND_CHILD,
   assertStopped,
   baseOf,
   BOTH_OPEN,
@@ -27,6 +29,7 @@ import {
   ISSUE,
   launchFile,
   launchRecord,
+  assertSucceeded,
   outputOf,
   prepare,
   publishable,
@@ -42,10 +45,14 @@ import {
   runLaunch,
   SESSION_CHANGE,
   SESSION_REPLY,
-  shaped,
+  CLEAN_REVIEWS,
+  implementAt,
+  headOf,
   type Turn,
   worktreeOf,
+  reused,
   useLaunchFixture,
+  logLines,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -54,7 +61,9 @@ const MANIFEST = `${JSON.stringify({ name: "target", private: true, scripts: { "
 
 const INSTALL = { npm: "ci", bun: "install" };
 
-const fakeRunner = (f: Fixture, runner: keyof typeof INSTALL): void => {
+const checking = reused("checking", (files: Record<string, string> = { "package.json": MANIFEST, "package-lock.json": "{}\n" }, runner: keyof typeof INSTALL = "npm", child = ""): Fixture => {
+  const f = fixture();
+  commitToBase(f, files);
   writeFileSync(
     join(f.bin, runner),
     `#!/bin/sh
@@ -63,32 +72,22 @@ ${runner === "bun" ? `[ "$1" = "run" ] || exec '${process.execPath}' "$@"\n` : "
 printf '%s\\n' "$*" >> "$LOGS/check-calls"
 n=$(wc -l < "$LOGS/check-calls" | tr -d ' ')
 code=$( [ -f "$LOGS/check-exits" ] && sed -n "\${n}p" "$LOGS/check-exits")
+${child}
 echo "check $n started"
 echo "lint error in src.ts on run $n" >&2
 exit \${code:-0}
 `,
     { mode: 0o755 },
   );
-};
+  assert.equal(prepare(f).status, 0);
+  return f;
+});
 
 const checkExits = (f: Fixture, codes: number[]): void => writeFileSync(join(f.logs, "check-exits"), codes.map((code) => `${code}\n`).join(""));
 
-const checkCalls = (f: Fixture): string[] =>
-  existsSync(join(f.logs, "check-calls")) ? readFileSync(join(f.logs, "check-calls"), "utf8").split("\n").filter(Boolean) : [];
-
-const checking = (files: Record<string, string> = { "package.json": MANIFEST, "package-lock.json": "{}\n" }, runner: keyof typeof INSTALL = "npm"): Fixture => {
-  const f = fixture();
-  commitToBase(f, files);
-  fakeRunner(f, runner);
-  assert.equal(prepare(f).status, 0);
-  return f;
-};
+const checkCalls = (f: Fixture) => logLines(f, "check-calls");
 
 const checksOf = (f: Fixture): Record<string, unknown>[] => launchRecord(worktreeOf(f)).checks as Record<string, unknown>[];
-
-const headOf = (f: Fixture, rev = "HEAD"): string => git(worktreeOf(f), "rev-parse", rev);
-
-const implementAt = (f: Fixture) => run(f, { action: "implement", worktree: worktreeOf(f) });
 
 const assertOneCommitOnBase = (f: Fixture): void => {
   assert.equal(headOf(f, "HEAD^"), baseOf(f));
@@ -96,21 +95,24 @@ const assertOneCommitOnBase = (f: Fixture): void => {
   assert.equal(git(worktreeOf(f), "status", "--porcelain"), "");
 };
 
-test("after a session that does not commit, launch.ts runs check:feedback with npm in the worktree and commits one commit on the base", () => {
-  const f = checking();
-  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  const result = implementAt(f);
-  assert.equal(result.status, 0, result.stdout);
-  assert.deepEqual(checkCalls(f), ["run check:feedback"]);
-  assert.equal(readFileSync(join(f.logs, "check-cwd"), "utf8").trim(), git(worktreeOf(f), "rev-parse", "--show-toplevel"));
-  assertOneCommitOnBase(f);
-  const [check] = checksOf(f);
-  assert.deepEqual(Object.keys(check).sort(), ["at", "exit_code", "log_tail", "n", "outcome", "tree"]);
-  assert.equal(check.n, 1);
-  assert.equal(check.outcome, "passed");
-  assert.equal(check.exit_code, 0);
-  assert.equal(check.tree, outputOf(result).tree);
-});
+for (const [runner, lock] of [["npm", "package-lock.json"], ["bun", "bun.lock"]] as const) {
+  test(`after a session that does not commit, ${runner} checks the worktree before one commit on the base`, async () => {
+    const f = checking({ "package.json": MANIFEST, [lock]: "{}\n" }, runner, BACKGROUND_CHILD);
+    fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+    const result = implementAt(f);
+    await assertChildEnded(f);
+    assert.equal(result.status, 0, result.stdout);
+    assert.deepEqual(checkCalls(f), ["run check:feedback"]);
+    assert.equal(readFileSync(join(f.logs, "check-cwd"), "utf8").trim(), git(worktreeOf(f), "rev-parse", "--show-toplevel"));
+    assertOneCommitOnBase(f);
+    const [check] = checksOf(f);
+    assert.deepEqual(Object.keys(check).sort(), ["at", "exit_code", "log_tail", "n", "outcome", "tree"]);
+    assert.equal(check.n, 1);
+    assert.equal(check.outcome, "passed");
+    assert.equal(check.exit_code, 0);
+    assert.equal(check.tree, outputOf(result).tree);
+  });
+}
 
 test("adding the missing lockfile during implementation enables the check on the new tree", () => {
   const f = checking({ "package.json": MANIFEST }, "bun");
@@ -120,16 +122,6 @@ test("adding the missing lockfile during implementation enables the check on the
   const [check] = checksOf(f);
   assert.equal(check.outcome, "passed");
   assert.equal(check.tree, headOf(f, "HEAD^{tree}"));
-});
-
-test("in a repository with bun.lock, launch.ts runs check:feedback with bun in the worktree and records a passed check", () => {
-  const f = checking({ "package.json": MANIFEST, "bun.lock": "{}\n" }, "bun");
-  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  const result = implementAt(f);
-  assert.equal(result.status, 0, result.stdout);
-  assert.deepEqual(checkCalls(f), ["run check:feedback"]);
-  assert.equal(readFileSync(join(f.logs, "check-cwd"), "utf8").trim(), git(worktreeOf(f), "rev-parse", "--show-toplevel"));
-  assert.equal(checksOf(f)[0].outcome, "passed");
 });
 
 test("when check:feedback exits non-zero, implement stops with check-failed, commits nothing, and records a failed check with the output tail", () => {
@@ -172,10 +164,8 @@ const CONTINUED: Turn = { edit: true, reply: { session_id: "s-1", result: "conti
 test("run calls continue after a failed check, and when the next check passes it commits, reviews, and completes", () => {
   const f = checking();
   checkExits(f, [1, 0]);
-  fakeRounds(f, { implement: [IMPLEMENTED], continue: [CONTINUED], self: [{ reply: shaped("self-1") }], independent: [{ reply: shaped("ind-1") }] });
-  const result = runLaunch(f);
-  assert.equal(result.status, 0, result.stdout);
-  const out = outputOf(result);
+  fakeRounds(f, { implement: [IMPLEMENTED], continue: [CONTINUED], ...CLEAN_REVIEWS });
+  const out = assertSucceeded(runLaunch(f));
   assert.equal(out.verdict, "accepted");
   assert.deepEqual(
     (out.steps as Record<string, unknown>[]).map(({ action, ok, reason }) => [action, ok, reason]),
@@ -193,8 +183,6 @@ test("run calls continue after a failed check, and when the next check passes it
   assertOneCommitOnBase(f);
 });
 
-const REVIEWS = { self: [{ reply: shaped("self-1") }], independent: [{ reply: shaped("ind-1") }] };
-
 const actionsOf = (out: Record<string, unknown>) => (out.steps as Record<string, unknown>[]).map(({ action }) => action);
 
 const assertWaiting = (f: Fixture, detail: unknown): void => {
@@ -210,7 +198,7 @@ const assertWaiting = (f: Fixture, detail: unknown): void => {
 };
 
 const retryAndReview = (f: Fixture): void => {
-  fakeRounds(f, { continue: [CONTINUED, CONTINUED], ...REVIEWS });
+  fakeRounds(f, { continue: [CONTINUED, CONTINUED], ...CLEAN_REVIEWS });
   const retry = continueWork(f);
   assert.equal(retry.status, 0, retry.stdout);
   assert.equal(checksOf(f).at(-1)?.outcome, "passed");
@@ -262,7 +250,7 @@ test("after agree, a failed reread check on the same tree gets an automatic corr
   failedContinue(f);
   agreedAfterChange(() => f);
   checkExits(f, [1, 2, 3, 0]);
-  fakeRounds(f, { reread: [{ reply: CONTINUED.reply }], continue: [CONTINUED, CONTINUED], ...REVIEWS });
+  fakeRounds(f, { reread: [{ reply: CONTINUED.reply }], continue: [CONTINUED, CONTINUED], ...CLEAN_REVIEWS });
   const out = outputOf(runLaunch(f));
   assert.deepEqual(actionsOf(out), ["reread", "continue", "review"]);
   assert.equal(out.verdict, "accepted");
@@ -308,29 +296,17 @@ for (const [path, edit, original] of [
 }
 
 test("in a repository without a check:feedback script or without a lockfile, launch.ts commits without running a check and writes no checks", () => {
-  const cases: [string, () => Fixture][] = [
-    ["no package.json", () => implemented()],
-    [
-      "no lockfile",
-      () => {
-        const f = checking({ "package.json": MANIFEST });
-        fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-        assert.equal(implementAt(f).status, 0);
-        return f;
-      },
-    ],
-    [
-      "no check:feedback script",
-      () => {
-        const f = checking({ "package.json": `${JSON.stringify({ scripts: { check: "exit 1" } })}\n`, "package-lock.json": "{}\n" });
-        fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-        assert.equal(implementAt(f).status, 0);
-        return f;
-      },
-    ],
+  const cases: [string, Record<string, string> | null][] = [
+    ["no package.json", null],
+    ["no lockfile", { "package.json": MANIFEST }],
+    ["no check:feedback script", { "package.json": '{"scripts":{"check":"exit 1"}}\n', "package-lock.json": "{}\n" }],
   ];
-  for (const [label, arrange] of cases) {
-    const f = arrange();
+  for (const [label, files] of cases) {
+    const f = files ? checking(files) : implemented();
+    if (files) {
+      fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+      assert.equal(implementAt(f).status, 0, label);
+    }
     assert.equal(Object.hasOwn(launchRecord(worktreeOf(f)), "checks"), false, label);
     assert.deepEqual(checkCalls(f), [], label);
     assertOneCommitOnBase(f);
@@ -379,3 +355,31 @@ test("a passed check with a nonzero exit code cannot skip verification on the sa
   assert.equal(retried.tree, passed.tree);
   assert.equal(retried.exit_code, 2);
 });
+
+for (const lock of ["untracked", "staged", "committed"]) {
+  test(`reread removing the only ${lock} lockfile change preserves the failed check across resumes`, () => {
+    const f = fixture();
+    const committed = lock === "committed";
+    const command = committed ? "grep -q broken package-lock.json && exit 3\nexit 0" : "exit 3";
+    commitToBase(f, { "package.json": JSON.stringify({ scripts: { "check:feedback": committed ? "echo checked" : "exit 3" } }) });
+    writeFileSync(join(f.bin, "npm"), `#!/bin/sh\n${command}\n`, { mode: 0o755 });
+    assert.equal(prepare(f).status, 0);
+    const stage = lock === "staged" ? "git add package-lock.json\n" : "";
+    fakeClaude(f, "echo '{}' > package-lock.json\n" + stage + SESSION_REPLY);
+    if (committed) {
+      assert.equal(implementAt(f).status, 0);
+      fakeReviewer(f, REJECTED);
+      assert.equal(review(f).status, 0);
+      fakeRepairer(f, "echo broken > package-lock.json\n" + REPAIR_REPLY);
+    }
+    const failed = assertStopped(committed ? repair(f) : implementAt(f), "check-failed");
+    agreedAfterChange(() => f);
+    fakeRereader(f, "rm package-lock.json\n" + REREAD_REPLY);
+    const first = assertStopped(runLaunch(f), "check-failed");
+    assert.equal(first.detail, failed.detail);
+    assert.deepEqual((first.steps as Record<string, unknown>[]).map(step => step.action), ["reread"]);
+    const again = assertStopped(runLaunch(f), "check-failed");
+    assert.equal(again.detail, failed.detail);
+    assert.deepEqual(again.steps, []);
+  });
+}

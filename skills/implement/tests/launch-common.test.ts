@@ -3,8 +3,8 @@ import type { WorktreeStep } from "./_launch-step.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  accessSync,
-  constants,
+  closeSync,
+  openSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -13,9 +13,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { finishedSessionOf, implementStateOf } from "../scripts/launch-state.ts";
+import fc from "fast-check";
+import { hold } from "../scripts/holders.ts";
+import { writeLaunch } from "../scripts/launch-state.ts";
 import {
-  SCRIPT,
   ISSUE,
   git,
   fixture,
@@ -220,24 +221,6 @@ test("inspect never clears a finding on conflicting rechecks or loses remaining 
   ]);
 });
 
-test("the session state and resumable id agree for every combination of the two record predicates", () => {
-  for (const [session_id, validId] of [[undefined, false], [" ", false], [12, false], [" abc ", true]] as const) {
-    for (const [at, hasCompletion] of [[undefined, false], [null, false], [1, false], ["", true], ["date", true]] as const) {
-      const stored = { implement: { session_id, at } };
-      const expected = validId ? (hasCompletion ? "finished" : "unfinished") : "none";
-      assert.equal(implementStateOf(stored), expected);
-      assert.equal(finishedSessionOf(stored), expected === "finished" ? session_id : null);
-    }
-  }
-  for (const implement of [undefined, null, [], "session", 1, false]) {
-    assert.equal(implementStateOf({ implement }), "none");
-  }
-});
-
-test("the script runs as a command", () => {
-  accessSync(SCRIPT, constants.X_OK);
-});
-
 test("--description replaces the words taken from the title in the branch name", () => {
   const f = fixture();
   const result = prepare(f, { description: "a-b" });
@@ -250,6 +233,7 @@ test("a call the script cannot read prints the usage and nothing on stdout, and 
   const w = worktreeOf(f);
   const calls = [
     [], ["start"], ["start", "x"], ["start", "42", "--repo", ""],
+    ["publish", "42", "--repo", w],
     ["resume"], ["resume", "relative"], ["resume", w, "--worktree", w],
     ["resume", w, "--publish", "a".repeat(63)], ["resume", w, "--verify", "x"],
     ["resume", w, "--ready", "g".repeat(64)], ["resume", w, "--inspect", "unknown"],
@@ -407,6 +391,35 @@ test("invalid recovery choices cannot reset a session", () => {
   assert.ok(run(f, []).stderr.includes("--recover "));
 });
 
+test("a second hold by the same process preserves the active owner and children until release", () => {
+  const { root } = fixture();
+  const first = hold(root, "implement", root);
+  assert.ok("release" in first);
+  const files = ["json", "children.json"].map(ext => join(root, "launch-holders", `${process.pid}.${ext}`));
+  const snapshot = () => files.map(file => readFileSync(file, "utf8"));
+  first.started(process.pid, true);
+  const before = snapshot();
+  const second = hold(root, "review", root);
+  assert.equal("reason" in second && second.reason, "busy");
+  assert.deepEqual(snapshot(), before);
+  first.release();
+  const next = hold(root, "review", root);
+  assert.ok("release" in next);
+  const later = snapshot();
+  const stale = { release: first.release, started: () => first.started(process.pid, true), ended: first.ended };
+  fc.assert(fc.property(fc.array(fc.constantFrom("release", "started", "ended")), actions => {
+    for (const action of actions) {
+      stale[action]();
+      assert.deepEqual(snapshot(), later);
+    }
+  }), { seed: 506, numRuns: 100 });
+  next.release();
+  for (const notify of Object.values(stale)) {
+    notify();
+    assert.ok(files.every(file => !existsSync(file)));
+  }
+});
+
 const deadPid = (): number => spawnSync("true").pid as number;
 
 const unreadableDetail = (file: string, worktree: string): string =>
@@ -507,4 +520,23 @@ test("an action on a repo with no record directory stops with not-prepared and c
   const gateDir = git(f.repo, "rev-parse", "--path-format=absolute", "--git-path", "agent-gate");
   for (const action of HELD_CALLS) assertStopped(run(f, { action, worktree: f.repo }), "not-prepared");
   assert.ok(!existsSync(gateDir));
+});
+
+test("an interrupted launch write keeps the previous record and an open reader sees a complete snapshot", () => {
+  const f = prepared();
+  const path = launchPathOf(f);
+  const before = launchFile(f);
+  const module = new URL("../scripts/launch-state.ts", import.meta.url).href;
+  const code = `import { writeLaunch } from ${JSON.stringify(module)}; writeLaunch(process.argv[1], { text: "a".repeat(1024 * 1024) })`;
+  const failed = spawnSync("/bin/sh", ["-c", 'ulimit -c 0 && ulimit -f 8 && exec "$@"', "limit", process.execPath, "-e", code, path]);
+  assert.notEqual(failed.status, 0);
+  assert.equal(launchFile(f), before);
+  const reader = openSync(path, "r");
+  try {
+    writeLaunch(path, { ...JSON.parse(before), no_publish: true });
+    assert.equal(readFileSync(reader, "utf8"), before);
+    assert.equal(JSON.parse(launchFile(f)).no_publish, true);
+  } finally {
+    closeSync(reader);
+  }
 });

@@ -3,9 +3,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
-const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "rm-to-trash.ts");
+const HOOK = path.join(import.meta.dirname, "..", "rm-to-trash.ts");
 
 function denyReason(command: string): string | null {
   const result = spawnSync(process.execPath, [HOOK], {

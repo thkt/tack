@@ -1,16 +1,10 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
 import {
   assertStopped,
-  commitToBase,
-  fakeClaude,
+  failedLockCheck,
   fakeContinuer,
-  fixture,
-  implementAt,
-  prepare,
   runLaunch,
   SESSION_REPLY,
   useLaunchFixture,
@@ -19,12 +13,7 @@ import {
 useLaunchFixture();
 
 test("run preserves the failed check when its automatic continue removes the only lockfile change", () => {
-  const f = fixture();
-  commitToBase(f, { "package.json": JSON.stringify({ scripts: { "check:feedback": "exit 3" } }) });
-  writeFileSync(join(f.bin, "npm"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
-  assert.equal(prepare(f).status, 0);
-  fakeClaude(f, "echo '{}' > package-lock.json\n" + SESSION_REPLY);
-  const failed = assertStopped(implementAt(f), "check-failed");
+  const { f, failure: failed } = failedLockCheck();
   fakeContinuer(f, "rm package-lock.json\n" + SESSION_REPLY);
   const first = assertStopped(runLaunch(f), "check-failed");
   assert.equal(first.detail, failed.detail);

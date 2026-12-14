@@ -1,18 +1,18 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
   agreedAfterChange,
   assertStopped,
   type Fixture,
-  holderFile,
-  holdersOf,
+  testProviderHolders,
   implementRecordOf,
   launchPathOf,
   launchRecord,
+  assertSucceeded,
   outputOf,
   prepared,
   callCount,
@@ -22,21 +22,22 @@ import {
   pidsIn,
   type ProviderCall,
   providerCalls,
+  fakeProvider,
   refusing,
   sumOf,
   type Usage,
   run,
-  stepArgs,
+  spawnLaunch,
   waitFor,
   worktreeOf,
+  reused,
   useLaunchFixture,
   USAGE,
   answeringClaude,
   SELF_REQUIRED,
-  launchEnv,
 } from "./_launch-fixture.ts";
 
-import { assertGrandchildEnded, cleanGrandchild, isAlive, skipIfPsUnavailable, waitForChildExit } from "./_session-fixture.ts";
+import { assertGrandchildEnded, cleanGrandchild, checkImplementationExit, isAlive, skipIfPsUnavailable, waitForChildExit } from "./_session-fixture.ts";
 
 useLaunchFixture();
 
@@ -61,54 +62,22 @@ type AgyPlan = Record<string, AgyTurn[]>;
 const AGY_ENV = { ANTIGRAVITY_CONVERSATION_ID: "parent-conversation", ANTIGRAVITY_AGENT: "1" };
 
 function fakeAgy(f: Fixture, plan: AgyPlan): void {
-  writeFileSync(join(f.logs, "agy-plan.json"), JSON.stringify(plan));
-  writeFileSync(
-    join(f.bin, "agy"),
-    `#!/usr/bin/env bun
-const fs = require("node:fs");
-const logs = process.env.LOGS;
-const args = process.argv.slice(2);
+  fakeProvider(f, "agy", plan, `
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
 const prompt = JSON.parse(fs.readFileSync(0, "utf8").trim()).message.content;
 const resumed = flag("--conversation");
 const schema = flag("--json-schema");
 const role = resumed === null ? (schema === null ? "implement" : "independent") : schema === null ? "resume" : prompt.startsWith("Your ") ? "again:" + resumed : "self";
-const log = logs + "/agy-calls";
-const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : []).filter((line) => line.startsWith(role + " ")).length;
-const turn = (JSON.parse(fs.readFileSync(logs + "/agy-plan.json", "utf8"))[role] || [])[index] || {};
-let n = 1;
-for (;;) {
-  try {
-    fs.closeSync(fs.openSync(logs + "/agy-n-" + n, "wx"));
-    break;
-  } catch {
-    n += 1;
-  }
-}
+`, `
 const conv = resumed ?? turn.conv;
-const totalFile = (id) => logs + "/agy-conversation-" + id + ".json";
 const lost = turn.notFound !== undefined;
-const own = lost ? { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 } : Object.fromEntries(Object.entries(${JSON.stringify(USAGE)}).map(([key, value]) => [key, value * n]));
-const earlier = resumed !== null && fs.existsSync(totalFile(resumed)) ? JSON.parse(fs.readFileSync(totalFile(resumed), "utf8")) : {};
-const total = Object.fromEntries(Object.entries(own).map(([key, value]) => [key, (earlier[key] || 0) + value]));
-if (conv && !lost) fs.writeFileSync(totalFile(conv), JSON.stringify(total));
+const { own, total } = usageFor(resumed, !lost && conv, lost ? 0 : n);
 fs.appendFileSync(log, role + " " + JSON.stringify({ args, prompt, conv: conv ?? null, n, own, total, env: { ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null } }) + "\\n");
-const say = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
-if (turn.hang) fs.appendFileSync(logs + "/agy-hanging", process.pid + "\\n");
 if (turn.grandchild) {
   const grandchild = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { detached: true, stdio: "ignore" });
   fs.writeFileSync(logs + "/grandchild-" + role, String(grandchild.pid));
 }
-if (turn.breakLaunch) {
-  fs.rmSync(turn.breakLaunch);
-  fs.mkdirSync(turn.breakLaunch);
-}
-if (conv && !lost) say({ event: "init", conversation_id: conv, model: "fake" });
-if (turn.hang) {
-  const until = Date.now() + 30000;
-  while (Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-  process.exit(4);
-}
+startTurn(conv && !lost && { event: "init", conversation_id: conv, model: "fake" });
 if (turn.change) fs.appendFileSync("CHANGE.md", role + " " + index + "\\n");
 const structured = typeof turn.response === "object" ? turn.response : null;
 const response = typeof turn.response === "string" ? turn.response : structured === null ? "" : JSON.stringify(structured);
@@ -119,11 +88,7 @@ const error = missing ?? turn.error;
 const result = { status, ...(conv && !lost ? { conversation_id: conv } : {}), response, usage, ...(error === undefined ? {} : { error }), ...(schema !== null && structured !== null ? { structured_output: structured, json_schema: JSON.parse(schema) } : {}) };
 if (!turn.noResult) say({ event: "result", result });
 if (error !== undefined) process.stderr.write("error: " + error + "\\n");
-if (turn.stderr) process.stderr.write(turn.stderr);
-process.exit(turn.exit || 0);
-`,
-    { mode: 0o755 },
-  );
+`);
 }
 
 interface AgyCall extends ProviderCall {
@@ -139,7 +104,7 @@ const IMPLEMENTED: AgyTurn = { conv: "c-impl", change: true, response: "implemen
 
 const PREVIOUS_FIXED = [{ key: "1-independent-1", state: "fixed", reason: "seen fixed" }];
 
-const agyImplemented = (): Fixture => {
+const agyImplemented = reused("agyImplemented", (): Fixture => {
   const f = prepared();
   refusing(f, "claude");
   refusing(f, "codex");
@@ -148,7 +113,7 @@ const agyImplemented = (): Fixture => {
   assert.equal(result.status, 0, result.stdout);
   rmSync(join(f.logs, "agy-calls"));
   return f;
-};
+});
 
 type Stored = Record<string, unknown> & {
   implement: Record<string, unknown>;
@@ -252,8 +217,7 @@ test("a run that implements, reviews, repairs, and reviews again with agy totals
     resume: [{ change: true, response: "repaired" }],
   });
   const result = run(f, { action: "run", worktree: worktreeOf(f) }, AGY_ENV);
-  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  const out = outputOf(result) as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const out = assertSucceeded(result) as Record<string, unknown> & { steps: Record<string, unknown>[] };
   assert.deepEqual(out.steps.map(({ action }) => action), ["implement", "review", "repair", "review"]);
   assert.equal(out.verdict, "accepted");
   assert.equal(out.provider, "agy");
@@ -278,7 +242,7 @@ test("a run that implements, reviews, repairs, and reviews again with agy totals
   for (const step of out.steps) assert.ok(!("cost_usd" in step), JSON.stringify(step));
   const progress = result.stderr.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line) as Record<string, unknown>);
   assert.equal(progress.length, 4);
-  assert.deepEqual(progress[progress.length - 1].total_usage, out.usage);
+  assert.deepEqual(progress.at(-1)!.total_usage, out.usage);
   assert.deepEqual(progress[0].total_usage, implementCall.own);
   const stored = storedOf(f);
   assert.equal(stored.provider, "agy");
@@ -302,9 +266,7 @@ test("a self review and an independent review asked once more each count both of
     "again:c-ind": [{ response: findingsOf([SELF_REQUIRED]) }],
     resume: [{ change: true, response: "repaired" }],
   });
-  const result = run(f, { action: "review", worktree: worktreeOf(f) });
-  assert.equal(result.status, 0, result.stdout);
-  const out = outputOf(result) as Record<string, unknown> & { reviews: Record<string, Record<string, unknown>> };
+  const out = assertSucceeded(run(f, { action: "review", worktree: worktreeOf(f) })) as Record<string, unknown> & { reviews: Record<string, Record<string, unknown>> };
   assert.equal(out.verdict, "rejected");
   const [self] = callsAs(f, "self");
   const [selfAgain] = callsAs(f, "again:c-impl");
@@ -401,20 +363,7 @@ for (const grandchild of [false, true]) {
     if (grandchild && skipIfPsUnavailable(context)) return;
     const f = prepared();
     fakeAgy(f, { implement: [{ conv: "c-held", hang: true, grandchild }], resume: [{ change: true, response: "resumed" }] });
-    const child = spawn(process.execPath, stepArgs({ action: "implement", worktree: worktreeOf(f), provider: "agy" }), { stdio: ["ignore", "ignore", "ignore"], env: launchEnv(f) });
-    const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
-    try {
-      const recorded = () => hangingPids(f).length === 1 && implementRecordOf(f).session_id === "c-held";
-      assert.ok(await waitFor(recorded, 20_000), "launch.json holds the conversation id while agy still runs");
-      child.kill("SIGTERM");
-      assert.equal(await waitForChildExit(closed, "launch.ts"), 143);
-      if (grandchild) await assertGrandchildEnded(join(f.logs, "grandchild-implement"));
-      assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "the agy launch.ts started ends within 5 seconds");
-    } finally {
-      if (child.exitCode === null) child.kill("SIGKILL");
-      killPids(hangingPids(f));
-      if (grandchild) cleanGrandchild(join(f.logs, "grandchild-implement"));
-    }
+    await checkImplementationExit(f, "agy", grandchild ? join(f.logs, "grandchild-implement") : undefined, { interruptAfter: "c-held" });
     assert.ok(!("thread_usage" in storedOf(f)));
     const result = implementAt(f);
     assert.equal(result.status, 0, result.stdout);
@@ -429,13 +378,12 @@ test("after launch.ts is ended by SIGTERM while both review agy runs wait, both 
   if (skipIfPsUnavailable(context)) return;
   const f = agyImplemented();
   fakeAgy(f, { self: [{ hang: true, grandchild: true }], independent: [{ conv: "c-ind", hang: true, grandchild: true }] });
-  const child = spawn(process.execPath, stepArgs({ action: "review", worktree: worktreeOf(f) }), { stdio: ["ignore", "ignore", "ignore"], env: launchEnv(f) });
-  const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
+  const { child, closed } = spawnLaunch(f, { action: "review", worktree: worktreeOf(f) });
   const grandchildren = ["self", "independent"].map((role) => join(f.logs, `grandchild-${role}`));
   try {
     assert.ok(await waitFor(() => hangingPids(f).length === 2 && grandchildren.every((file) => existsSync(file)), 20_000), "both review agy runs started");
     child.kill("SIGTERM");
-    assert.equal(await waitForChildExit(closed, "launch.ts"), 143);
+    assert.equal((await waitForChildExit(closed, "launch.ts")).code, 143);
     assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "both agy runs end within 5 seconds");
     for (const file of grandchildren) await assertGrandchildEnded(file);
   } finally {
@@ -505,26 +453,9 @@ for (const grandchild of [false, true]) {
     if (grandchild && skipIfPsUnavailable(context)) return;
     const f = prepared();
     fakeAgy(f, { implement: [{ breakLaunch: launchPathOf(f), conv: "c-lost", hang: true, grandchild }] });
-    const child = spawn(process.execPath, stepArgs({ action: "implement", worktree: worktreeOf(f), provider: "agy" }), { stdio: ["ignore", "pipe", "ignore"], env: launchEnv(f) });
-    let stdout = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      stdout += chunk;
+    await checkImplementationExit(f, "agy", grandchild ? join(f.logs, "grandchild-implement") : undefined, {
+      writeFailure: [/could not write the conversation id c-lost to launch\.json/, /launch\.ts ended agy/],
     });
-    const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
-    try {
-      assert.ok(await waitFor(() => hangingPids(f).length === 1, 20_000), "agy started and printed its pid");
-      assert.ok(await waitFor(() => !hangingPids(f).some(isAlive), 5_000), "the agy launch.ts started ends within 5 seconds");
-      if (grandchild) await assertGrandchildEnded(join(f.logs, "grandchild-implement"));
-      assert.equal(await waitForChildExit(closed, "launch.ts"), 1);
-      const out = JSON.parse(stdout.trim()) as Record<string, unknown>;
-      assert.equal(out.reason, "child-failed");
-      assert.match(String(out.detail), /could not write the conversation id c-lost to launch\.json/);
-      assert.match(String(out.detail), /launch\.ts ended agy/);
-    } finally {
-      if (child.exitCode === null) child.kill("SIGKILL");
-      killPids(hangingPids(f));
-      if (grandchild) cleanGrandchild(join(f.logs, "grandchild-implement"));
-    }
   });
 }
 
@@ -559,31 +490,4 @@ test("implement --fresh switches between agy and claude in both directions and r
   assert.equal(implementRecordOf(f).session_id, "c-again");
 });
 
-test("a launch.ts that ended leaving an agy group running makes the next action stop with child-left-running naming agy", () => {
-  const f = agyImplemented();
-  const left = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
-  try {
-    const pid = spawnSync("true").pid as number;
-    mkdirSync(holdersOf(f), { recursive: true });
-    writeFileSync(holderFile(f, pid), JSON.stringify({ pid, action: "implement", at: "2026-12-08T00:00:00.000Z" }));
-    writeFileSync(holderFile(f, pid, ".children"), JSON.stringify([left.pid]));
-    const out = assertStopped(run(f, { action: "agree", worktree: worktreeOf(f) }), "child-left-running");
-    assert.match(String(out.detail), /ended and left agy running on /);
-    for (const phrase of ["A agy that launch.ts ended", "end each group that is agy", "no process in those groups is agy."]) {
-      assert.ok(String(out.detail).includes(phrase), phrase);
-    }
-  } finally {
-    left.kill("SIGKILL");
-  }
-});
-
-test("on a worktree whose launch.json records agy, holder-unreadable names agy and not claude as the process to look for", () => {
-  const f = agyImplemented();
-  mkdirSync(holdersOf(f), { recursive: true });
-  const pid = spawnSync("true").pid as number;
-  writeFileSync(holderFile(f, pid), "not json");
-  const out = assertStopped(run(f, { action: "agree", worktree: worktreeOf(f) }), "holder-unreadable");
-  assert.ok(String(out.detail).includes("no launch.ts and no agy it started"), String(out.detail));
-  assert.ok(!String(out.detail).includes("no claude it started"), String(out.detail));
-});
-
+testProviderHolders("agy", agyImplemented);

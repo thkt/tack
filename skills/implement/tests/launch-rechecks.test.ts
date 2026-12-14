@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -23,6 +23,7 @@ import {
   lastReview,
   launchRecord,
   NO_PROOF,
+  assertSucceeded,
   outputOf,
   proofImplemented,
   rejected,
@@ -32,7 +33,7 @@ import {
   accepted,
   review,
   REVIEW_SCHEMA,
-  rewriteLaunch,
+  rewriteReview,
   reviewOut,
   run,
   runLaunch,
@@ -44,6 +45,7 @@ import {
   FINDING,
   testProof,
   astGrepProof,
+  logLines,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -93,7 +95,7 @@ const schemaOf = (f: Fixture, side: "self" | "independent"): Schema => JSON.pars
 const RECHECKED_OPENING = "launch.ts ran the proofs of the earlier findings below again";
 const EARLIER_OPENING = "An earlier review round reported the findings below as required";
 
-const callCount = (f: Fixture): number => (existsSync(join(f.logs, "calls")) ? readFileSync(join(f.logs, "calls"), "utf8").split("\n").filter(Boolean).length : 0);
+const callCount = (f: Fixture) => logLines(f, "calls").length;
 
 test("a proven test finding whose proof passes after the repair is fixed in rechecks, leaves required, and is shown to both reviews only in the rechecked paragraph under the review schema", () => {
   const f = proofImplemented();
@@ -208,9 +210,7 @@ test("a rerun proof that cannot run within LAUNCH_PROOF_TIMEOUT_MS goes to the r
   );
   writeFileSync(spinning, "");
   fakeReviewer(f, { self: { reply: judging("self-2", { "1-self-1": "fixed" }) }, independent: { reply: judging("ind-2", { "1-self-1": "open" }) } });
-  const result = run(f, { action: "review", worktree: worktreeOf(f) }, UNFINISHED_PROOF_TIMEOUT);
-  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  const out = outputOf(result) as unknown as Out;
+  const out = assertSucceeded(run(f, { action: "review", worktree: worktreeOf(f) }, UNFINISHED_PROOF_TIMEOUT)) as unknown as Out;
   assert.deepEqual(out.rechecks.map(({ key, state, reason }) => [key, state, reason]), [["1-self-1", "unrunnable", "timeout"]]);
   const stdin = callOf(f, "self").stdin;
   assert.ok(stdin.includes(EARLIER_OPENING) && stdin.includes('"key":"1-self-1"'), stdin);
@@ -358,7 +358,6 @@ test("a rerun proof that writes into the worktree stops the review with tree-cha
   assert.equal((launchRecord(worktreeOf(f)) as Stored).reviews.length, 1);
 });
 
-
 const SCOPED_RULE = "id: scoped\nlanguage: TypeScript\nrule:\n  any:\n    - pattern: n * 2\n    - pattern: console.log(1)\n";
 const SCOPED = { kind: "ast-grep", path: "", content: "", rule: SCOPED_RULE };
 const CALC_MATCH = { file: "calc.ts", text: "n * 2", line: 1, end_line: 1 };
@@ -407,11 +406,7 @@ const countingAstGrep = (f: Fixture): { path: string; log: string } => {
 };
 
 const withRequired = (f: Fixture, change: (entry: Record<string, unknown>) => Record<string, unknown>): void =>
-  rewriteLaunch(f, (stored) => {
-    const reviews = stored.reviews as Record<string, unknown>[];
-    const last = reviews[reviews.length - 1];
-    return { ...stored, reviews: [...reviews.slice(0, -1), { ...last, required: (last.required as Record<string, unknown>[]).map(change) }] };
-  });
+  rewriteReview(f, -1, (last) => ({ ...last, required: (last.required as Record<string, unknown>[]).map(change) }));
 
 test("after launch.json is read again, the next round judges an in-scope finding by its basis, its base, and the scope found again, not by the recorded in_scope and out_of_scope", () => {
   const f = proofImplemented();
@@ -429,9 +424,7 @@ test("in one round the rechecks and the treatments share one scope, so launch.ts
   repaired(f, UNRELATED_EDIT);
   const { path, log } = countingAstGrep(f);
   fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-2", [finding("", SCOPED, "c2")]) } });
-  const result = run(f, { action: "review", worktree: worktreeOf(f) }, { LAUNCH_AST_GREP: path });
-  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  const out = outputOf(result) as unknown as Out;
+  const out = assertSucceeded(run(f, { action: "review", worktree: worktreeOf(f) }, { LAUNCH_AST_GREP: path })) as unknown as Out;
   assert.deepEqual(out.rechecks.map(({ state }) => state), ["open"]);
   assert.deepEqual(out.required.map((entry) => [entry.key, entry.basis]), [["1-self-1", "in-scope"], ["2-self-1", "in-scope"]]);
   assert.deepEqual(readFileSync(log, "utf8").split("\n").filter(Boolean), ["scan"]);

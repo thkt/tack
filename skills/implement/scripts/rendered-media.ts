@@ -69,7 +69,7 @@ export async function checkRenderedMedia(page: Page, { path, asset }: Attachment
   const id = asset.slice(asset.lastIndexOf("/") + 1);
   const element = body.locator(isVideo(path) ? `video[src*="${id}"], video:has(source[src*="${id}"])` : `img[src*="${id}"]`);
   await element.waitFor({ state: "attached" });
-  const rendered = await element.evaluate(node => {
+  const rendered = await element.evaluate(async (node, id) => {
     node.scrollIntoView();
     const decoded = async () => {
       if (node instanceof HTMLImageElement) {
@@ -84,7 +84,10 @@ export async function checkRenderedMedia(page: Page, { path, asset }: Attachment
       node.pause();
       return node.videoWidth > 0;
     };
-    return Promise.race([decoded(), new Promise(resolve => setTimeout(() => resolve(false), 10000))]);
-  });
+    const ready = await Promise.race([decoded(), new Promise(resolve => setTimeout(() => resolve(false), 10000))]);
+    return ready && (node instanceof HTMLImageElement || node instanceof HTMLVideoElement)
+      && new URL(node.currentSrc).pathname.split("/").includes(id)
+      && node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  }, id);
   if (!rendered || !await element.isVisible()) throw Error("Attachment could not be displayed");
 }

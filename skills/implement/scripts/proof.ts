@@ -1,11 +1,10 @@
 /// <reference types="node" />
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { CAPTURE_KILL_DELAY_MS } from "./capture.ts";
-import { endGroup } from "./claude-child.ts";
+import { createRequire } from "node:module";
+import { runInGroup } from "./capture.ts";
 import { msFromEnv, proofTimeoutMs } from "./launch-state.ts";
 
 export type Proof = { kind: "test"; path: string; content: string } | { kind: "ast-grep"; rule: string };
@@ -15,6 +14,7 @@ export interface Match {
   text: string;
   line: number;
   end_line: number;
+  byteOffset?: { start: number; end: number };
 }
 
 type UnrunnableReason = "expand" | "path" | "not-bun" | "install" | "timeout" | "no-testcase" | "no-ast-grep" | "rule" | "error";
@@ -28,13 +28,6 @@ const DEFAULT_INSTALL_TIMEOUT_MS = 300_000;
 const STRIPPED_CHILD_ENV = ["BUN_OPTIONS", "REIN_RECORD_DIR", "REIN_RECORD_TOP", "REIN_RECORD_TEST"];
 const STRIPPED_GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"];
 
-interface Ran {
-  code: number | null;
-  timedOut: boolean;
-  output: string;
-  stdout: string;
-}
-
 const tailOf = (text: string): string => text.slice(-OUTPUT_TAIL);
 
 const envWithout = (names: string[], extra: Record<string, string> = {}): NodeJS.ProcessEnv => {
@@ -43,77 +36,8 @@ const envWithout = (names: string[], extra: Record<string, string> = {}): NodeJS
   return { ...env, ...extra };
 };
 
-const runningGroups = new Set<number>();
-const proofDirs = new Set<string>();
-
-export const endProofs = (): void => {
-  for (const pid of runningGroups) endGroup(pid, "SIGKILL");
-  for (const dir of proofDirs) removeTempDir(dir);
-  proofDirs.clear();
-};
-
-const runGroup = (argv: string[], cwd: string, timeoutMs: number, keepStdout = false): Promise<Ran | { error: string }> =>
-  new Promise((done) => {
-    const [file, ...args] = argv;
-    const child = spawn(file, args, { cwd, env: envWithout(STRIPPED_CHILD_ENV), stdio: ["ignore", "pipe", "pipe"], detached: true });
-    let output = "";
-    let stdout = "";
-    let timedOut = false;
-    let settled = false;
-    const timers: NodeJS.Timeout[] = [];
-    const finish = (result: Ran | { error: string }) => {
-      if (settled) return;
-      settled = true;
-      if (child.pid !== undefined) runningGroups.delete(child.pid);
-      for (const timer of timers) clearTimeout(timer);
-      child.stdout.destroy();
-      child.stderr.destroy();
-      done(result);
-    };
-    const ran = (code: number | null) => finish({ code, timedOut, output, stdout });
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      if (keepStdout) stdout += chunk;
-      output = tailOf(output + chunk);
-    });
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      output = tailOf(output + chunk);
-    });
-    let started = false;
-    child.on("error", (error) => {
-      if (!started) finish({ error: error.message });
-    });
-    child.once("spawn", () => {
-      started = true;
-      const pid = child.pid as number;
-      runningGroups.add(pid);
-      timers.push(
-        setTimeout(() => {
-          timedOut = true;
-          endGroup(pid, "SIGTERM");
-          timers.push(
-            setTimeout(() => {
-              endGroup(pid, "SIGKILL");
-              timers.push(setTimeout(() => ran(null), CAPTURE_KILL_DELAY_MS));
-            }, CAPTURE_KILL_DELAY_MS),
-          );
-        }, timeoutMs),
-      );
-    });
-    let open = 2;
-    let exited: { code: number | null } | null = null;
-    const drained = () => {
-      open -= 1;
-      if (open === 0 && exited !== null) ran(exited.code);
-    };
-    child.stdout.once("close", drained);
-    child.stderr.once("close", drained);
-    child.once("exit", (code) => {
-      exited = { code };
-      endGroup(child.pid as number, "SIGKILL");
-      if (open === 0) ran(code);
-      else timers.push(setTimeout(() => ran(code), CAPTURE_KILL_DELAY_MS));
-    });
-  });
+const runGroup = (argv: string[], cwd: string, timeoutMs: number, keepStdout = false) =>
+  runInGroup(argv, cwd, timeoutMs, { env: envWithout(STRIPPED_CHILD_ENV), tail: OUTPUT_TAIL, keepStdout });
 
 const gitIn = (repo: string, args: string[], index: string): { ok: boolean; output: string; stdout: string } => {
   const result = spawnSync("git", args, { cwd: repo, env: envWithout([...STRIPPED_CHILD_ENV, ...STRIPPED_GIT_ENV], { GIT_INDEX_FILE: index }), encoding: "utf8" });
@@ -131,14 +55,15 @@ const expandTree = (repo: string, tree: string, work: string): string | null => 
   return written.ok ? null : written.output;
 };
 
+export const isTestName = (name: string): boolean => /\.(?:test|spec)\./.test(name);
+
 export const isProofPath = (path: string): boolean => {
   const parts = path.split("/");
-  const name = parts[parts.length - 1];
   return (
     !path.startsWith("/") &&
     !path.includes("\0") &&
     parts.every((part) => part !== "" && part !== "..") &&
-    (name.includes(".test.") || name.includes(".spec."))
+    isTestName(parts.at(-1)!)
   );
 };
 
@@ -165,7 +90,7 @@ const isWritableAt = (root: string, path: string): boolean => {
 };
 
 const testcasesOf = (xml: string): string[] =>
-  [...xml.matchAll(/<testcase(?:\s+[\w:-]+="[^"]*")*\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g)].map((found) => found[1] ?? "");
+  Array.from(xml.matchAll(/<testcase(?:\s+[\w:-]+="[^"]*")*\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g), (found) => found[1] ?? "");
 
 const unrunnable = (reason: UnrunnableReason, output: string): Judgment => ({ verdict: "unrunnable", reason, output });
 
@@ -180,8 +105,9 @@ const judgeTest = async (work: string, root: string, path: string, content: stri
   }
   if (!isWritableAt(root, path)) return unrunnable("path", output);
   try {
-    mkdirSync(join(root, ...path.split("/").slice(0, -1)), { recursive: true });
-    writeFileSync(join(root, path), content);
+    const target = join(root, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
   } catch (error) {
     return unrunnable("path", tailOf((error as Error).message));
   }
@@ -196,20 +122,24 @@ const judgeTest = async (work: string, root: string, path: string, content: stri
   return unrunnable("no-testcase", ran.output);
 };
 
-type ScannedMatch = { file?: unknown; text?: unknown; range?: { start?: { line?: unknown }; end?: { line?: unknown } } } | null;
+type ScannedMatch = { file?: unknown; text?: unknown; range?: { byteOffset?: { start?: unknown; end?: unknown }; start?: { line?: unknown }; end?: { line?: unknown } } } | null;
 
-const matchOf = (entry: ScannedMatch): Match | null => {
+const matchOf = (entry: ScannedMatch, functions: boolean): Match | null => {
   const start = entry?.range?.start?.line;
   const end = entry?.range?.end?.line;
   if (typeof entry?.file !== "string" || typeof entry.text !== "string" || typeof start !== "number" || typeof end !== "number") return null;
-  return { file: entry.file, text: entry.text, line: start + 1, end_line: end + 1 };
+  const match = { file: entry.file, text: entry.text, line: start + 1, end_line: end + 1 };
+  if (!functions) return match;
+  const bytes = entry.range?.byteOffset;
+  if (typeof bytes?.start !== "number" || typeof bytes.end !== "number") return null;
+  return { ...match, byteOffset: { start: bytes.start, end: bytes.end } };
 };
 
-const matchesOf = (stdout: string): Match[] | null => {
+const matchesOf = (stdout: string, functions: boolean): Match[] | null => {
   try {
     const parsed: unknown = JSON.parse(stdout);
     if (!Array.isArray(parsed)) return null;
-    const matches = parsed.map(matchOf);
+    const matches = parsed.map(entry => matchOf(entry, functions));
     return matches.every((match) => match !== null) ? (matches as Match[]) : null;
   } catch {
     return null;
@@ -226,11 +156,17 @@ const startsWithShebang = (path: string): boolean => {
   }
 };
 
-const astGrepCommand = (): string[] => {
+const bundledAstGrep = join(dirname(realpathSync(import.meta.filename)), "..", "..", "..", "node_modules", "@ast-grep", "cli", "ast-grep");
+
+export const astGrepCommand = (bundled = bundledAstGrep): string[] => {
   if (process.env.LAUNCH_AST_GREP) return [process.env.LAUNCH_AST_GREP];
-  const bundled = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "..", "..", "..", "node_modules", "@ast-grep", "cli", "ast-grep");
   if (!existsSync(bundled)) return ["ast-grep"];
-  return startsWithShebang(bundled) ? [process.execPath, bundled] : [bundled];
+  if (!startsWithShebang(bundled)) return [bundled];
+  try {
+    const native = createRequire(bundled)("./postinstall.js").resolveBinaryPath();
+    if (native && existsSync(native)) return [native];
+  } catch {}
+  return [process.execPath, bundled];
 };
 
 const judgeAstGrep = async (work: string, root: string, rule: string, paths: string[] = []): Promise<Judgment> => {
@@ -240,7 +176,7 @@ const judgeAstGrep = async (work: string, root: string, rule: string, paths: str
   const ran = await runGroup([...astGrepCommand(), "scan", "--rule", yml, "--json=compact", ...only], root, proofTimeoutMs(), true);
   if ("error" in ran) return unrunnable("no-ast-grep", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
-  const matches = ran.code === 0 ? matchesOf(ran.stdout) : null;
+  const matches = ran.code === 0 ? matchesOf(ran.stdout, paths.length > 0) : null;
   if (matches === null) return unrunnable("rule", ran.output);
   return { verdict: matches.length > 0 ? "fails" : "passes", output: ran.output, matches };
 };
@@ -252,7 +188,6 @@ const judgeInTree = async (repo: string, tree: string, judge: (work: string, roo
   } catch (error) {
     return unrunnable("expand", tailOf((error as Error).message));
   }
-  proofDirs.add(work);
   try {
     const failed = expandTree(repo, tree, work);
     if (failed !== null) return unrunnable("expand", failed);
@@ -264,7 +199,6 @@ const judgeInTree = async (repo: string, tree: string, judge: (work: string, roo
       removeTempDir(work);
     } catch {
     }
-    proofDirs.delete(work);
   }
 };
 
@@ -279,13 +213,7 @@ export const scanTree = (repo: string, tree: string, rule: string, paths: string
   judgeInTree(repo, tree, (work, root) => judgeAstGrep(work, root, rule, paths));
 
 export const introducedMatches = (base: Match[], current: Match[]): Match[] => {
-  const remaining = new Map<string, number>();
   const keyOf = ({ file, text }: Match) => JSON.stringify([file, text]);
-  for (const match of base) remaining.set(keyOf(match), (remaining.get(keyOf(match)) ?? 0) + 1);
-  return current.filter((match) => {
-    const left = remaining.get(keyOf(match)) ?? 0;
-    if (left === 0) return true;
-    remaining.set(keyOf(match), left - 1);
-    return false;
-  });
+  const remaining = Map.groupBy(base, keyOf);
+  return current.filter(match => remaining.get(keyOf(match))?.pop() === undefined);
 };

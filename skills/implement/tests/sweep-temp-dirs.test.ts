@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -127,4 +128,27 @@ test("the age threshold is 24 hours when LAUNCH_SWEEP_AGE_MS is unset or not all
   assert.equal(sweepAgeOf(undefined), 24 * HOUR_MS);
   assert.equal(sweepAgeOf("1h"), 24 * HOUR_MS);
   assert.equal(sweepAgeOf("0"), 0);
+});
+
+test("an interrupt cleans later scratch directories even if the first cannot be removed", () => {
+  withPlace(place => {
+    const code = `
+      import { execute } from "../scripts/launch.ts";
+      import { createTempDir } from "../../_lib/sweep-temp-dirs.ts";
+      import { chmodSync, writeFileSync } from "node:fs";
+      await execute(async () => {
+        const blocked = createTempDir("launch-proof-", process.argv[1]);
+        writeFileSync(blocked + "/file", "test");
+        chmodSync(blocked, 0);
+        console.log(JSON.stringify([blocked, createTempDir("launch-media-", process.argv[1])]));
+        process.emit("SIGTERM");
+      }, false);
+    `;
+    const child = spawnSync(process.execPath, ["-e", code, place], { cwd: new URL(".", import.meta.url), encoding: "utf8" });
+    const [blocked, media] = JSON.parse(child.stdout);
+    chmodSync(blocked, 0o700);
+    assert.equal(child.status, 143, child.stderr);
+    assert.ok(!existsSync(media));
+    assert.ok(existsSync(blocked + ".finished"));
+  });
 });

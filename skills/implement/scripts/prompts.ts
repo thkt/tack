@@ -48,7 +48,7 @@ export const reportOf = (reply: string): Report | null => {
   const lines = reply.split("\n");
   const headings = (heading: string): number[] => lines.flatMap((line, index) => (line.trim() === heading ? [index] : []));
   const cannotReach = headings(CANNOT_REACH_HEADING);
-  const first = cannotReach[cannotReach.length - 1];
+  const first = cannotReach.at(-1);
   if (first === undefined) return null;
   const second = headings(BETTER_APPROACH_HEADING).find((index) => index > first);
   if (second === undefined) return null;

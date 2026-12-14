@@ -1,16 +1,15 @@
 /// <reference types="node" />
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
-import { agreedIssueOf, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveInteger, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
+import { agreedIssueOf, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveSafeInteger, lastOf, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, sha256, writeLaunch } from "./launch-state.ts";
 import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { captureStateOf } from "./capture.ts";
-import { currentReviewOf, nextOf, publishedFieldsOf } from "./rounds.ts";
+import { currentReviewOf, nextOf, publishedUnaccepted } from "./rounds.ts";
 
 const parseArray = (text: string): unknown[] | null => {
   try {
@@ -28,14 +27,14 @@ interface Publication {
   bodyDigest: unknown;
 }
 
-const lastPublicationOf = ({ stored, launchPath }: Prepared): Publication | null | Problem => {
+const lastPublicationOf = ({ stored, launchPath, launch }: Prepared): Publication | null | Problem => {
   const { publications } = stored;
   if (!Array.isArray(publications) || publications.length === 0) return null;
-  const last = objectOf(publications[publications.length - 1]);
-  if (last !== null && nonEmpty(last.commit) && isPositiveInteger(last.number) && nonEmpty(last.url)) {
+  const last = objectOf(publications.at(-1));
+  if (last !== null && nonEmpty(last.commit) && isPositiveSafeInteger(last.number) && last.url === pullUrl(launch.repository, last.number)) {
     return { commit: last.commit, number: last.number, url: last.url, bodyDigest: last.body_digest };
   }
-  const detail = `The last entry of publications in ${launchPath} lacks a commit, a positive integer number, or a url. launch.ts does not repair it.`;
+  const detail = `The last entry of publications in ${launchPath} lacks a commit, a positive safe integer number, or a url. launch.ts does not repair it.`;
   return { reason: "publications-unreadable", detail };
 };
 
@@ -99,7 +98,7 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
       const selected = selectedPullOf(worktree, { prepared, last });
       if ("reason" in selected) return stop(selected);
       const pr = selected.pull;
-      if (pr.number !== last.number || urlOf(pr) !== last.url || headShaOf(pr) !== last.commit || typeof pr.draft !== "boolean") {
+      if (selected.differing.length || headShaOf(pr) !== last.commit || typeof pr.draft !== "boolean") {
         return stop({ reason: "pr-mismatch", detail: `Cannot confirm the recorded open PR at ${last.url} and ${last.commit}.` });
       }
       if (!pr.draft) return stop({ reason: "pr-ready", detail: last.url, next: guide("ask", "再公開する場合は人の確認後にこの PR を draft に戻し、start からやり直す。") });
@@ -152,26 +151,33 @@ const publishFields = ({ prepared: { launch }, tree, actor, head: commit }: Publ
   actor,
 });
 
-const differingOf = (pull: Record<string, unknown>, facts: PublishFacts, commit: string, requireDraft = true): string[] => {
-  const differing: string[] = [];
-  if (facts.last !== null && pull.number !== facts.last.number) differing.push("number");
+type SelectedPull = { pull: Record<string, unknown>; differing: string[] };
+
+const differingOf = ({ pull, differing: identity }: SelectedPull, facts: PublishFacts, commit: string, requireDraft = true): string[] => {
+  const differing = identity.filter(field => field !== "base");
   if (requireDraft && pull.draft !== true) differing.push("draft");
   if (objectOf(pull.user)?.login !== facts.actor) differing.push("author");
   if (headShaOf(pull) !== commit) differing.push("head");
-  const base = objectOf(pull.base);
-  if (base?.ref !== facts.prepared.launch.base_branch || objectOf(base?.repo)?.full_name !== facts.prepared.launch.repository) {
-    differing.push("base");
-  }
+  if (identity.includes("base") || objectOf(pull.base)?.ref !== facts.prepared.launch.base_branch) differing.push("base");
   return differing;
 };
 
-const sha256Of = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
+const pullUrl = (repository: string, number: number) => `https://github.com/${repository}/pull/${number}`;
 
 const headShaOf = (pull: Record<string, unknown>): unknown => objectOf(pull.head)?.sha;
 
 const reviewBody = (worktree: string) => resumeWith(worktree, "公開依頼なら再開して本文を全文確認し、新しい next.args を使う。");
 
-const selectedPullOf = (worktree: string, facts: Pick<PublishFacts, "prepared" | "last">): { pull: Record<string, unknown> } | Problem => {
+export const pullDifferences = (pull: Record<string, unknown>, repository: string, number: number): string[] => {
+  const differing = [];
+  if (pull.number !== number) differing.push("number");
+  if (pull.html_url !== pullUrl(repository, number)) differing.push("url");
+  if (pull.state !== "open") differing.push("state");
+  if (objectOf(objectOf(pull.base)?.repo)?.full_name !== repository) differing.push("base");
+  return differing;
+};
+
+const selectedPullOf = (worktree: string, facts: Pick<PublishFacts, "prepared" | "last">, expected = facts.last?.number): SelectedPull | Problem => {
   const { repository, branch } = facts.prepared.launch;
   const selected = branchPullsOf(worktree, repository, branch);
   if (!Array.isArray(selected)) return selected;
@@ -184,11 +190,11 @@ const selectedPullOf = (worktree: string, facts: Pick<PublishFacts, "prepared" |
     return { reason: "several-prs", detail };
   }
   const [pull] = selected;
-  if (!isPositiveInteger(pull.number) || !nonEmpty(pull.html_url)) {
-    const detail = `gh listed an open pull request for the branch ${branch} that lacks a positive integer number or a non-empty html_url.`;
+  if (!isPositiveSafeInteger(pull.number) || !nonEmpty(pull.html_url)) {
+    const detail = `gh listed an open pull request for the branch ${branch} that lacks a positive safe integer number or a non-empty html_url.`;
     return { reason: "pulls-unreadable", next: retryRead, detail };
   }
-  return { pull };
+  return { pull, differing: pullDifferences(pull, repository, expected ?? pull.number) };
 };
 
 type PullCheck = { action: "publish" | "ready"; last: Publication } | { action: "pushed"; built: BuiltBody };
@@ -197,14 +203,14 @@ const recordedPullOf = (worktree: string, facts: PublishFacts, check: PullCheck)
   const found = selectedPullOf(worktree, facts);
   if ("reason" in found) return found;
   const { pull } = found;
-  if (check.action === "publish" && headShaOf(pull) === facts.head) {
+  if (!found.differing.length && check.action === "publish" && headShaOf(pull) === facts.head) {
     return { reason: "already-pushed", next: reviewBody(worktree), detail: `The pull request ${pull.html_url} already has the commit ${facts.head} as its head.` };
   }
   if (check.action === "ready" && typeof pull.draft !== "boolean") {
     return { reason: "pulls-unreadable", next: retryRead, detail: `Cannot determine whether ${check.last.url} is a draft.` };
   }
   const commit = check.action === "pushed" ? facts.head : check.last.commit;
-  const differing = differingOf(pull, facts, commit, check.action !== "ready");
+  const differing = differingOf(found, facts, commit, check.action !== "ready");
   if (differing.length > 0) {
     const detail = `The pull request ${pull.html_url} differs from the publication launch.json records: ${differing.join(", ")}.`;
     return { reason: "pr-mismatch", detail };
@@ -213,14 +219,13 @@ const recordedPullOf = (worktree: string, facts: PublishFacts, check: PullCheck)
   if (check.action !== "pushed" && !isDigest(digest)) {
     return { reason: "publications-unreadable", next: recoverWith(worktree, "published", "上書きしない。HEAD が公開済みで本文 digest だけが欠け、人が再照合を選んだ場合だけ記録する。"), detail: `Missing or invalid body digest for ${check.last.url}. Cannot verify the published body.` };
   }
-  if (typeof pull.body === "string" && sha256Of(pull.body) === digest) return found;
+  if (typeof pull.body === "string" && sha256(pull.body) === digest) return found;
   if (check.action === "pushed" && matchBody(check.built, pull.body)) return found;
   const detail = `The body of the pull request ${pull.html_url} changed after launch.ts recorded it. launch.ts does not overwrite a change someone else made. A human decides how to keep it.`;
   return { reason: "body-changed", detail };
 };
 
-const checksOf = (worktree: string, target: string[]): { name: string; bucket: string }[] | Problem => {
-  const result = runQuiet("gh", ["pr", "checks", ...target, "--json", "name,state,bucket"], worktree);
+export const checksOf = (worktree: string, result: Pick<SpawnSyncReturns<string>, "stdout" | "stderr" | "error" | "status">): { name: string; bucket: string }[] | Problem => {
   const none = result.stdout === "" && result.stderr.includes("no checks reported");
   const rows = none ? [] : parseArray(result.stdout);
   const unreadable = { reason: "pulls-unreadable", next: retryRead, detail: `gh could not read pull request checks: ${outputOf(result)}` };
@@ -244,10 +249,11 @@ export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly
   const facts = publishFactsOf(worktree);
   if ("reason" in facts) return stop(facts);
   const { last, prepared: { launch: { issue, repository } } } = facts;
-  const moved = git(["rev-parse", "HEAD"], worktree) !== facts.head;
-  if (last === null || facts.head !== last.commit || moved) {
-    return stop({ reason: "not-published", next: moved ? guide("ask", "確認中に HEAD が変わった。公開せず人に示す。") : reviewBody(worktree), detail: `HEAD of ${worktree} has no publication record.` });
-  }
+  const moved = () => git(["rev-parse", "HEAD"], worktree) !== facts.head;
+  const notPublished = (next: Problem["next"]) => stop({ reason: "not-published", next, detail: `HEAD of ${worktree} has no publication record.` });
+  const changedHead = guide("ask", "確認中に HEAD が変わった。公開せず人に示す。");
+  if (moved()) return notPublished(changedHead);
+  if (last === null || facts.head !== last.commit) return notPublished(reviewBody(worktree));
   const readPull = () => recordedPullOf(worktree, facts, { action: "ready", last });
   const found = readPull();
   if ("reason" in found) return stop(found);
@@ -265,10 +271,10 @@ export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly
   if (refs.length !== 1 || ref?.number !== issue || objectOf(repo?.owner)?.login !== owner || repo?.name !== name) {
     return stop({ reason: "closes-mismatch", detail: `${last.url} must close only ${repository}#${issue}.` });
   }
-  const checks = checksOf(worktree, target);
+  const checks = checksOf(worktree, runQuiet("gh", ["pr", "checks", ...target, "--json", "name,state,bucket"], worktree));
   if ("reason" in checks) return stop(checks);
   const body = String(found.pull.body);
-  const url = `https://github.com/${repository}/pull/${number}`;
+  const url = pullUrl(repository, number);
   const built = bodyTextOf(worktree, facts);
   if ("reason" in built) return stop(built);
   const matched = matchBody(built, body);
@@ -276,8 +282,8 @@ export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly
   if (built.attachments.size && matched?.missing.length !== 0) {
     return stop({ reason: "media-mismatch", detail: "The published body does not include the reviewed media. Leave the PR in draft." });
   }
-  const files = objectOf(listOf(facts.prepared.stored, "captures").at(-1))?.files;
-  const confirmation = sha256Of(JSON.stringify([url, commit, last.bodyDigest, files]));
+  const files = lastOf(facts.prepared.stored, "captures")?.files;
+  const confirmation = sha256(JSON.stringify([url, commit, last.bodyDigest, files]));
   if (mediaChecked !== undefined && mediaChecked !== confirmation) {
     return stop({ reason: "media-confirmation-mismatch", next: resumeWith(worktree, "確認値を使い回さず、--media-checked なしで同じ worktree で再開する。"), detail: "The media confirmation does not match this publication." });
   }
@@ -295,6 +301,7 @@ export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly
   const before = readPull();
   if ("reason" in before) return stop(before);
   if (!before.pull.draft) return stop({ reason: "pr-mismatch", detail: `${last.url} became ready during verification.` });
+  if (moved()) return notPublished(changedHead);
   if (verifyOnly) return { ...fields, action: "verify", checks };
   const switched = runQuiet("gh", ["pr", "ready", ...target], worktree);
   const verifySwitch = guide("verify", "gh pr view で状態を確認し、まだ draft なら同じ worktree で再開する。", ["resume", worktree]);
@@ -338,25 +345,26 @@ export const publishable = ({ worktree }: WorktreeCall): Result => {
 const publishedPullOf = (
   worktree: string,
   facts: PublishFacts,
-  sent?: BuiltBody,
+  sent?: { built: BuiltBody } & ({ phase: "attach"; created: number } | { phase: "record"; created?: number }),
 ): { pull: Record<string, unknown>; body: string } | Problem => {
-  const found = selectedPullOf(worktree, facts);
+  const found = selectedPullOf(worktree, facts, sent?.created);
   if ("reason" in found) return found;
   const { pull } = found;
   const { last, head } = facts;
-  if (last !== null && head !== last.commit && headShaOf(pull) === last.commit) {
+  if (!found.differing.length && last !== null && head !== last.commit && headShaOf(pull) === last.commit) {
     const detail = `The pull request ${pull.html_url} still has the published commit ${last.commit} as its head. Reviewed commit: ${head}.`;
     return { reason: "not-pushed", next: recoverWith(worktree, "published", "PR の先端が今回の commit に進んだ場合だけ記録する。前回のままなら start から本文を再確認し、他は人に示す。", "verify"), detail };
   }
-  const built = sent ?? bodyTextOf(worktree, facts);
+  const built = sent?.built ?? bodyTextOf(worktree, facts);
   if ("reason" in built) return built;
   const unattached = matchBody(built, pull.body)?.missing ?? null;
-  const differing = [...differingOf(pull, facts, facts.head), ...(unattached === null ? ["body"] : [])];
+  const differing = differingOf(found, facts, head);
+  if (unattached === null || (sent?.phase === "attach" && pull.body !== built.text)) differing.push("body");
   if (differing.length > 0) {
     const detail = `The pull request ${pull.html_url} differs from what launch.ts confirmed before the push: ${differing.join(", ")}. Show the differences to a human. Do not overwrite or repost.`;
     return { reason: "pr-mismatch", detail };
   }
-  if (unattached !== null && unattached.length > 0) {
+  if (sent?.phase !== "attach" && unattached?.length) {
     return { reason: "media-unattached", next: guide("ask", "添付が不足している。再送せず PR とレビューした媒体を人に示す。"), detail: `The body of ${pull.html_url} still holds the relative reference of ${unattached.join(", ")}. Confirm the PR and reviewed media with a human before retrying.` };
   }
   return { pull, body: pull.body as string };
@@ -381,7 +389,7 @@ const recordPublication = (action: "publish" | "published", facts: PublishFacts,
     tree: facts.tree,
     base_branch: facts.prepared.launch.base_branch,
     actor: facts.actor,
-    body_digest: sha256Of(publicBody),
+    body_digest: sha256(publicBody),
     at: new Date().toISOString(),
   };
   writeLaunch(launchPath, { ...stored, publications: [...listOf(stored, "publications"), record] });
@@ -396,9 +404,6 @@ const recordPublication = (action: "publish" | "published", facts: PublishFacts,
     launch_file: launchPath,
   };
 };
-
-const PR_NUMBER = /^[1-9]\d*$/;
-
 
 const verifyDelivery = (worktree: string) => recoverWith(worktree, "published", "git ls-remote と gh pr view で先端・本文・添付を照合し、今回の PR が完成済みの場合だけ記録する。未反映と確認できれば start から再確認。分岐・添付不足・成否不明なら再送せず人に示す。", "verify");
 
@@ -419,12 +424,6 @@ const remoteHeadOf = (worktree: string, remote: string, branch: string): { sha: 
 const pushCommit = (worktree: string, remote: string, commit: string, branch: string): Problem | null => {
   const pushed = runQuiet("git", ["push", "--no-follow-tags", remote, `${commit}:refs/heads/${branch}`], worktree);
   return pushed.status === 0 ? null : commandFailure(worktree, "push-failed", `git push of ${commit} to refs/heads/${branch} of ${remote}`, pushed);
-};
-
-const createdNumberOf = (stdout: string): number | null => {
-  const last = stdout.split("\n").map((line) => line.trim()).filter((line) => line !== "").at(-1) ?? "";
-  const number = last.slice(last.lastIndexOf("/") + 1);
-  return last.includes("/") && PR_NUMBER.test(number) ? Number(number) : null;
 };
 
 const sendBody = (worktree: string, args: string[], text: string): SpawnSyncReturns<string> =>
@@ -454,29 +453,32 @@ interface Sharing {
   pushed: boolean;
 }
 
-const sharePull = (worktree: string, facts: PublishFacts, { title, built, pull, pushed }: Sharing): { created: boolean; attached: boolean } | Problem => {
+const sharePull = (worktree: string, facts: PublishFacts, { title, built, pull, pushed }: Sharing): { created?: number; attached: boolean } | Problem => {
   const { repository, branch } = facts.prepared.launch;
   const { text, attachments } = built;
   if (pull === null) {
     const args = ["pr", "create", "--draft", "--repo", repository, "--base", facts.prepared.launch.base_branch, "--head", branch, "--title", title];
     const created = sendBody(worktree, args, text);
     if (created.status !== 0) return commandFailure(worktree, "pr-create-failed", "gh pr create", created);
-    const number = createdNumberOf(created.stdout);
-    if (number === null) {
-      const detail = `gh pr create printed no pull request URL that ends in a positive integer: ${oneLine(created.stdout).slice(0, STDERR_LIMIT)}`;
+    const url = created.stdout.trim().split("\n").at(-1)?.trim() ?? "";
+    const number = Number(url.split("/").at(-1));
+    if (!isPositiveSafeInteger(number) || url !== pullUrl(repository, number)) {
+      const detail = `Expected a PR URL for ${repository} with a positive safe integer from gh pr create: ${oneLine(created.stdout).slice(0, STDERR_LIMIT)}`;
       return { reason: "pr-create-failed", next: verifyDelivery(worktree), detail };
     }
-    if (attachments.size === 0) return { created: true, attached: false };
+    if (attachments.size === 0) return { created: number, attached: false };
+    const live = publishedPullOf(worktree, facts, { built, phase: "attach", created: number });
+    if ("reason" in live) return { ...live, next: verifyDelivery(worktree) };
     const failure = editPull(worktree, number, facts, built);
     if (failure) {
       const next = recoverWith(worktree, "published", `PR #${number} の本文と添付を照合し、揃っている場合だけ記録する。不足や不明点があれば再送せず人に示す。`, "verify");
       return { ...failure, next };
     }
-    return { created: true, attached: true };
+    return { created: number, attached: true };
   }
   const settled = matchBody(built, pull.body)?.missing.length === 0;
-  if (!pushed && settled) return { created: false, attached: false };
-  return editPull(worktree, pull.number, facts, built) ?? { created: false, attached: attachments.size > 0 };
+  if (!pushed && settled) return { attached: false };
+  return editPull(worktree, pull.number, facts, built) ?? { attached: attachments.size > 0 };
 };
 
 export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
@@ -487,7 +489,7 @@ export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
   const commit = facts.head;
   const built = bodyTextOf(worktree, facts);
   if ("reason" in built) return stop(built);
-  if (sha256Of(built.text) !== bodyDigest) {
+  if (sha256(built.text) !== bodyDigest) {
     return stop({ reason: "body-changed", next: reviewBody(worktree), detail: "The generated body changed. Use launch.ts resume <worktree> and review the new body before publishing." });
   }
   const ready = publishableAt(worktree, facts);
@@ -509,19 +511,17 @@ export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
   const shared = sharePull(worktree, facts, { title, built, pull: existing.pull, pushed });
   if ("reason" in shared) return stop(shared);
 
-  const confirmed = publishedPullOf(worktree, facts, built);
+  const confirmed = publishedPullOf(worktree, facts, { built, phase: "record", created: shared.created });
   if ("reason" in confirmed) return stop({ ...confirmed, next: confirmed.next?.action === "ask" ? confirmed.next : verifyDelivery(worktree) });
   const result = recordPublication("publish", facts, confirmed.pull, confirmed.body);
-  return { ...result, pushed, created: shared.created, attached: shared.attached };
+  return { ...result, pushed, created: shared.created !== undefined, attached: shared.attached };
 };
 
 const OMITTED = "(internal path omitted)";
 const PATH_SUFFIX = /[A-Za-z0-9_./\\:@%+~=-]*/.source;
 const HOME_OR_DRIVE = new RegExp(`(?<![\\w/:])(?:file:///|~/|[A-Za-z]:\\\\)${PATH_SUFFIX}`, "g");
 
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const rootPattern = (root: string, before = ""): RegExp => new RegExp(`${before}${escapeRegExp(root)}(?![\\w.-])${PATH_SUFFIX}`, "g");
+const rootPattern = (root: string, before = ""): RegExp => new RegExp(`${before}${RegExp.escape(root)}(?![\\w.-])${PATH_SUFFIX}`, "g");
 
 const publicTextOf = (roots: string[]) => {
   const home = homedir().replace(/\/+$/, "");
@@ -548,8 +548,10 @@ interface BodyFields {
 
 const bodyFieldsOf = (worktree: string, stored: Record<string, unknown>): BodyFields | Problem => {
   const independent = objectOf(currentReviewOf(stored)?.independent);
-  const fields = independent === null ? null : publishedFieldsOf(independent, (path) => path !== "");
-  if (fields !== null) return fields as BodyFields;
+  if (independent && publishedUnaccepted(independent, path => path !== "") === null) {
+    const { assessments, documents, handoff } = independent;
+    return { assessments, documents, handoff } as BodyFields;
+  }
   const detail = `The last review round of ${worktree} has no assessments, documents, and handoff from the independent review.`;
   return { reason: "no-assessments", next: recoverWith(worktree, "review", "再レビューして新しい巡を記録する。", "resume"), detail };
 };
@@ -563,7 +565,7 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
     const record = objectOf(review) ?? {};
     for (const entry of listOf(record, "required")) {
       const finding = objectOf(entry);
-      if (typeof finding?.key === "string" && !firsts.has(finding.key)) firsts.set(finding.key, finding);
+      if (typeof finding?.key === "string") firsts.getOrInsert(finding.key, finding);
     }
     const previous = listOf(objectOf(record.independent) ?? {}, "previous");
     for (let i = previous.length - 1; i >= 0; i--) {
@@ -577,7 +579,7 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
       }
     }
   }
-  return [...firsts].map(([key, { side, problem, basis }]) => {
+  return Array.from(firsts, ([key, { side, problem, basis }]) => {
     const judgment = judgments.get(key);
     const state = judgment === undefined ? "unjudged" : String(judgment.state);
     const reason =
@@ -664,7 +666,7 @@ export const body = ({ worktree }: WorktreeCall): Result => {
     commit: facts.head,
     tree: facts.tree,
     body: text,
-    body_digest: sha256Of(text),
+    body_digest: sha256(text),
     media: [...attachments.keys()],
     launch_file: launchPath,
   };

@@ -6,6 +6,10 @@ import test from "node:test";
 import {
   ASSET_A,
   fakePublishGh,
+  fakeRounds,
+  CLEAN_REVIEWS,
+  ranOk,
+  actionsOf,
   ghCallsOf,
   onOrigin,
   run,
@@ -20,6 +24,7 @@ import {
   reused,
   review,
   PR_URL,
+  mismatchDetail,
   SCREEN,
   assertStopped,
   bodyText,
@@ -34,6 +39,7 @@ import {
   imageAttached,
   launchRecord,
   matchingPull,
+  assertSucceeded,
   outputOf,
   commitChange,
   publishable,
@@ -58,17 +64,12 @@ useLaunchFixture();
 
 const WRITE_TWO_PNGS = 'cp "$LOGS/shot.png" "$last/list.png"\ncp "$LOGS/shot.png" "$last/more.png"\nexit 0\n';
 
-const mismatchDetail = (names: string): string =>
-  `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}. Show the differences to a human. Do not overwrite or repost.`;
-
 function bodyOut(f: Fixture): Record<string, unknown> {
-  const result = writeBody(f);
-  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  return outputOf(result);
+  return assertSucceeded(writeBody(f));
 }
 
-for (const [build, media] of [[committed, []], [withMedia, [LIST]], [twoMedia, [CLIP, LIST]]] as const) {
-  test(`body and its ordered media list agree for ${media.join(", ") || "no capture"}`, () => {
+for (const [build, media] of [[withMedia, [LIST]], [twoMedia, [CLIP, LIST]]] as const) {
+  test(`body and its ordered media list agree for ${media.join(", ")}`, () => {
     const f = build();
     const commit = headOf(f);
     const out = bodyOut(f);
@@ -207,7 +208,7 @@ test("published stops with media-unattached naming the media still relative and 
   }
 });
 
-test("published stops with pr-mismatch naming body for an upper-case asset id, an image attached in the video form, one more character, and a null body", () => {
+test("published names invalid media bodies last in the mismatched fields", () => {
   const f = twoMedia();
   const built = bodyText(f);
   const upper = `${ASSET_A.slice(0, -2)}AB`;
@@ -221,12 +222,7 @@ test("published stops with pr-mismatch naming body for an upper-case asset id, a
     withPulls(f, [matchingPull(f, { body })]);
     assert.equal(assertStopped(published(f), "pr-mismatch").detail, mismatchDetail("body"), label);
   }
-});
-
-test("published names body last after the other differing fields", () => {
-  const f = twoMedia();
-  const body = `${bothAttached(bodyText(f))}x`;
-  withPulls(f, [matchingPull(f, { draft: false, body })]);
+  withPulls(f, [matchingPull(f, { draft: false, body: `${bothAttached(built)}x` })]);
   assert.equal(assertStopped(published(f), "pr-mismatch").detail, mismatchDetail("draft, body"));
 });
 
@@ -273,4 +269,34 @@ test("committed media cannot replace a reviewed capture", () => {
 test("body accepts Playwright's default video filename", () => {
   const f = withMedia('printf "\\032\\105\\337\\2430123456789" > "$last/page@abc123.webm"');
   assert.deepEqual(bodyOut(f).media, ["capture-media/page@abc123.webm"]);
+});
+
+test("publication requires a positive safe capture number and a zero exit code even when the review agrees", () => {
+  const f = withMedia();
+  const { captures, reviews } = launchRecord(worktreeOf(f)) as { captures: Record<string, unknown>[]; reviews: Record<string, unknown>[] };
+  for (const [n, exit_code] of [[undefined, 0], [0, 0], [-1, 0], [1.5, 0], [2 ** 53, 0], [1, undefined], [1, null], [1, 1]]) {
+    rewriteLaunch(f, stored => ({ ...stored, captures: [{ ...captures[0], n, exit_code }], reviews: [{ ...reviews[0], capture: n }] }));
+    const before = launchRecord(worktreeOf(f));
+    assertStopped(publishable(f), "invalid-capture");
+    assert.equal(outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).ok, true);
+    assert.deepEqual(launchRecord(worktreeOf(f)), before);
+  }
+  fakeRounds(f, CLEAN_REVIEWS);
+  const resumed = ranOk(f);
+  assert.deepEqual(actionsOf(resumed), ["capture", "review"]);
+  assert.equal(resumed.verdict, "accepted");
+  assert.equal(publishable(f).status, 0);
+});
+
+test("recapture cannot inherit an earlier review when a capture lost its number or reached the safe integer limit", () => {
+  const f = withMedia();
+  const { captures, reviews } = launchRecord(worktreeOf(f)) as { captures: Record<string, unknown>[]; reviews: Record<string, unknown>[] };
+  for (const n of [undefined, Number.MAX_SAFE_INTEGER]) {
+    const capture = n ?? 1;
+    rewriteLaunch(f, stored => ({ ...stored, captures: [{ ...captures[0], n, exit_code: 1 }], reviews: [{ ...reviews[0], capture }] }));
+    const shot = outputOf(captureAt(f));
+    assert.equal(shot.decision, "execute");
+    assert.ok(Number.isSafeInteger(shot.n) && Number(shot.n) > 0 && shot.n !== capture);
+    assertStopped(publishable(f), "not-accepted");
+  }
 });

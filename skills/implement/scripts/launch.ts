@@ -2,20 +2,17 @@
 /// <reference types="node" />
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync, writeSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { basename, isAbsolute, join } from "node:path";
 import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
-import { removeSchemaDirs } from "./codex-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
-import { objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, writeLaunch } from "./launch-state.ts";
-import { capture, endCapture } from "./capture.ts";
+import { objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
+import { capture, endCommands } from "./capture.ts";
 import { fetchBase, checkDetailsOf, remoteRepository, runnerOf } from "../../_lib/repository.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
-import { endProofs } from "./proof.ts";
-import { continueWork, implement, inspect, repair, review, runFields, runRounds } from "./rounds.ts";
+import { continueWork, implement, inspect, repair, review, reviewOrderProblem, runFields, runRounds } from "./rounds.ts";
 import { agree, body, publish, publishable, published, ready } from "./publish.ts";
-import { sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
+import { cleanupOnExit, sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
 
 const DESCRIPTION = /^[a-z0-9]+(-[a-z0-9]+){1,3}$/;
 
@@ -167,8 +164,6 @@ export const prepare = (call: PrepareCall, expected?: { repository: string; issu
   return { action: "prepare", ok: true, issue, branch, worktree, base, ...(call.restrictions?.capture_required ? { capture_script: join(gate.dir, "capture.ts") } : {}) };
 };
 
-const ENDS = [endAll, removeSchemaDirs, endCapture, endProofs];
-
 const recovery: Record<Recovery, (call: WorktreeCall) => Result | Promise<Result>> = {
   fresh: call => implement({ ...call, fresh: true }),
   review, repair, continue: continueWork, capture, published,
@@ -216,7 +211,7 @@ export const runLogged = async (call: WorktreeCall, gateDir: string): Promise<Re
   return result;
 };
 
-const confirmation = (...values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
+const confirmation = (...values: unknown[]) => sha256(JSON.stringify(values));
 const mismatch = () => stopped("resume", { reason: "confirmation-mismatch", detail: "The confirmed version no longer matches. Check the Issue, worktree and PR before resuming." });
 
 const currentWorktree = (worktree: string) => {
@@ -307,8 +302,9 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
   const modes = ["--agree", "--publish", "--verify", "--ready", "--run-id", "--inspect", "--recover"];
   const childFlags = ["--provider", "--model", "--effort"];
   const flags = readFlags(options, [...modes, ...childFlags, "--description", "--media-checked"], [...LIMITS, "--allow-publish", "--capture"]);
-  if (!flags || modes.filter(key => key in flags).length > 1) return null;
-  const mode = modes.find(key => key in flags);
+  if (!flags) return null;
+  const [mode, extra] = modes.filter(key => key in flags);
+  if (extra) return null;
   if (mode === "--inspect" && !["local", "publication"].includes(flags[mode])) return null;
   if (mode === "--recover" && !Object.hasOwn(recovery, flags[mode])) return null;
   if (mode && !["--inspect", "--recover", "--run-id"].includes(mode) && !isDigest(flags[mode])) return null;
@@ -366,6 +362,8 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
       if (!sent.ok) return sent;
       return { ...await verifyDraft(call), publication: sent };
     }
+    const problem = reviewOrderProblem(prepared.stored);
+    if (problem) return stopped("resume", problem);
     if (agreement) {
       if (agreement.state_digest !== confirmation(prepared.stored)) return mismatch();
       const agreed = agree(call, String(agreement.issue_digest));
@@ -409,13 +407,16 @@ export const withLock = async (action: string, call: WorktreeCall, gateDir: stri
   try {
     return await execute();
   } finally {
+    setHolding(null);
     held.release();
   }
 };
 
 export async function execute(task: () => Promise<Result | null>, timed: boolean): Promise<number> {
   const handler = () => {
-    for (const end of ENDS) end();
+    endCommands();
+    endAll();
+    cleanupOnExit();
     process.exit(143);
   };
   for (const name of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(name, handler);

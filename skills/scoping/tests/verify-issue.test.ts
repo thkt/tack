@@ -290,8 +290,8 @@ test("publication cannot confirm a closed creation or an edit that changed state
   });
 });
 
-test("an uncertain write or readback reports failure without creating twice", () => {
-  for (const flag of ["FAIL_WRITE", "FAIL_READBACK"]) {
+for (const flag of ["FAIL_WRITE", "FAIL_READBACK"]) {
+  test(`${flag} reports failure without creating twice`, () => {
     withTempHome(home => {
       const { search, create, live } = publication(home);
       search();
@@ -301,8 +301,8 @@ test("an uncertain write or readback reports failure without creating twice", ()
       assert.match(result.stderr, /https:\/\/github.com\/owner\/repo\/issues\/13/);
       assert.equal(live().length, 2);
     });
-  }
-});
+  });
+}
 
 test("handoff checks the live Issue and returns comments and requirements for human judgment", () => {
   withTempHome(home => {

@@ -25,8 +25,8 @@ const withoutUrlsOf = (text: string): string => text.replace(/(^|\s)https?:\/\/[
 
 const linksLeftIn = (quoted: string): string[] => {
   const plain = withoutUrlsOf(outsideCodeOf(quoted));
-  const references = [...plain.matchAll(/#\d+|gh-\d+/gi)].map((found) => found[0]);
-  const mentions = [...plain.matchAll(/@[A-Za-z0-9-]+/g)].filter(({ index }) => {
+  const references = plain.match(/#\d+|gh-\d+/gi) ?? [];
+  const mentions = plain.matchAll(/@[A-Za-z0-9-]+/g).filter(({ index }) => {
     const before = plain[index - 1] ?? "";
     if (/[A-Za-z0-9]/.test(before)) return false;
     return !(before === "\\" && /[A-Za-z0-9]/.test(plain[index - 2] ?? ""));
@@ -34,7 +34,7 @@ const linksLeftIn = (quoted: string): string[] => {
   return [...references, ...mentions.map((found) => found[0])];
 };
 
-const backtickAfterOddBackslashesIn = (text: string): boolean => [...text.matchAll(/\\*`/g)].some((found) => found[0].length % 2 === 0);
+const backtickAfterOddBackslashesIn = (text: string): boolean => text.matchAll(/\\*`/g).some((found) => found[0].length % 2 === 0);
 
 test("quoteReferences quotes a reference or mention after a slash, dot, hyphen, user name, non-ASCII letter, or underscore, GH-number in any case, a mention whose name holds a GH-number, and words written back to back", () => {
   const cases: [string, string][] = [

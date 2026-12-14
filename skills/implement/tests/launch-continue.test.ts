@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -18,6 +18,7 @@ import {
   baseOf,
   launchRecord,
   implemented,
+  assertResumedSession,
   flagValue,
   EDIT_FILE,
   rewriteLaunch,
@@ -33,6 +34,7 @@ import {
   type Continued,
   assertIncludesAll,
   useLaunchFixture,
+  callCount,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -40,22 +42,14 @@ useLaunchFixture();
 const assertContinuePrompt = (stdin: string, base: string): void =>
   assertIncludesAll(stdin, ["judged it not done", "#42", "owner/repo", `git diff ${base}`, "Do not commit. After your turn ends, launch.ts runs"]);
 
-const continueCalls = (f: Fixture): number =>
-  existsSync(join(f.logs, "continue-calls")) ? readFileSync(join(f.logs, "continue-calls"), "utf8").split("\n").filter(Boolean).length : 0;
-
 test("continue on a worktree whose implement stopped with not-done resumes the implement session without a fork and passes the full prompt on stdin", () => {
   const f = unfinished();
   const implementArgs = readFileSync(join(f.logs, "args"), "utf8").split("\n");
   fakeContinuer(f, SESSION_CHANGE + CONTINUE_REPLY);
   const result = continueWork(f);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(join(f.logs, "continue-cwd"), "utf8").trim(), realpathSync(worktreeOf(f)));
-  const args = readFileSync(join(f.logs, "continue-args"), "utf8").split("\n");
-  assert.equal(flagValue(args, "--resume"), "s-1");
-  assert.ok(!args.includes("--fork-session"));
-  assert.ok(!args.includes("--json-schema"));
+  const args = assertResumedSession(f, "continue");
   assert.equal(flagValue(args, "--allowedTools"), flagValue(implementArgs, "--allowedTools"));
-  assert.equal(flagValue(args, "--model"), "opus");
   assertContinuePrompt(readFileSync(join(f.logs, "continue-stdin"), "utf8"), baseOf(f));
 });
 
@@ -98,24 +92,21 @@ test("continue reports ok, appends round 1 to continues with done true, and pass
 });
 
 test("continue stops with not-done and appends a record with done false and changed false when the child changes nothing", () => {
-  for (const [label, body, changed] of [["no edit", CONTINUE_REPLY, false]] as const) {
-    const f = unfinished();
-    fakeContinuer(f, body);
-    const out = assertStopped(continueWork(f), "not-done", "ask");
-    assert.match(String(out.detail), /^HEAD of the worktree |^The worktree .* has uncommitted changes: /, label);
-    assert.deepEqual(
-      Object.keys(out).sort(),
-      ["action", "changed", "cost_usd", "detail", "duration_ms", "next", "ok", "reason", "result", "round", "session_id", "tree"],
-      label,
-    );
-    assert.equal(out.action, "continue", label);
-    assert.equal(out.changed, changed, label);
-    const { continues } = launchRecord(worktreeOf(f)) as Continued;
-    assert.equal(continues.length, 1, label);
-    assert.equal(continues[0].done, false, label);
-    assert.equal(continues[0].changed, changed, label);
-    assert.equal(continues[0].tree, out.tree, label);
-  }
+  const f = unfinished();
+  fakeContinuer(f, CONTINUE_REPLY);
+  const out = assertStopped(continueWork(f), "not-done", "ask");
+  assert.match(String(out.detail), /^HEAD of the worktree |^The worktree .* has uncommitted changes: /);
+  assert.deepEqual(
+    Object.keys(out).sort(),
+    ["action", "changed", "cost_usd", "detail", "duration_ms", "next", "ok", "reason", "result", "round", "session_id", "tree"],
+  );
+  assert.equal(out.action, "continue");
+  assert.equal(out.changed, false);
+  const { continues } = launchRecord(worktreeOf(f)) as Continued;
+  assert.equal(continues.length, 1);
+  assert.equal(continues[0].done, false);
+  assert.equal(continues[0].changed, false);
+  assert.equal(continues[0].tree, out.tree);
 });
 
 test("continue records round 1 when continues is not an array, and an empty reply when the child's result is not a string", () => {
@@ -138,7 +129,7 @@ test("continue on a worktree whose status is done stops with nothing-to-continue
     fakeGh(f, issue);
     fakeContinuer(f, SESSION_CHANGE + CONTINUE_REPLY);
     assertStopped(continueWork(f), "nothing-to-continue");
-    assert.equal(continueCalls(f), 0);
+    assert.equal(callCount(f, "continue"), 0);
     assert.equal(launchFile(f), before);
   }
 });
@@ -151,7 +142,7 @@ test("continue on a finished worktree with two commits on the base squashes them
   const tree = git(worktree, "rev-parse", "HEAD^{tree}");
   fakeContinuer(f, SESSION_CHANGE + CONTINUE_REPLY);
   assertStopped(continueWork(f), "nothing-to-continue");
-  assert.equal(continueCalls(f), 0);
+  assert.equal(callCount(f, "continue"), 0);
   assert.equal(git(worktree, "rev-parse", "HEAD^"), baseOf(f));
   assert.equal(git(worktree, "rev-parse", "HEAD^{tree}"), tree);
 });
@@ -160,7 +151,7 @@ test("continue stops with not-prepared, not-implemented, worktree-unreadable, re
   const unprepared = fixture();
   fakeContinuer(unprepared, CONTINUE_REPLY);
   assertStopped(run(unprepared, { action: "continue", worktree: unprepared.repo }), "not-prepared");
-  assert.equal(continueCalls(unprepared), 0);
+  assert.equal(callCount(unprepared, "continue"), 0);
 
   const withGh = (reply: Record<string, unknown> | null) => () => {
     const f = unfinished();
@@ -187,7 +178,7 @@ test("continue stops with not-prepared, not-implemented, worktree-unreadable, re
     fakeContinuer(f, body);
     const out = assertStopped(continueWork(f), reason);
     assert.equal(out.action, "continue", reason);
-    assert.equal(continueCalls(f), calls, reason);
+    assert.equal(callCount(f, "continue"), calls, reason);
     assert.equal(launchFile(f), before, reason);
     if (reason === "worktree-unreadable") assert.match(String(out.detail), /^git could not read the state of the worktree .*index/);
   }
@@ -198,7 +189,7 @@ test("continue starts claude when called directly after a continue that ended wi
   fakeContinuer(f, CONTINUE_REPLY);
   assertStopped(continueWork(f), "not-done", "ask");
   const result = continueWork(f);
-  assert.equal(continueCalls(f), 2);
+  assert.equal(callCount(f, "continue"), 2);
   assertStopped(result, "not-done");
   const { continues } = launchRecord(worktreeOf(f)) as Continued;
   assert.deepEqual(continues.map((entry) => entry.round), [1, 2]);

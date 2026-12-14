@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { introducedMatches, type Judgment, type Proof, runProof } from "../scripts/proof.ts";
+import { astGrepCommand, introducedMatches, type Judgment, type Proof, runProof } from "../scripts/proof.ts";
+import { assertGrandchildEnded, cleanGrandchild } from "./_session-fixture.ts";
 import { git, isolatedEnv, useLaunchFixture } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -37,11 +38,6 @@ rule:
 
 const passingTest = `import { expect, test } from "bun:test";\ntest("one is one", () => expect(1).toBe(1));\n`;
 const failingTest = `import { expect, test } from "bun:test";\ntest("one is two", () => expect(1).toBe(2));\n`;
-
-const grandchildTest = (mark: string, body: string): string =>
-  `import { spawn } from "node:child_process";\nimport { test } from "bun:test";\ntest("starts a grandchild", () => {\n  spawn("sh", ["-c", ${JSON.stringify(`sleep 2; touch '${mark}'`)}], { stdio: "ignore" }).unref();\n  ${body}\n});\n`;
-
-const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const withRoot = async (body: (root: string) => Promise<void>): Promise<void> => {
   const root = mkdtempSync(join(tmpdir(), "proof-test-"));
@@ -110,15 +106,6 @@ test("a test proof whose assertion fails is judged fails, and one whose assertio
   });
 });
 
-test("a test proof that imports a module the tree lacks is unrunnable for no-testcase", async () => {
-  await withRoot(async (root) => {
-    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
-    const content = `import { missing } from "./missing.ts";\nimport { test } from "bun:test";\ntest("uses missing", () => missing());\n`;
-    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content });
-    assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "no-testcase"]);
-  });
-});
-
 test("a test proof whose path leaves the tree, is absolute, or has no .test. or .spec. in its file name is unrunnable for path before any work directory is made", async () => {
   await withRoot(async (root) => {
     const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
@@ -141,14 +128,6 @@ test("a test proof whose path goes through a symlink in the tree to the repo's w
   });
 });
 
-test("a test proof in a tree with neither bun.lock nor a bun packageManager is unrunnable for not-bun", async () => {
-  await withRoot(async (root) => {
-    const { repo, commit } = repoWith(root, { "package.json": JSON.stringify({ name: "fixture" }) });
-    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content: passingTest });
-    assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "not-bun"]);
-  });
-});
-
 test("a passing test proof in a tree whose bun.lock installs nothing from a registry is judged passes", async () => {
   await withRoot(async (root) => {
     const { repo, commit } = repoWith(root, {
@@ -161,72 +140,71 @@ test("a passing test proof in a tree whose bun.lock installs nothing from a regi
   });
 });
 
-test("a test proof in a tree whose bun.lock is broken is unrunnable for install", async () => {
-  await withRoot(async (root) => {
-    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST, "bun.lock": "garbage{{\n" });
-    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content: passingTest });
-    assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "install"]);
-  });
-});
+const bunFiles = { "package.json": BUN_MANIFEST };
+const missingImport = `import { missing } from "./missing.ts";\nimport { test } from "bun:test";\ntest("uses missing", () => missing());\n`;
+const skipped = `import { test } from "bun:test";\ntest.skip("skipped", () => {});\n`;
 
-test("a test proof whose only tests are skipped is unrunnable for no-testcase", async () => {
-  await withRoot(async (root) => {
-    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
-    const content = `import { test } from "bun:test";\ntest.skip("skipped", () => {});\n`;
-    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content });
-    assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "no-testcase"]);
+for (const [label, files, content, expected] of [
+  ["missing import", bunFiles, missingImport, "no-testcase"],
+  ["only skipped tests", bunFiles, skipped, "no-testcase"],
+  ["no Bun package manager or lock", { "package.json": '{"name":"fixture"}' }, passingTest, "not-bun"],
+  ["broken lockfile", { ...bunFiles, "bun.lock": "garbage{{\n" }, passingTest, "install"],
+] as const) {
+  test(`test proof with ${label} gives ${expected}`, { timeout: 30_000 }, async () => {
+    await withRoot(async root => {
+      const { repo, commit } = repoWith(root, files);
+      const proof: Proof = { kind: "test", path: "x.test.ts", content };
+      const judged = await judgedLeavingNoTrace(root, repo, commit, proof);
+      assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", expected]);
+    });
   });
-});
+}
 
-test("a test proof that never ends is unrunnable for timeout once LAUNCH_PROOF_TIMEOUT_MS passes", async () => {
-  await withRoot(async (root) => {
-    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
-    const content = `import { test } from "bun:test";\ntest("spins", () => { while (true) {} });\n`;
-    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content }, { LAUNCH_PROOF_TIMEOUT_MS: "1500" });
-    assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "timeout"]);
+for (const [label, timeout, body] of [
+  ["six seconds past Bun's default", undefined, "await Bun.sleep(6000)"],
+  ["six seconds with a three-second limit", "3000", "await Bun.sleep(6000)"],
+  ["never finishes", "1500", "while (true) {}"],
+] as const) {
+  test(`test proof with ${label} gives ${timeout ? "timeout" : "passes"} and leaves no grandchild`, { timeout: 30_000 }, async () => {
+    await withRoot(async root => {
+      const { repo, commit } = repoWith(root, bunFiles);
+      const file = join(root, "grandchild");
+      const content = `import { test } from "bun:test";
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+test("starts a grandchild", async () => {
+  const child = spawn("sleep", ["60"], { stdio: "ignore" });
+  writeFileSync(${JSON.stringify(file)}, String(child.pid));
+  child.unref();
+  ${body}
+});`;
+      try {
+        const proof: Proof = { kind: "test", path: "x.test.ts", content };
+        const judged = await judgedLeavingNoTrace(root, repo, commit, proof, { LAUNCH_PROOF_TIMEOUT_MS: timeout });
+        if (timeout) assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "timeout"]);
+        else assert.equal(judged.verdict, "passes", judged.output);
+        await assertGrandchildEnded(file);
+      } finally {
+        cleanGrandchild(file);
+      }
+    });
   });
-});
+}
 
-const sixSecondTest = `import { expect, test } from "bun:test";\ntest("waits six seconds", async () => {\n  await new Promise((resolve) => setTimeout(resolve, 6_000));\n  expect(1).toBe(1);\n});\n`;
-
-test("a test proof that waits six seconds and then holds is judged passes, past bun's five-second default for one test", { timeout: 30_000 }, async () => {
-  await withRoot(async (root) => {
-    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
-    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content: sixSecondTest });
-    assert.equal(judged.verdict, "passes", judged.output);
-  });
-});
-
-test("a test proof that waits six seconds is unrunnable for timeout when LAUNCH_PROOF_TIMEOUT_MS is 3000", { timeout: 30_000 }, async () => {
-  await withRoot(async (root) => {
-    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
-    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content: sixSecondTest }, { LAUNCH_PROOF_TIMEOUT_MS: "3000" });
-    assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "timeout"]);
-  });
-});
-
-test("a grandchild that a passing test proof leaves running does not create its mark file after the proof returns passes", async () => {
-  await withRoot(async (root) => {
-    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
-    const mark = join(root, "mark");
-    const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content: grandchildTest(mark, "") });
-    assert.equal(judged.verdict, "passes", judged.output);
-    await pause(3_000);
-    assert.equal(existsSync(mark), false);
-  });
-});
-
-test("a grandchild that a never-ending test proof starts does not create its mark file after the proof returns unrunnable for timeout", async () => {
-  await withRoot(async (root) => {
-    const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
-    const mark = join(root, "mark");
-    const proof: Proof = { kind: "test", path: "x.test.ts", content: grandchildTest(mark, "while (true) {}") };
-    const judged = await judgedLeavingNoTrace(root, repo, commit, proof, { LAUNCH_PROOF_TIMEOUT_MS: "1500" });
-    assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "timeout"]);
-    await pause(3_000);
-    assert.equal(existsSync(mark), false);
-  });
-});
+test("ast-grep prefers an override, then the native executable behind the shim, retaining both fallbacks", () =>
+  withRoot(root => withProofDir(root, { LAUNCH_AST_GREP: undefined }, async () => {
+    const bundled = join(root, "ast-grep");
+    assert.deepEqual(astGrepCommand(bundled), ["ast-grep"]);
+    writeFileSync(bundled, "binary");
+    assert.deepEqual(astGrepCommand(bundled), [bundled]);
+    writeFileSync(bundled, "#!/usr/bin/env node\n");
+    assert.deepEqual(astGrepCommand(bundled), [process.execPath, bundled]);
+    const command = astGrepCommand();
+    assert.equal(command.length, 1);
+    assert.ok(existsSync(command[0]), command[0]);
+    process.env.LAUNCH_AST_GREP = "explicit";
+    assert.deepEqual(astGrepCommand(bundled), ["explicit"]);
+  })));
 
 test("an ast-grep proof that matches is judged fails with the matches when LAUNCH_AST_GREP is unset and PATH holds neither ast-grep nor node", async () => {
   await withRoot(async (root) => {

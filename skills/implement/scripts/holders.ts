@@ -1,8 +1,8 @@
 /// <reference types="node" />
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { LAUNCH_FILE } from "../../_lib/gate_record.ts";
-import { isProvider, objectOf } from "./launch-state.ts";
+import { LAUNCH_FILE, readJson } from "../../_lib/gate_record.ts";
+import { isProvider, objectOf, placeJson } from "./launch-state.ts";
 
 const HOLDERS_DIR = "launch-holders";
 const RECORD_NAME = /^[1-9][0-9]*\.json$/;
@@ -14,7 +14,7 @@ export interface HolderStop {
 }
 
 export interface Holding {
-  started: (pid: number) => void;
+  started: (pid: number, command?: boolean) => void;
   ended: () => void;
   release: () => void;
 }
@@ -30,29 +30,11 @@ const isRunning = (pid: number): boolean => {
 
 const groupRunning = (pid: number): boolean => isRunning(-pid);
 
-const placeFile = (path: string, value: unknown): void => {
-  writeFileSync(`${path}.tmp`, `${JSON.stringify(value)}\n`);
-  renameSync(`${path}.tmp`, path);
-};
-
 const removeFile = (path: string): void => {
   try {
     rmSync(path, { force: true });
   } catch {
   }
-};
-
-const readJson = (path: string): unknown => {
-  try {
-    return JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
-  }
-};
-
-const recordOf = (value: unknown, n: number): { pid: number; action: string; at: string } | null => {
-  const { pid, action, at } = objectOf(value) ?? {};
-  return pid === n && typeof action === "string" && typeof at === "string" ? { pid, action, at } : null;
 };
 
 const STOP_ORDER = ["busy", "child-left-running", "holder-unreadable"] as const;
@@ -62,19 +44,22 @@ type Judged = { kind: StopKind; n: number; holder: Record<string, unknown> };
 const judge = (dir: string, name: string): Judged | null => {
   const n = Number(name.slice(0, -".json".length));
   const file = join(dir, name);
-  const value = readJson(file);
+  const value = readJson(file, null);
   if (value === undefined) return null;
-  const record = recordOf(value, n);
-  if (record === null) return { kind: "holder-unreadable", n, holder: { file } };
-  const held = { file, ...record };
-  if (isRunning(record.pid)) return { kind: "busy", n, holder: held };
+  const { pid, action, at, command } = objectOf(value) ?? {};
+  if (pid !== n || typeof action !== "string" || typeof at !== "string") return { kind: "holder-unreadable", n, holder: { file } };
+  const held = { file, pid, action, at };
+  if (isRunning(n)) return { kind: "busy", n, holder: held };
   const childrenFile = join(dir, `${n}.children.json`);
-  const children = readJson(childrenFile);
+  const children = readJson(childrenFile, null);
   if (children !== undefined && !(Array.isArray(children) && children.every((pid) => Number.isInteger(pid) && pid > 0))) {
     return { kind: "holder-unreadable", n, holder: { file: childrenFile } };
   }
   const running = (children ?? []).filter(groupRunning);
-  if (running.length > 0) return { kind: "child-left-running", n, holder: { ...held, children: running } };
+  if (running.length > 0) {
+    const holder = { ...held, children: running, ...(running.includes(command) ? { command } : {}) };
+    return { kind: "child-left-running", n, holder };
+  }
   removeFile(file);
   removeFile(childrenFile);
   return null;
@@ -92,6 +77,9 @@ const detailOf = (kind: StopKind, holder: Record<string, unknown>, worktree: str
   }
   if (kind === "child-left-running") {
     const ids = (children as number[]).join(", ");
+    if (holder.command !== undefined) {
+      return `launch.ts ${action} (pid ${pid}) ended with a capture, check or proof group still running on ${worktree}. Confirm process group ids ${ids} before retrying. Its record is ${file}.`;
+    }
     const name = providerNameOf(gateDir);
     return `launch.ts ${action} (pid ${pid}, started ${at}) ended and left ${name} running on ${worktree}. Process group ids still running: ${ids}. A ${name} that launch.ts ended on a signal is gone within a second, so call again first. If the groups stay, list their processes with \`ps -axo pid,pgid,command\`, run outside any sandbox, end each group that is ${name} with \`kill -TERM -- -<id>\`, and call again. Its record is ${file}. Delete the record only when ps shows that no process in those groups is ${name}.`;
   }
@@ -103,14 +91,22 @@ export const hold = (gateDir: string, action: string, worktree: string): Holding
   const own = `${process.pid}.json`;
   const recordFile = join(dir, own);
   const childrenFile = join(dir, `${process.pid}.children.json`);
+  const owner = { pid: process.pid, action, at: new Date().toISOString() };
+  const stop = ({ kind, holder }: Judged) => ({ reason: kind, detail: detailOf(kind, holder, worktree, gateDir), holder });
+  let active = false;
   const release = () => {
+    if (!active) return;
+    active = false;
     removeFile(childrenFile);
     removeFile(recordFile);
   };
   try {
     mkdirSync(dir, { recursive: true });
-    placeFile(childrenFile, []);
-    placeFile(recordFile, { pid: process.pid, action, at: new Date().toISOString() });
+    const existing = judge(dir, own);
+    if (existing) return stop(existing);
+    writeFileSync(childrenFile, "[]\n", { flag: "wx" });
+    active = true;
+    placeJson(recordFile, owner);
   } catch (error) {
     release();
     return { reason: "holder-write-failed", detail: `launch.ts could not write its record under ${dir}: ${(error as Error).message}` };
@@ -125,20 +121,24 @@ export const hold = (gateDir: string, action: string, worktree: string): Holding
   }
   if (first !== null) {
     release();
-    return { reason: first.kind, detail: detailOf(first.kind, first.holder, worktree, gateDir), holder: first.holder };
+    return stop(first);
   }
   let children: number[] = [];
-  const rewrite = () => {
+  const rewrite = (required = false) => {
+    if (!active) return;
     children = children.filter(groupRunning);
     try {
-      placeFile(childrenFile, children);
-    } catch {
+      placeJson(childrenFile, children);
+    } catch (error) {
+      if (required) throw error;
     }
   };
   return {
-    started: (pid) => {
+    started: (pid, command) => {
+      if (!active) return;
       children.push(pid);
-      rewrite();
+      rewrite(command);
+      if (command) placeJson(recordFile, { ...owner, command: pid });
     },
     ended: rewrite,
     release,

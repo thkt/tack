@@ -151,15 +151,9 @@ test("the published fields tell the review which document paths are accepted", (
   assert.ok(!independent.prompt.includes("must be a regular file in this worktree"));
 });
 
-test("the repair prompt and the earlier-findings paragraph explain basis, quote, and proof", () => {
+test("the repair prompt and the earlier-findings paragraph explain basis, quote, proof and scope", () => {
   for (const prompt of [repairPrompt(ISSUE, BASE, "{}"), followup]) {
-    for (const word of ["`basis`", "`quote`", "`proof`", "`quoted`", "`proven`"]) assert.ok(prompt.includes(word), `${word} in ${prompt}`);
-  }
-});
-
-test("the repair prompt and the earlier-findings paragraph explain the in-scope basis, its in_scope matches, and that out_of_scope matches need not be fixed", () => {
-  for (const prompt of [repairPrompt(ISSUE, BASE, "{}"), followup]) {
-    for (const word of ["`in-scope`", "`in_scope`", "`out_of_scope`", "innermost function", "you do not have to fix them"]) assert.ok(prompt.includes(word), `${word} in ${prompt}`);
+    for (const word of ["`basis`", "`quote`", "`proof`", "`quoted`", "`proven`", "`in-scope`", "`in_scope`", "`out_of_scope`", "innermost function", "you do not have to fix them"]) assert.ok(prompt.includes(word), `${word} in ${prompt}`);
   }
 });
 

@@ -56,6 +56,16 @@ export function removeTempDir(path: string) {
   }
 }
 
+export function cleanupOnExit() {
+  for (const path of created.keys()) {
+    try {
+      removeTempDir(path);
+    } catch {
+      continue;
+    }
+  }
+}
+
 export function sweepTempDirs() {
   const uid = userInfo().uid;
   const cutoff = Date.now() - sweepAgeOf(process.env.LAUNCH_SWEEP_AGE_MS);

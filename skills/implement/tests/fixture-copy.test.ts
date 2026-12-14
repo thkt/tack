@@ -1,18 +1,23 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import fc from "fast-check";
 import {
   type Fixture,
+  reused,
   fixture,
   git,
   implemented,
+  implementRecordOf,
+  capturing,
+  FAKE,
   launchFile,
   launchPathOf,
-  launchRecord,
   publishedOnce,
+  stacked,
   withMedia,
   worktreeOf,
   useLaunchFixture,
@@ -20,15 +25,13 @@ import {
 
 useLaunchFixture();
 
-const ROOT_PATTERN = new RegExp(`${realpathSync(tmpdir()).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/launch-[A-Za-z0-9]{6}`, "g");
+const ROOT_PATTERN = new RegExp(`${RegExp.escape(realpathSync(tmpdir()))}/launch-[A-Za-z0-9]{6}`, "g");
 
 function rootsMentionedIn(dir: string): { path: string; root: string }[] {
   const found: { path: string; root: string }[] = [];
-  for (const entry of readdirSync(dir)) {
-    const path = join(dir, entry);
-    const stat = lstatSync(path);
-    const text = stat.isSymbolicLink() ? readlinkSync(path) : stat.isFile() ? readFileSync(path).toString("latin1") : null;
-    if (stat.isDirectory()) found.push(...rootsMentionedIn(path));
+  for (const stat of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    const path = join(stat.parentPath, stat.name);
+    const text = stat.isSymbolicLink() ? readlinkSync(path) : stat.isFile() ? readFileSync(path, "utf8") : null;
     for (const match of text?.match(ROOT_PATTERN) ?? []) found.push({ path, root: match });
   }
   return found;
@@ -40,6 +43,7 @@ const ARRANGEMENTS: [string, () => Fixture][] = [
   ["implemented()", () => implemented()],
   ["implemented() with a symlink in the worktree", () => implemented("ln -s README.md link.md\n")],
   ["publishedOnce()", () => publishedOnce()],
+  ["stacked()", () => stacked().f],
   ["withMedia()", () => withMedia()],
 ];
 
@@ -60,7 +64,9 @@ for (const [label, arrange] of ARRANGEMENTS) {
     }
     for (const copy of [first, second, third]) {
       const worktree = worktreeOf(copy);
-      assert.ok(isUnder(git(worktree, "rev-parse", "--path-format=absolute", "--git-dir"), copy.root));
+      const dir = git(worktree, "rev-parse", "--path-format=absolute", "--git-dir");
+      assert.ok(isUnder(dir, copy.root));
+      assert.equal(launchPathOf(copy), join(dir, "agent-gate", "launch.json"));
       assert.ok(isUnder(git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"), copy.root));
       assert.ok(isUnder(git(copy.repo, "remote", "get-url", "origin"), copy.root));
       const foreign = rootsMentionedIn(copy.root).filter(({ root }) => root !== copy.root);
@@ -70,18 +76,34 @@ for (const [label, arrange] of ARRANGEMENTS) {
   });
 }
 
-test("implemented() called twice carries the same implement record, so the state is built once", () => {
-  const first = launchRecord(worktreeOf(implemented())).implement as Record<string, unknown>;
-  const second = launchRecord(worktreeOf(implemented())).implement as Record<string, unknown>;
-  assert.equal(typeof first.at, "string");
-  assert.equal(second.at, first.at);
+test("implementation is shared across copies even with distinct capture commands", () => {
+  const first = capturing("exit 1");
+  const second = capturing("exit 2");
+  for (const [a, b] of [[implemented(), implemented()], [first, second]]) {
+    const { at } = implementRecordOf(a);
+    assert.equal(typeof at, "string");
+    assert.equal(implementRecordOf(b).at, at);
+  }
+  assert.ok(readFileSync(join(first.bin, FAKE), "utf8").endsWith("exit 1"));
+  assert.ok(readFileSync(join(second.bin, FAKE), "utf8").endsWith("exit 2"));
 });
 
 test("fixture() called twice writes the same fake git and fake gh scripts", () => {
   const first = fixture();
   const second = fixture();
   assert.notEqual(first.root, second.root);
-  for (const name of ["git", "gh"]) {
+  for (const name of ["remote/git", "gh"]) {
     assert.equal(readFileSync(join(second.bin, name), "utf8"), readFileSync(join(first.bin, name), "utf8"), `bin/${name}`);
   }
+});
+
+test("a copy replaces every root and preserves arbitrary bytes between roots", () => {
+  const chunks = fc.sample(fc.uint8Array({ maxLength: 256 }), { seed: 42, numRuns: 1000 });
+  const render = (root: string) => Buffer.concat(chunks.flatMap(chunk => [chunk, Buffer.from(root)]));
+  const arrange = reused("binary", () => {
+    const f = fixture();
+    writeFileSync(join(f.logs, "binary"), render(f.root));
+    return f;
+  });
+  for (const f of [arrange(), arrange()]) assert.deepEqual(readFileSync(join(f.logs, "binary")), render(f.root));
 });

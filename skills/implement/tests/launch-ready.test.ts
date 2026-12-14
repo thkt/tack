@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { checksOf } from "../scripts/publish.ts";
+import fc from "fast-check";
 import {
   BRANCH,
   CLEAN,
@@ -16,7 +18,7 @@ import {
   git,
   headOf,
   launchFile,
-  onOrigin,
+  reused,
   outputOf,
   publishedOnce,
   reread,
@@ -31,11 +33,15 @@ import {
 
 useLaunchFixture();
 
-const draft = (plan: PublishGh = {}) => {
+const pushedDraft = reused("pushedDraft", () => {
   const f = publishedOnce();
-  const commit = headOf(f);
-  fakePublishGh(f, plan);
-  onOrigin(f, commit, { number: 9, body: String(builtBodyAt(f, commit)) });
+  git(worktreeOf(f), "push", "-q", f.origin, `HEAD:refs/heads/${BRANCH}`);
+  return f;
+});
+
+const draft = (plan: PublishGh = {}) => {
+  const f = pushedDraft();
+  fakePublishGh(f, { ...plan, pr: { number: 9, body: String(builtBodyAt(f, headOf(f))) } });
   return f;
 };
 
@@ -83,20 +89,11 @@ test("ready skips closing issues, checks and switching for a ready PR", () => {
   for (const call of ["view", "checks", "ready"] as const) assert.deepEqual(ghCallsOf(f, call), []);
 });
 
-const checks = (...buckets: string[]) => JSON.stringify(buckets.map((bucket) => ({ name: bucket, state: bucket.toUpperCase(), bucket })));
+const checks = (...buckets: string[]) => JSON.stringify(buckets.map(bucket => ({ name: bucket, bucket })));
 
 for (const [stdout, status, stderr, reason] of [
   ["", 1, "no checks reported on the 'x' branch", "no-checks"],
-  ["[]", 0, "", "no-checks"],
-  ["", 1, "", "pulls-unreadable"],
-  ["{}", 0, "", "pulls-unreadable"],
   [checks("pass"), 1, "", "pulls-unreadable"],
-  [checks("pass", "cancel"), 1, "", "checks-failed"],
-  [checks("skipping"), 0, "", "checks-failed"],
-  [checks("unknown"), 0, "", "pulls-unreadable"],
-  [checks(""), 0, "", "pulls-unreadable"],
-  [checks("fail"), 1, "", "checks-failed"],
-  [checks("pending"), 0, "", "checks-pending"],
   [checks("pending"), 8, "", "checks-pending"],
   [checks("pending", "fail"), 8, "", "checks-failed"],
 ] as const) {
@@ -104,6 +101,21 @@ for (const [stdout, status, stderr, reason] of [
     blocked(draft({ checks: { stdout, status, stderr } }), reason);
   });
 }
+
+test("only a nonempty list of passing checks with exit zero can switch a draft", () => {
+  const bucket = fc.constantFrom("pass", "pending", "fail", "cancel", "skipping", "unknown", "");
+  fc.assert(fc.property(fc.array(bucket), fc.constantFrom(0, 1, 8, null), (items, status) => {
+    const result = checksOf(".", { stdout: checks(...items), status, stderr: "" });
+    const expected = !items.length ? "no-checks" : items.some(b => !b || b === "unknown") ? "pulls-unreadable"
+      : items.some(b => ["fail", "cancel", "skipping"].includes(b)) ? "checks-failed"
+      : items.includes("pending") ? "checks-pending" : status === 0 ? "pass" : "pulls-unreadable";
+    assert.equal(Array.isArray(result) ? "pass" : result.reason, expected);
+  }), { numRuns: 1000, examples: [[["pass"], 0], [["pending"], 0], [["pass", "cancel"], 1], [["skipping"], 0], [["fail"], 1], [["unknown"], 0], [[""], 0], [[], 0]] });
+  for (const stdout of ["", "{}", "[null]", "[{}]"]) {
+    const result = checksOf(".", { stdout, status: 1, stderr: "" });
+    assert.ok("reason" in result && result.reason === "pulls-unreadable");
+  }
+});
 
 test("ready leaves a PR alone if somebody switched it during CI", () => {
   blocked(draft({ pulls: ["live", { live: { draft: false } }] }), "pr-mismatch");
@@ -140,6 +152,8 @@ for (const [live, reason] of [
   [{ head: { ref: BRANCH, sha: "0".repeat(40), repo: { full_name: "owner/repo" } } }, "pr-mismatch"],
   [{ draft: null }, "pulls-unreadable"],
   [{ draft: "false" }, "pulls-unreadable"],
+  [{ html_url: "https://github.com/other/repo/pull/9" }, "pr-mismatch"],
+  [{ state: "closed" }, "pr-mismatch"],
   [{ body: "changed" }, "body-changed"],
 ] as const) {
   test(`ready detects ${reason} for ${JSON.stringify(live)} before checks and again immediately before switching`, () => {
@@ -160,6 +174,7 @@ test("ready stops on an accepted commit stacked after agreeing to a changed Issu
 });
 
 test("ready stops when the switch fails or the PR remains a draft", () => {
+  assertStopped(ready(draft({ pulls: ["live", "live", { live: { state: "closed" } }] })), "pr-mismatch");
   const f = draft({ failReady: true });
   const failed = assertStopped(ready(f), "ready-failed", "verify");
   assert.deepEqual((failed.next as { args: string[] }).args, ["resume", worktreeOf(f)]);

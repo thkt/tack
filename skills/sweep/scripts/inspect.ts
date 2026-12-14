@@ -3,24 +3,18 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { designCriteria } from "../../_lib/design.ts";
 
-const lenses: Record<string, string> = {
-  async: "Find sequential waits on independent work in hot paths. Explain how concurrency would affect latency and execution order.",
-  state: "Find combinations of boolean flags that represent contradictory states. Trace the transitions that can reach them.",
-  modules: "Find special cases, validation, or argument derivation that leak into callers. Show how moving them into the module would change responsibilities.",
-  defense: "Find redundant validation and unnecessary exception handling. Identify the input boundary, possible failure, likelihood, and added complexity.",
-  dead: "Find unused code, obsolete compatibility logic, and documentation that contradicts the code. Check references and effects on stored data.",
-  tests: "Find duplicate tests and tests coupled to implementation details. Before proposing deletion, name a remaining test that detects the same failure under the same conditions and explain how to break the behavior to verify it.",
-  suppressions: "Find rules suppressed in at least two places. Exclude @ts-expect-error directives that test type rejection. Group by rule or cause. Propose a single fix or explain why none works. Never suggest disabling rules or excluding files.",
-  races: "Trace reads and writes to shared state across await. Show an event order that violates a caller's expectations.",
-};
+const lenses = Object.fromEntries(Object.entries(designCriteria).map(([name, { principle, condition, evidence }]) => [
+  name, `${principle} Check the selected files for this problem. ${condition} ${evidence}`,
+]));
 
 const [mode, ...args] = process.argv.slice(2);
 const custom = mode === "--focus";
 const lens = custom ? "custom" : mode;
-const instruction = custom ? args[0]?.trim() : Object.hasOwn(lenses, mode) && lenses[mode];
+const instruction = custom ? args[0] : Object.hasOwn(lenses, mode) && lenses[mode];
 const [target, extra] = args.slice(custom ? 1 : 0);
-if (!instruction || args.includes("--focus") || extra !== undefined || Object.hasOwn(lenses, target)) {
+if (!instruction || !instruction.trim() || args.includes("--focus") || extra !== undefined || Object.hasOwn(lenses, target)) {
   const path_hint = Object.hasOwn(lenses, target) ? "./" + target : undefined;
   console.log(JSON.stringify({ ok: false, path_hint, usage: "inspect.ts (LENS | --focus TEXT) [PATH]", lenses }));
   process.exit(2);

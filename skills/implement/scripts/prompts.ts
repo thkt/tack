@@ -31,12 +31,14 @@ const CANNOT_REACH_HEADING = "## What the Issue cannot reach";
 
 const BETTER_APPROACH_HEADING = "## A better approach";
 
+const OUTCOME = "Check the user-visible outcome and any agreed counterexample against the Issue. Report the evidence even when checks pass. If the counterexample occurs, report the unmet condition. Mark missing evidence as unverified.";
+
 const REPORT_SECTIONS = `End the reply with two sections, under the exact headings \`${CANNOT_REACH_HEADING}\` and \`${BETTER_APPROACH_HEADING}\`. The first holds what you found that the Issue as written cannot reach. The second holds an approach that serves the Issue's purpose better than the method the Issue names. Before you put an item in either section, ask whether resolving it requires rewriting the Issue's purpose, premise, scope, completion conditions, or method. If it does, write the item: name the part of the Issue it concerns, and what you observed during this work that shows it. Leave out what you only suspect. If it can be decided inside the Issue, it does not belong in these sections; list it with the decisions the Issue does not state. Write anything of this kind only in these two sections, nowhere else in the reply. When a section has no item, write \`none\` under it. \`none\` is the usual answer.`;
 
-const firstReply = `When you are done, reply with: the files you changed, what \`git status --short\` and \`git rev-parse HEAD\` printed, each decision you made that the Issue does not state, and each step the Issue hands over to a named person. ${REPORT_SECTIONS}`;
+const firstReply = `When you are done, reply with: the files you changed, what \`git status --short\` and \`git rev-parse HEAD\` printed, each decision you made that the Issue does not state, and each step the Issue hands over to a named person. ${OUTCOME} ${REPORT_SECTIONS}`;
 
 const laterReply = (opening: string): string =>
-  `When you are done, reply with: ${opening}; the files you changed; what \`git status --short\` and \`git rev-parse HEAD\` printed; each decision you made for this Issue that the Issue does not state, including the ones from your earlier turns and leaving out the ones you later undid; and each step the Issue hands over to a named person. ${REPORT_SECTIONS} Include the items from your earlier turns that still hold.`;
+  `When you are done, reply with: ${opening}; the files you changed; what \`git status --short\` and \`git rev-parse HEAD\` printed; each decision you made for this Issue that the Issue does not state, including the ones from your earlier turns and leaving out the ones you later undid; and each step the Issue hands over to a named person. ${OUTCOME} ${REPORT_SECTIONS} Include the items from your earlier turns that still hold.`;
 
 interface Report {
   cannot_reach: string;
@@ -247,7 +249,7 @@ const INDEPENDENT_JUDGING_SCHEMA = requiredObject({ ...JUDGING_SCHEMA.properties
 const REVIEW_POINTS = `Assess four separate things:
 1. Code: correctness at the input boundaries, state written to disk, behavior when something fails, and concrete redundancy (the same file read or the same judgment computed twice).
 2. Requirements and scope: every item the Issue scopes is present and behaves as the Issue's tables say, and nothing the Issue lists as out of scope changed. Check each sentence the Issue says to insert verbatim against the Issue mechanically.
-3. Verification: for each done condition, check every method the Issue specifies. For the local check, run the targeted tests and confirm they would fail if the behavior were removed. For capture, compare the media and capture script with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified. Report gaps in the agreed evidence. Do not require a separate test solely because the Issue uses capture or CI.
+3. Verification: ${OUTCOME} For each done condition, check every method the Issue specifies. For the local check, run the targeted tests and confirm they would fail if the behavior were removed. For capture, compare the media and capture script with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified. Report gaps in the agreed evidence. Do not require a separate test solely because the Issue uses capture or CI.
 4. Documentation and repository rules that apply to the changed files. Read the repository's instruction files, such as CLAUDE.md and AGENTS.md and the rules they point to, to find them.`;
 
 const REVIEW_CLOSING = `Do not edit any file in this worktree. Do not commit. Do not copy this worktree or write files outside it to try a proof. launch.ts runs every proof itself.

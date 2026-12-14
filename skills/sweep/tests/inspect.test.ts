@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { designCriteria } from "../../_lib/design.ts";
 
 const script = join(import.meta.dirname, "../scripts/inspect.ts");
 
@@ -163,14 +164,34 @@ test("a path matching a second lens requires explicit disambiguation", t => {
 
 test("offers all lenses on invalid input and returns just the selected instruction", t => {
   const { run } = setup(t);
-  const expected = { async: "sequential", state: "transitions", modules: "callers", defense: "input boundary", dead: "stored data", tests: "same failure", suppressions: "@ts-expect-error", races: "event order" };
+  const expected = {
+    async: ["independent work", "sequential waits", "latency and execution order"],
+    state: ["contradictory states", "boolean flags", "transitions"],
+    modules: ["module-specific decisions", "callers", "responsibilities"],
+    defense: ["plausible failures", "exception handling", "input boundary"],
+    dead: ["supported behavior", "obsolete", "stored data"],
+    tests: ["observable behavior", "implementation details", "remaining test", "same failure under the same conditions", "break the behavior"],
+    suppressions: ["rule suppressions", "at least two places", "single fix", "@ts-expect-error", "never suggest disabling rules or excluding files"],
+    races: ["shared state", "across await", "event order"],
+  };
   for (const args of [[], ["unknown"], ["constructor"], ["dead", "async"], ["tests", ".", "other"]]) {
     assert.deepEqual(Object.keys(run(args, 2).lenses), Object.keys(expected));
   }
-  for (const [lens, term] of Object.entries(expected)) {
-    const result = run([lens]);
+  for (const lens of Object.keys(expected) as (keyof typeof expected)[]) {
+    const [principleTerm, conditionTerm, ...terms] = expected[lens];
+    const { principle, condition, evidence } = designCriteria[lens];
+    assert.ok(principle.toLowerCase().includes(principleTerm), lens);
+    assert.ok(condition.toLowerCase().includes(conditionTerm), lens);
+    const result = run([lens, "chosen"]);
     assert.equal(result.lens, lens);
-    assert.ok(result.instruction.includes(term));
+    assert.deepEqual(result.files, ["chosen"]);
+    assert.deepEqual(result.excluded, []);
+    for (const part of [principle, condition, evidence]) assert.ok(result.instruction.includes(part), part);
+    for (const term of terms) assert.ok(result.instruction.toLowerCase().includes(term), term);
+    for (const [other, criteria] of Object.entries(designCriteria)) {
+      if (other === lens) continue;
+      for (const part of Object.values(criteria)) assert.ok(!result.instruction.includes(part), part);
+    }
     assert.equal(result.lenses, undefined);
   }
 });
@@ -178,7 +199,7 @@ test("offers all lenses on invalid input and returns just the selected instructi
 test("one custom focus uses the same scope and exclusions as a preset", t => {
   const { run, write } = setup(t);
   write("other", "edited");
-  const focus = "公開 API の複雑さ";
+  const focus = "  公開 API の複雑さ  ";
   const result = run(["--focus", focus]);
   assert.equal(result.lens, "custom");
   assert.equal(result.instruction, focus);

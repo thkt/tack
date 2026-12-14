@@ -239,11 +239,8 @@ const start = ([input, ...options]: string[]): Result | null => {
   }
   const opened = openIssueOf(issue, repository, repo, "start");
   if ("reason" in opened) return stopped("start", opened);
-  const { number, title, body, comments, url } = opened.found;
-  const expectedUrl = `https://github.com/${repository}/issues/${issue}`;
-  if (number !== issue || typeof url !== "string" || url.toLowerCase() !== expectedUrl.toLowerCase() || !Array.isArray(comments)) {
-    return stopped("start", { reason: "issue-unreadable", detail: `Cannot verify the requested Issue ${expectedUrl} and comments.` });
-  }
+  const { title, body, comments, url } = opened.found;
+  if (!Array.isArray(comments)) return stopped("start", { reason: "issue-unreadable", detail: "Missing Issue comments." });
   const worktree = worktreeOf(repo, issue);
   const existing = currentWorktree(worktree);
   if (existsSync(worktree) && (!existing || existing.launch.repository !== repository || existing.launch.issue !== issue)) return mismatch();

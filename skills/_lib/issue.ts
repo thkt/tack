@@ -95,17 +95,21 @@ export const quoteValidIn = (body: string, quote: string): boolean => {
 export type ViewedIssue = Record<string, unknown> & { title: string; state: string };
 
 const issueFields = {
-  agreement: "title,body,state",
-  preparation: "number,title,body,state",
+  implementation: "number,title,body,state,url",
   start: "number,title,body,state,url,comments",
   scoping: "url,title,body,state,comments",
 };
 
-export const viewIssue = (issue: number | string, repository: string, cwd: string, purpose: keyof typeof issueFields): ViewedIssue | string => {
+export const viewIssue = (issue: number | string, repository: string, cwd: string, purpose: keyof typeof issueFields = "implementation"): ViewedIssue | string => {
   const viewed = runQuiet("gh", ["issue", "view", String(issue), "--repo", repository, "--json", issueFields[purpose]], cwd);
   const found = viewed.status === 0 ? parseObject(viewed.stdout) : null;
   if (!found || typeof found.title !== "string" || typeof found.state !== "string") {
     return `gh could not read Issue #${issue} of ${repository}: ${outputOf(viewed)}`;
+  }
+  const expected = `https://github.com/${repository}/issues/${issue}`;
+  if (typeof found.url !== "string" || found.url.toLowerCase() !== expected.toLowerCase() ||
+      (purpose !== "scoping" && found.number !== issue)) {
+    return `Cannot verify the requested Issue ${expected}.`;
   }
   return found as ViewedIssue;
 };

@@ -7,7 +7,6 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import {
   ISSUE,
-  FEATURE_TITLE,
   ISSUE_REPLY,
   REPO_REPLY,
   remotesOf,
@@ -148,7 +147,7 @@ test("prepare checks out the submodule files into the worktree and leaves its st
 
 test("prepare cuts the branch description from a title of five or more English words at four words", () => {
   const f = fixture();
-  fakeGh(f, { number: ISSUE, title: "[Bug] alpha beta gamma delta epsilon zeta", body: "body", state: "OPEN" });
+  fakeGh(f, { ...ISSUE_REPLY, title: "[Bug] alpha beta gamma delta epsilon zeta" });
   const result = prepare(f);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).branch, `fix/${ISSUE}-alpha-beta-gamma-delta`);
@@ -161,6 +160,15 @@ function assertNothingCreated(f: Fixture): void {
   assert.equal(branchOf(f), "", "no branch is created");
 }
 
+test("prepare refuses a different Issue even when its content matches", () => {
+  const f = fixture();
+  for (const change of [{ url: "https://github.com/other/repo/issues/42" }, { number: 43 }, { url: undefined }]) {
+    fakeGh(f, { ...ISSUE_REPLY, ...change });
+    assertStopped(prepare(f), "issue-unreadable");
+    assertNothingCreated(f);
+  }
+});
+
 test("prepare stops with issue-unreadable when gh cannot read the Issue", () => {
   const f = fixture();
   fakeGh(f, null);
@@ -169,19 +177,19 @@ test("prepare stops with issue-unreadable when gh cannot read the Issue", () => 
 
 test("prepare stops with issue-not-open when the Issue is closed", () => {
   const f = fixture();
-  fakeGh(f, { number: ISSUE, title: FEATURE_TITLE, body: "body", state: "CLOSED" });
+  fakeGh(f, { ...ISSUE_REPLY, state: "CLOSED" });
   assertStopped(prepare(f), "issue-not-open");
 });
 
 test("prepare stops with issue-untyped when the title has no type prefix", () => {
   const f = fixture();
-  fakeGh(f, { number: ISSUE, title: "[Idea] launch the worktree", body: "body", state: "OPEN" });
+  fakeGh(f, { ...ISSUE_REPLY, title: "[Idea] launch the worktree" });
   assertStopped(prepare(f), "issue-untyped");
 });
 
 test("prepare stops with no-description when the title gives fewer than 2 English words and no --description is passed", () => {
   const f = fixture();
-  fakeGh(f, { number: ISSUE, title: "[Bug] launch が止まる", body: "body", state: "OPEN" });
+  fakeGh(f, { ...ISSUE_REPLY, title: "[Bug] launch が止まる" });
   assertStopped(prepare(f), "no-description");
   assert.equal(prepare(f, { description: "launch-stops" }).status, 0);
 });
@@ -459,7 +467,7 @@ for (const [manager, lockfile, command] of [
 
 test("prepare records issue_digest as the sha256 of the title, body, and state that gh returned", () => {
   const f = fixture();
-  const reply = { number: ISSUE, title: FEATURE_TITLE, body: "本文 with \"quotes\"\nand lines", state: "OPEN" };
+  const reply = { ...ISSUE_REPLY, url: "https://github.com/Owner/Repo/issues/42", body: "本文 with \"quotes\"\nand lines" };
   fakeGh(f, reply);
   assert.equal(prepare(f).status, 0);
   const digest = launchRecord(worktreeOf(f)).issue_digest;
@@ -469,7 +477,7 @@ test("prepare records issue_digest as the sha256 of the title, body, and state t
 
 test("prepare rejects an empty Issue body before creating a worktree", () => {
   const f = fixture();
-  fakeGh(f, { number: ISSUE, title: FEATURE_TITLE, body: " \n", state: "OPEN" });
+  fakeGh(f, { ...ISSUE_REPLY, body: " \n" });
   assertStopped(prepare(f), "issue-empty");
   assertNothingCreated(f);
 });

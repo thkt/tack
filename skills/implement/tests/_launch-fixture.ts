@@ -33,7 +33,7 @@ export const FEATURE_TITLE = "[Feature] publish_gate.ts が、サブシェルの
 
 export const SCOPE_LINE = "publish_gate.ts は、サブシェルの中の公開を止める。";
 
-export const ISSUE_REPLY = { number: ISSUE, title: FEATURE_TITLE, body: `## 範囲\n\n- ${SCOPE_LINE}`, state: "OPEN" };
+export const ISSUE_REPLY = { number: ISSUE, url: `https://github.com/owner/repo/issues/${ISSUE}`, title: FEATURE_TITLE, body: `## 範囲\n\n- ${SCOPE_LINE}`, state: "OPEN" };
 
 export const REPO_REPLY = { nameWithOwner: "owner/repo", viewerPermission: "WRITE", defaultBranchRef: { name: "main" } };
 

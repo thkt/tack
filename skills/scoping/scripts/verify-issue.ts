@@ -112,7 +112,7 @@ function view() {
   const issue = viewIssue(number, repo, process.cwd(), "scoping");
   if (typeof issue === "string") throw new Error(issue);
   if (!Array.isArray(issue?.comments)) throw new Error("Missing Issue comments.");
-  return validateIssue(repo, issue, `https://github.com/${repo}/issues/${number}`);
+  return validateIssue(repo, issue);
 }
 
 function readback(repository: string, url: string, title: string, body: string, expectedState?: string) {

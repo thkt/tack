@@ -41,61 +41,43 @@ export type Usage = Record<(typeof USAGE_KEYS)[number], number>;
 
 export const countOf = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
-export const addUsage = (sum: Usage, value: unknown): Usage => {
-  const usage = objectOf(value) ?? {};
-  return Object.fromEntries(USAGE_KEYS.map((key) => [key, sum[key] + countOf(usage[key])])) as Usage;
-};
-
 export const NO_USAGE: Usage = { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 };
 
-export const maxUsage = (kept: Usage, value: unknown): Usage => {
-  const usage = addUsage(NO_USAGE, value);
-  return Object.fromEntries(USAGE_KEYS.map((key) => [key, Math.max(kept[key], usage[key])])) as Usage;
+const combineUsage = (baseline: Usage, value: unknown, combine: (prior: number, current: number) => number): Usage => {
+  const usage = objectOf(value);
+  return Object.fromEntries(USAGE_KEYS.map(key => [key, combine(baseline[key], countOf(usage?.[key]))])) as Usage;
 };
 
-export const usageSince = (total: unknown, baseline: Usage): Usage => {
-  const usage = addUsage(NO_USAGE, total);
-  return Object.fromEntries(USAGE_KEYS.map((key) => [key, Math.max(0, usage[key] - baseline[key])])) as Usage;
-};
+export const addUsage = (sum: Usage, value: unknown) => combineUsage(sum, value, (a, b) => a + b);
+
+export const maxUsage = (kept: Usage, value: unknown) => combineUsage(kept, value, Math.max);
+
+export const usageSince = (total: unknown, baseline: Usage) => combineUsage(baseline, total, (a, b) => Math.max(0, b - a));
 
 export const codexReplyOf = (stdout: string): Record<string, unknown> | string => {
   const events = eventsOf(stdout);
-  const thread = events.map(threadIdOf).find((id) => id !== null);
+  const thread = events.values().map(threadIdOf).find((id) => id !== null);
   if (thread === undefined) return "codex exec printed no thread.started event with a thread_id.";
-  const turns = events.filter((event) => event.type === "turn.completed");
-  if (turns.length === 0) return "codex exec printed no turn.completed event.";
-  const messages = events
-    .filter((event) => event.type === "item.completed")
-    .map((event) => objectOf(event.item))
-    .filter((item) => item?.type === "agent_message");
-  const text = messages[messages.length - 1]?.text;
+  const turn = events.findLast((event) => event.type === "turn.completed");
+  if (!turn) return "codex exec printed no turn.completed event.";
+  const message = events.findLast((event) => event.type === "item.completed" && objectOf(event.item)?.type === "agent_message");
+  const text = objectOf(message?.item)?.text;
   const result = typeof text === "string" ? text : "";
   return {
     session_id: thread,
     result,
     structured_output: parseObject(result),
-    usage: addUsage(NO_USAGE, turns[turns.length - 1].usage),
+    usage: addUsage(NO_USAGE, turn.usage),
   };
-};
-
-const schemaDirs = new Set<string>();
-
-export const removeSchemaDirs = (): void => {
-  for (const dir of schemaDirs) removeTempDir(dir);
-  schemaDirs.clear();
 };
 
 export const runCodexOnce = async (run: ChildRun): Promise<ChildOutcome> => {
   const dir = run.schema === undefined ? null : createTempDir("launch-codex-schema-");
-  if (dir !== null) schemaDirs.add(dir);
   const schemaFile = dir === null ? null : join(dir, "schema.json");
   try {
     if (schemaFile !== null) writeFileSync(schemaFile, JSON.stringify(run.schema));
     return await runOnce("codex", codexArgv(run, schemaFile), run, { idOf: threadIdOf, noun: "thread id" });
   } finally {
-    if (dir !== null) {
-      removeTempDir(dir);
-      schemaDirs.delete(dir);
-    }
+    if (dir !== null) removeTempDir(dir);
   }
 };

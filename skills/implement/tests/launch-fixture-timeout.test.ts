@@ -3,14 +3,13 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { useLaunchFixture } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
-const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "_launch-fixture.ts");
+const FIXTURE = join(import.meta.dirname, "_launch-fixture.ts");
 
 const WAITING_TEST = 'test("waits 300 ms", async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });';
 

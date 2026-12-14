@@ -9,10 +9,7 @@ export const LAUNCH_FILE = "launch.json";
 
 export function git(args: string[], cwd: string, env?: NodeJS.ProcessEnv, input?: string): string | null {
   const result = spawnSync("git", args, { cwd, env, input, encoding: "utf8" });
-  if (result.status !== 0) {
-    return null;
-  }
-  return result.stdout.replace(/\n$/, "");
+  return result.status === 0 ? result.stdout.replace(/\n$/, "") : null;
 }
 
 export interface GateLocation {
@@ -21,44 +18,31 @@ export interface GateLocation {
 }
 
 export function gateLocation(cwd: string): GateLocation | null {
-  const root = git(["rev-parse", "--show-toplevel"], cwd);
-  if (!root) {
-    return null;
-  }
-  const dir = git(["rev-parse", "--path-format=absolute", "--git-path", GATE_DIR_NAME], cwd);
-  if (!dir) {
-    return null;
-  }
-  return { root, dir };
+  const path = ["--path-format=absolute", "--git-path", GATE_DIR_NAME];
+  const lines = git(["rev-parse", "--show-toplevel", ...path], cwd)?.split("\n");
+  if (!lines) return null;
+  const [root, dir] = lines.length === 2 ? lines :
+    [git(["rev-parse", "--show-toplevel"], cwd), git(["rev-parse", ...path], cwd)];
+  return root && dir ? { root, dir } : null;
 }
 
 export function treeHash(root: string): string | null {
   const scratch = createTempDir("done-gate-index-");
   try {
     const trackedButIgnored = git(["ls-files", "-z", "-ci", "--exclude-standard"], root);
-    if (trackedButIgnored === null) {
-      return null;
-    }
     const env = { ...process.env, GIT_INDEX_FILE: join(scratch, "index") };
-    if (git(["add", "-A"], root, env) === null) {
-      return null;
-    }
-    if (
-      trackedButIgnored.length > 0 &&
-      git(["update-index", "--add", "--remove", "-z", "--stdin"], root, env, trackedButIgnored) === null
-    ) {
-      return null;
-    }
+    if (trackedButIgnored === null || git(["add", "-A"], root, env) === null) return null;
+    if (trackedButIgnored && git(["update-index", "--add", "--remove", "-z", "--stdin"], root, env, trackedButIgnored) === null) return null;
     return git(["write-tree"], root, env) || null;
   } finally {
     removeTempDir(scratch);
   }
 }
 
-export function readJson(path: string): unknown {
+export function readJson(path: string, invalid?: null): unknown {
   try {
     return JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return undefined;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : invalid;
   }
 }

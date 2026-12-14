@@ -60,8 +60,7 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   assert.deepEqual(summary.report, { reply: "finished" });
   assert.equal(originBranchOf(f), null);
   fakePublishGh(f);
-  const invalid = args(review).slice();
-  invalid[invalid.length - 1] = "a".repeat(64);
+  const invalid = args(review).with(-1, "a".repeat(64));
   assertStopped(run(f, invalid), "confirmation-mismatch");
   assert.equal(originBranchOf(f), null);
   const draft = resume(f, review);
@@ -70,7 +69,7 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   assert.ok(ghCallsOf(f, "checks").length);
   assert.equal(ghCallsOf(f, "ready").length, 0);
   assertStopped(run(f, args(review)), "confirmation-mismatch");
-  assertStopped(run(f, [...args(draft).slice(0, -1), "b".repeat(64)]), "confirmation-mismatch");
+  assertStopped(run(f, args(draft).with(-1, "b".repeat(64))), "confirmation-mismatch");
   assert.equal(ghCallsOf(f, "ready").length, 0);
   const done = resume(f, draft);
   assert.equal(done.switched, true);
@@ -133,7 +132,7 @@ test("manual media verification for this draft still requires a separate ready d
   const verified = outputOf(attempt(args(blocked)));
   assert.equal(verified.ok, true);
   assert.deepEqual(ghCallsOf(f, "ready"), []);
-  const stale = [...args(verified).slice(0, -1), "b".repeat(64)];
+  const stale = args(verified).with(-1, "b".repeat(64));
   assertStopped(attempt(stale), "confirmation-mismatch");
   assert.deepEqual(ghCallsOf(f, "ready"), []);
   assert.equal(outputOf(attempt(args(verified))).switched, true);

@@ -13,6 +13,8 @@ import {
   fakeClaude,
   fakeRereader,
   git,
+  implementAt,
+  headOf,
   ISSUE,
   launchRecord,
   outputOf,
@@ -21,17 +23,12 @@ import {
   publishedOnce,
   reread,
   REREAD_REPLY,
-  run,
   SESSION_REPLY,
   worktreeOf,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
-
-const implementAt = (f: Fixture) => run(f, { action: "implement", worktree: worktreeOf(f) });
-
-const headOf = (f: Fixture, rev = "HEAD"): string => git(worktreeOf(f), "rev-parse", rev);
 
 const SESSION_TREE = 'git rev-parse "HEAD^{tree}" > "$LOGS/session-tree"\n';
 

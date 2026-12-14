@@ -1,45 +1,14 @@
 /// <reference types="node" />
-import { checkSessionStop } from "./_session-fixture.ts";
+import { callsFor, checkSessionId, checkSessionCleanup, checkSessionStop, withProvider } from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { ChildOutcome, ChildRun } from "../scripts/claude-child.ts";
+import type { ChildOutcome } from "../scripts/claude-child.ts";
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "../scripts/agy-child.ts";
 
-interface Call {
-  argv: string[];
-  stdin: string;
-  cwd: string;
-}
+checkSessionCleanup();
 
 const SCHEMA = { type: "object", additionalProperties: false, required: ["findings"], properties: { findings: { type: "array" } } };
-
-const withFakeAgy = async <T>(script: string, body: (dir: string) => Promise<T>): Promise<T> => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-")));
-  const bin = join(dir, "bin");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "agy"), `#!/usr/bin/env bun\nconst fs = require("node:fs");\n${script}`, { mode: 0o755 });
-  const before = process.env.PATH;
-  process.env.PATH = `${bin}:${before}`;
-  try {
-    return await body(dir);
-  } finally {
-    process.env.PATH = before;
-    rmSync(dir, { recursive: true, force: true });
-  }
-};
-
-const callOf = (extra: Partial<ChildRun>): Promise<Call & { dir: string }> =>
-  withFakeAgy(
-    `fs.writeFileSync(process.cwd() + "/call.json", JSON.stringify({ argv: process.argv.slice(2), stdin: fs.readFileSync(0, "utf8"), cwd: process.cwd() }));\n`,
-    async (dir) => {
-      const outcome = await runAgyOnce({ prompt: "the prompt", model: undefined, effort: undefined, schema: undefined, cwd: dir, timeoutMs: 60_000, ...extra });
-      assert.equal(outcome.code, 0, outcome.stderr);
-      return { ...JSON.parse(readFileSync(join(dir, "call.json"), "utf8")), dir };
-    },
-  );
+const invoke = callsFor("agy");
 
 const COMMON = ["--input-format", "stream-json", "--output-format", "stream-json", "--sandbox", "--disable-slash-commands"];
 
@@ -63,11 +32,22 @@ const REVIEWING_SETTINGS = {
 
 const settingsArgs = (settings: Record<string, unknown>) => ["--settings", JSON.stringify(settings)];
 
+async function callOf(extra: Parameters<typeof invoke>[0]) {
+  const given = (await invoke({ ...extra, model: "gemini-3-pro" })).argv;
+  assert.equal(given[given.indexOf("--model") + 1], "gemini-3-pro");
+  assert.ok(!given.includes("--effort"));
+  const both = (await invoke({ ...extra, model: "gemini-3-pro", effort: "high" })).argv;
+  const at = both.indexOf("--model");
+  assert.deepEqual(both.slice(at, at + 4), ["--model", "gemini-3-pro", "--effort", "high"]);
+  assert.equal(both[both.length - 2], "--settings");
+  for (const flag of ["--sandbox", "--disable-slash-commands"]) assert.ok(both.includes(flag), flag);
+  return invoke(extra);
+}
+
 test("a new implementing session runs agy with the common flags and the implementing settings, in cwd, with the prompt as one NDJSON user event on stdin", async () => {
   const call = await callOf({});
   assert.deepEqual(call.argv, [...COMMON, ...settingsArgs(IMPLEMENTING_SETTINGS)]);
   assert.equal(call.stdin, `${JSON.stringify({ event: "user", message: { content: "the prompt" } })}\n`);
-  assert.deepEqual(call.stdin.split("\n"), [JSON.stringify({ event: "user", message: { content: "the prompt" } }), ""]);
   assert.equal(call.cwd, call.dir);
 });
 
@@ -91,51 +71,12 @@ test("asking a review again resumes its conversation with --conversation <id> an
   assert.deepEqual(call.argv, [...COMMON, "--conversation", "c-review", "--json-schema", JSON.stringify(SCHEMA), ...settingsArgs(REVIEWING_SETTINGS)]);
 });
 
-for (const extra of [{}, { resume: "c-impl" }, { resume: "c-impl", fork: true, schema: SCHEMA }, { schema: SCHEMA }, { resume: "c-review", schema: SCHEMA }]) {
-  test(`agy passes --model and --effort only when given for ${JSON.stringify(extra)}`, async () => {
-    const plain = (await callOf(extra)).argv;
-    assert.ok(!plain.includes("--model"));
-    assert.ok(!plain.includes("--effort"));
-    const given = (await callOf({ ...extra, model: "gemini-3-pro" })).argv;
-    assert.equal(given[given.indexOf("--model") + 1], "gemini-3-pro");
-    assert.ok(!given.includes("--effort"));
-    const both = (await callOf({ ...extra, model: "gemini-3-pro", effort: "high" })).argv;
-    const at = both.indexOf("--model");
-    assert.deepEqual(both.slice(at, at + 4), ["--model", "gemini-3-pro", "--effort", "high"]);
-    assert.equal(both[both.length - 2], "--settings");
-    for (const flag of ["--sandbox", "--disable-slash-commands"]) assert.ok(both.includes(flag), flag);
-  });
-}
-
-test("runAgyOnce calls onSession once with the conversation_id of the first init event while the child is still running", async () => {
-  await withFakeAgy(
-    `fs.readFileSync(0, "utf8");
-const marker = process.cwd() + "/seen";
-process.stdout.write(JSON.stringify({ event: "init", conversation_id: "" }) + "\\n");
-process.stdout.write(JSON.stringify({ event: "init", conversation_id: "c-9" }) + "\\n");
-const until = Date.now() + 10000;
-while (!fs.existsSync(marker) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-process.stdout.write(JSON.stringify({ event: "init", conversation_id: "c-other" }) + "\\n");
-process.exit(fs.existsSync(marker) ? 0 : 7);
-`,
-    async (dir) => {
-      const seen: string[] = [];
-      const outcome = await runAgyOnce({
-        prompt: "p", model: undefined, effort: undefined, schema: undefined, cwd: dir, timeoutMs: 60_000,
-        onSession: (id) => {
-          seen.push(id);
-          writeFileSync(join(dir, "seen"), "");
-        },
-      });
-      assert.equal(outcome.code, 0, outcome.stderr);
-      assert.deepEqual(seen, ["c-9"]);
-      assert.equal(outcome.sessionError, undefined);
-    },
-  );
-});
+test("runAgyOnce calls onSession once with the conversation_id of the first init event while the child is still running", () =>
+  checkSessionId("agy", [{ event: "init", conversation_id: "" }, { event: "init", conversation_id: "c-9" }],
+    { event: "init", conversation_id: "c-other" }, "c-9"));
 
 test("when onSession throws, runAgyOnce ends agy and returns a sessionError naming the conversation id", { timeout: 20_000 }, async () => {
-  await withFakeAgy(
+  await withProvider("agy",
     `fs.readFileSync(0, "utf8");
 process.stdout.write(JSON.stringify({ event: "init", conversation_id: "c-lost" }) + "\\n");
 setTimeout(() => {}, 30000);

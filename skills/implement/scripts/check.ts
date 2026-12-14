@@ -2,7 +2,7 @@
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
 import { treeHash } from "../../_lib/gate_record.ts";
 import { logTailOf, runInGroup } from "./capture.ts";
-import { recoverWith, resumeWith, listOf, nonEmpty, objectOf, type Problem } from "./launch-state.ts";
+import { recoverWith, resumeWith, lastOf, listOf, nonEmpty, type Problem } from "./launch-state.ts";
 
 const CHECK_TIMEOUT_MS = 600_000;
 
@@ -10,16 +10,11 @@ type CheckRecord = Record<string, unknown> & { n: number; outcome: string; exit_
 
 export const checkCommandOf = (worktree: string): string[] | null => checkDetailsOf(worktree).command;
 
-export const lastCheckOf = (stored: Record<string, unknown>): Record<string, unknown> | null => {
-  const checks = listOf(stored, "checks");
-  return objectOf(checks[checks.length - 1]);
-};
-
 export const passedCheckFor = (check: Record<string, unknown> | null, tree: unknown): boolean =>
   nonEmpty(tree) && check?.tree === tree && check.outcome === "passed" && check.exit_code === 0;
 
 export const failedCheckOf = (stored: Record<string, unknown>): CheckRecord | null => {
-  const last = lastCheckOf(stored);
+  const last = lastOf(stored, "checks");
   return last?.outcome === "failed" ? (last as CheckRecord) : null;
 };
 
@@ -30,14 +25,14 @@ const runCheck = async (command: string[], worktree: string, tree: string | null
   const ended = ran.timedOut ? `\nlaunch.ts ended ${command.join(" ")} at its ${CHECK_TIMEOUT_MS} ms limit.` : "";
   const exitCode = ran.timedOut ? null : ran.code;
   const outcome = exitCode === 0 ? "passed" : "failed";
-  return { n, tree, outcome, exit_code: exitCode, log_tail: logTailOf(`${ran.text}${ended}`), at };
+  return { n, tree, outcome, exit_code: exitCode, log_tail: logTailOf(`${ran.output}${ended}`), at };
 };
 
 export const checkTurn = async (worktree: string, root: string, stored: Record<string, unknown>): Promise<CheckRecord | null> => {
   const command = checkCommandOf(worktree);
   if (command === null) return null;
   const tree = treeHash(root);
-  if (passedCheckFor(lastCheckOf(stored), tree)) return null;
+  if (passedCheckFor(lastOf(stored, "checks"), tree)) return null;
   return runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
 };
 

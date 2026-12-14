@@ -2,7 +2,9 @@
 import type { WorktreeStep } from "./_launch-step.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { existsSync } from "node:fs";
 import {
+  holdersOf,
   ISSUE,
   prepare,
   committed,
@@ -18,6 +20,7 @@ import {
   run,
   runLaunch,
   writeBody,
+  assertSucceeded,
   outputOf,
   assertStopped,
   worktreeOf,
@@ -47,9 +50,7 @@ test("agree after the body changed returns changed true with the title and body 
   const before = launchRecord(worktreeOf(f));
   fakeGh(f, CHANGED_BODY);
   fakeRounds(f, {});
-  const result = agree(f);
-  assert.equal(result.status, 0, result.stderr);
-  const fields = outputOf(result);
+  const fields = assertSucceeded(agree(f));
   assert.deepEqual(fields, {
     action: "agree",
     ok: true,
@@ -67,9 +68,9 @@ test("agree on an unchanged Issue succeeds with changed false and leaves launch.
   const f = implemented();
   const before = launchFile(f);
   fakeRounds(f, {});
-  const result = agree(f);
-  assert.equal(result.status, 0, result.stderr);
-  const out = outputOf(result);
+  const out = assertSucceeded(agree(f));
+  assert.ok(existsSync(holdersOf(f)));
+  assert.deepEqual(recordFilesOf(f), []);
   assert.equal(out.changed, false);
   assert.equal(out.issue_digest, digestOf(ISSUE_REPLY));
   assert.equal(launchFile(f), before);
@@ -152,6 +153,10 @@ test("required check belongs to the reviewed tree and cannot be bypassed by call
 
 test("agree rechecks a recorded PR on resume and leaves ready reversal to a human", () => {
   const f = publishedOnce();
+  withPulls(f, [matchingPull(f, { base: { ref: "main", repo: { full_name: "other/repo" } } })]);
+  assertStopped(agree(f), "pr-mismatch");
+  withPulls(f, [matchingPull(f, { state: "closed" })]);
+  assertStopped(agree(f), "pr-mismatch");
   withPulls(f, [matchingPull(f, { draft: false })]);
   assertStopped(agree(f), "pr-ready", "ask");
   withPulls(f, [matchingPull(f)]);

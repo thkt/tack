@@ -1,43 +1,28 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
 import {
   assertStopped,
-  commitToBase,
+  failedLockCheck,
   continueWork,
-  fakeClaude,
   fakeContinuer,
-  fixture,
-  implementAt,
   launchFile,
-  prepare,
   runLaunch,
   SESSION_CHANGE,
-  SESSION_REPLY,
+  interceptGit,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
 test("run stops before starting the child if the check disappears while preparing continue", () => {
-  const f = fixture();
-  commitToBase(f, { "package.json": JSON.stringify({ scripts: { "check:feedback": "exit 3" } }) });
-  writeFileSync(join(f.bin, "npm"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
-  assert.equal(prepare(f).status, 0);
-  fakeClaude(f, "echo '{}' > package-lock.json\n" + SESSION_CHANGE + SESSION_REPLY);
-  const failure = assertStopped(implementAt(f), "check-failed");
+  const { f, failure } = failedLockCheck(SESSION_CHANGE);
   const before = launchFile(f);
   fakeContinuer(f, "echo child-started >&2\nexit 7\n");
-  const git = join(f.bin, "git");
-  const original = readFileSync(git, "utf8");
-  writeFileSync(git, `#!/bin/sh
-if [ "$1" = status ] && [ "$2" = --porcelain ] && [ -f package-lock.json ]; then
+  interceptGit(f, `if [ "$1" = status ] && [ "$2" = --porcelain ] && [ -f package-lock.json ]; then
   mv package-lock.json "$LOGS/removed-lockfile"
-fi
-${original}`);
+fi`);
   const out = assertStopped(runLaunch(f), "check-failed");
   assert.equal(out.detail, failure.detail);
   assert.deepEqual(out.steps, []);

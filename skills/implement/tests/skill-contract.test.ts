@@ -12,7 +12,7 @@ test("the documented commands use launch.ts and its supported flags", () => {
   assert.match(skill, /sandbox\s*の外/);
   const result = spawnSync(process.execPath, ["scripts/launch.ts"], { cwd: dir, encoding: "utf8" });
   assert.equal(result.status, 2);
-  const actions = [...skill.matchAll(/`launch\.ts ([a-z-]+) [^`]+`/g)].map(match => match[1]);
+  const actions = Array.from(skill.matchAll(/`launch\.ts ([a-z-]+) [^`]+`/g), match => match[1]);
   assert.deepEqual([...new Set(actions)].sort(), ["start"]);
   for (const action of actions) assert.ok(result.stderr.includes("launch.ts " + action + " "));
   for (const flag of skill.match(/--[a-z][a-z-]*/g) ?? []) {
@@ -31,7 +31,7 @@ test("the skill follows the returned arguments and keeps publication decisions e
 test("only start and resume are public, even with valid former arguments", () => {
   const cli = join(dir, "scripts", "launch.ts");
   const help = spawnSync(process.execPath, [cli], { encoding: "utf8" }).stderr;
-  assert.deepEqual([...help.matchAll(/launch\.ts (\w+)/g)].map(match => match[1]), ["start", "resume"]);
+  assert.deepEqual(Array.from(help.matchAll(/launch\.ts (\w+)/g), match => match[1]), ["start", "resume"]);
   for (const action of ["preflight", "prepare", "implement", "review", "repair", "reread", "continue", "capture", "run", "agree", "inspect", "body", "publishable", "publish", "published", "ready"]) {
     const missing = join(dir, "nonexistent-worktree");
     const args = action === "preflight" ? ["--repo", missing] : action === "prepare" ? ["--repo", missing, "--issue", "42"] : ["--worktree", missing];

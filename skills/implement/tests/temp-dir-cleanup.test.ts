@@ -3,39 +3,34 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 
-const leftoversAfterBunTest = (cwd: string, files: string[], prefix: string): string[] => {
-  const scratch = mkdtempSync(join(tmpdir(), "temp-dir-cleanup-"));
-  try {
-    const result = spawnSync(process.execPath, ["test", "--timeout=300000", ...files], {
-      cwd: join(REPO_ROOT, cwd),
-      env: { ...process.env, TMPDIR: scratch },
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    const output = `${result.stdout}\n${result.stderr}`;
-    assert.equal(result.status, 0, output);
-    assert.match(output, /\b[1-9]\d* pass\b/, output);
-    return readdirSync(scratch).filter((name) => name.startsWith(prefix));
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
+const launchCases = {
+  "launch-agree": "agree on an unchanged Issue",
+  "launch-body": "body on an accepted and committed worktree",
+  "fixture-copy": "implemented\\(\\) returns separate copies",
 };
 
-test("one bun test without --parallel over two test files that use _launch-fixture.ts exits 0 and leaves no launch-* entry in its TMPDIR", { timeout: 300_000 }, () => {
-  const files = ["skills/implement/tests/launch-agree.test.ts", "skills/implement/tests/launch-body.test.ts"];
-  assert.deepEqual(leftoversAfterBunTest(".", files, "launch-"), []);
-});
-
-test("one bun test without --parallel from skills/implement over two test files that use _launch-fixture.ts exits 0 and leaves no launch-* entry in its TMPDIR", { timeout: 300_000 }, () => {
-  const files = ["tests/launch-agree.test.ts", "tests/launch-body.test.ts"];
-  assert.deepEqual(leftoversAfterBunTest("skills/implement", files, "launch-"), []);
-});
+for (const cwd of [".", "skills/implement"]) {
+  test(`bun test from ${cwd} without --parallel cleans launch-* under a Unicode temp path`, { timeout: 300_000 }, () => {
+    const scratch = mkdtempSync(join(tmpdir(), "一時領域-"));
+    try {
+      const paths = Object.keys(launchCases).map(file => relative(cwd, `skills/implement/tests/${file}.test.ts`));
+      const result = spawnSync(process.execPath, ["test", "--timeout=300000", "-t", `^(${Object.values(launchCases).join("|")})`, ...paths], {
+        cwd: join(REPO_ROOT, cwd), env: { ...process.env, TMPDIR: scratch }, encoding: "utf8",
+      });
+      const output = result.stdout + result.stderr;
+      assert.equal(result.status, 0, output);
+      for (const name of Object.values(launchCases)) assert.match(output, new RegExp(`[(]pass[)] ${name}`));
+      assert.deepEqual(readdirSync(scratch).filter(name => name.startsWith("launch-")), []);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+}
 
 test("every test file under skills that imports _launch-fixture.ts calls useLaunchFixture at its top level", () => {
   const importers = readdirSync(join(REPO_ROOT, "skills"), { recursive: true, encoding: "utf8" })
@@ -45,16 +40,4 @@ test("every test file under skills that imports _launch-fixture.ts calls useLaun
   assert.ok(importers.length > 0, "no test file imports _launch-fixture.ts");
   const missing = importers.filter((path) => !/^useLaunchFixture\(\);$/m.test(readFileSync(path, "utf8")));
   assert.deepEqual(missing.map((path) => relative(REPO_ROOT, path)), []);
-});
-
-test("bun test over claude-child.test.ts exits 0 and leaves no claude-* entry in its TMPDIR", { timeout: 300_000 }, () => {
-  assert.deepEqual(leftoversAfterBunTest(".", ["skills/implement/tests/claude-child.test.ts"], "claude-"), []);
-});
-
-test("bun test over agy-child.test.ts exits 0 and leaves no agy-* entry in its TMPDIR", { timeout: 300_000 }, () => {
-  assert.deepEqual(leftoversAfterBunTest(".", ["skills/implement/tests/agy-child.test.ts"], "agy-"), []);
-});
-
-test("bun test over codex-child.test.ts exits 0 and leaves no codex-* entry in its TMPDIR", { timeout: 300_000 }, () => {
-  assert.deepEqual(leftoversAfterBunTest(".", ["skills/implement/tests/codex-child.test.ts"], "codex-"), []);
 });

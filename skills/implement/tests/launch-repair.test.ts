@@ -1,16 +1,16 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
   git,
-  type Fixture,
   fixture,
   fakeGh,
   SESSION_CHANGE,
   run,
   prepare,
+  assertSucceeded,
   outputOf,
   assertStopped,
   worktreeOf,
@@ -20,6 +20,7 @@ import {
   fakeReviewer,
   implemented,
   review,
+  assertResumedSession,
   flagValue,
   SELF_REQUIRED,
   NO_PROOF,
@@ -50,6 +51,7 @@ import {
   printing,
   assertIncludesAll,
   useLaunchFixture,
+  callCount,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -64,16 +66,11 @@ const FIRST_ROUND_LINES = [
 const assertRepairPrompt = (stdin: string, base: string, lines = FIRST_ROUND_LINES): void =>
   assertIncludesAll(stdin, ["reported findings", "#42", `commit ${base}`, `\n\n${lines.join("\n")}\n\n`, "Do not commit. After your turn ends, launch.ts runs"]);
 
-const repairCalls = (f: Fixture): number =>
-  existsSync(join(f.logs, "repair-calls")) ? readFileSync(join(f.logs, "repair-calls"), "utf8").split("\n").filter(Boolean).length : 0;
-
 test("repair resumes the implement session, appends round 1 to repairs, and reports ok with changed true when the child edits and commits the change", () => {
   const f = rejected();
   const before = launchRecord(worktreeOf(f)) as Stored;
   fakeRepairer(f, EDIT_FILE + SESSION_CHANGE + REPAIR_REPLY);
-  const result = repair(f);
-  assert.equal(result.status, 0, result.stderr);
-  const out = outputOf(result);
+  const out = assertSucceeded(repair(f));
   assert.equal(typeof out.tree, "string");
   assert.notEqual(out.tree, before.reviews[0].tree);
   assert.deepEqual(out, {
@@ -109,26 +106,8 @@ test("repair starts claude in the worktree resuming the implement session withou
   const implementArgs = readFileSync(join(f.logs, "args"), "utf8").split("\n");
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f).status, 0);
-  assert.equal(readFileSync(join(f.logs, "repair-cwd"), "utf8").trim(), realpathSync(worktreeOf(f)));
-  const args = readFileSync(join(f.logs, "repair-args"), "utf8").split("\n");
-  assert.equal(flagValue(args, "--resume"), "s-1");
-  assert.ok(!args.includes("--fork-session"));
-  assert.ok(!args.includes("--json-schema"));
+  const args = assertResumedSession(f, "repair");
   assert.equal(flagValue(args, "--allowedTools"), flagValue(implementArgs, "--allowedTools"));
-  assert.equal(flagValue(args, "--model"), "opus");
-});
-
-test("repair passes --model to claude", () => {
-  const f = rejected();
-  fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
-  assert.equal(repair(f, { model: "sonnet" }).status, 0);
-  assert.equal(flagValue(readFileSync(join(f.logs, "repair-args"), "utf8").split("\n"), "--model"), "sonnet");
-});
-
-test("repair passes every entry of the last review's required list in order as JSON lines with key, reopened, basis, quote, and proof in the full prompt", () => {
-  const f = rejected();
-  fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
-  assert.equal(repair(f).status, 0);
   const prompt = readFileSync(join(f.logs, "repair-stdin"), "utf8");
   assertRepairPrompt(prompt, baseOf(f));
   assert.match(prompt, /same decision on other paths, including failure/);
@@ -140,16 +119,15 @@ test("repair gives claude the base commit that launch.json records, not HEAD or 
   const f = rejected();
   const base = moveBaseToParent(f);
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
-  assert.equal(repair(f).status, 0);
+  assert.equal(repair(f, { model: "sonnet" }).status, 0);
+  assert.equal(flagValue(readFileSync(join(f.logs, "repair-args"), "utf8").split("\n"), "--model"), "sonnet");
   assertRepairPrompt(readFileSync(join(f.logs, "repair-stdin"), "utf8"), base);
 });
 
 test("repair reports ok with changed false and records the round when the child changes nothing", () => {
   const f = rejected();
   fakeRepairer(f, REPAIR_REPLY);
-  const result = repair(f);
-  assert.equal(result.status, 0, result.stderr);
-  const out = outputOf(result);
+  const out = assertSucceeded(repair(f));
   assert.equal(out.ok, true);
   assert.equal(out.changed, false);
   const stored = launchRecord(worktreeOf(f)) as Stored;
@@ -189,13 +167,13 @@ test("repair run again after a repair that changed the tree stops with review-st
   const f = rejected();
   fakeRepairer(f, EDIT_FILE + SESSION_CHANGE + REPAIR_REPLY);
   const first = outputOf(repair(f));
-  assert.equal(repairCalls(f), 1);
+  assert.equal(callCount(f, "repair"), 1);
   const before = launchRecord(worktreeOf(f));
   const out = assertStopped(repair(f), "review-stale");
   const reviewed = String((before as Stored).reviews[0].tree);
   assert.ok(String(out.detail).includes(reviewed));
   assert.ok(String(out.detail).includes(String(first.tree)));
-  assert.equal(repairCalls(f), 1);
+  assert.equal(callCount(f, "repair"), 1);
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
 });
 
@@ -206,9 +184,7 @@ test("repair after a new rejected review is round 2 and leaves two records in re
   fakeReviewer(f, BOTH_OPEN);
   assert.equal(outputOf(review(f)).round, 2);
   fakeRepairer(f, EDIT_FILE + SESSION_CHANGE + REPAIR_REPLY);
-  const result = repair(f);
-  assert.equal(result.status, 0, result.stderr);
-  const out = outputOf(result);
+  const out = assertSucceeded(repair(f));
   assert.equal(out.round, 2);
   assert.equal(out.review_round, 2);
   const repairs = (launchRecord(worktreeOf(f)) as Stored).repairs;
@@ -219,21 +195,21 @@ test("repair stops with not-prepared, not-implemented, not-reviewed, or nothing-
   const unprepared = fixture();
   fakeRepairer(unprepared, REPAIR_REPLY);
   assertStopped(run(unprepared, { action: "repair", worktree: unprepared.repo }), "not-prepared");
-  assert.equal(repairCalls(unprepared), 0);
+  assert.equal(callCount(unprepared, "repair"), 0);
 
   const prepared = fixture();
   assert.equal(prepare(prepared).status, 0);
   const preparedRecord = launchRecord(worktreeOf(prepared));
   fakeRepairer(prepared, REPAIR_REPLY);
   assertStopped(repair(prepared), "not-implemented");
-  assert.equal(repairCalls(prepared), 0);
+  assert.equal(callCount(prepared, "repair"), 0);
   assert.deepEqual(launchRecord(worktreeOf(prepared)), preparedRecord);
 
   const unreviewed = implemented();
   const unreviewedRecord = launchRecord(worktreeOf(unreviewed));
   fakeRepairer(unreviewed, REPAIR_REPLY);
   assertStopped(repair(unreviewed), "not-reviewed");
-  assert.equal(repairCalls(unreviewed), 0);
+  assert.equal(callCount(unreviewed, "repair"), 0);
   assert.deepEqual(launchRecord(worktreeOf(unreviewed)), unreviewedRecord);
 
   const accepted = implemented();
@@ -242,7 +218,7 @@ test("repair stops with not-prepared, not-implemented, not-reviewed, or nothing-
   const acceptedRecord = launchRecord(worktreeOf(accepted));
   fakeRepairer(accepted, REPAIR_REPLY);
   assertStopped(repair(accepted), "nothing-to-repair");
-  assert.equal(repairCalls(accepted), 0);
+  assert.equal(callCount(accepted, "repair"), 0);
   assert.deepEqual(launchRecord(worktreeOf(accepted)), acceptedRecord);
 });
 
@@ -253,7 +229,7 @@ test("repair stops with not-reviewed when reviews is not an array or is empty", 
     writeFileSync(join(dir, "launch.json"), `${JSON.stringify({ ...launchRecord(worktreeOf(f)), reviews })}\n`);
     fakeRepairer(f, REPAIR_REPLY);
     assertStopped(repair(f), "not-reviewed");
-    assert.equal(repairCalls(f), 0);
+    assert.equal(callCount(f, "repair"), 0);
   }
 });
 
@@ -306,14 +282,13 @@ test("repair stops with not-reviewed when the last record has no required array 
     const before = launchRecord(worktreeOf(f));
     fakeRepairer(f, REPAIR_REPLY);
     assertStopped(repair(f), reason);
-    assert.equal(repairCalls(f), 0, String(required));
+    assert.equal(callCount(f, "repair"), 0, String(required));
     assert.deepEqual(launchRecord(worktreeOf(f)), before);
   }
 });
 
-test("repair records the child's result as reply, and an empty string when the result is not a string", () => {
+test("repair records an empty reply for missing and non-string results", () => {
   const cases: [string, string][] = [
-    [REPAIR_REPLY, "repaired"],
     [`echo '{"type":"result","session_id":"s-1","result":{"text":"x"}}'\n`, ""],
     [`echo '{"type":"result","session_id":"s-1"}'\n`, ""],
   ];
@@ -334,7 +309,7 @@ test("repair stops with requirements-changed, starts no claude, and keeps launch
   fakeRepairer(f, EDIT_FILE + SESSION_CHANGE + REPAIR_REPLY);
   const out = assertStopped(repair(f), "requirements-changed");
   assert.equal(out.action, "repair");
-  assert.equal(repairCalls(f), 0);
+  assert.equal(callCount(f, "repair"), 0);
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
 });
 
@@ -344,7 +319,7 @@ test("repair names the working tree in review-stale when both the tree and issue
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   const out = assertStopped(repair(f), "review-stale");
   assert.match(String(out.detail), /^The last review saw the working tree /);
-  assert.equal(repairCalls(f), 0);
+  assert.equal(callCount(f, "repair"), 0);
 });
 
 test("repair stops with review-stale and starts no claude when the last review judged another version of the Issue than the agreed one", () => {
@@ -354,7 +329,7 @@ test("repair stops with review-stale and starts no claude when the last review j
   const out = assertStopped(repair(f), "review-stale");
   assert.match(String(out.detail), /Issue #42/);
   assert.doesNotMatch(String(out.detail), /working tree/);
-  assert.equal(repairCalls(f), 0);
+  assert.equal(callCount(f, "repair"), 0);
   assert.equal(launchFile(f), before);
 });
 

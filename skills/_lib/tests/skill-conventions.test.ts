@@ -5,10 +5,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { closingFenceOf } from "../issue.ts";
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 
 const HOST_SPECIFIC_TERMS = [
   "${CLAUDE_SKILL_DIR}",
@@ -77,10 +76,8 @@ function hostSpecificTermViolations(root: string): string[] {
 function brokenLinkViolations(root: string): string[] {
   return markdownFiles(root).flatMap((file) => {
     const text = readFileSync(file, "utf8");
-    return [...text.matchAll(/\]\(([^)\s]+)\)/g)]
-      .map((match) => match[1] ?? "")
-      .filter((target) => !/^(https?:\/\/|#)/.test(target))
-      .filter((target) => !existsSync(join(dirname(file), target.split("#")[0] ?? "")))
+    return Array.from(text.matchAll(/\]\(([^)\s]+)\)/g), (match) => match[1] ?? "")
+      .filter((target) => !/^(https?:\/\/|#)/.test(target) && !existsSync(join(dirname(file), target.split("#", 1)[0] ?? "")))
       .map((target) => `${relative(root, file)}: link target ${target} does not exist`);
   });
 }

@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -9,12 +9,13 @@ import {
   fakeGh,
   SESSION_CHANGE,
   run,
-  outputOf,
+  assertSucceeded,
   assertStopped,
   worktreeOf,
   baseOf,
   launchRecord,
   implemented,
+  assertResumedSession,
   flagValue,
   EDIT_FILE,
   moveBaseToParent,
@@ -29,6 +30,7 @@ import {
   assertIncludesAll,
   assertIssueInPrompt,
   useLaunchFixture,
+  callCount,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -38,20 +40,12 @@ const assertRereadPrompt = (stdin: string, base: string): void => {
   assertIssueInPrompt(stdin, CHANGED_BODY);
 };
 
-const rereadCalls = (f: Fixture): number =>
-  existsSync(join(f.logs, "reread-calls")) ? readFileSync(join(f.logs, "reread-calls"), "utf8").split("\n").filter(Boolean).length : 0;
-
 test("reread after agree resumes the implement session without a fork in the worktree and passes the full prompt on stdin", () => {
   const f = agreedAfterChange();
   fakeRereader(f, SESSION_CHANGE + REREAD_REPLY);
   const result = reread(f);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(join(f.logs, "reread-cwd"), "utf8").trim(), realpathSync(worktreeOf(f)));
-  const args = readFileSync(join(f.logs, "reread-args"), "utf8").split("\n");
-  assert.equal(flagValue(args, "--resume"), "s-1");
-  assert.ok(!args.includes("--fork-session"));
-  assert.ok(!args.includes("--json-schema"));
-  assert.equal(flagValue(args, "--model"), "opus");
+  assertResumedSession(f, "reread");
   assertRereadPrompt(readFileSync(join(f.logs, "reread-stdin"), "utf8"), baseOf(f));
 });
 
@@ -63,13 +57,6 @@ test("reread gives claude the base commit that launch.json records, not HEAD or 
   assertRereadPrompt(readFileSync(join(f.logs, "reread-stdin"), "utf8"), base);
 });
 
-test("reread passes --model to claude", () => {
-  const f = agreedAfterChange();
-  fakeRereader(f, REREAD_REPLY);
-  assert.equal(reread(f, { model: "sonnet" }).status, 0);
-  assert.equal(flagValue(readFileSync(join(f.logs, "reread-args"), "utf8").split("\n"), "--model"), "sonnet");
-});
-
 test("reread appends round 1 to rereads and reports it, with changed true when the child edits and false when it does not", () => {
   const cases: [string, string, boolean][] = [
     ["edits", EDIT_FILE + SESSION_CHANGE + REREAD_REPLY, true],
@@ -79,9 +66,8 @@ test("reread appends round 1 to rereads and reports it, with changed true when t
     const f = agreedAfterChange();
     const before = launchRecord(worktreeOf(f)) as Record<string, unknown> & { implement: Record<string, unknown> };
     fakeRereader(f, body);
-    const result = reread(f);
-    assert.equal(result.status, 0, result.stderr);
-    const out = outputOf(result);
+    const out = assertSucceeded(reread(f, { model: "sonnet" }));
+    assert.equal(flagValue(readFileSync(join(f.logs, "reread-args"), "utf8").split("\n"), "--model"), "sonnet");
     assert.deepEqual(
       out,
       {
@@ -114,7 +100,7 @@ test("reread stops with nothing-to-reread and starts no claude when the session 
   const f = implemented();
   fakeRereader(f, REREAD_REPLY);
   assertStopped(reread(f), "nothing-to-reread");
-  assert.equal(rereadCalls(f), 0);
+  assert.equal(callCount(f, "reread"), 0);
 
   const g = agreedAfterChange();
   fakeRereader(g, REREAD_REPLY);
@@ -122,7 +108,7 @@ test("reread stops with nothing-to-reread and starts no claude when the session 
   const before = launchFile(g);
   const out = assertStopped(reread(g), "nothing-to-reread");
   assert.equal(out.action, "reread");
-  assert.equal(rereadCalls(g), 1);
+  assert.equal(callCount(g, "reread"), 1);
   assert.equal(launchFile(g), before);
 });
 
@@ -133,7 +119,7 @@ test("reread stops with requirements-changed and starts no claude when the Issue
   fakeRereader(f, REREAD_REPLY);
   const out = assertStopped(reread(f), "requirements-changed");
   assert.equal(out.detail, "The title, body, or state of Issue #42 of owner/repo changed after the agreed version was recorded.");
-  assert.equal(rereadCalls(f), 0);
+  assert.equal(callCount(f, "reread"), 0);
   assert.equal(launchFile(f), before);
 });
 
@@ -141,7 +127,7 @@ test("reread stops with not-prepared, not-implemented, issue-unreadable, child-f
   const unprepared = fixture();
   fakeRereader(unprepared, REREAD_REPLY);
   assertStopped(run(unprepared, { action: "reread", worktree: unprepared.repo }), "not-prepared");
-  assert.equal(rereadCalls(unprepared), 0);
+  assert.equal(callCount(unprepared, "reread"), 0);
 
   const cases: [string, () => Fixture, string][] = [
     ["not-implemented", () => agreedAfterChange(prepared), REREAD_REPLY],

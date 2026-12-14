@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
-import { addUsage, codexReplyOf, countOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
-import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, headShapeOf, holding, implementStateOf, isStackedOn, type Launch, isProvider, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, type Side, SIDES, guide, recoverWith, resumeWith, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
+import { addUsage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
+import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, type Side, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
-import { checkCommandOf, checkFailure, checkTurn, failedCheckOf, lastCheckOf, passedCheckFor } from "./check.ts";
+import { checkCommandOf, checkFailure, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
 import { capture, captureStateOf } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
 import { citedTextOf } from "../../_lib/issue.ts";
@@ -24,18 +24,18 @@ const agreedTextOf = (launch: Launch, worktree: string): IssueText | Problem => 
   return { title, body: typeof body === "string" ? body : "" };
 };
 
-const restack = (worktree: string, stored: Record<string, unknown>, launch: Launch): Problem | null => {
-  if (uncommittedOf(worktree) !== "") return null;
-  const shape = headShapeOf(worktree);
-  const onto = commitOntoOf(stored, launch);
-  if (typeof shape === "string" || isStackedOn(shape, onto)) return null;
+const restack = (worktree: string, stored: Record<string, unknown>, launch: Launch): WorktreeState | Problem => {
+  const read = () => worktreeStateOf(worktree, stored, launch);
+  const state = read();
+  if (state.done || !state.restackOnto) return state;
+  const onto = state.restackOnto;
   const issueText = agreedTextOf(launch, worktree);
   if ("reason" in issueText) return issueText;
   const reset = runQuiet("git", ["reset", "--soft", onto], worktree);
   if (reset.status !== 0) return { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(reset) };
-  if (runQuiet("git", ["diff", "--cached", "--quiet"], worktree).status === 0) return null;
+  if (runQuiet("git", ["diff", "--cached", "--quiet"], worktree).status === 0) return read();
   const committed = runQuiet("git", ["commit", "-m", commitMessageOf(launch.issue, issueText.title)], worktree);
-  return committed.status === 0 ? null : { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(committed) };
+  return committed.status === 0 ? read() : { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(committed) };
 };
 
 interface Settled {
@@ -53,10 +53,11 @@ const settleTurn = async (
   if (latest?.outcome === "failed") return { checks, problem: checkFailure(worktree, latest, action !== "continue" && check !== null && checkCommandOf(worktree) !== null) };
   const changes = uncommittedOf(worktree);
   if (typeof changes === "string" && changes !== "") {
-    const problem = commitAll(worktree, commitOntoOf(stored, launch), () => commitMessageOf(launch.issue, title));
+    const problem = commitAll(worktree, commitOntoOf(stored, launch), commitMessageOf(launch.issue, title));
     if (problem) return { checks, problem };
   }
-  return { checks, problem: restack(worktree, stored, launch) ?? notDoneOf(worktree, stored, launch, action !== "continue") };
+  const state = restack(worktree, stored, launch);
+  return { checks, problem: "reason" in state ? state : notDoneOf(worktree, state, action !== "continue") };
 };
 
 const issueChange = (launch: Launch, worktree: string): Problem | null => {
@@ -90,31 +91,19 @@ const failureOf = (outcome: Outcome): string | null => {
   return null;
 };
 
-const replyOf = (outcome: Outcome): Record<string, unknown> | string => {
+const replyOf = (outcome: Outcome, everyTurn = false): Record<string, unknown> | string => {
   const failure = failureOf(outcome);
   if (failure !== null) return failure;
   if (outcome.provider !== "claude") return outcome.reply;
-  return parseObject(outcome.stdout) ?? `claude -p printed no JSON object. ${tailOf(outcome)}`;
-};
-
-const turnResultsOf = (stdout: string): Record<string, unknown>[] =>
-  stdout
-    .split("\n")
-    .map(parseObject)
-    .filter((line): line is Record<string, unknown> => line?.type === "result");
-
-const everyTurnReplyOf = (outcome: Outcome): Record<string, unknown> | string => {
-  const failure = failureOf(outcome);
-  if (failure !== null) return failure;
-  if (outcome.provider !== "claude") return outcome.reply;
-  const turns = turnResultsOf(outcome.stdout);
+  if (!everyTurn) return parseObject(outcome.stdout) ?? `claude -p printed no JSON object. ${tailOf(outcome)}`;
+  const turns = eventsOf(outcome.stdout).filter(event => event.type === "result");
   if (turns.length === 0) return `claude -p printed no result event. ${tailOf(outcome)}`;
   const said = turns.map((turn) => turn.result).filter(nonEmpty);
-  return { ...turns[turns.length - 1], result: said.map((text) => text.trim()).join("\n\n") };
+  return { ...turns.at(-1), result: said.map((text) => text.trim()).join("\n\n") };
 };
 
 const sessionReplyOf = (outcome: Outcome): (Record<string, unknown> & { session_id: string }) | string => {
-  const reply = everyTurnReplyOf(outcome);
+  const reply = replyOf(outcome, true);
   if (typeof reply === "string") return reply;
   if (typeof reply.session_id !== "string") return "the JSON claude -p printed has no session_id string.";
   return reply as Record<string, unknown> & { session_id: string };
@@ -201,14 +190,11 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   if ("reason" in issueText) return stop(issueText);
 
   const startNew = async (): Promise<ImplementChild> => {
-    const kept = {
-      ...(Object.hasOwn(stored, "recorded_runs") ? { recorded_runs: stored.recorded_runs } : {}),
-      ...(Object.hasOwn(stored, "publications") ? { publications: stored.publications } : {}),
-    };
+    const { recorded_runs, publications } = stored;
     const started = { issue_digest: launch.issue_digest, started_at: new Date().toISOString() };
-    const recordOn = (sessionId: string) => ({ ...launch, ...kept, provider, implement: { session_id: sessionId, ...started } });
+    const recordOn = (session_id?: string) => ({ ...launch, recorded_runs, publications, provider, implement: { session_id, ...started } });
     const sessionId = provider === "claude" ? randomUUID() : undefined;
-    const base = sessionId === undefined ? { ...launch, ...kept, provider, implement: started } : recordOn(sessionId);
+    const base = recordOn(sessionId);
     writeLaunch(launchPath, base);
     const onSession = sessionId === undefined ? (id: string) => writeLaunch(launchPath, recordOn(id)) : undefined;
     const prompt = promptFor(launch.issue, launch.repository, issueText);
@@ -247,7 +233,6 @@ type Verdict = "accepted" | "rejected";
 
 interface Review {
   findings: Finding[];
-  treatments?: Treated[];
   previous: Record<string, unknown>[];
   verified: unknown;
   session_id: unknown;
@@ -259,9 +244,9 @@ interface Review {
   handoff?: unknown;
 }
 
-type Published = Pick<Review, "assessments" | "documents" | "handoff">;
+type TreatedReview = Review & { treatments: Treated[] };
 
-type PublishedCheck = (output: Record<string, unknown>) => string | null;
+type HoldsDocument = (path: string) => boolean;
 
 type Unaccepted = { unaccepted: string | null };
 
@@ -269,7 +254,12 @@ const verdictOf = (rejected: boolean): Verdict => (rejected ? "rejected" : "acce
 
 const quoted = (values: readonly unknown[]): string => values.map((value) => `\`${String(value)}\``).join(", ");
 
-const repeatedIn = (values: readonly unknown[]): unknown[] => [...new Set(values.filter((value, index) => values.indexOf(value) !== index))];
+const repeatedIn = (values: readonly unknown[]) => {
+  const seen = new Set<unknown>();
+  const repeated = new Set<unknown>();
+  for (const value of values) (seen.has(value) ? repeated : seen).add(value);
+  return [...repeated];
+};
 
 const PREVIOUS_UNSHAPED = "`previous` must be an array whose every element has a string `key` and a `state` of fixed, open, or withdrawn.";
 
@@ -279,10 +269,10 @@ const previousOf = (value: unknown, keys: readonly string[]): Record<string, unk
   const named = judged.map((judgment) => judgment?.key);
   const shaped = judged.every((judgment) => typeof judgment?.key === "string" && STATES.includes(judgment.state));
   if (!shaped) return PREVIOUS_UNSHAPED;
-  const sameKeys = named.length === keys.length && new Set(named).size === named.length && keys.every((key) => named.includes(key));
-  if (sameKeys) return judged as Record<string, unknown>[];
-  const missing = keys.filter((key) => !named.includes(key));
-  const unknown = [...new Set(named.filter((key) => !keys.includes(key as string)))];
+  const names = new Set(named);
+  const missing = keys.filter(key => !names.has(key));
+  if (named.length === keys.length && names.size === named.length && !missing.length) return judged as Record<string, unknown>[];
+  const unknown = [...names.difference(new Set(keys))];
   const repeated = repeatedIn(named);
   const parts = [
     ...(missing.length > 0 ? [`it misses ${quoted(missing)}`] : []),
@@ -299,20 +289,16 @@ const assessmentsUnaccepted = (value: unknown): string | null => {
   return blank.length === 0 ? null : `\`assessments\` must have a non-blank string in ${quoted(blank)}.`;
 };
 
-const regularFileIn = (root: string, tree: string | null, path: string): boolean => {
-  if (tree === null) return false;
+const regularFileIn = (root: string, tree: string, path: string): boolean => {
   const listed = git(["ls-tree", "-z", tree, "--", path], root);
-  const entries = (listed ?? "").split("\0").filter((entry) => entry !== "");
-  if (entries.length !== 1) return false;
-  const [entry] = entries;
-  const mode = entry.slice(0, entry.indexOf(" "));
-  return (mode === "100644" || mode === "100755") && entry.slice(entry.indexOf("\t") + 1) === path;
+  const [entry, end, extra] = (listed ?? "").split("\0");
+  return end === "" && extra === undefined && /^100(?:644|755) /.test(entry) && entry.slice(entry.indexOf("\t") + 1) === path;
 };
 
 const DOCUMENTS_UNSHAPED =
   "`documents` must be an array whose every element is an object with a string `path`, a `role` of current, historical, or proposal, and a non-blank `reason`.";
 
-const documentsUnaccepted = (value: unknown, holds: (path: string) => boolean): string | null => {
+const documentsUnaccepted = (value: unknown, holds: HoldsDocument): string | null => {
   if (!Array.isArray(value)) return DOCUMENTS_UNSHAPED;
   const documents = value.map(objectOf);
   const shaped = documents.every((document) => typeof document?.path === "string" && ROLES.includes(document.role) && nonEmpty(document.reason));
@@ -329,22 +315,11 @@ const documentsUnaccepted = (value: unknown, holds: (path: string) => boolean): 
 const handoffUnaccepted = (value: unknown): string | null =>
   Array.isArray(value) && value.every(nonEmpty) ? null : "`handoff` must be an array of non-blank strings.";
 
-const publishedUnaccepted = ({ assessments, documents, handoff }: Record<string, unknown>, holds: (path: string) => boolean): string | null =>
+export const publishedUnaccepted = ({ assessments, documents, handoff }: Record<string, unknown>, holds: HoldsDocument): string | null =>
   assessmentsUnaccepted(assessments) ?? documentsUnaccepted(documents, holds) ?? handoffUnaccepted(handoff);
 
-export const publishedFieldsOf = (
-  { assessments, documents, handoff }: Record<string, unknown>,
-  holds: (path: string) => boolean,
-): Published | null =>
-  publishedUnaccepted({ assessments, documents, handoff }, holds) === null ? { assessments, documents, handoff } : null;
-
-const publishedCheck =
-  (root: string, tree: string | null): PublishedCheck =>
-  (output) =>
-    publishedUnaccepted(output, (path) => regularFileIn(root, tree, path));
-
 const reviewOf = (
-  provider: Provider, reply: Record<string, unknown>, keys: readonly string[] | null, published: PublishedCheck | null, body: string,
+  provider: Provider, reply: Record<string, unknown>, keys: readonly string[] | null, published: HoldsDocument | null, body: string,
 ): Review | Unaccepted => {
   const output = objectOf(reply.structured_output);
   if (!output) return { unaccepted: null };
@@ -352,7 +327,7 @@ const reviewOf = (
   if ("unaccepted" in findings) return findings;
   const previous = keys === null ? [] : previousOf(output.previous, keys);
   if (typeof previous === "string") return { unaccepted: previous };
-  const unaccepted = published === null ? null : published(output);
+  const unaccepted = published === null ? null : publishedUnaccepted(output, published);
   if (unaccepted !== null) return { unaccepted };
   const publishedFields = published === null ? {} : { assessments: output.assessments, documents: output.documents, handoff: output.handoff };
   return {
@@ -369,7 +344,7 @@ const reviewOf = (
 const FINDINGS_SHAPE =
   "its structured_output is not an object whose findings array has, in every element, a quote that is empty or a line the Issue lets the review cite, and a proof whose kind is none, test, or ast-grep with the path, content, and rule that kind asks for";
 
-const unshapedOf = (keys: readonly string[] | null, published: PublishedCheck | null): string => {
+const unshapedOf = (keys: readonly string[] | null, published: HoldsDocument | null): string => {
   const shape =
     keys === null ? FINDINGS_SHAPE : `${FINDINGS_SHAPE}, and whose previous array judges each earlier key exactly once as fixed, open, or withdrawn`;
   return published === null ? shape : `${shape} and whose assessments, documents, and handoff are as the prompt asks`;
@@ -377,7 +352,7 @@ const unshapedOf = (keys: readonly string[] | null, published: PublishedCheck | 
 
 interface ReviewCall {
   keys: readonly string[] | null;
-  published: PublishedCheck | null;
+  published: HoldsDocument | null;
   body: string;
   launchPath: string;
   baseline: Usage;
@@ -399,20 +374,11 @@ const runReview = async (provider: Provider, run: ChildRun, { keys, published, b
   return answered;
 };
 
-const recordOf = ({ session_id, findings, treatments, previous, verified, assessments, documents, handoff, usage }: Review) => ({
-  session_id,
-  findings,
-  treatments,
-  previous,
-  verified,
-  assessments,
-  documents,
-  handoff,
-  ...(usage === undefined ? {} : { usage }),
-});
+const recordOf = ({ session_id, findings, treatments, previous, verified, assessments, documents, handoff, usage }: TreatedReview) =>
+  ({ session_id, findings, treatments, previous, verified, assessments, documents, handoff, usage });
 
 const repairAnswering = (stored: Record<string, unknown>, reviewRound: unknown): Record<string, unknown> | null => {
-  const last = objectOf(listOf(stored, "repairs").at(-1));
+  const last = lastOf(stored, "repairs");
   return last !== null && last.review_round === reviewRound ? last : null;
 };
 
@@ -426,26 +392,28 @@ const repairReplyTo = (stored: Record<string, unknown>, reviewRound: unknown): s
 const findingKey = (round: number, side: Side, index: number) => `${round}-${side}-${index + 1}`;
 
 const requiredAfter = (
-  round: number, earlier: Record<string, unknown>[], settled: Recheck[], reviews: Record<Side, Review>, treated: Record<Side, Treated[]>,
+  round: number, earlier: Record<string, unknown>[], settled: ReadonlyMap<unknown, Recheck[]>, reviews: Record<Side, TreatedReview>,
 ) => {
+  const open = new Map<unknown, { side: Side; reason: unknown }[]>();
+  for (const side of SIDES) {
+    for (const { key, state, reason } of reviews[side].previous) {
+      if (state === "open") open.getOrInsertComputed(key, () => []).push({ side, reason });
+    }
+  }
   const carried = earlier.flatMap((entry): Record<string, unknown>[] => {
-    const rechecked = settled.find((recheck) => recheck.key === entry.key);
+    const rechecked = settled.get(entry.key)?.[0];
     if (rechecked !== undefined) {
       if (rechecked.state !== "open") return [];
       const { in_scope, out_of_scope } = rechecked;
       const scoped = in_scope === undefined ? {} : { in_scope, out_of_scope };
       return [{ ...entry, reopened: [{ side: "launch", reason: rechecked.reason }], ...scoped }];
     }
-    const reopened = SIDES.flatMap((judge) =>
-      reviews[judge].previous
-        .filter((judgment) => judgment.key === entry.key && judgment.state === "open")
-        .map((judgment) => ({ side: judge, reason: judgment.reason })),
-    );
-    return reopened.length > 0 ? [{ ...entry, reopened }] : [];
+    const reopened = open.get(entry.key);
+    return reopened ? [{ ...entry, reopened }] : [];
   });
   const reported = SIDES.flatMap((side) =>
     reviews[side].findings.flatMap(({ location, condition, problem, action, quote, proof }, index) => {
-      const { treatment, current, base, in_scope, out_of_scope } = treated[side][index];
+      const { treatment, current, base, in_scope, out_of_scope } = reviews[side].treatments[index];
       const basis = basisOf(treatment);
       if (basis === null) return [];
       const key = findingKey(round, side, index);
@@ -456,26 +424,15 @@ const requiredAfter = (
   return [...carried, ...reported];
 };
 
-type Head = { commit: string | null; branch: string };
-
-const headOf = (root: string): Head => ({
-  commit: git(["rev-parse", "HEAD"], root),
-  branch: git(["symbolic-ref", "-q", "HEAD"], root) ?? "",
-});
-
-const headLine = ({ commit, branch }: Head): string => `${commit} on ${branch === "" ? "a detached HEAD" : branch}`;
+const headOf = (root: string): string | null => {
+  const result = git(["rev-parse", "HEAD", "--symbolic-full-name", "HEAD", "--"], root);
+  const match = result?.match(/^([0-9a-f]{40}|[0-9a-f]{64})\n(HEAD|refs\/[^\n]+)\n--$/);
+  if (!match) return null;
+  const [, commit, branch] = match;
+  return `${commit} on ${branch === "HEAD" ? "a detached HEAD" : branch}`;
+};
 
 const verifyChange = (worktree: string) => guide("verify", "意図した変更なら再開する。出所が不明なら人に示す。", ["resume", worktree]);
-
-const treatAll = async (
-  root: string, tree: string, base: string, body: string, reviews: Record<Side, Review>, scope: () => Promise<Found>,
-): Promise<Record<Side, Treated[]>> => {
-  const treated: Record<Side, Treated[]> = { self: [], independent: [] };
-  for (const side of SIDES) {
-    for (const finding of reviews[side].findings) treated[side].push(await treat(root, tree, base, body, finding, scope));
-  }
-  return treated;
-};
 
 export const review = async (call: WorktreeCall): Promise<Result> => {
   const { worktree, model, effort } = call;
@@ -484,13 +441,16 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const prepared = childAt(call);
   if ("reason" in prepared) return stop(prepared);
   const { gate, launchPath, stored, launch, implemented, child: { provider } } = prepared;
-  const notDone = notDoneOf(worktree, stored, launch);
+  const notDone = notDoneOf(worktree, worktreeStateOf(worktree, stored, launch));
   if (notDone !== null) return stop(notDone);
   const head = headOf(gate.root);
+  const unreadable = { reason: "worktree-unreadable", next: retryRead, detail: `Cannot read HEAD of ${worktree}.` };
+  if (!head) return stop(unreadable);
   const headMoved = (): Problem | null => {
     const after = headOf(gate.root);
-    if (head.commit === after.commit && head.branch === after.branch) return null;
-    return { reason: "head-moved", next: guide("ask", "前後の HEAD と git reflog を示し、復元や再開は人の判断を待つ。"), detail: `The worktree's HEAD was ${headLine(head)} before the reviews and ${headLine(after)} after them.` };
+    if (!after) return unreadable;
+    if (head === after) return null;
+    return { reason: "head-moved", next: guide("ask", "前後の HEAD と git reflog を示し、復元や再開は人の判断を待つ。"), detail: `The worktree's HEAD was ${head} before the reviews and ${after} after them.` };
   };
   const tree = treeHash(gate.root);
   if (tree === null) return stop({ reason: "capture-unavailable", detail: `The working tree of ${worktree} has no tree id.` });
@@ -519,12 +479,11 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const changedByRechecks = headMoved() ?? treeChanged("the proofs ran again");
   if (changedByRechecks !== null) return stop(changedByRechecks, { rechecks: rerun });
   const settled = rerun.filter((recheck) => recheck.state !== "unrunnable");
-  const judged = required.filter((entry) => !settled.some((recheck) => recheck.key === entry.key));
+  const settledByKey = Map.groupBy<unknown, Recheck>(settled, result => result.key);
+  const judged = required.filter(entry => !settledByKey.has(entry.key));
   const reply = required.length === 0 ? null : repairReplyTo(stored, last?.round);
-  const rechecked = settled.map((recheck) => {
-    const entry = required.find((candidate) => candidate.key === recheck.key) ?? {};
-    return { ...entry, state: recheck.state };
-  });
+  const requiredByKey = Map.groupBy(required, entry => entry.key);
+  const rechecked = settled.map(({ key, state }) => ({ ...requiredByKey.get(key)?.[0], state }));
   const { keys, self: selfReview, independent: independentReview } = reviewPrompts(launch, issueText, { captured, judged, rechecked, reply });
   const common = { model, effort, cwd: worktree, timeoutMs: CHILD_TIMEOUT_MS, tools: REVIEW_TOOLS };
   const { body } = issueText;
@@ -537,30 +496,29 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     runReview(
       provider,
       { ...common, ...independentReview },
-      { keys, published: publishedCheck(gate.root, tree), body, launchPath, baseline: NO_USAGE },
+      { keys, published: path => regularFileIn(gate.root, tree, path), body, launchPath, baseline: NO_USAGE },
     ),
   ]);
   const results = Object.entries({ self, independent });
-  const readable = Object.fromEntries(results.flatMap(([side, result]) => (typeof result === "string" ? [] : [[side, result]])));
+  const readable = Object.fromEntries(results.filter(([, result]) => typeof result !== "string"));
   const moved = headMoved();
   if (moved !== null) return stop(moved, { reviews: readable });
   if (typeof self === "string" || typeof independent === "string") {
     const failures = results.flatMap(([side, why]) => (typeof why === "string" ? [`The ${side} review gave no readable result: ${why}`] : []));
     return stop({ reason: "review-failed", detail: failures.join(" ") }, { reviews: readable });
   }
-  const reviews: Record<Side, Review> = { self, independent };
   const changedAfter = treeChanged("them") ?? issueChange(launch, worktree);
   if (changedAfter !== null) return stop(changedAfter, { reviews: readable });
 
-  const treated = await treatAll(gate.root, tree, launch.base, body, reviews, scope);
-  const treatedReviews: Record<Side, Review> = {
-    self: { ...reviews.self, treatments: treated.self },
-    independent: { ...reviews.independent, treatments: treated.independent },
-  };
+  const withTreatments = async (review: Review): Promise<TreatedReview> => ({
+    ...review,
+    treatments: await Array.fromAsync(review.findings, finding => treat(gate.root, tree, launch.base, body, finding, scope)),
+  });
+  const reviews = { self: await withTreatments(self), independent: await withTreatments(independent) };
   const changedByProofs = headMoved() ?? treeChanged("the proofs ran");
-  if (changedByProofs !== null) return stop(changedByProofs, { reviews: treatedReviews });
+  if (changedByProofs !== null) return stop(changedByProofs, { reviews });
 
-  const nextRequired = requiredAfter(round, required, settled, reviews, treated);
+  const nextRequired = requiredAfter(round, required, settledByKey, reviews);
   const verdict = verdictOf(nextRequired.length > 0);
   const record = {
     round,
@@ -571,11 +529,11 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     verdict,
     required: nextRequired,
     rechecks: rerun,
-    self: recordOf(treatedReviews.self),
-    independent: recordOf(treatedReviews.independent),
+    self: recordOf(reviews.self),
+    independent: recordOf(reviews.independent),
   };
   writeLaunch(launchPath, { ...stored, ...latestThreadUsage(launchPath), reviews: [...earlier, record] });
-  return { action: "review", ok: true, round, tree, verdict, required: nextRequired, rechecks: rerun, reviews: treatedReviews };
+  return { action: "review", ok: true, round, tree, verdict, required: nextRequired, rechecks: rerun, reviews };
 };
 
 const repairLine = (entry: unknown): string => {
@@ -675,16 +633,11 @@ export const reread = async (call: WorktreeCall): Promise<Result> => {
   return resumeRound(prepared, prompt, before, issueText.title, { action: "reread" });
 };
 
-const capturePromptOf = ({ issue, repository, base }: Launch, failed: Record<string, unknown>): string => {
-  const how = typeof failed.exit_code === "number" ? `with exit code ${failed.exit_code}` : "without an exit code";
-  return captureFailedPrompt({
-    issue,
-    repository,
-    base,
-    how,
-    logTail: typeof failed.log_tail === "string" ? failed.log_tail : "",
-  });
-};
+const capturePromptOf = (launch: Launch, { exit_code, log_tail }: Record<string, unknown>) => captureFailedPrompt({
+  ...launch,
+  how: typeof exit_code === "number" ? `with exit code ${exit_code}` : "without an exit code",
+  logTail: typeof log_tail === "string" ? log_tail : "",
+});
 
 export const continueWork = async (call: WorktreeCall, source: "direct" | "run" = "direct"): Promise<Result> => {
   const { worktree } = call;
@@ -693,44 +646,31 @@ export const continueWork = async (call: WorktreeCall, source: "direct" | "run" 
   const prepared = childAt(call);
   if ("reason" in prepared) return stop(prepared);
   const { gate, stored, launch } = prepared;
-  const restacked = restack(worktree, stored, launch);
-  if (restacked !== null) return stop(restacked);
-  const state = worktreeStateOf(worktree, stored, launch);
+  const state = restack(worktree, stored, launch);
+  if ("reason" in state) return stop(state);
   if (!state.done && state.unreadable) return stop({ reason: "worktree-unreadable", detail: state.detail });
   const failedCheck = failedCheckOf(stored);
   const tree = state.done && failedCheck === null ? treeHash(gate.root) : null;
   const plan = tree === null ? null : captureStateOf(prepared, tree);
   const unrepaired = plan?.decision === "execute" ? plan.failed : null;
-  const pending = failedCheck ?? (
-    !state.done
-      ? continuePrompt(launch.issue, launch.repository, launch.base, state.detail)
-      : unrepaired !== null
-        ? capturePromptOf(launch, unrepaired)
-        : null
-  );
-  if (pending === null) {
+  let prompt = failedCheck ?? (state.done
+    ? unrepaired && capturePromptOf(launch, unrepaired)
+    : continuePrompt(launch.issue, launch.repository, launch.base, state.detail));
+  if (prompt === null) {
     return stop({ reason: "nothing-to-continue", next: resumeWith(worktree), detail: `The change in ${worktree} is already committed onto ${commitOntoOf(stored, launch)}, so no work is left to finish.` });
   }
   const issueText = agreedTextOf(launch, worktree);
   if ("reason" in issueText) return stop(issueText);
 
   const before = treeHash(gate.root);
-  let prompt: string;
-  if (typeof pending === "string") {
-    prompt = pending;
-  } else {
+  if (typeof prompt !== "string") {
     const command = checkCommandOf(worktree);
-    if (source === "run" && command === null) {
-      const failure = checkFailure(worktree, pending);
-      return stop(failure);
-    }
+    if (source === "run" && command === null) return stop(checkFailure(worktree, prompt));
     prompt = checkFailedPrompt({
-      issue: launch.issue,
-      repository: launch.repository,
-      base: launch.base,
+      ...launch,
       command: command?.join(" ") ?? "check:feedback",
-      exitCode: pending.exit_code,
-      logTail: pending.log_tail,
+      exitCode: prompt.exit_code,
+      logTail: prompt.log_tail,
     });
   }
   return resumeRound(prepared, prompt, before, issueText.title, { action: "continue", failed: unrepaired ?? undefined });
@@ -750,35 +690,34 @@ type StepAction = keyof typeof stepsByAction;
 type Next = { kind: "call"; action: StepAction } | { kind: "done" } | ({ kind: "stop" } & Problem);
 
 export const currentReviewOf = (stored: Record<string, unknown>): (Record<string, unknown> & { required: unknown[] }) | null => {
-  const last = objectOf(listOf(stored, "reviews").at(-1));
+  const last = lastOf(stored, "reviews");
   return last !== null && Array.isArray(last.required) ? (last as Record<string, unknown> & { required: unknown[] }) : null;
 };
 
 const requiredKeysOf = (record: unknown): unknown[] => {
-  const required = objectOf(record)?.required;
-  return Array.isArray(required) ? required.map((entry) => objectOf(entry)?.key) : [];
+  return listOf(objectOf(record) ?? {}, "required").map(entry => objectOf(entry)?.key);
 };
 
 const reopenedAgain = (entry: unknown): boolean => {
-  const reopened = objectOf(entry)?.reopened;
-  return Array.isArray(reopened) && reopened.length > 0;
+  return listOf(objectOf(entry) ?? {}, "reopened").length > 0;
 };
 
 type Counterexample = { line: string; key: string; base: "fails" | "unrunnable" };
 
-const counterexamplesOf = (record: Record<string, unknown> | null): Counterexample[] => {
-  const required = record?.required;
-  if (!Array.isArray(required)) return [];
-  return required.flatMap((value): Counterexample[] => {
+const counterexamplesOf = (record: Record<string, unknown> | null) => {
+  const found = new Map<string, Counterexample>();
+  for (const value of listOf(record ?? {}, "required")) {
     const entry = objectOf(value);
-    if (entry === null || reopenedAgain(entry) || entry.basis !== "quoted") return [];
-    if (typeof entry.quote !== "string" || entry.quote.trim() === "") return [];
-    if (objectOf(entry.proof)?.kind !== "test") return [];
+    if (entry === null || reopenedAgain(entry) || entry.basis !== "quoted") continue;
+    if (typeof entry.quote !== "string" || entry.quote.trim() === "") continue;
+    if (objectOf(entry.proof)?.kind !== "test") continue;
     const base = objectOf(entry.base)?.verdict;
-    if (base !== "fails" && base !== "unrunnable") return [];
-    if (base === "unrunnable" && objectOf(entry.current)?.verdict !== "fails") return [];
-    return [{ line: citedTextOf(entry.quote), key: String(entry.key), base }];
-  });
+    if (base !== "fails" && base !== "unrunnable") continue;
+    if (base === "unrunnable" && objectOf(entry.current)?.verdict !== "fails") continue;
+    const line = citedTextOf(entry.quote);
+    found.getOrInsert(base + ":" + line, { line, key: String(entry.key), base });
+  }
+  return found;
 };
 
 const settlingStop = (worktree: string, reviews: unknown[]): Next | null => {
@@ -787,10 +726,10 @@ const settlingStop = (worktree: string, reviews: unknown[]): Next | null => {
   if (typeof digest !== "string" || digest === "") return null;
   const rounds = records
     .filter((record) => record?.issue_digest === digest)
-    .map((record) => ({ round: String(record?.round), found: counterexamplesOf(record) }));
-  for (const { line, base } of rounds[rounds.length - 1].found) {
+    .map(record => ({ round: String(record?.round), found: counterexamplesOf(record) }));
+  for (const [key, { line, base }] of rounds.at(-1)!.found) {
     const hits = rounds.flatMap(({ round, found }) => {
-      const hit = found.find((item) => item.line === line && item.base === base);
+      const hit = found.get(key);
       return hit === undefined ? [] : [`round ${round} (${hit.key})`];
     });
     if (hits.length >= 3) {
@@ -806,9 +745,9 @@ const settlingStop = (worktree: string, reviews: unknown[]): Next | null => {
 
 const clarify = guide("ask", "required を示し、要求・範囲・権限を /scoping で本文に反映して start から合意を確認して再開。引用のない証明付き指摘が残れば引き取りか再実装を人が決める。");
 
-const convergenceStop = (worktree: string, stored: Record<string, unknown>, current: { required: unknown[] }): Next | null => {
+export const convergenceStop = (worktree: string, stored: Record<string, unknown>, current: { required: unknown[] }): Next | null => {
   const reviews = listOf(stored, "reviews");
-  const before = objectOf(reviews[reviews.length - 2]);
+  const before = objectOf(reviews.at(-2));
   const unchanged = before !== null && repairAnswering(stored, before.round)?.changed === false;
   if (unchanged && current.required.some(reopenedAgain)) {
     const kept = current.required.filter(reopenedAgain).map((entry) => String(objectOf(entry)?.key));
@@ -817,7 +756,8 @@ const convergenceStop = (worktree: string, stored: Record<string, unknown>, curr
   }
   if (reviews.length < 3) return null;
   const [first, second, third] = reviews.slice(-3).map(requiredKeysOf);
-  const stuck = third.filter((key) => typeof key === "string" && first.includes(key) && second.includes(key));
+  const shared = new Set(first).intersection(new Set(second));
+  const stuck = third.filter(key => typeof key === "string" && shared.has(key));
   if (stuck.length > 0) {
     const detail = `${stuck.join(", ")} stayed required in each of the last 3 review rounds.`;
     return { kind: "stop", reason: "not-converging", next: clarify, detail };
@@ -828,7 +768,7 @@ const convergenceStop = (worktree: string, stored: Record<string, unknown>, curr
 const reviewOrContinue = (worktree: string, prepared: Prepared, tree: string | null, capture?: ReturnType<typeof captureStateOf>): Next => {
   const { stored, launch } = prepared;
   const state = worktreeStateOf(worktree, stored, launch);
-  const last = objectOf(listOf(stored, "continues").at(-1));
+  const last = lastOf(stored, "continues");
   if (!state.done) {
     if (state.unreadable) return { kind: "stop", reason: "not-done", detail: state.detail };
     if (last?.done === false && last.tree === tree) {
@@ -848,9 +788,26 @@ const reviewOrContinue = (worktree: string, prepared: Prepared, tree: string | n
   return { kind: "call", action: "continue" };
 };
 
+export const reviewOrderProblem = ({ reviews }: Record<string, unknown>): Problem | null => {
+  if (reviews === undefined) return null;
+  if (Array.isArray(reviews) && reviews.every((record, index) => objectOf(record)?.round === index + 1)) return null;
+  return { reason: "review-inconsistent", detail: "Review rounds must be numbered consecutively from 1. Inspect launch.json before resuming." };
+};
+
 export const nextOf = (worktree: string, prepared: Prepared | null, running = false): Next => {
   if (prepared === null) return { kind: "stop", ...notPrepared(worktree) };
   const { gate, stored, launch } = prepared;
+  const problem = reviewOrderProblem(stored);
+  if (problem) return { kind: "stop", ...problem };
+  const current = currentReviewOf(stored);
+  if (current && (current.verdict === "accepted" || current.verdict === "rejected") && current.verdict !== verdictOf(current.required.length > 0)) {
+    const detail = `The last review says ${current.verdict} but records ${current.required.length} required findings. Inspect launch.json before resuming.`;
+    return { kind: "stop", reason: "review-inconsistent", detail };
+  }
+  const checks = stored.checks;
+  if (checks !== undefined && (!Array.isArray(checks) || checks.length > 0 && !["passed", "failed"].includes(checks.at(-1)?.outcome))) {
+    return { kind: "stop", reason: "check-unverified", detail: "Cannot determine the last check outcome. Inspect launch.json before resuming." };
+  }
   if (implementStateOf(stored) !== "finished") return { kind: "call", action: "implement" };
   if (readDigestOf(stored) !== launch.issue_digest) return { kind: "call", action: "reread" };
   const failed = failedCheckOf(stored);
@@ -861,7 +818,6 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
     return { kind: "call", action: "continue" };
   }
   const tree = treeHash(gate.root);
-  const current = currentReviewOf(stored);
   if (!current || tree === null || tree !== current.tree || current.issue_digest !== launch.issue_digest || repairAnswering(stored, current.round) !== null) {
     return reviewOrContinue(worktree, prepared, tree);
   }
@@ -1009,8 +965,8 @@ const unresolvedOf = (stored: Record<string, unknown>) => {
 
 const checkEvidenceOf = (stored: Record<string, unknown>) => {
   const tree = currentReviewOf(stored)?.tree;
-  const check = lastCheckOf(stored);
-  return { last_check: check, last_capture: objectOf(listOf(stored, "captures").at(-1)), review_check: passedCheckFor(check, tree) ? "passed" : null };
+  const check = lastOf(stored, "checks");
+  return { last_check: check, last_capture: lastOf(stored, "captures"), review_check: passedCheckFor(check, tree) ? "passed" : null };
 };
 
 const interruptedOf = (dir: string) => {
@@ -1058,7 +1014,7 @@ export const inspect = ({ worktree, runId }: WorktreeCall): Result => {
     action: "inspect", ok: true, launch_file: launchPath,
     repository: launch.repository, issue: launch.issue, branch: launch.branch, base: launch.base,
     worktree: prepared.gate.root, head: git(["rev-parse", "HEAD"], prepared.gate.root),
-    last_publication: objectOf(listOf(stored, "publications").at(-1)),
+    last_publication: lastOf(stored, "publications"),
     verified: { self: objectOf(last?.self)?.verified ?? null, independent: objectOf(last?.independent)?.verified ?? null },
     reviews: stored.reviews ?? null, ...unresolvedOf(stored),
     implement_reply: objectOf(stored.implement)?.reply ?? null,
@@ -1101,10 +1057,26 @@ export const runFields = (
   };
 };
 
+const MAX_STEPS = 20;
+
+export const boundedNext = (next: Next, steps: readonly Record<string, unknown>[], worktree: string): Next => {
+  if (next.kind !== "call") return next;
+  if (steps.length >= MAX_STEPS) {
+    const detail = `Stopped after ${MAX_STEPS} steps before ${next.action}.`;
+    return { kind: "stop", reason: "step-limit", detail, next: guide("ask", "進捗と残作業を人に示し、続行の承認後だけ再開する。", ["resume", worktree]) };
+  }
+  const previous = steps.at(-1)?.action;
+  if (next.action === previous) {
+    const detail = `${previous} succeeded without advancing launch.json, and the next step would call ${previous} again.`;
+    return { kind: "stop", reason: "no-progress", next: guide("report", "launch_file を示し、同じ操作を繰り返さない。"), detail };
+  }
+  return next;
+};
+
 export const runRounds = async (call: WorktreeCall, progressPath?: string): Promise<Result> => {
   const { worktree, model, effort } = call;
   let prepared = preparedAt(worktree);
-  if (prepared && Object.keys(call.restrictions ?? {}).length) {
+  if (prepared && Object.keys(call.restrictions ?? {}).length && !reviewOrderProblem(prepared.stored)) {
     writeLaunch(prepared.launchPath, { ...prepared.stored, ...call.restrictions });
     prepared = preparedAt(worktree);
   }
@@ -1119,16 +1091,10 @@ export const runRounds = async (call: WorktreeCall, progressPath?: string): Prom
     return { action: "run", ok: true, ...fields };
   };
 
-  let previous: StepAction | null = null;
   for (;;) {
-    const next = nextOf(worktree, prepared, true);
+    const next = boundedNext(nextOf(worktree, prepared, true), progress.steps, worktree);
     if (next.kind === "done") return finish();
     if (next.kind === "stop") return finish(next);
-    if (next.action === previous) {
-      const detail = `${previous} succeeded without advancing launch.json, and the next step would call ${previous} again.`;
-      return finish({ reason: "no-progress", next: guide("report", "launch_file を示し、同じ操作を繰り返さない。"), detail });
-    }
-    previous = next.action;
     const { run, advanceOn } = stepsByAction[next.action];
     const result = await run(childCall);
     prepared = preparedAt(worktree);

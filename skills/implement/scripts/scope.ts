@@ -37,66 +37,64 @@ const ESCAPES: Record<string, string> = { a: "\x07", b: "\b", t: "\t", n: "\n", 
 export const pathOfHeader = (header: string): string => {
   const pair = header.slice("diff --git ".length);
   const first = pair.slice(0, (pair.length - 1) / 2);
-  const unquoted = first.startsWith('"') && first.endsWith('"') ? first.slice(1, -1).replace(
+  if (first[0] !== '"') return first.slice(2);
+  return first.slice(3, -1).replace(
     /\\([0-7]{3}|.)/g,
     (_, code: string) => code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : ESCAPES[code] ?? code,
-  ) : first;
-  return unquoted.replace(/^[^/]*\//, "");
+  );
 };
 
 const changedIn = (diff: string): Map<string, Changed> => {
   const changed = new Map<string, Changed>();
-  let path = "";
-  for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git ")) {
-      path = pathOfHeader(line);
-      changed.set(path, { lines: [], gaps: [] });
-      continue;
+  for (const patch of diff.split(/\n(?=diff --git )/)) {
+    if (!patch) continue;
+    const [header, ...body] = patch.split("\n");
+    if (body[0].startsWith("deleted file mode ")) continue;
+    const lines: number[] = [];
+    const gaps: number[] = [];
+    for (const line of body) {
+      const hunk = HUNK.exec(line);
+      if (!hunk) continue;
+      const start = Number(hunk[1]);
+      const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      if (count === 0) gaps.push(start);
+      for (const offset of Array(count).keys()) lines.push(start + offset);
     }
-    if (line.startsWith("deleted file mode ")) {
-      changed.delete(path);
-      continue;
-    }
-    const file = changed.get(path);
-    const hunk = file === undefined ? null : HUNK.exec(line);
-    if (hunk === null || file === undefined) continue;
-    const start = Number(hunk[1]);
-    const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
-    if (count === 0) file.gaps.push(start);
-    for (let at = start; at < start + count; at += 1) file.lines.push(at);
+    changed.set(pathOfHeader(header), { lines, gaps });
   }
   return changed;
 };
 
-const innermost = (functions: Lines[], from: number, to: number): Lines[] => {
+const innermost = (functions: Match[], from: number, to: number): Lines[] => {
   const containing = functions.filter(({ line, end_line }) => line <= from && end_line >= to);
-  if (containing.length === 0) return [];
-  return [containing.reduce((narrowest, next) => (next.end_line - next.line < narrowest.end_line - narrowest.line ? next : narrowest))];
+  return containing.filter((fn, i) => {
+    const next = containing[i + 1];
+    return !next || fn.byteOffset!.end <= next.byteOffset!.start;
+  });
 };
 
 export const diffOf = (repo: string, base: string, tree: string) => {
   const args = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, tree];
-  return spawnSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: DIFF_BUFFER });
+  const diff = spawnSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: DIFF_BUFFER });
+  if (diff.error) return { failed: `Cannot read git diff from ${base} to ${tree}: ${diff.error.message}` };
+  if (diff.status !== 0) return { failed: `git diff from ${base} to ${tree} did not exit with 0: ${outputOf(diff)}` };
+  return diff.stdout;
 };
 
-export const scopeOf = async (repo: string, base: string, tree: string): Promise<Found> => {
+export const scopeOf = async (repo: string, base: string, tree: string, scan = scanTree): Promise<Found> => {
   const diff = diffOf(repo, base, tree);
-  if (diff.status !== 0) return { failed: `git diff from ${base} to ${tree} did not exit with 0: ${outputOf(diff)}` };
-  const changed = changedIn(diff.stdout);
-  const sources = [...changed.keys()].filter((path) => FUNCTION_SOURCE.test(path));
-  const scanned = sources.length === 0 ? null : await scanTree(repo, tree, FUNCTION_RULE, sources);
+  if (typeof diff !== "string") return diff;
+  const changed = changedIn(diff);
+  const sources = changed.keys().filter((path) => FUNCTION_SOURCE.test(path)).toArray();
+  const scanned = sources.length === 0 ? null : await scan(repo, tree, FUNCTION_RULE, sources);
   if (scanned?.verdict === "unrunnable") {
     return { failed: `ast-grep scan of the functions in ${tree} could not run (${scanned.reason}): ${scanned.output}` };
   }
-  const functions = new Map<string, Lines[]>();
-  for (const match of scanned?.matches ?? []) {
-    const own = functions.get(match.file);
-    if (own) own.push(match);
-    else functions.set(match.file, [match]);
-  }
+  const functions = Map.groupBy(scanned?.matches ?? [], (match) => match.file);
   const scope: Scope = new Map();
   for (const [path, { lines, gaps }] of changed) {
     const own = functions.get(path) ?? [];
+    own.sort((a, b) => a.byteOffset!.start - b.byteOffset!.start);
     scope.set(path, [
       ...lines.map((line) => ({ line, end_line: line })),
       ...lines.flatMap((line) => innermost(own, line, line)),
@@ -110,8 +108,7 @@ export const splitByScope = (scope: Scope, matches: Match[]) => {
   const in_scope: Match[] = [];
   const out_of_scope: Match[] = [];
   for (const match of matches) {
-    const lines = scope.get(match.file) ?? [];
-    if (lines.some(({ line, end_line }) => line <= match.end_line && match.line <= end_line)) in_scope.push(match);
+    if (scope.get(match.file)?.some(({ line, end_line }) => line <= match.end_line && match.line <= end_line)) in_scope.push(match);
     else out_of_scope.push(match);
   }
   return { in_scope, out_of_scope };

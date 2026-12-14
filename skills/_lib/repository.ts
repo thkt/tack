@@ -6,7 +6,7 @@ import { git, readJson } from "./gate_record.ts";
 
 export const oneLine = (text: string): string => text.trim().replace(/\s+/g, " ");
 
-export const outputOf = (run: SpawnSyncReturns<string>): string =>
+export const outputOf = (run: Pick<SpawnSyncReturns<string>, "stdout" | "stderr" | "error">): string =>
   oneLine(`${run.stdout ?? ""} ${run.stderr ?? ""} ${run.error?.message ?? ""}`);
 
 export const runQuiet = (file: string, args: string[], cwd: string): SpawnSyncReturns<string> =>

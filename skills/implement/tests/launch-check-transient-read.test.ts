@@ -1,45 +1,31 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
 import {
   assertStopped,
-  commitToBase,
+  failedLockCheck,
   continueWork,
-  fakeClaude,
   fakeContinuer,
-  fixture,
-  implementAt,
   launchFile,
-  prepare,
   runLaunch,
-  SESSION_CHANGE,
   SESSION_REPLY,
+  SESSION_CHANGE,
+  interceptGit,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
 test("a transient gate lookup failure cannot release a pending failed continue", () => {
-  const f = fixture();
-  commitToBase(f, { "package.json": JSON.stringify({ scripts: { "check:feedback": "exit 3" } }) });
-  writeFileSync(join(f.bin, "npm"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
-  assert.equal(prepare(f).status, 0);
-  fakeClaude(f, "echo '{}' > package-lock.json\n" + SESSION_REPLY);
-  assertStopped(implementAt(f), "check-failed");
+  const { f } = failedLockCheck();
   fakeContinuer(f, SESSION_CHANGE + SESSION_REPLY);
   const failure = assertStopped(continueWork(f), "check-failed");
   const before = launchFile(f);
-  const git = join(f.bin, "git");
-  const original = readFileSync(git, "utf8");
-  writeFileSync(git, `#!/bin/sh
-if [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ]; then
+  interceptGit(f, `if [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ]; then
   echo lookup >> "$LOGS/gate-lookups"
   [ "$(wc -l < "$LOGS/gate-lookups")" -eq 4 ] && exit 1
-fi
-${original}`);
+fi`);
   const again = assertStopped(runLaunch(f), "check-failed");
   assert.deepEqual(again.steps, []);
   assert.equal(again.detail, failure.detail);

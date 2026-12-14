@@ -1,8 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
@@ -21,11 +20,13 @@ import {
   fakeGit,
   run,
   prepare,
+  assertSucceeded,
   outputOf,
   assertStopped,
   worktreeOf,
   launchRecord,
   launchPathOf,
+  interceptGit,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 
@@ -38,9 +39,7 @@ function prepareWithHost(f: Fixture, host: string): SpawnSyncReturns<string> {
 test("prepare in a repo without .dotagents.json creates the branch and a worktree at origin's default branch, and records the repository of origin and the default branch of gh in launch.json", () => {
   const f = fixture();
   assert.equal(existsSync(join(f.repo, ".dotagents.json")), false);
-  const result = prepare(f);
-  assert.equal(result.status, 0, result.stderr);
-  const out = outputOf(result);
+  const out = assertSucceeded(prepare(f));
   const worktree = worktreeOf(f);
   const base = git(f.origin, "rev-parse", "main");
   assert.deepEqual(out, {
@@ -54,6 +53,7 @@ test("prepare in a repo without .dotagents.json creates the branch and a worktre
   assert.equal(git(worktree, "rev-parse", "HEAD"), base);
   assert.equal(git(worktree, "branch", "--show-current"), `feat/${ISSUE}-publish-gate-ts`);
   assert.ok(existsSync(launchPathOf(f)), "launch.json is in the record directory");
+  assert.ok(!existsSync(join(worktree, "node_modules")), "no install without a lockfile");
   assert.ok(!existsSync(join(dirname(launchPathOf(f)), "config.json")), "config.json is not in the record directory");
   assert.deepEqual(launchRecord(worktree), {
     issue: ISSUE,
@@ -428,13 +428,6 @@ function fixtureWithLockfile(manager: PackageManager, inLockfile = true): Fixtur
   return f;
 }
 
-test("prepare installs nothing into the worktree when the repo has neither bun.lock nor package-lock.json", () => {
-  const f = fixture();
-  const result = prepare(f);
-  assert.equal(result.status, 0, result.stderr);
-  assert.ok(!existsSync(join(worktreeOf(f), "node_modules")), "the worktree has no node_modules");
-});
-
 for (const [manager, lockfile] of [["bun", "bun.lock"], ["npm", "package-lock.json"]] as const) {
   test(`prepare installs the dependencies from ${lockfile} into the worktree, leaves its status clean, and records launch.json`, () => {
     const f = fixtureWithLockfile(manager);
@@ -471,7 +464,7 @@ test("prepare records issue_digest as the sha256 of the title, body, and state t
   fakeGh(f, reply);
   assert.equal(prepare(f).status, 0);
   const digest = launchRecord(worktreeOf(f)).issue_digest;
-  assert.equal(digest, createHash("sha256").update(JSON.stringify([reply.title, reply.body, reply.state])).digest("hex"));
+  assert.equal(digest, digestOf(reply));
   assert.match(String(digest), /^[0-9a-f]{64}$/);
 });
 
@@ -528,15 +521,11 @@ test("a fetch of another branch cannot replace the default branch inspected by p
   git(f.repo, "switch", "-c", "other");
   commitFile(f.repo, "playwright.config.ts", "other");
   git(f.repo, "push", "-q", "origin", "other");
-  const wrapper = join(f.bin, "git");
-  const original = readFileSync(wrapper, "utf8");
-  writeFileSync(wrapper, `#!/bin/sh
-if [ "$3" = fetch ]; then
+  interceptGit(f, `if [ "$3" = fetch ]; then
   PATH=\${PATH#*:}
   git "$@" && git fetch origin other
   exit $?
-fi
-${original}`);
+fi`);
   const result = run(f, { action: "preflight", repo: f.repo });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).base, main);

@@ -102,15 +102,15 @@ const quotePlain = (whole: string, { from, to }: Span, regions: Region[], quote:
 };
 
 export const quoteReferences = (text: string): string => {
-  const pieces = piecesOf(text);
-  const quote = pieces.some((piece) => piece.text.includes(ESCAPED_BACKTICK)) ? "``" : "`";
-  const whole = pieces.map((piece) => piece.text).join("");
-  const spans = pieces.reduce<Span[]>((placed, piece) => [...placed, { from: placed.at(-1)?.to ?? 0, to: (placed.at(-1)?.to ?? 0) + piece.text.length }], []);
-  const regions = regionsOf(
-    whole,
-    spans.filter((_, index) => !pieces[index].kept),
-  );
+  let whole = "";
+  const pieces = piecesOf(text).map(piece => {
+    const from = whole.length;
+    whole += piece.text;
+    return { ...piece, from, to: whole.length };
+  });
+  const quote = pieces.some(piece => piece.text.includes(ESCAPED_BACKTICK)) ? "``" : "`";
+  const regions = regionsOf(whole, pieces.filter(piece => !piece.kept));
   return pieces
-    .map(({ kept, text: piece }, index) => (kept ? piece : quotePlain(whole, spans[index], regions, quote)))
+    .map(piece => piece.kept ? piece.text : quotePlain(whole, piece, regions, quote))
     .reduce((joined, piece) => joined + (joined.endsWith("`") && piece.startsWith("`") ? " " : "") + piece, "");
 };

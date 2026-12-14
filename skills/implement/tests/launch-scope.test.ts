@@ -1,10 +1,11 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
-import { type Match, runProof } from "../scripts/proof.ts";
+import { type Judgment, type Match, runProof, scanTree } from "../scripts/proof.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
 import { scopeOf } from "../scripts/scope.ts";
 import { basisOf, type Finding, treat, type Treated } from "../scripts/treatments.ts";
@@ -67,23 +68,132 @@ const commitAll = (repo: string, files: Record<string, string>, message: string)
   return git(repo, "rev-parse", "HEAD");
 };
 
-const repo = join(root, "repo");
-mkdirSync(repo);
-git(repo, "init", "-q");
+const initRepo = (name: string) => {
+  const dir = join(root, name);
+  mkdirSync(dir);
+  git(dir, "init", "-q");
+  return dir;
+};
+
+const repo = initRepo("repo");
 const base = commitAll(repo, BASE_FILES, "base");
 const changed = commitAll(repo, CHANGED_FILES, "change");
 const repaired = commitAll(repo, REPAIRED_FILES, "repair");
 
+test("a git diff read error with exit zero blocks both scope and suppression checks", () => {
+  const script = `
+import { mock } from "bun:test";
+import * as child from "node:child_process";
+const result = { status: 0, error: new Error("ENOBUFS"), stdout: "partial", stderr: "" };
+mock.module("node:child_process", () => ({ ...child, spawnSync: () => result }));
+const { scopeOf } = await import("../scripts/scope.ts");
+const { suppressionOf } = await import("../scripts/rechecks.ts");
+console.log(JSON.stringify([await scopeOf(".", "base", "head"), suppressionOf(".", "base", "head")]));
+`;
+  const child = spawnSync(process.execPath, ["-e", script], { cwd: import.meta.dirname, encoding: "utf8" });
+  assert.equal(child.status, 0, child.stderr);
+  const [scope, suppression] = JSON.parse(child.stdout);
+  assert.deepEqual([Object.hasOwn(scope, "failed"), suppression?.reason], [true, "suppression-unchecked"]);
+  assert.match(scope.failed, /ENOBUFS/);
+  assert.match(suppression.detail, /ENOBUFS/);
+});
+
 test("scope keeps the literal paths Git quotes in diff headers", async () => {
-  const paths = ['a"b.txt', "a\tb.txt", "a\\tb.txt", "a\x1bb.txt"];
-  const dir = join(root, "quoted");
-  mkdirSync(dir);
-  git(dir, "init", "-q");
+  const paths = ["many\x07\b\t\n\v\f\r\x1b.txt", 'a"b.txt', "a\tb.txt", "a\\tb.txt", "a\x1bb.txt"];
+  const dir = initRepo("quoted");
   const before = commitAll(dir, { "note.txt": "before" }, "base");
   const after = commitAll(dir, Object.fromEntries(paths.map(path => [path, "added\n"])), "change");
   const result = await scopeOf(dir, before, after);
   assert.ok("scope" in result);
   assert.deepEqual([...result.scope.keys()].sort(), paths.sort());
+});
+
+test("identical trees have no changed paths", async () => {
+  assert.deepEqual(await scopeOf(repo, base, base), { scope: new Map() });
+});
+
+test("multi-digit ranges exclude hunk-like text and deleted files, even when no source remains", async () => {
+  const dir = initRepo("ranges");
+  const prefix = "kept\n".repeat(12);
+  const before = commitAll(dir, { "gone.ts": "f()\n", "note.md": prefix + "old\n".repeat(10) }, "old");
+  git(dir, "rm", "-q", "gone.ts");
+  const after = commitAll(dir, { "note.md": prefix + "@@ -1 +99 @@\n" + "new\n".repeat(10) }, "new");
+  const result = await scopeOf(dir, before, after, async () => ({ verdict: "unrunnable", reason: "no-ast-grep", output: "" }));
+  assert.deepEqual(result, { scope: new Map([["note.md", Array.from({ length: 11 }, (_, i) => ({ line: i + 13, end_line: i + 13 }))]]) });
+});
+
+test("only JavaScript and TypeScript source extensions expand a changed boundary to the whole function", async () => {
+  const dir = initRepo("extensions");
+  const sources = ["a.js", "a.ts", "a.mjs", "a.cjs", "a.mts", "a.cts", "a.jsx", "a.tsx"];
+  const other = ["a.ts.bak", "a.jsx.txt", "a.xjs", "a.py"];
+  const files = (edited: boolean) => Object.fromEntries([...sources, ...other].map((path, index) => {
+    const first = edited && index % 2 === 0;
+    const last = edited && index % 2 !== 0;
+    return [path, `function ${first ? "g" : "f"}() {\n  keep();\n}${last ? ";" : ""}\n`];
+  }));
+  const before = commitAll(dir, files(false), "before");
+  const after = commitAll(dir, files(true), "after");
+  const result = await scopeOf(dir, before, after, async (_repo, _tree, _rule, paths) => ({
+    verdict: "fails", output: "", matches: paths.map(file => ({ file, text: "function g", line: 1, end_line: 3, byteOffset: { start: 0, end: 26 } })),
+  }));
+  assert.ok("scope" in result);
+  for (const file of [...sources, ...other]) {
+    assert.equal(result.scope.get(file)?.some(r => r.line <= 2 && r.end_line >= 2), sources.includes(file), file);
+  }
+});
+
+test("a deletion immediately after a function does not expand its scope", async () => {
+  const dir = initRepo("gap");
+  const text = "function f() {\n  keep();\n}\n";
+  const before = commitAll(dir, { "gap.ts": text + "remove();\n" }, "before");
+  const after = commitAll(dir, { "gap.ts": text }, "after");
+  assert.deepEqual(await scopeOf(dir, before, after), { scope: new Map([["gap.ts", []]]) });
+});
+
+test("a git spawn error reports the failed comparison instead of an empty scope", async () => {
+  const result = await scopeOf(join(root, "absent"), base, changed);
+  assert.ok("failed" in result);
+  assert.match(result.failed, /^Cannot read git diff .*ENOENT/);
+});
+
+test("adjacent functions sharing a changed line are both in scope, including a one-line sibling", async () => {
+  const dir = initRepo("adjacent");
+  const files = (arg: string) => ({
+    "both.ts": `function a() {\n  one();\n}function b(${arg}) {\n  two();\n}\n`,
+    "left.ts": `function a() {} function b(${arg}) {\n  two();\n}\n`,
+    "right.ts": `function a() {\n  one();\n} function b(${arg}) {}\n`,
+  });
+  const before = commitAll(dir, files(""), "before");
+  const after = commitAll(dir, files("n: number"), "after");
+  const result = await scopeOf(dir, before, after);
+  assert.ok("scope" in result);
+  for (const [file, line] of [["both.ts", 2], ["both.ts", 4], ["left.ts", 2], ["right.ts", 2]] as const) {
+    assert.ok(result.scope.get(file)?.some(r => r.line <= line && line <= r.end_line), `${file}:${line}`);
+  }
+});
+
+test("nested functions sharing an end position only include the inner body, regardless of scan order", async () => {
+  const dir = initRepo("arrows");
+  const arrows = (n: number) => ({ "arrows.ts": `const outer = () =>\n  () => {\n    keep();\n    return ${n};\n  };\n` });
+  const before = commitAll(dir, arrows(1), "before");
+  const after = commitAll(dir, arrows(2), "after");
+  const result = await scopeOf(dir, before, after, async (...args) => {
+    const scan = await scanTree(...args);
+    if (scan.verdict === "fails") scan.matches?.sort((a, b) => b.line - a.line);
+    return scan;
+  });
+  assert.ok("scope" in result);
+  assert.deepEqual(result.scope.get("arrows.ts")?.map(r => [r.line, r.end_line]), [[4, 4], [2, 5]]);
+});
+
+test("changing the last line of a nested function does not create a deletion gap in its parent", async () => {
+  const dir = initRepo("inner-end");
+  const files = (suffix: string) => ({ "inner.ts": `function outer() {\n  keep();\n  function inner() {\n    work();\n  }${suffix}\n}\n` });
+  const before = commitAll(dir, files(""), "before");
+  const after = commitAll(dir, files(";"), "after");
+  const result = await scopeOf(dir, before, after);
+  assert.ok("scope" in result);
+  assert.deepEqual(result.scope.get("inner.ts")?.map(r => [r.line, r.end_line]), [[5, 5], [3, 5]]);
 });
 
 const findingOf = (rule: string): Finding => ({
@@ -95,10 +205,18 @@ const findingOf = (rule: string): Finding => ({
   action: "a",
 });
 
+const scans = new Map<string, Judgment>();
+const scanFixture: typeof scanTree = async (...args) => {
+  const key = JSON.stringify(args);
+  const scanned = scans.get(key) ?? await scanTree(...args);
+  if (scanned.verdict !== "unrunnable") scans.set(key, scanned);
+  return structuredClone(scanned);
+};
+
 let scopeCalls = 0;
 const scope = () => {
   scopeCalls += 1;
-  return scopeOf(repo, base, changed);
+  return scopeOf(repo, base, changed, scanFixture);
 };
 
 const treatedBy = (rule: string): Promise<Treated> => treat(repo, changed, base, "", findingOf(rule), scope);
@@ -216,7 +334,7 @@ const recheckAfterRepair = async (rule: string, tree: string, scopeBase = base) 
   const treated = await treatedBy(rule);
   assert.equal(treated.treatment, "in-scope");
   const entry = { key: "1-self-1", proof: findingOf(rule).proof, basis: "in-scope", ...treated };
-  return recheckOf(JSON.parse(JSON.stringify(entry)), await runProof(repo, tree, { kind: "ast-grep", rule }), () => scopeOf(repo, scopeBase, tree));
+  return recheckOf(JSON.parse(JSON.stringify(entry)), await runProof(repo, tree, { kind: "ast-grep", rule }), () => scopeOf(repo, scopeBase, tree, scanFixture));
 };
 
 test("a repair that removes the in-scope match and leaves the out-of-scope match is fixed", async () => {

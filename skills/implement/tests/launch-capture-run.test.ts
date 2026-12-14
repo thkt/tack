@@ -1,6 +1,5 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import type { SpawnSyncReturns } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -26,9 +25,11 @@ import {
   fixture,
   judging,
   launchRecord,
+  assertSucceeded,
   outputOf,
   commitChange,
   prepare,
+  prepared,
   recordedBase,
   rewriteLaunch,
   run,
@@ -38,6 +39,10 @@ import {
   worktreeOf,
   assertIncludesAll,
   useLaunchFixture,
+  CLEAN_REVIEWS,
+  type RunOut,
+  ranOk,
+  actionsOf,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -54,8 +59,6 @@ const assertCapturePrompt = (stdin: string, base: string, how: string, logTail: 
   assert.ok(!stdin.includes(".dotagents.json"), stdin);
 };
 
-const CLEAN_REVIEWS: Script = { self: [{ reply: shaped("self-1") }], independent: [{ reply: shaped("ind-1") }] };
-
 const SCREEN_IMPLEMENTED: Turn = { ...IMPLEMENTED, screen: true };
 
 const CONTINUED: Turn = { edit: true, change: true, reply: { session_id: "s-1", result: "continued", total_cost_usd: 0.4, duration_ms: 800 } };
@@ -66,18 +69,11 @@ const FAIL_ONCE = `if [ ! -e "$LOGS/failed-once" ]; then\n  : > "$LOGS/failed-on
 
 const ALWAYS_FAIL = "echo failing\nexit 1\n";
 
-type RunOut = Record<string, unknown> & { steps: Record<string, unknown>[] };
-
-const runOut = (result: SpawnSyncReturns<string>): RunOut => outputOf(result) as RunOut;
-
-const actionsOf = (out: RunOut): unknown[] => out.steps.map((step) => step.action);
-
 const continuesOf = (f: Fixture): Record<string, unknown>[] => launchRecord(worktreeOf(f)).continues as Record<string, unknown>[];
 
 function capturedFixture(body: string, planned = true): Fixture {
-  const f = fixture({ check: "true" });
+  const f = prepared({ check: "true" });
   writeFileSync(join(f.logs, "shot.png"), PNG);
-  assert.equal(prepare(f).status, 0);
   if (planned) planCapture(f);
   fakeCapture(f, body);
   return f;
@@ -95,12 +91,6 @@ const continuePromptsOf = (f: Fixture): string[] =>
     .filter((name) => name.startsWith("prompt-"))
     .map((name) => readFileSync(join(f.logs, name), "utf8"))
     .filter((text) => text.includes("judged it not done") || text.includes("CAPTURE_OUTPUT_BEGIN"));
-
-function ranOk(f: Fixture): RunOut {
-  const result = runLaunch(f);
-  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  return runOut(result);
-}
 
 test("with a screen change, run implements, captures, and reviews in that order, completes accepted, and the capture step has action, ok, decision, and n", () => {
   const f = capturedFixture(WRITE_PNG);
@@ -150,15 +140,10 @@ test("when a capture fails and the resumed session fixes it, run continues with 
   );
 });
 
-function stuckAfterFailedCapture(): { f: Fixture; out: Record<string, unknown> } {
+test("a failed capture without further edits stops again without steps, then a manual capture resumes at review", () => {
   const f = capturedFixture(ALWAYS_FAIL);
   fakeRounds(f, { implement: [SCREEN_IMPLEMENTED], continue: [UNCHANGED], ...CLEAN_REVIEWS });
   const out = assertStopped(runLaunch(f), "capture-failed");
-  return { f, out };
-}
-
-test("when a capture fails and the resumed session changes nothing, run stops with capture-failed after implement, capture, and continue, and the next run stops the same way with no steps", () => {
-  const { f, out } = stuckAfterFailedCapture();
   const detail = `Capture 1 failed on the working tree ${treeHash(worktreeOf(f))}, and the implementing session changed nothing after it. See last_capture.log_tail in the summary.`;
   assert.deepEqual((out.next as { args: string[] }).args, ["resume", worktreeOf(f), "--recover", "capture"]);
   assert.equal(out.detail, detail);
@@ -168,15 +153,11 @@ test("when a capture fails and the resumed session changes nothing, run stops wi
   const { last_capture } = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }));
   assert.match(String((last_capture as Record<string, unknown>).log_tail), /failing/);
   assert.deepEqual(again.steps, []);
-});
-
-test("after run stopped with capture-failed, a capture called directly that passes lets the next run start from the review", () => {
-  const { f } = stuckAfterFailedCapture();
   fakeCapture(f, WRITE_PNG);
   assert.equal(outputOf(captureAt(f)).ok, true);
-  const out = ranOk(f);
-  assert.deepEqual(actionsOf(out), ["review"]);
-  assert.equal(out.verdict, "accepted");
+  const resumed = ranOk(f);
+  assert.deepEqual(actionsOf(resumed), ["review"]);
+  assert.equal(resumed.verdict, "accepted");
 });
 
 for (const [reason, body] of [
@@ -196,9 +177,7 @@ test("continue on a done worktree whose last capture failed on the current tree 
   const f = capturing("echo out-1\necho out-2\nexit 1\n");
   assertStopped(captureAt(f), "capture-failed");
   fakeContinuer(f, CONTINUE_REPLY);
-  const result = continueWork(f);
-  assert.equal(result.status, 0, result.stderr);
-  const out = outputOf(result);
+  const out = assertSucceeded(continueWork(f));
   assert.deepEqual(Object.keys(out), ["action", "ok", "round", "session_id", "tree", "changed", "capture", "result", "cost_usd", "duration_ms"]);
   assert.equal(out.capture, 1);
   assertCapturePrompt(readFileSync(join(f.logs, "continue-stdin"), "utf8"), recordedBase(f), "with exit code 1", "out-1\nout-2");
@@ -219,10 +198,9 @@ test("a failed capture without n is not an unrepaired failed capture, so continu
   const f = capturing(ALWAYS_FAIL);
   assertStopped(captureAt(f), "capture-failed");
   rewriteLaunch(f, (stored) => {
-    const captures = [...(stored.captures as Record<string, unknown>[])];
-    const { n: _, ...rest } = captures[captures.length - 1];
-    captures[captures.length - 1] = rest;
-    return { ...stored, captures };
+    const captures = stored.captures as Record<string, unknown>[];
+    const { n: _, ...rest } = captures.at(-1)!;
+    return { ...stored, captures: captures.with(-1, rest) };
   });
   fakeContinuer(f, CONTINUE_REPLY);
   assertStopped(continueWork(f), "nothing-to-continue");

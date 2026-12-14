@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { type SpawnSyncReturns } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { hash, randomUUID } from "node:crypto";
+import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDraftOf, viewIssue, type ViewedIssue } from "../../_lib/issue.ts";
 import { BRANCH_NAME, fixAccess, nonEmpty, objectOf, oneLine, outputOf, repositoryInfoOf, runQuiet } from "../../_lib/repository.ts";
@@ -69,7 +69,31 @@ export const isDigest = (value: unknown): value is string => typeof value === "s
 
 export const listOf = (stored: Record<string, unknown>, name: string): unknown[] => (Array.isArray(stored[name]) ? stored[name] : []);
 
-export const writeLaunch = (path: string, value: unknown): void => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+export const lastOf = (stored: Record<string, unknown>, name: string) => objectOf(listOf(stored, name).at(-1));
+
+export const placeJson = (path: string, value: unknown, spaces?: number, mode?: number): void => {
+  const text = `${JSON.stringify(value, null, spaces)}\n`;
+  const temp = `${path}.${randomUUID()}.tmp`;
+  const fd = openSync(temp, "wx", mode);
+  try {
+    try {
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+};
+
+export const writeLaunch = (path: string, value: unknown): void => {
+  const target = lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ? realpathSync(path) : path;
+  const prior = statSync(target, { throwIfNoEntry: false });
+  if (prior) accessSync(target, constants.W_OK);
+  placeJson(target, value, 2, prior && (prior.mode & 0o777));
+};
 
 export const gateAt = (worktree: string): GateLocation | null => (existsSync(worktree) ? gateLocation(worktree) : null);
 
@@ -82,8 +106,10 @@ export const openIssueOf = (issue: number, repository: string, repo: string, pur
   return { ...draft, next: guide("scoping", instruction) };
 };
 
+export const sha256 = (data: string | Buffer) => hash("sha256", data);
+
 export const digestOf = ({ title, body, state }: Record<string, unknown>): string =>
-  createHash("sha256").update(JSON.stringify([title, body, state])).digest("hex");
+  sha256(JSON.stringify([title, body, state]));
 
 export const agreedIssueOf = ({ issue, repository, issue_digest }: Launch, worktree: string): { found: ViewedIssue } | Problem => {
   const found = viewIssue(issue, repository, worktree);
@@ -94,26 +120,11 @@ export const agreedIssueOf = ({ issue, repository, issue_digest }: Launch, workt
 };
 
 const publishedCommitOf = (stored: Record<string, unknown>): string | null => {
-  const publications = listOf(stored, "publications");
-  const published = objectOf(publications[publications.length - 1])?.commit;
+  const published = lastOf(stored, "publications")?.commit;
   return nonEmpty(published) ? published : null;
 };
 
 export const commitOntoOf = (stored: Record<string, unknown>, { base }: Launch): string => publishedCommitOf(stored) ?? base;
-
-interface HeadShape {
-  head: string;
-  parents: string[];
-}
-
-export const headShapeOf = (worktree: string): HeadShape | string => {
-  const listed = runQuiet("git", ["rev-list", "--parents", "-n", "1", "HEAD"], worktree);
-  if (listed.status !== 0) return outputOf(listed);
-  const [head, ...parents] = listed.stdout.trim().split(/\s+/);
-  return nonEmpty(head) ? { head, parents } : `git rev-list printed no commit for HEAD: ${outputOf(listed)}`;
-};
-
-export const isStackedOn = ({ head, parents }: HeadShape, onto: string): boolean => head === onto || (parents.length === 1 && parents[0] === onto);
 
 export const uncommittedOf = (worktree: string): string | { unreadable: string } => {
   const status = runQuiet("git", ["status", "--porcelain"], worktree);
@@ -121,19 +132,18 @@ export const uncommittedOf = (worktree: string): string | { unreadable: string }
   return status.stdout.trim();
 };
 
-export const commitAll = (worktree: string, onto: string, message: () => string | Problem): Problem | null => {
+export const commitAll = (worktree: string, onto: string, message: string): Problem | null => {
   const head = runQuiet("git", ["rev-parse", "HEAD"], worktree);
   if (head.status !== 0) return { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(head) };
-  const said = head.stdout.trim() === onto ? message() : null;
-  if (said !== null && typeof said !== "string") return said;
-  for (const args of [["add", "-A"], said === null ? ["commit", "--amend", "--no-edit"] : ["commit", "-m", said]]) {
+  const commit = head.stdout.trim() === onto ? ["commit", "-m", message] : ["commit", "--amend", "--no-edit"];
+  for (const args of [["add", "-A"], commit]) {
     const ran = runQuiet("git", args, worktree);
     if (ran.status !== 0) return { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(ran) };
   }
   return null;
 };
 
-type WorktreeState = { done: true; head: string } | { done: false; unreadable: boolean; detail: string };
+export type WorktreeState = { done: true; head: string } | { done: false; unreadable: boolean; detail: string; restackOnto?: string };
 
 const unreadableOf = (worktree: string, output: string): WorktreeState => ({
   done: false,
@@ -149,23 +159,22 @@ export const worktreeStateOf = (worktree: string, stored: Record<string, unknown
     const shown = short.status === 0 ? oneLine(short.stdout) : oneLine(uncommitted);
     return { done: false, unreadable: false, detail: `The worktree ${worktree} has uncommitted changes: ${shown}` };
   }
-  const shape = headShapeOf(worktree);
-  if (typeof shape === "string") return unreadableOf(worktree, shape);
+  const listed = runQuiet("git", ["rev-list", "--parents", "-n", "1", "HEAD"], worktree);
+  if (listed.status !== 0) return unreadableOf(worktree, outputOf(listed));
+  const [head, ...parents] = listed.stdout.trim().split(/\s+/);
+  if (!head) return unreadableOf(worktree, `git rev-list printed no commit for HEAD: ${outputOf(listed)}`);
   const published = publishedCommitOf(stored);
   const onto = published ?? launch.base;
-  const { head, parents } = shape;
   if (head === published || (parents.length === 1 && parents[0] === onto)) return { done: true, head };
   const detail =
     head === onto
       ? `HEAD of the worktree ${worktree} is ${head}, the commit to stack the change on, so the change is not committed.`
       : `HEAD of the worktree ${worktree} is ${head}, which is neither the commit to stack the change on (${onto}) nor a single commit on top of it.`;
-  return { done: false, unreadable: false, detail };
+  return { done: false, unreadable: false, detail, restackOnto: head === onto ? undefined : onto };
 };
 
-export const notDoneOf = (worktree: string, stored: Record<string, unknown>, launch: Launch, canContinue = true): Problem | null => {
-  const state = worktreeStateOf(worktree, stored, launch);
-  return state.done ? null : { reason: "not-done", detail: state.detail, next: canContinue && !state.unreadable ? resumeWith(worktree) : undefined };
-};
+export const notDoneOf = (worktree: string, state: WorktreeState, canContinue = true): Problem | null =>
+  state.done ? null : { reason: "not-done", detail: state.detail, next: canContinue && !state.unreadable ? resumeWith(worktree) : undefined };
 
 const PUSH_PERMISSIONS = ["ADMIN", "MAINTAIN", "WRITE"];
 
@@ -191,14 +200,14 @@ const launchOf = (value: unknown): Launch | null => {
   if ((fields.provider !== undefined || nonEmpty(session)) && !isProvider(fields.provider)) return null;
   if (nonEmpty(session) && fields.provider !== "claude" && implementStateOf(fields) === "finished" &&
       !objectOf(objectOf(fields.thread_usage)?.[session])) return null;
-  const check = objectOf(listOf(fields, "checks").at(-1));
+  const check = lastOf(fields, "checks");
   if (check?.outcome === "failed" && !nonEmpty(check.action)) return null;
   const restrictions: Restrictions = {};
-  for (const key of ["no_publish", "check_required"] as const) {
+  for (const key of ["no_publish", "check_required", "capture_required"] as const) {
     if (fields[key] !== undefined && typeof fields[key] !== "boolean") return null;
     if (fields[key]) restrictions[key] = true;
   }
-  return { ...restrictions, issue: issue as number, repository, branch, base, base_branch, issue_digest, ...(fields.capture_required === true ? { capture_required: true } : {}) };
+  return { ...restrictions, issue: issue as number, repository, branch, base, base_branch, issue_digest };
 };
 
 export type Provider = "claude" | "codex" | "agy";
@@ -290,4 +299,4 @@ export const setHolding = (held: Holding | null): void => {
   holding = held;
 };
 
-export const isPositiveInteger = (value: unknown): value is number => Number.isInteger(value) && (value as number) > 0;
+export const isPositiveSafeInteger = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;

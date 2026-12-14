@@ -7,8 +7,8 @@ const DELETE_VERB_TAIL = String.raw`(?:\S*/)?(?:rm|rmdir|unlink|shred)(?:\s|$)`;
 const FIND_DELETE_TAIL = String.raw`(?:\S*/)?find(?=[ \t])[^;&|\n]*[ \t]-delete(?=[\s;&|)]|$)`;
 const DELETE_VERB = new RegExp(COMMAND_HEAD + DELETE_VERB_TAIL);
 const FIND_DELETE = new RegExp(COMMAND_HEAD + FIND_DELETE_TAIL);
-const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g;
 const SHELL_SCRIPT = String.raw`(?:/[^\s;&|()]*/|/)?(?:bash|sh|zsh)(?:\s+(?:--norc|--noprofile|--login|--posix|-[a-bd-zA-Z]+))*\s+-[A-Za-z]*c[A-Za-z]*\s+''`;
+const SHELL_TOKEN = /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(^|[ \t;&|(<>\n])(?:\\\n)*#[^\n]*|\\[\s\S]/g;
 const NESTED_SCRIPT = new RegExp(
   COMMAND_HEAD +
     String.raw`(?:${SHELL_SCRIPT}|eval\s+(?:--\s+)?(?:(?<find>${FIND_DELETE_TAIL})|(?<verb>${DELETE_VERB_TAIL})|''))`,
@@ -21,10 +21,16 @@ function unquote(text: string): { unquoted: string; quotedAt: Map<number, string
   const quotedAt = new Map<number, string>();
   let unquoted = "";
   let last = 0;
-  for (const match of text.matchAll(QUOTED)) {
+  for (const match of text.matchAll(SHELL_TOKEN)) {
     unquoted += text.slice(last, match.index);
-    quotedAt.set(unquoted.length, match[0].slice(1, -1));
-    unquoted += "''";
+    if (match[1] !== undefined) unquoted += match[1];
+    else if (match[0].startsWith("\\")) {
+      const escaped = match[0][1];
+      if (escaped !== "\n") unquoted += /[\w./-]/.test(escaped) ? escaped : "_";
+    } else {
+      quotedAt.set(unquoted.length, match[0].slice(1, -1));
+      unquoted += "''";
+    }
     last = match.index + match[0].length;
   }
   return { unquoted: unquoted + text.slice(last), quotedAt };
@@ -34,7 +40,7 @@ function deleteReason(unquoted: string): string | null {
   return FIND_DELETE.test(unquoted) ? FIND_DELETE_REASON : DELETE_VERB.test(unquoted) ? TRASH_REASON : null;
 }
 
-function denyReason(command: string): string | null {
+export function denyReason(command: string): string | null {
   const { unquoted, quotedAt } = unquote(command);
   const reason = deleteReason(unquoted);
   if (reason) return reason;
@@ -48,19 +54,12 @@ function denyReason(command: string): string | null {
   return null;
 }
 
-const payload = JSON.parse(readFileSync(0, "utf8")) as { tool_input?: { command?: unknown } };
-const command = payload.tool_input?.command;
-if (typeof command === "string") {
-  const reason = denyReason(command);
+if (import.meta.main) {
+  const payload = JSON.parse(readFileSync(0, "utf8")) as { tool_input?: { command?: unknown } };
+  const command = payload.tool_input?.command;
+  const reason = typeof command === "string" && denyReason(command);
   if (reason) {
-    process.stdout.write(
-      JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: reason,
-        },
-      }),
-    );
+    const hookSpecificOutput = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason };
+    process.stdout.write(JSON.stringify({ hookSpecificOutput }));
   }
 }

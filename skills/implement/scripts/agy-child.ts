@@ -29,12 +29,12 @@ const agyInputOf = (prompt: string): string => `${JSON.stringify({ event: "user"
 const conversationIdOf = (event: Record<string, unknown>): string | null =>
   event.event === "init" && nonEmpty(event.conversation_id) ? event.conversation_id : null;
 
-const agyResultOf = (stdout: string): Record<string, unknown> | null =>
-  objectOf(eventsOf(stdout).filter((event) => event.event === "result").at(-1)?.result);
+const agyResultOf = (events: Record<string, unknown>[]): Record<string, unknown> | null =>
+  objectOf(events.findLast((event) => event.event === "result")?.result);
 
 export const agyConversationLost = (outcome: ChildOutcome, expectedId: string): boolean => {
   if (outcome.timedOut || outcome.sessionError !== undefined) return false;
-  const last = agyResultOf(outcome.stdout);
+  const last = agyResultOf(eventsOf(outcome.stdout));
   if (outcome.code === 0 && last?.status === "SUCCESS") return false;
   const missing = `conversation "${expectedId}" not found`;
   return outcome.stderr.includes(missing) || (typeof last?.error === "string" && last.error.includes(missing));
@@ -43,10 +43,11 @@ export const agyConversationLost = (outcome: ChildOutcome, expectedId: string): 
 const errorOf = (error: unknown): string => (error === undefined ? "" : `: ${typeof error === "string" ? error : JSON.stringify(error)}`);
 
 export const agyReplyOf = (stdout: string, expectSchema: boolean): Record<string, unknown> | string => {
-  const result = agyResultOf(stdout);
+  const events = eventsOf(stdout);
+  const result = agyResultOf(events);
   if (result === null) return "agy printed no result event whose result is an object.";
   if (result.status !== "SUCCESS") return `agy ended with the status ${String(result.status)}${errorOf(result.error)}.`;
-  const sessionId = nonEmpty(result.conversation_id) ? result.conversation_id : eventsOf(stdout).map(conversationIdOf).find((id) => id !== null);
+  const sessionId = nonEmpty(result.conversation_id) ? result.conversation_id : events.values().map(conversationIdOf).find((id) => id !== null);
   if (sessionId === undefined || sessionId === null) return "agy printed no conversation_id in its init or result event.";
   const response = typeof result.response === "string" ? result.response : "";
   const structured = !expectSchema

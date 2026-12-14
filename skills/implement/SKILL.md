@@ -18,3 +18,4 @@ description: 合意済みの GitHub Issue を実装し、検証・レビュー�
 - 中断時は stderr 末尾の `next.args` が今回の worktree と `run_id` を照合する場合だけ使う。記録がなければ手元だけ確認し、今回分は未確認とする。公開の成否が不明なら再送しない。
 - `local_report` があれば、公開前後の結果、Issue 外の判断、制約と担当別の残作業を添える。実装の返答（`summary.report`）から限界と改善案を別に示す。欠落・実行不能は未確認とする。
 - 任意の指摘で PR 手順を止めず、選ばれたものだけ再現情報・履歴付きで `/scoping` へ渡す。
+- 人が「この条件では今回の合意に違反しない」と明示した場合だけ、同じ worktree の `resume <worktree> --defer '{"1-self-1":"人が示した理由"}'` で再開する。最新の required から人が選んだ key と理由だけを JSON に含める。判断と再判定は手元の summary.reviews の deferrals・rechecks・treatments で確認する。要求・範囲が変わるなら /scoping で再合意する。

@@ -448,3 +448,9 @@ test("body ignores an unrunnable recheck and takes the state of that finding fro
   withRechecks(f, [{ key: "1-self-1", state: "unrunnable", current: { verdict: "unrunnable", reason: "timeout", output: "" }, reason: "timeout" }], ["1-self-1", "1-independent-1"]);
   assertFindings(f, repairedFindings());
 });
+
+test("a deferred case and the human reason stay local even after an earlier required judgment", () => {
+  const f = acceptedAfterRepair();
+  rewriteReview(f, 1, last => ({ ...last, rechecks: [{ key: "1-self-1", state: "deferred", reason: "local decision" }] }));
+  assertFindings(f, [repairedFindings()[1]]);
+});

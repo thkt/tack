@@ -262,3 +262,28 @@ test("capture / a capture receives a fresh positive safe number across both hist
     else for (let i = 1; i < n; i++) assert.ok(shots.includes(i) || reviews.includes(i));
   }), { seed: 312, numRuns: 2000 });
 });
+
+test("convergence / deferrals remove individual examples before counting each round once", () => {
+  const finding = {
+    condition: "input", impact: "loss", problem: "loss", quote: "line", action: "restore", location: "",
+    proof: { kind: "test", path: "a.test.ts", content: "test", rule: "" },
+  };
+  const example = (key: string) => ({ ...finding, key, basis: "quoted", current: { verdict: "fails" }, base: { verdict: "fails" } });
+  for (const mixed of [false, true]) {
+    const history = [1, 2].map(round => {
+      const key = round + "-self-1";
+      return {
+        round, issue_digest: "same", required: [example(key), ...(mixed ? [example(round + "-independent-1")] : [])],
+        deferrals: [{ key, worktree: ".", reason: "unreachable" }],
+      };
+    });
+    const current = { round: 3, issue_digest: "same", required: [example("3-self-1")] };
+    const stored = { reviews: [...history, current] };
+    const stops = (worktree: string) => {
+      const next = convergenceStop(worktree, stored, current);
+      return next?.kind === "stop" && next.reason === "not-settling";
+    };
+    assert.equal(stops("."), mixed);
+    assert.equal(stops("elsewhere"), true);
+  }
+});

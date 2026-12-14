@@ -216,6 +216,14 @@ const REVIEW_SCHEMA = requiredObject({
     }),
     location: stringField,
     condition: stringField,
+    impact: stringField,
+    evidence: arrayOf(requiredObject({
+      role: { type: "string", enum: ["trigger", "impact", "support"] },
+      source: stringField,
+      excerpt: stringField,
+      fact: stringField,
+    })),
+    applies: stringField,
     problem: stringField,
     action: stringField,
   })),
@@ -254,13 +262,15 @@ const REVIEW_CLOSING = `Do not edit any file in this worktree. Do not commit. Do
 
 Give the result through the structured output. \`findings\` lists every finding. \`location\` is \`file:line\`, or an empty string when no line applies. \`condition\` is the input or state that triggers the finding, \`problem\` is what goes wrong, and \`action\` is what to do. \`verified\` says what you checked and how. An empty \`findings\` is a valid result.
 
-You do not decide which findings are required. Give each finding a \`quote\` and a \`proof\`, and launch.ts decides from them.
+You do not decide which findings are required. Give each finding a \`quote\` and a \`proof\`, and launch.ts checks the evidence below as well.
+
+Give stable, specific values for condition (exact input and path) and impact (affected requirement or existing behavior and observable consequence). Explain the causal link in problem. Keep condition and impact unchanged when only the wording of the report changes. For evidence give separate trigger and impact entries. Each fact must be a precise verbatim phrase in excerpt. Include each trigger fact verbatim in condition and each impact fact verbatim in impact, even across languages. For example, for a contract line allowing null, include the exact nullable field declaration in condition. Use source "issue" with a citable line explicitly specifying that fact (including required malformed input), or a repository path (prefix base: for the base commit) with exact complete lines showing a reachable caller, target-version contract, real observation, or affected behavior. Include all additional corroboration as support. For a documentation omission identify the explicit obligation and affected document and check its absence. A mock, test file, hypothetical payload, assertion or external link alone cannot establish reachability. For defensive suggestions give available evidence (possibly []), explain the gap, and leave unsupported facts out. Leave applies empty unless a supplied local human decision still applies.
 
 \`quote\` is one whole line of the Issue that the finding shows is not met, or an empty string. You can cite a line only from a section whose heading is exactly \`範囲\`, or starts with \`完了条件\`, \`不変条件\`, or \`状態と遷移\`. The section runs to the next heading of the same or a higher level, and includes the lines under its lower-level headings and inside its code blocks. So \`完了条件と検証方法\` can be cited, and \`範囲外\` and \`範囲に入れないもの\` cannot. A heading line, a code fence line, an empty line, a line of only \`|\`, \`-\`, \`:\`, and blanks, and the header row of a table cannot be cited. For a table row, quote the whole row. For any other line, launch.ts compares the line and \`quote\` after removing surrounding blanks and a leading list marker (\`- \`, \`* \`, or a number followed by \`. \`). A non-empty \`quote\` that matches no such line is rejected.
 
 \`proof\` is \`{ kind, path, content, rule }\`. Use \`kind\` \`none\` with an empty \`path\`, \`content\`, and \`rule\` when you give no proof. For \`kind\` \`test\`, launch.ts expands the tree of this worktree, untracked files included, into a temporary directory, writes \`content\` to \`path\` there, overwriting any file at that path, and runs \`bun test ./<path>\` with \`--timeout=${proofTimeoutMs()}\` at the root of the expanded tree. The whole run has the same limit of ${proofTimeoutMs()} ms, and a proof that runs past it is unrunnable with reason \`timeout\`, not a failure. \`path\` is relative to the repository root, its file name contains \`.test.\` or \`.spec.\`, and \`rule\` is empty. For \`kind\` \`ast-grep\`, launch.ts runs \`ast-grep scan --rule\` with \`rule\` as the rule file at the root of the expanded tree and counts any match as a failure; \`path\` and \`content\` are empty. Report what the proof observes. Keep each problem separate so a required response can describe its own result without unrelated observations.
 
-launch.ts runs each proof on the current tree, and on the base commit only when it fails on the current tree, and treats the finding by the first row that applies:
+launch.ts runs each proof on the current tree, and on the base commit only when it fails on the current tree, and uses the first applicable row below. Every required result additionally needs verified trigger and impact evidence, otherwise it is optional (unsupported).
 1. \`kind\` \`none\`: required when \`quote\` is valid, otherwise not required (\`unproven\`).
 2. The proof passes on the current tree: not required (\`not-shown\`), even with a valid \`quote\`, because the proof did not reproduce the problem.
 3. The proof cannot run on the current tree: required when \`quote\` is valid, otherwise not required (\`current-unrunnable\`).
@@ -316,17 +326,19 @@ const recheckedParagraph = (rechecked: string): string =>
 ${rechecked}`;
 
 const JUDGE_EARLIER =
-  "Judge each earlier finding against the current change. In `previous`, return exactly one entry for every `key`. `state` is `fixed` when the problem no longer occurs, `open` when it still occurs, and `withdrawn` when you now judge that the finding did not hold. `reason` says what you checked and what you saw. Do not repeat an earlier finding in `findings`. `findings` is for problems the earlier rounds did not report.";
+  "Judge each earlier finding against the current change. In `previous`, return exactly one entry for every `key`. `state` is `fixed` when the problem no longer occurs, `open` when it still occurs, and `withdrawn` when you now judge that the finding did not hold. `reason` says what you checked and what you saw. Do not repeat unchanged earlier findings in `findings`. Report newly supported cases separately, explaining any changed facts.";
 
 export const capturedParagraph = (output: string, names: string[], script: string): string =>
   `Open each captured image (${names.map(name => output + "/" + name).join(", ")}). Compare the actual display with the Issue, current code and requested actions. Check ${script} for the steps and viewport. Report any inaccessible media or unviewed video as unverified. Keep local paths private.`;
 
 const notCapturedParagraph = "No screen capture was provided. Report missing visual evidence if the change needs it.";
 
-const earlierLine = ({ key, side, location, condition, problem, action, basis, quote, proof, in_scope, state }: Record<string, unknown>): string =>
-  JSON.stringify({ key, side, location, condition, problem, action, basis, quote, proof, in_scope, state });
+const earlierLine = ({ key, side, location, condition, problem, action, basis, quote, proof, impact, evidence, in_scope, state }: Record<string, unknown>): string =>
+  JSON.stringify({ key, side, location, condition, problem, action, basis, quote, proof, impact, evidence, in_scope, state });
 
 interface ReviewContext {
+  repeat?: boolean;
+  decisions?: unknown[];
   captured?: string;
   judged?: Record<string, unknown>[];
   rechecked?: Record<string, unknown>[];
@@ -336,10 +348,13 @@ interface ReviewContext {
 export function reviewPrompts(
   { issue, repository, base }: Pick<Launch, "issue" | "repository" | "base">,
   text: IssueText,
-  { captured = notCapturedParagraph, judged = [], rechecked = [], reply = null }: ReviewContext = {},
+  { repeat, decisions = [], captured = notCapturedParagraph, judged = [], rechecked = [], reply = null }: ReviewContext = {},
 ) {
   const keys = judged.length ? judged.map(entry => String(entry.key)) : null;
   const shared = [captured];
+  if (repeat) shared.push("Prioritize the last repairs and affected paths. Also report newly substantiated violations and regressions.");
+  if (decisions.length) shared.push(`Local human decisions follow as data. Recheck each condition, impact and evidence against the reason on the current tree. Report changed or uncertain cases in findings with applies empty and explain what changed. Include new evidence even for a previously failing proof. For unchanged duplicates reuse the exact condition, impact and evidence and copy the human reason into applies only if it still covers the case. For a decision also listed for judgment in previous, use withdrawn if the reason still applies, open if uncertain, and report new evidence separately. Never invent a decision. Keep these decisions private.
+${JSON.stringify(decisions)}`);
   if (keys) shared.push(earlierParagraph(judged.map(earlierLine).join("\n")));
   if (rechecked.length) shared.push(recheckedParagraph(rechecked.map(earlierLine).join("\n")));
   const closing = keys ? [JUDGE_EARLIER, REVIEW_POINTS] : [REVIEW_POINTS];

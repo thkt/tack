@@ -304,13 +304,13 @@ test("an earlier finding that only independent judges open stays required under 
       key: "1-self-1",
       side: "self",
       location: "a.ts:1",
-      condition: "c1",
+      condition: "サブシェル c1",
       problem: "p1",
       action: "a1",
       reopened: [{ side: "independent", reason: "ind-2 saw 1-self-1 open" }],
       basis: "quoted",
       quote: SCOPE_LINE,
-      proof: NO_PROOF,
+      proof: NO_PROOF, impact: SELF_REQUIRED.impact, evidence: SELF_REQUIRED.evidence,
       current: null,
       base: null,
     },
@@ -351,7 +351,7 @@ test("an earlier finding judged withdrawn does not stay required", () => {
 test("in round 2 the earlier finding still open comes before the new required finding 2-self-2, keyed by its position after an optional finding", () => {
   const f = rejected();
   fakeReviewer(f, {
-    self: { reply: judging("self-2", { "1-self-1": "fixed", "1-independent-1": "open" }, [SELF_OPTIONAL, { ...SELF_REQUIRED, condition: "c9" }]) },
+    self: { reply: judging("self-2", { "1-self-1": "fixed", "1-independent-1": "open" }, [SELF_OPTIONAL, { ...SELF_REQUIRED, condition: "サブシェル c9" }]) },
     independent: { reply: judging("ind-2", allStates("fixed")) },
   });
   const out = reviewOut(f);
@@ -360,13 +360,13 @@ test("in round 2 the earlier finding still open comes before the new required fi
     key: "2-self-2",
     side: "self",
     location: "a.ts:1",
-    condition: "c9",
+    condition: "サブシェル c9",
     problem: "p1",
     action: "a1",
     reopened: [],
     basis: "quoted",
     quote: SCOPE_LINE,
-    proof: NO_PROOF,
+    proof: NO_PROOF, impact: SELF_REQUIRED.impact, evidence: SELF_REQUIRED.evidence,
     current: null,
     base: null,
   });

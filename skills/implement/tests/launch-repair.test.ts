@@ -56,11 +56,11 @@ import {
 
 useLaunchFixture();
 
-const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF };
+const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF, impact: SELF_REQUIRED.impact, evidence: SELF_REQUIRED.evidence };
 
 const FIRST_ROUND_LINES = [
-  JSON.stringify({ key: "1-self-1", side: "self", location: "a.ts:1", condition: "c1", problem: "p1", action: "a1", reopened: [], ...CITED }),
-  JSON.stringify({ key: "1-independent-1", side: "independent", location: "", condition: "c3", problem: "p3", action: "a3", reopened: [], ...CITED }),
+  JSON.stringify({ key: "1-self-1", side: "self", location: "a.ts:1", condition: "サブシェル c1", problem: "p1", action: "a1", reopened: [], ...CITED }),
+  JSON.stringify({ key: "1-independent-1", side: "independent", location: "", condition: "サブシェル c3", problem: "p3", action: "a3", reopened: [], ...CITED }),
 ];
 
 const assertRepairPrompt = (stdin: string, base: string, lines = FIRST_ROUND_LINES): void =>
@@ -246,7 +246,7 @@ test("repair stops with child-failed and keeps launch.json when claude exits non
 test("repair passes a reopened finding carried from an earlier round with its key and reopened, before the new finding", () => {
   const f = rejected();
   fakeReviewer(f, {
-    self: { reply: judging("self-2", { "1-self-1": "fixed", "1-independent-1": "open" }, [{ ...SELF_REQUIRED, condition: "c9" }]) },
+    self: { reply: judging("self-2", { "1-self-1": "fixed", "1-independent-1": "open" }, [{ ...SELF_REQUIRED, condition: "サブシェル c9" }]) },
     independent: { reply: judging("ind-2", allStates("fixed")) },
   });
   reviewOut(f);
@@ -257,13 +257,13 @@ test("repair passes a reopened finding carried from an earlier round with its ke
       key: "1-independent-1",
       side: "independent",
       location: "",
-      condition: "c3",
+      condition: "サブシェル c3",
       problem: "p3",
       action: "a3",
       reopened: [{ side: "self", reason: "self-2 saw 1-independent-1 open" }],
       ...CITED,
     }),
-    JSON.stringify({ key: "2-self-1", side: "self", location: "a.ts:1", condition: "c9", problem: "p1", action: "a1", reopened: [], ...CITED }),
+    JSON.stringify({ key: "2-self-1", side: "self", location: "a.ts:1", condition: "サブシェル c9", problem: "p1", action: "a1", reopened: [], ...CITED }),
   ]);
 });
 

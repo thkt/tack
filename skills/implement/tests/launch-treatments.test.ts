@@ -1,12 +1,15 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { reconsider, treat } from "../scripts/treatments.ts";
 import { quoteValidIn } from "../../_lib/issue.ts";
 import {
   assertStopped,
   CALC_TEST,
+  baseOf,
+  commitChange,
   callOf,
   CLEAN,
   fakeReviewer,
@@ -51,7 +54,7 @@ const SELF_FINDINGS = [
   { quote: "", proof: CONSOLE_ONE },
   QUOTED,
   UNQUOTED,
-].map((finding, index) => ({ ...finding, ...FINDING, condition: `c${index + 1}` }));
+].map((finding, index) => ({ ...finding, ...FINDING, condition: `サブシェル c${index + 1}` }));
 
 const INDEPENDENT_FINDINGS = [UNQUOTED, { quote: "", proof: BASE_PASSES }].map((finding) => ({ ...finding, ...FINDING }));
 
@@ -82,7 +85,7 @@ test("a test proof that passes on the base and fails on the current tree with an
   assert.equal(out.verdict, "rejected");
   assert.equal(record.verdict, "rejected");
   const treated = selfTreated(1);
-  assert.deepEqual(Object.keys(treated), ["treatment", "quote_valid", "current", "base"]);
+  assert.deepEqual(Object.keys(treated), ["treatment", "quote_valid", "current", "base", "reason"]);
   assert.deepEqual([treated.treatment, treated.quote_valid, treated.current?.verdict, treated.base?.verdict], ["proven", false, "fails", "passes"]);
   const required = requiredOf("1-self-1");
   assert.equal(required?.basis, "proven");
@@ -127,9 +130,9 @@ test("an ast-grep proof matching what the change added is required as proven wit
 });
 
 test("a finding with no proof is required as quoted with a valid quote and treated unproven with an empty one", () => {
-  assert.deepEqual(selfTreated(9), { treatment: "quoted", quote_valid: true, current: null, base: null });
+  assert.deepEqual(selfTreated(9), { treatment: "quoted", quote_valid: true, current: null, base: null, reason: "Verified trigger and impact. Required by quoted." });
   assert.equal(requiredOf("1-self-9")?.basis, "quoted");
-  assert.deepEqual(selfTreated(10), { treatment: "unproven", quote_valid: false, current: null, base: null });
+  assert.deepEqual(selfTreated(10), { treatment: "unproven", quote_valid: false, current: null, base: null, reason: "Verified trigger and impact. Optional due to unproven." });
 });
 
 test("the key of a required finding counts every finding of its review, so only the second independent finding being required gives 1-independent-2", () => {
@@ -260,4 +263,67 @@ test("a quote is invalid when it is part of a line, a line of 範囲に入れな
 
 test("a quote is compared against lines of a body that ends its lines with CRLF", () => {
   assert.equal(quoteValidIn(BODY.replaceAll("\n", "\r\n"), "scope item"), true);
+});
+
+test("a failing mock and citation need independent support for both the trigger and impact", () => {
+  const f = proofImplemented();
+  const trigger = { role: "trigger", source: "issue", excerpt: SCOPE_LINE, fact: "サブシェル" };
+  const impact = { role: "impact", source: "issue", excerpt: SCOPE_LINE, fact: "公開を止める" };
+  const findings = [
+    [impact], [trigger], [{ ...trigger, fact: "missing sourcePath" }, impact],
+    [{ ...trigger, source: "https://example.org/schema" }, impact], [trigger, impact],
+  ].map(evidence => ({ ...FINDING, quote: SCOPE_LINE, proof: BOTH_FAIL, evidence }));
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", findings) } });
+  const result = reviewOut(f);
+  assert.deepEqual(result.required.map(entry => entry.key), ["1-self-5"]);
+  const treatments = result.reviews.self.treatments as { treatment: string; reason: string }[];
+  assert.match(treatments[0].reason, /trigger/);
+  assert.match(treatments[1].reason, /impact/);
+});
+
+test("contract, observed input and explicit malformed input support a new API even when the base lacks the module", async () => {
+  const f = proofImplemented();
+  const repo = worktreeOf(f);
+  const quote = "Show unavailable for absent paths.";
+  const abnormal = "Handle missing path even in malformed input.";
+  const body = "## 完了条件\n" + quote + "\n" + abnormal;
+  const contract = "v2 permits missing path";
+  const observed = "production v2 response with missing path";
+  writeFileSync(join(repo, "contract.txt"), contract);
+  writeFileSync(join(repo, "observed.txt"), observed);
+  writeFileSync(join(repo, "status.ts"), 'export const status = () => "installed";');
+  commitChange(f);
+  const tree = git(repo, "rev-parse", "HEAD^{tree}");
+  const proof = {
+    kind: "test", path: "status.test.ts", rule: "",
+    content: 'import { test, expect } from "bun:test"; import { status } from "./status.ts"; test("absent", () => expect(status({})).toBe("unavailable"));',
+  };
+  const impact = { role: "impact", source: "issue", excerpt: quote, fact: "unavailable" };
+  const finding = {
+    ...FINDING, quote, proof, impact: "unavailable is never shown", condition: "missing path", problem: "installed is displayed",
+  };
+  for (const [source, excerpt, expected] of [
+    ["contract.txt", "v1 permits missing path", "unsupported"],
+    ["contract.txt", contract, "quoted"],
+    ["observed.txt", observed, "quoted"],
+    ["issue", abnormal, "quoted"],
+  ]) {
+    const trigger = { role: "trigger", source, excerpt, fact: "missing path" };
+    const input = { ...finding, evidence: [trigger, impact] };
+    const result = await treat(repo, tree, baseOf(f), body, input, async () => ({ failed: "unused" }));
+    assert.deepEqual([result.current?.verdict, result.base?.verdict, result.treatment], ["fails", "unrunnable", expected]);
+    const reason = "v1 only";
+    const prior = { key: "1-self-1", reason, digest: "old", worktree: repo, finding: input };
+    const changed = reconsider(result, { ...input, applies: reason }, [prior], "new");
+    assert.deepEqual(changed.comparison, ["1-self-1: agreement" + (expected === "unsupported" ? ", evidence" : "")]);
+  }
+});
+
+test("a citable line cannot substantiate unrelated conditions or effects", async () => {
+  const f = proofImplemented();
+  const repo = worktreeOf(f);
+  const input = { ...FINDING, ...QUOTED, condition: "missing sourcePath", impact: "wrong CLI status" };
+  const result = await treat(repo, "HEAD", baseOf(f), "## 範囲\n" + SCOPE_LINE, input, async () => ({ failed: "unused" }));
+  assert.equal(result.treatment, "unsupported");
+  assert.match(result.reason ?? "", /trigger and impact/);
 });

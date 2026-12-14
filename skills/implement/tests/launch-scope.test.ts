@@ -9,7 +9,7 @@ import { type Judgment, type Match, runProof, scanTree } from "../scripts/proof.
 import { recheckOf } from "../scripts/rechecks.ts";
 import { scopeOf } from "../scripts/scope.ts";
 import { basisOf, type Finding, treat, type Treated } from "../scripts/treatments.ts";
-import { CLEAN, commitFile, fakeClaude, fakeReviewer, fixture, git, lastReview, prepare, reviewOut, run, SESSION_REPLY, shaped, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import { CLEAN, commitFile, fakeClaude, fakeReviewer, fixture, git, lastReview, prepare, reviewOut, run, SESSION_REPLY, shaped, SUPPORT, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -200,7 +200,12 @@ const findingOf = (rule: string): Finding => ({
   quote: "",
   proof: { kind: "ast-grep", path: "", content: "", rule },
   location: "",
-  condition: "c",
+  condition: "one(n)",
+  impact: "return a",
+  evidence: [
+    { source: "one.ts", role: "trigger", excerpt: "  one(n);", fact: "one(n)" },
+    { source: "one.ts", role: "impact", excerpt: "  return a;", fact: "return a" },
+  ],
   problem: "p",
   action: "a",
 });
@@ -239,7 +244,7 @@ test("a required finding preserves mixed matches in order, including repeated ma
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, `printf '%s' '${edited}' > mixed.ts\n${SESSION_REPLY}`);
   assert.equal(run(f, { action: "implement", worktree: worktreeOf(f) }).status, 0);
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ ...findingOf(callRule("mixed")) }]) } });
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ ...findingOf(callRule("mixed")), ...SUPPORT, condition: "サブシェル" }]) } });
   const result = reviewOut(f);
   assert.equal(result.verdict, "rejected");
   const [required] = result.required;

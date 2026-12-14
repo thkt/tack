@@ -10,7 +10,7 @@ import { objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Laun
 import { capture, endCommands } from "./capture.ts";
 import { fetchBase, checkDetailsOf, remoteRepository, runnerOf } from "../../_lib/repository.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
-import { continueWork, implement, inspect, repair, review, reviewOrderProblem, runFields, runRounds } from "./rounds.ts";
+import { deferFindings, continueWork, implement, inspect, repair, review, reviewOrderProblem, runFields, runRounds } from "./rounds.ts";
 import { agree, body, publish, publishable, published, ready } from "./publish.ts";
 import { cleanupOnExit, sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
 
@@ -170,7 +170,7 @@ const recovery: Record<Recovery, (call: WorktreeCall) => Result | Promise<Result
 };
 
 const USAGE = "usage: launch.ts start <issue> [--repo <path>] [--no-publish]\n" +
-  "       launch.ts resume <worktree> [--agree <id> | --publish <id> | --verify <id> | --ready <id> | --run-id <id> | --inspect local|publication | --recover " +
+  "       launch.ts resume <worktree> [--agree <id> | --publish <id> | --verify <id> | --ready <id> | --run-id <id> | --inspect local|publication | --defer <json> | --recover " +
   Object.keys(recovery).join("|") + "] [--capture] [--require-check] [--no-publish] [--allow-publish] [--description <words>] [--media-checked <id>] [--model <name>] [--effort <level>] [--provider claude|codex|agy]\n";
 
 export const gateDirOf = (worktree: string): string | null => {
@@ -299,7 +299,7 @@ const localReport = (summary: Record<string, unknown>, runId?: string) => {
 
 const resume = async ([worktree, ...options]: string[]): Promise<Result | null> => {
   if (!worktree || !isAbsolute(worktree)) return null;
-  const modes = ["--agree", "--publish", "--verify", "--ready", "--run-id", "--inspect", "--recover"];
+  const modes = ["--agree", "--publish", "--verify", "--ready", "--run-id", "--inspect", "--defer", "--recover"];
   const childFlags = ["--provider", "--model", "--effort"];
   const flags = readFlags(options, [...modes, ...childFlags, "--description", "--media-checked"], [...LIMITS, "--allow-publish", "--capture"]);
   if (!flags) return null;
@@ -307,7 +307,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
   if (extra) return null;
   if (mode === "--inspect" && !["local", "publication"].includes(flags[mode])) return null;
   if (mode === "--recover" && !Object.hasOwn(recovery, flags[mode])) return null;
-  if (mode && !["--inspect", "--recover", "--run-id"].includes(mode) && !isDigest(flags[mode])) return null;
+  if (mode && !["--inspect", "--defer", "--recover", "--run-id"].includes(mode) && !isDigest(flags[mode])) return null;
   if (mode && mode !== "--agree" && mode !== "--recover" && childFlags.some(key => key in flags)) return null;
   const provider = flags["--provider"];
   const effort = flags["--effort"];
@@ -364,6 +364,10 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     }
     const problem = reviewOrderProblem(prepared.stored);
     if (problem) return stopped("resume", problem);
+    if (mode === "--defer") {
+      const problem = deferFindings(prepared, flags[mode]);
+      if (problem) return stopped("resume", problem);
+    }
     if (agreement) {
       if (agreement.state_digest !== confirmation(prepared.stored)) return mismatch();
       const agreed = agree(call, String(agreement.issue_digest));

@@ -110,10 +110,10 @@ const PUBLISHED_MARKER = "pull request body publishes";
 
 const JUDGING_MARKER = "Judge each earlier finding";
 
-const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF };
+const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF, impact: SELF_REQUIRED.impact, evidence: SELF_REQUIRED.evidence };
 
-const EARLIER_LINES = `\n\n${JSON.stringify({ key: "1-self-1", side: "self", location: "a.ts:1", condition: "c1", problem: "p1", action: "a1", ...CITED })}
-${JSON.stringify({ key: "1-independent-1", side: "independent", location: "", condition: "c3", problem: "p3", action: "a3", ...CITED })}\n\n`;
+const EARLIER_LINES = `\n\n${JSON.stringify({ key: "1-self-1", side: "self", location: "a.ts:1", condition: "サブシェル c1", problem: "p1", action: "a1", ...CITED })}
+${JSON.stringify({ key: "1-independent-1", side: "independent", location: "", condition: "サブシェル c3", problem: "p3", action: "a3", ...CITED })}\n\n`;
 
 const replyIn = (stdin: string, reply: string): boolean => stdin.includes(`\n\n${reply}\n\n`);
 
@@ -135,7 +135,7 @@ function assertIndependentPrompt(stdin: string, base: string, judges: boolean, l
   assertJudgingOrNot(stdin, judges, label);
 }
 
-const FINDING = { location: "a.ts:1", condition: "c", problem: "p", action: "a" };
+const FINDING = { location: "a.ts:1", condition: "サブシェル c", problem: "p", action: "a" };
 
 const callsOf = (f: Fixture) => logLines(f, "calls");
 
@@ -245,7 +245,7 @@ test("the round is accepted when every finding has no proof and an empty quote, 
   const out = assertSucceeded(review(f)) as { verdict: string; reviews: { self: { findings: unknown[]; treatments: unknown[] } } };
   assert.equal(out.verdict, "accepted");
   assert.deepEqual(out.reviews.self.findings, [{ ...UNQUOTED, ...FINDING }]);
-  assert.deepEqual(out.reviews.self.treatments, [{ treatment: "unproven", quote_valid: false, current: null, base: null }]);
+  assert.deepEqual(out.reviews.self.treatments, [{ treatment: "unproven", quote_valid: false, current: null, base: null, reason: "Verified trigger and impact. Optional due to unproven." }]);
 });
 
 test("a second review is round 2 and leaves two records in launch.json", () => {
@@ -398,15 +398,15 @@ const INDEPENDENT_JUDGING_SCHEMA = {
 test("review lists the required findings of round 1 as self then independent with keys named by round, side, and position among all findings, and no reopened", () => {
   const f = implemented();
   fakeReviewer(f, {
-    self: { reply: shaped("self-1", [SELF_REQUIRED, SELF_OPTIONAL, { ...SELF_REQUIRED, condition: "c4" }]) },
+    self: { reply: shaped("self-1", [SELF_REQUIRED, SELF_OPTIONAL, { ...SELF_REQUIRED, condition: "サブシェル c4" }]) },
     independent: { reply: shaped("ind-1", [INDEPENDENT_REQUIRED]) },
   });
   const out = reviewOut(f);
   const treated = { current: null, base: null };
   const expected = [
-    { key: "1-self-1", side: "self", location: "a.ts:1", condition: "c1", problem: "p1", action: "a1", reopened: [], ...CITED, ...treated },
-    { key: "1-self-3", side: "self", location: "a.ts:1", condition: "c4", problem: "p1", action: "a1", reopened: [], ...CITED, ...treated },
-    { key: "1-independent-1", side: "independent", location: "", condition: "c3", problem: "p3", action: "a3", reopened: [], ...CITED, ...treated },
+    { key: "1-self-1", side: "self", location: "a.ts:1", condition: "サブシェル c1", problem: "p1", action: "a1", reopened: [], ...CITED, ...treated },
+    { key: "1-self-3", side: "self", location: "a.ts:1", condition: "サブシェル c4", problem: "p1", action: "a1", reopened: [], ...CITED, ...treated },
+    { key: "1-independent-1", side: "independent", location: "", condition: "サブシェル c3", problem: "p3", action: "a3", reopened: [], ...CITED, ...treated },
   ];
   assert.deepEqual(out.required, expected);
   assert.deepEqual(lastReview(f).required, expected);

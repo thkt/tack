@@ -12,7 +12,7 @@ import { checkCommandOf, checkFailure, checkTurn, failedCheckOf, passedCheckFor 
 import { capture, captureStateOf } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
 import { citedTextOf } from "../../_lib/issue.ts";
-import { basisOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
+import { basisOf, type Deferral, reconsider, shapedFinding, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
 import { type Recheck, recheckAll, rerunByProof, suppressionOf } from "./rechecks.ts";
 
 const CHILD_TIMEOUT_MS = 3_600_000;
@@ -391,6 +391,44 @@ const repairReplyTo = (stored: Record<string, unknown>, reviewRound: unknown): s
 
 const findingKey = (round: number, side: Side, index: number) => `${round}-${side}-${index + 1}`;
 
+const decisionsOf = (reviews: unknown[], worktree: string): Deferral[] => reviews.flatMap(value => {
+  const review = objectOf(value) ?? {};
+  return listOf(review, "deferrals").flatMap(entry => {
+    const decision = objectOf(entry);
+    if (decision?.worktree !== worktree || !nonEmpty(decision.key) || !nonEmpty(decision.reason) ||
+        !nonEmpty(review.issue_digest)) return [];
+    const finding = shapedFinding(listOf(review, "required").find(item => objectOf(item)?.key === decision.key));
+    if (!finding) return [];
+    const { condition, impact, evidence, quote, proof, location, action, problem } = finding;
+    return [{
+      key: decision.key, reason: decision.reason, digest: review.issue_digest,
+      finding: { condition, impact, evidence, quote, proof, location, action, problem },
+    }];
+  });
+});
+
+export const deferFindings = ({ stored, launch, launchPath, gate }: Prepared, input: string): Problem | null => {
+  const last = currentReviewOf(stored);
+  const reasons = parseObject(input);
+  const invalid = { reason: "invalid-deferral", detail: "Give a nonempty JSON object mapping current required keys to human reasons for this agreement." };
+  if (!last || last.verdict !== "rejected" || last.issue_digest !== launch.issue_digest || !reasons || !Object.keys(reasons).length) return invalid;
+  const changed = issueChange(launch, gate.root);
+  if (changed) return changed;
+  const history = listOf(stored, "reviews");
+  const deferrals = [...listOf(last, "deferrals")];
+  for (const [key, reason] of Object.entries(reasons)) {
+    const selected = last.required.filter(entry => objectOf(entry)?.key === key);
+    if (!nonEmpty(key) || !nonEmpty(reason) || selected.length !== 1 || !shapedFinding(selected[0]) ||
+        deferrals.some(entry => objectOf(entry)?.key === key)) return invalid;
+    deferrals.push({ key, reason, worktree: gate.root });
+  }
+  writeLaunch(launchPath, { ...stored, reviews: [...history.slice(0, -1), { ...last, deferrals }] });
+  return null;
+};
+
+const remaining = (record: Record<string, unknown>, decisions: Deferral[]) =>
+  listOf(record, "required").filter(entry => !decisions.some(d => d.digest === record.issue_digest && d.key === objectOf(entry)?.key));
+
 const requiredAfter = (
   round: number, earlier: Record<string, unknown>[], settled: ReadonlyMap<unknown, Recheck[]>, reviews: Record<Side, TreatedReview>,
 ) => {
@@ -412,13 +450,14 @@ const requiredAfter = (
     return reopened ? [{ ...entry, reopened }] : [];
   });
   const reported = SIDES.flatMap((side) =>
-    reviews[side].findings.flatMap(({ location, condition, problem, action, quote, proof }, index) => {
-      const { treatment, current, base, in_scope, out_of_scope } = reviews[side].treatments[index];
+    reviews[side].findings.flatMap(({ location, condition, problem, action, quote, proof, impact, evidence }, index) => {
+      const { treatment, current, base, in_scope, out_of_scope, unverified } = reviews[side].treatments[index];
       const basis = basisOf(treatment);
       if (basis === null) return [];
       const key = findingKey(round, side, index);
       const scoped = basis === "in-scope" ? { in_scope, out_of_scope } : {};
-      return [{ key, side, location, condition, problem, action, reopened: [], basis, quote, proof, current, base, ...scoped }];
+      const verified = evidence?.filter((_, position) => !unverified?.includes(position));
+      return [{ key, side, location, condition, problem, action, reopened: [], basis, quote, proof, impact, evidence: verified, current, base, ...scoped }];
     }),
   );
   return [...carried, ...reported];
@@ -478,13 +517,20 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const rerun = await recheckAll(gate.root, tree, rerunByProof(required, last?.issue_digest !== launch.issue_digest), scope);
   const changedByRechecks = headMoved() ?? treeChanged("the proofs ran again");
   if (changedByRechecks !== null) return stop(changedByRechecks, { rechecks: rerun });
-  const settled = rerun.filter((recheck) => recheck.state !== "unrunnable");
+  const decisions = decisionsOf(earlier, gate.root);
+  const pending = decisionsOf([last], gate.root).filter(d => d.digest === launch.issue_digest);
+  const deferred = new Set(pending.map(d => d.key));
+  const needsConfirmation = last?.tree !== tree || pending.some(d => !d.finding.evidence?.length || !d.finding.impact);
+  const settled = rerun.filter(check => !deferred.has(check.key) && check.state !== "unrunnable");
   const settledByKey = Map.groupBy<unknown, Recheck>(settled, result => result.key);
-  const judged = required.filter(entry => !settledByKey.has(entry.key));
+  const active = needsConfirmation ? required : required.filter(entry => !deferred.has(String(entry.key)));
+  const judged = active.filter(entry => !settledByKey.has(entry.key));
   const reply = required.length === 0 ? null : repairReplyTo(stored, last?.round);
   const requiredByKey = Map.groupBy(required, entry => entry.key);
   const rechecked = settled.map(({ key, state }) => ({ ...requiredByKey.get(key)?.[0], state }));
-  const { keys, self: selfReview, independent: independentReview } = reviewPrompts(launch, issueText, { captured, judged, rechecked, reply });
+  const { keys, self: selfReview, independent: independentReview } = reviewPrompts(launch, issueText, {
+    captured, judged, rechecked, reply, repeat: !!last, decisions: decisions.filter(d => d.digest === launch.issue_digest),
+  });
   const common = { model, effort, cwd: worktree, timeoutMs: CHILD_TIMEOUT_MS, tools: REVIEW_TOOLS };
   const { body } = issueText;
   const [self, independent] = await Promise.all([
@@ -512,13 +558,22 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
 
   const withTreatments = async (review: Review): Promise<TreatedReview> => ({
     ...review,
-    treatments: await Array.fromAsync(review.findings, finding => treat(gate.root, tree, launch.base, body, finding, scope)),
+    treatments: await Array.fromAsync(review.findings, async finding => {
+      const result = await treat(gate.root, tree, launch.base, body, finding, scope);
+      return reconsider(result, finding, decisions, launch.issue_digest);
+    }),
   });
   const reviews = { self: await withTreatments(self), independent: await withTreatments(independent) };
   const changedByProofs = headMoved() ?? treeChanged("the proofs ran");
   if (changedByProofs !== null) return stop(changedByProofs, { reviews });
 
-  const nextRequired = requiredAfter(round, required, settledByKey, reviews);
+  const nextRequired = requiredAfter(round, active, settledByKey, reviews);
+  const rechecks = [
+    ...rerun.filter(check => !deferred.has(check.key)),
+    ...pending.filter(({ key }) => !nextRequired.some(entry => entry.key === key)).map(({ key, reason }) => ({
+      key, reason, state: "deferred", proof: rerun.find(check => check.key === key),
+    })),
+  ];
   const verdict = verdictOf(nextRequired.length > 0);
   const record = {
     round,
@@ -528,17 +583,17 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     at: new Date().toISOString(),
     verdict,
     required: nextRequired,
-    rechecks: rerun,
+    rechecks,
     self: recordOf(reviews.self),
     independent: recordOf(reviews.independent),
   };
   writeLaunch(launchPath, { ...stored, ...latestThreadUsage(launchPath), reviews: [...earlier, record] });
-  return { action: "review", ok: true, round, tree, verdict, required: nextRequired, rechecks: rerun, reviews };
+  return { action: "review", ok: true, round, tree, verdict, required: nextRequired, rechecks, reviews };
 };
 
 const repairLine = (entry: unknown): string => {
-  const { key, side, location, condition, problem, action, reopened, basis, quote, proof, in_scope } = objectOf(entry) ?? {};
-  return JSON.stringify({ key, side, location, condition, problem, action, reopened, basis, quote, proof, in_scope });
+  const { key, side, location, condition, problem, action, reopened, basis, quote, proof, impact, evidence, in_scope } = objectOf(entry) ?? {};
+  return JSON.stringify({ key, side, location, condition, problem, action, reopened, basis, quote, proof, impact, evidence, in_scope });
 };
 
 type ResumedRound =
@@ -592,7 +647,7 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
   if (listOf(stored, "reviews").length === 0) return stop({ reason: "not-reviewed", next: resumeWith(worktree), detail: `launch.json of ${worktree} has no review record.` });
   const last = currentReviewOf(stored);
   if (last === null) return stop({ reason: "not-reviewed", next: resumeWith(worktree), detail: `The last review record of ${worktree} has no required array.` });
-  const { required } = last;
+  const required = remaining(last, decisionsOf([last], gate.root));
   if (required.length === 0) {
     return stop({ reason: "nothing-to-repair", next: resumeWith(worktree), detail: `The last review of ${worktree} left no required finding.` });
   }
@@ -721,12 +776,13 @@ const counterexamplesOf = (record: Record<string, unknown> | null) => {
 };
 
 const settlingStop = (worktree: string, reviews: unknown[]): Next | null => {
+  const decisions = decisionsOf(reviews, worktree);
   const records = reviews.map(objectOf);
   const digest = records.at(-1)?.issue_digest;
   if (typeof digest !== "string" || digest === "") return null;
   const rounds = records
     .filter((record) => record?.issue_digest === digest)
-    .map(record => ({ round: String(record?.round), found: counterexamplesOf(record) }));
+    .map(record => ({ round: String(record?.round), found: counterexamplesOf(record && { required: remaining(record, decisions) }) }));
   for (const [key, { line, base }] of rounds.at(-1)!.found) {
     const hits = rounds.flatMap(({ round, found }) => {
       const hit = found.get(key);
@@ -755,7 +811,8 @@ export const convergenceStop = (worktree: string, stored: Record<string, unknown
     return { kind: "stop", reason: "disagreement", next: clarify, detail };
   }
   if (reviews.length < 3) return null;
-  const [first, second, third] = reviews.slice(-3).map(requiredKeysOf);
+  const [first, second] = reviews.slice(-3).map(requiredKeysOf);
+  const third = requiredKeysOf(current);
   const shared = new Set(first).intersection(new Set(second));
   const stuck = third.filter(key => typeof key === "string" && shared.has(key));
   if (stuck.length > 0) {
@@ -821,7 +878,11 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
   if (!current || tree === null || tree !== current.tree || current.issue_digest !== launch.issue_digest || repairAnswering(stored, current.round) !== null) {
     return reviewOrContinue(worktree, prepared, tree);
   }
-  if (current.required.length > 0) return convergenceStop(worktree, stored, current) ?? { kind: "call", action: "repair" };
+  if (current.required.length > 0) {
+    const required = remaining(current, decisionsOf([current], gate.root));
+    if (!required.length) return reviewOrContinue(worktree, prepared, tree);
+    return convergenceStop(worktree, stored, { required }) ?? { kind: "call", action: "repair" };
+  }
 
   const capture = captureStateOf(prepared, tree);
   if (!running && capture.decision === "execute" && capture.invalid) return { kind: "stop", reason: "invalid-capture", next: resumeWith(worktree, "媒体を確認し、原因解消後に撮り直して再レビューする。"), detail: capture.invalid };
@@ -915,6 +976,10 @@ const unresolvedOf = (stored: Record<string, unknown>) => {
         else outside.delete(key);
       }
       if (next.has(key)) continue;
+      if (check?.state === "deferred") {
+        item.kind = "deferred";
+        continue;
+      }
       let closed = check?.state === "fixed";
       if (check === undefined || check?.state === "unrunnable") {
         closed = true;
@@ -945,7 +1010,7 @@ const unresolvedOf = (stored: Record<string, unknown>) => {
         const kind = next.has(key) ? "required" : known ? treatment : "unconfirmed";
         const item = {
           key, kind, location: finding?.location, problem: finding?.problem,
-          condition: finding?.condition, proof: finding?.proof,
+          condition: finding?.condition, impact: finding?.impact, evidence: finding?.evidence, proof: finding?.proof,
           observations: [{ round, tree: record.tree, treatment: treated }],
         };
         findings.set(key, item);

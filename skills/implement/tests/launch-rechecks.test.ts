@@ -70,7 +70,7 @@ const UNRELATED_EDIT = "echo unrelated >> README.md\n";
 type Recheck = { key: string; state: string; current: Record<string, unknown>; reason: string };
 type Out = { verdict: string; required: Record<string, unknown>[]; rechecks: Recheck[] };
 
-const finding = (quote: string, proof: Record<string, unknown>, condition = "c") => ({ quote, proof, ...FINDING, condition });
+const finding = (quote: string, proof: Record<string, unknown>, condition = "c") => ({ quote, proof, ...FINDING, condition: "サブシェル " + condition });
 
 const firstRound = (f: Fixture, findings: Record<string, unknown>[]): Out => {
   fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", findings) } });

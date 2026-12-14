@@ -259,7 +259,7 @@ for (const acceptedAt of [4, 11]) {
     const votes = (n: number) => n === 1 ? {} : { [`${n - 1}-self-1`]: "fixed" };
     fakeRounds(f, {
       implement: [IMPLEMENTED],
-      self: rounds.map(n => judged(`self-${n}`, votes(n), n === acceptedAt ? [] : [{ ...SELF_REQUIRED, condition: `c${n}` }])),
+      self: rounds.map(n => judged(`self-${n}`, votes(n), n === acceptedAt ? [] : [{ ...SELF_REQUIRED, condition: `サブシェル c${n}` }])),
       independent: rounds.map(n => judged(`ind-${n}`, votes(n))),
       repair: rounds.slice(1).map(() => REPAIRED),
     });
@@ -294,7 +294,7 @@ const quotedCounterexample = (quote: string, text: string, condition: string): R
   ...FINDING,
   quote,
   proof: readmeProof(text),
-  condition,
+  condition: "サブシェル " + condition,
 });
 
 test("run stops with not-settling after round 3 without repairing it when rounds 1 to 3 each report a new counterexample quoting the same line with different marks and spaces, and stops the same way again with no session", () => {
@@ -980,4 +980,91 @@ test("run that continues an unfinished implement and repairs a rejected round ta
   assert.deepEqual(actionsOf(out), ["continue", "review", "repair", "review"]);
   assert.equal(out.verdict, "accepted");
   assert.deepEqual(out.report, { cannot_reach: "repair limit", better_approach: "repair idea" });
+});
+
+const defer = (f: Fixture, reasons: Record<string, string>) =>
+  run(f, ["resume", worktreeOf(f), "--defer", JSON.stringify(reasons)]);
+
+test("human deferral survives proof failure, paraphrase and a second reporter without changing the rejected round", () => {
+  const f = proofImplemented();
+  const original = quotedCounterexample(LINE, "missing", "subshell");
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [original]) } });
+  assert.equal(review(f).status, 0);
+  const applies = "this subshell is outside the agreed case";
+  const duplicate = { ...original, applies, problem: "same effect in different words" };
+  fakeReviewer(f, { self: { reply: shaped("self-2", [duplicate]) }, independent: { reply: shaped("ind-2", [duplicate]) } });
+  rewriteLaunch(f, stored => ({ ...stored, no_publish: true }));
+  const result = defer(f, { "1-self-1": applies });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const [before, after] = launchRecord(worktreeOf(f)).reviews as {
+    verdict: string; required: unknown[]; rechecks: { state: string }[]; independent: { treatments: { deferred_by: string }[] };
+  }[];
+  assert.equal(before.verdict, "rejected");
+  assert.equal(before.required.length, 1);
+  assert.equal(after.verdict, "accepted");
+  assert.deepEqual(after.required, []);
+  assert.equal(after.rechecks[0].state, "deferred");
+  assert.equal(after.independent.treatments[0].deferred_by, "1-self-1");
+});
+
+test("declining the last finding still stops when the next tree suppresses a proof", () => {
+  const f = implemented();
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [SELF_REQUIRED]) } });
+  assert.equal(review(f).status, 0);
+  writeFileSync(join(worktreeOf(f), ".ignore"), "a.ts\n");
+  commitChange(f);
+  assertStopped(defer(f, { "1-self-1": "not a supported input" }), "proof-suppressed");
+  const history = (launchRecord(worktreeOf(f)) as Stored).reviews;
+  assert.equal(history.length, 1);
+  assert.equal(history[0].verdict, "rejected");
+});
+
+test("a decision only covers the specified case and confirmed facts", () => {
+  const f = proofImplemented();
+  const applies = "outside the contract";
+  const original = { ...SELF_REQUIRED, applies };
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [original]) } });
+  assert.equal(review(f).status, 0);
+  const extra = { role: "support", source: "a.ts", excerpt: "console.log(1);", fact: "console.log(1)" };
+  const findings = [
+    { ...original, condition: original.condition + " with nested cache" },
+    { ...original, impact: original.impact + " and loses data" },
+    { ...original, evidence: [...original.evidence, extra] },
+    { ...original, applies: "" },
+    { ...original, evidence: [...original.evidence, { ...extra, source: "https://example.org" }] },
+  ];
+  fakeRounds(f, {
+    self: [{ reply: shaped("self-2", findings) }], independent: [{ reply: shaped("ind-2") }],
+    repair: [{ exit: 3 }],
+  });
+  assertStopped(defer(f, { "1-self-1": applies }), "child-failed");
+  const last = (launchRecord(worktreeOf(f)) as Stored).reviews.at(-1);
+  assert.ok(last);
+  assert.equal(last.verdict, "rejected");
+  assert.deepEqual((last.required as Entry[]).map(item => item.key), ["2-self-1", "2-self-2", "2-self-3", "2-self-4"]);
+  const treatments = (last.self as { treatments: Entry[] }).treatments;
+  assert.deepEqual(treatments.map(item => item.comparison), [
+    ["1-self-1: condition"], ["1-self-1: impact"], ["1-self-1: evidence"], ["1-self-1: reason not confirmed"], undefined,
+  ]);
+  assert.equal(treatments[4].treatment, "deferred");
+});
+
+test("partial deferral repairs only the other finding and asks both reviewers to check the decision on the repaired tree", () => {
+  const f = rejected();
+  rewriteLaunch(f, stored => ({ ...stored, no_publish: true }));
+  const reason = "excluded by the agreed caller contract";
+  const states = { "1-self-1": "withdrawn", "1-independent-1": "fixed" };
+  fakeRounds(f, { repair: [REPAIRED], self: [judged("self-2", states)], independent: [judged("ind-2", states)] });
+  assertStopped(defer(f, { "1-self-1": " " }), "invalid-deferral");
+  assertStopped(defer(f, { "1-self-1": reason, "1-self-2": reason }), "invalid-deferral");
+  const result = defer(f, { "1-self-1": reason });
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(outputOf(result).verdict, "accepted");
+  const prompt = (side: string) => readFileSync(join(f.logs, side + "-0-stdin"), "utf8");
+  assert.ok(!prompt("repair").includes("1-self-1"));
+  assert.ok(prompt("repair").includes("1-independent-1"));
+  for (const side of ["self", "independent"]) {
+    assert.ok(prompt(side).includes(reason));
+    assert.match(prompt(side), /Prioritize the last repairs/);
+  }
 });

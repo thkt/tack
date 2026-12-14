@@ -263,7 +263,7 @@ test("codex gets a review schema whose findings carry quote and proof and no req
   for (const role of ["self", "independent"]) {
     const schema = JSON.parse(readFileSync(join(f.logs, `codex-schema-${role}.json`), "utf8"));
     const finding = schema.properties.findings.items;
-    assert.deepEqual(Object.keys(finding.properties).sort(), ["action", "condition", "location", "problem", "proof", "quote"], role);
+    assert.deepEqual(Object.keys(finding.properties).sort(), ["action", "applies", "condition", "evidence", "impact", "location", "problem", "proof", "quote"], role);
     assert.deepEqual(finding.properties.proof.properties.kind.enum, ["none", "test", "ast-grep"], role);
     assert.ok(!finding.required.includes("required"), role);
   }

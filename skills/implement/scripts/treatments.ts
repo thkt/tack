@@ -1,11 +1,12 @@
 /// <reference types="node" />
-import { quoteValidIn } from "../../_lib/issue.ts";
-import { objectOf } from "./launch-state.ts";
+import { citedTextOf, quoteValidIn } from "../../_lib/issue.ts";
+import { git } from "../../_lib/gate_record.ts";
+import { nonEmpty, objectOf } from "./launch-state.ts";
 import { PROOF_KINDS } from "./prompts.ts";
 import { introducedMatches, isProofPath, type Judgment, type Match, type Proof, runProof } from "./proof.ts";
 import { type Found, splitByScope } from "./scope.ts";
 
-type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "fails-on-both" | "out-of-scope" | "in-scope" | "scope-unrunnable";
+type Treatment = "unsupported" | "deferred" | "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "fails-on-both" | "out-of-scope" | "in-scope" | "scope-unrunnable";
 
 type Basis = Extract<Treatment, "quoted" | "proven" | "in-scope">;
 
@@ -16,7 +17,17 @@ export interface ProofField {
   rule: string;
 }
 
+interface Evidence {
+  role: string;
+  source: string;
+  excerpt: string;
+  fact: string;
+}
+
 export interface Finding {
+  evidence?: Evidence[];
+  impact?: string;
+  applies?: string;
   quote: string;
   proof: ProofField;
   location: string;
@@ -27,6 +38,10 @@ export interface Finding {
 
 export interface Treated {
   treatment: Treatment;
+  reason?: string;
+  deferred_by?: string;
+  comparison?: string[];
+  unverified?: number[];
   quote_valid: boolean;
   current: Judgment | null;
   base: Judgment | null;
@@ -36,15 +51,23 @@ export interface Treated {
 }
 
 const FINDINGS_UNACCEPTED =
-  "`findings` must be an array whose every element is an object with a string `quote`, `location`, `condition`, `problem`, and `action`, and a `proof` object with a string `kind`, `path`, `content`, and `rule`.";
+  "`findings` must contain objects with string quote, location, condition, impact, applies, problem and action, a proof with string kind, path, content and rule, and evidence entries with role trigger, impact or support and nonblank source, excerpt and fact.";
 
 const isText = (value: unknown): value is string => typeof value === "string";
 
-const shapedFinding = (value: unknown): Finding | null => {
+const isEvidence = (value: unknown): value is Evidence => {
+  const item = objectOf(value);
+  return item !== null && [item.source, item.excerpt, item.fact, item.role].every(nonEmpty) &&
+    ["trigger", "impact", "support"].includes(String(item.role));
+};
+
+export const shapedFinding = (value: unknown): Finding | null => {
   const finding = objectOf(value);
   const proof = objectOf(finding?.proof);
   if (finding === null || proof === null) return null;
   const texts = [finding.quote, finding.location, finding.condition, finding.problem, finding.action, proof.kind, proof.path, proof.content, proof.rule];
+  if (finding.evidence !== undefined && (!Array.isArray(finding.evidence) || !finding.evidence.every(isEvidence))) return null;
+  if (![finding.impact, finding.applies].every(field => field === undefined || isText(field))) return null;
   return texts.every(isText) ? (finding as unknown as Finding) : null;
 };
 
@@ -81,7 +104,7 @@ export const findingsOf = (value: unknown, body: string): Finding[] | { unaccept
 
 export const proofOf = ({ kind, path, content, rule }: ProofField): Proof => (kind === "test" ? { kind, path, content } : { kind: "ast-grep", rule });
 
-export const treat = async (
+const proofTreatment = async (
   repo: string, tree: string, base: string, body: string, { quote, proof }: Finding, scope: () => Promise<Found>,
 ): Promise<Treated> => {
   const quoteValid = quoteValidIn(body, quote);
@@ -111,3 +134,66 @@ export const treat = async (
 
 export const basisOf = (treatment: Treatment): Basis | null =>
   treatment === "quoted" || treatment === "proven" || treatment === "in-scope" ? treatment : null;
+
+const confirmed = (repo: string, tree: string, base: string, body: string, { source, excerpt, fact }: Evidence): boolean => {
+  if (!excerpt.includes(fact)) return false;
+  if (source === "issue") return quoteValidIn(body, excerpt);
+  const path = source.replace(/^base:/, "");
+  if (path.includes(":") || path.includes("\0") || isProofPath(path)) return false;
+  const contents = git(["cat-file", "blob", (path === source ? tree : base) + ":" + path], repo);
+  return contents !== null && ("\n" + contents + "\n").includes("\n" + excerpt + "\n");
+};
+
+export const treat = async (
+  repo: string, tree: string, base: string, body: string, finding: Finding, scope: () => Promise<Found>,
+): Promise<Treated> => {
+  const result = await proofTreatment(repo, tree, base, body, finding, scope);
+  const evidence = finding.evidence ?? [];
+  const verified = evidence.filter(item => confirmed(repo, tree, base, body, item));
+  const unverified = evidence.flatMap((item, index) => verified.includes(item) ? [] : [index]);
+  if (unverified.length) result.unverified = unverified;
+  const supports = (role: string, statement: string | undefined) => {
+    const items = evidence.filter(item => item.role === role);
+    return nonEmpty(statement) && items.length > 0 && items.every(item => verified.includes(item) && statement.includes(item.fact));
+  };
+  const missing = [];
+  if (!supports("trigger", finding.condition)) missing.push("trigger");
+  if (!supports("impact", finding.impact) || !nonEmpty(finding.problem)) missing.push("impact");
+  if (!missing.length) {
+    const decision = basisOf(result.treatment) ? "Required by " : "Optional due to ";
+    return { ...result, reason: "Verified trigger and impact. " + decision + result.treatment + "." };
+  }
+  const reason = "Missing verified " + missing.join(" and ") + " evidence (" + result.treatment + ").";
+  return { ...result, treatment: basisOf(result.treatment) ? "unsupported" : result.treatment, reason };
+};
+
+export interface Deferral {
+  key: string;
+  digest: string;
+  reason: string;
+  finding: Finding;
+}
+
+const factsOf = (finding: Finding, ignored: number[] = []) => JSON.stringify([...new Set(finding.evidence?.filter((_, index) => !ignored.includes(index)).map(
+  ({ role, source, excerpt, fact }) => JSON.stringify([role, source, source === "issue" ? citedTextOf(excerpt) : excerpt, fact]),
+))].sort());
+
+export const reconsider = (result: Treated, finding: Finding, decisions: Deferral[], digest: string): Treated => {
+  if (!decisions.length) return result;
+  const comparison = [];
+  for (const decision of decisions) {
+    const earlier = decision.finding;
+    const changed = [];
+    if (decision.digest !== digest) changed.push("agreement");
+    if (citedTextOf(earlier.quote) !== citedTextOf(finding.quote)) changed.push("requirement");
+    if (earlier.condition !== finding.condition) changed.push("condition");
+    if (!earlier.impact || earlier.impact !== finding.impact) changed.push("impact");
+    if (!earlier.evidence?.length || factsOf(earlier) !== factsOf(finding, result.unverified)) changed.push("evidence");
+    if (finding.applies !== decision.reason) changed.push("reason not confirmed");
+    if (!changed.length && basisOf(result.treatment)) {
+      return { ...result, treatment: "deferred", deferred_by: decision.key, reason: decision.reason };
+    }
+    comparison.push(decision.key + ": " + (changed.join(", ") || result.treatment));
+  }
+  return { ...result, comparison };
+};

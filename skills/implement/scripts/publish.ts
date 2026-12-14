@@ -574,6 +574,7 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
     }
     for (const entry of listOf(record, "rechecks")) {
       const recheck = objectOf(entry);
+      if (typeof recheck?.key === "string" && recheck.state === "deferred") firsts.delete(recheck.key);
       if (typeof recheck?.key === "string" && (recheck.state === "fixed" || recheck.state === "open")) {
         judgments.set(recheck.key, { ...recheck, rechecked: true });
       }

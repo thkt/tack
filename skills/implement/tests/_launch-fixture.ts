@@ -367,7 +367,7 @@ export const REVIEW_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["quote", "proof", "location", "condition", "problem", "action"],
+        required: ["quote", "proof", "location", "condition", "impact", "evidence", "applies", "problem", "action"],
         properties: {
           quote: { type: "string" },
           proof: {
@@ -383,6 +383,15 @@ export const REVIEW_SCHEMA = {
           },
           location: { type: "string" },
           condition: { type: "string" },
+          impact: { type: "string" },
+          evidence: { type: "array", items: {
+            type: "object", additionalProperties: false, required: ["role", "source", "excerpt", "fact"],
+            properties: {
+              role: { type: "string", enum: ["trigger", "impact", "support"] },
+              source: { type: "string" }, excerpt: { type: "string" }, fact: { type: "string" },
+            },
+          } },
+          applies: { type: "string" },
           problem: { type: "string" },
           action: { type: "string" },
         },
@@ -501,15 +510,24 @@ export function assertResumedSession(f: Fixture, action: "continue" | "repair" |
 
 export const NO_PROOF = { kind: "none", path: "", content: "", rule: "" };
 
-export const QUOTED = { quote: SCOPE_LINE, proof: NO_PROOF };
+export const SUPPORT = {
+  impact: "公開を止める",
+  applies: "",
+  evidence: [
+    { role: "trigger", source: "issue", excerpt: SCOPE_LINE, fact: "サブシェル" },
+    { role: "impact", source: "issue", excerpt: SCOPE_LINE, fact: "公開を止める" },
+  ],
+};
 
-export const UNQUOTED = { quote: "", proof: NO_PROOF };
+export const QUOTED = { ...SUPPORT, quote: SCOPE_LINE, proof: NO_PROOF };
 
-export const SELF_REQUIRED = { ...QUOTED, location: "a.ts:1", condition: "c1", problem: "p1", action: "a1" };
+export const UNQUOTED = { ...SUPPORT, quote: "", proof: NO_PROOF };
 
-export const SELF_OPTIONAL = { ...UNQUOTED, location: "a.ts:2", condition: "c2", problem: "p2", action: "a2" };
+export const SELF_REQUIRED = { ...QUOTED, location: "a.ts:1", condition: "サブシェル c1", problem: "p1", action: "a1" };
 
-export const INDEPENDENT_REQUIRED = { ...QUOTED, location: "", condition: "c3", problem: "p3", action: "a3" };
+export const SELF_OPTIONAL = { ...UNQUOTED, location: "a.ts:2", condition: "サブシェル c2", problem: "p2", action: "a2" };
+
+export const INDEPENDENT_REQUIRED = { ...QUOTED, location: "", condition: "サブシェル c3", problem: "p3", action: "a3" };
 
 export const REJECTED: Record<string, Step> = {
   self: { reply: shaped("self-1", [SELF_REQUIRED, SELF_OPTIONAL]) },
@@ -594,7 +612,7 @@ type ReviewOut = {
   ok: boolean;
   verdict: string;
   required: Record<string, unknown>[];
-  reviews: Record<string, { verdict: string; previous: unknown[] }>;
+  reviews: Record<string, { verdict: string; treatments: unknown[]; previous: unknown[] }>;
 };
 
 export const reviewOut = (f: Fixture): ReviewOut => {
@@ -606,7 +624,7 @@ export const lastReview = (f: Fixture): Record<string, unknown> & { required: Re
   return reviews.at(-1) as Record<string, unknown> & { required: Record<string, unknown>[] };
 };
 
-export const REQUIRED_FIELDS = ["key", "side", "location", "condition", "problem", "action", "reopened", "basis", "quote", "proof", "current", "base"];
+export const REQUIRED_FIELDS = ["key", "side", "location", "condition", "problem", "action", "reopened", "basis", "quote", "proof", "impact", "evidence", "current", "base"];
 
 export interface Turn {
   reply?: Record<string, unknown> | string;
@@ -1407,7 +1425,7 @@ export function assertIncludesAll(text: string, parts: string[], label = ""): vo
   for (const part of parts) assert.ok(text.includes(part), `${label} expected ${JSON.stringify(part)} in:\n${text}`);
 }
 
-export const FINDING = { location: "calc.ts:1", condition: "c", problem: "p", action: "a" };
+export const FINDING = { ...SUPPORT, location: "calc.ts:1", condition: "サブシェル c", problem: "p", action: "a" };
 
 export const testProof = (path: string, body: string) => ({
   kind: "test",

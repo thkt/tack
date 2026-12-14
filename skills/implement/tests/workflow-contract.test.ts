@@ -37,6 +37,11 @@ test("scoping separates evidence of need from proposed goals and technical findi
   includesAll(scoping, ["do not create a new Issue", "Never resend blindly", "--handoff", "URL, state, and agreed scope"]);
 });
 
+test("scoping records an observable outcome and an in-scope counterexample for the final report", () => {
+  includesAll(scoping, ["under `## 完了条件`", "user-visible outcome", "even if the planned checks pass", "separate proposals"]);
+  includesAll(skill, ["利用者に起きた結果", "反例", "未確認"]);
+});
+
 test("trace changed behavior and investigate an unknown cause before agreeing to a fix", () => {
   includesAll(scoping, ["--trace", "git log -S", "git blame", "linked PR and Issue", "same template", "failure mechanism", "disposable worktree"]);
   includesAll(scoping, ["failing input", "causal `file:line`", "before agreeing on a fix", "scope an investigation", "PR body", "PR reviewer"]);

@@ -33,6 +33,12 @@ const changingPrompts: [string, string][] = [
   ["check", checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "npm run check:feedback", exitCode: 1, logTail: "" })],
 ];
 
+test("implementation and both reviews check the agreed outcome and counterexample even after checks pass", () => {
+  for (const prompt of [...changingPrompts.map(([, prompt]) => prompt), self.prompt, independent.prompt, followup]) {
+    assert.match(prompt, /user-visible outcome.*agreed counterexample.*unverified/);
+  }
+});
+
 const REPORT_SECTIONS =
   "End the reply with two sections, under the exact headings `## What the Issue cannot reach` and `## A better approach`. The first holds what you found that the Issue as written cannot reach. The second holds an approach that serves the Issue's purpose better than the method the Issue names. Before you put an item in either section, ask whether resolving it requires rewriting the Issue's purpose, premise, scope, completion conditions, or method. If it does, write the item: name the part of the Issue it concerns, and what you observed during this work that shows it. Leave out what you only suspect. If it can be decided inside the Issue, it does not belong in these sections; list it with the decisions the Issue does not state. Write anything of this kind only in these two sections, nowhere else in the reply. When a section has no item, write `none` under it. `none` is the usual answer.";
 

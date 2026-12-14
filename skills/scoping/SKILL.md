@@ -25,6 +25,8 @@ Read the target repo’s rules, README and prior decisions. From there run [veri
 
 ## Verification and handoff
 
+Before handoff, agree on one user-visible outcome and one concrete case within scope where the user would still experience failure even if the planned checks pass. Write both under `## 完了条件`. Quote the agreed outcome verbatim when available. Preserve the direction of the requested action in the counterexample and explain how to detect it. Keep unrelated behavior changes as separate proposals outside the acceptance criteria.
+
 Use `--check` to assess draft PR coverage and gaps. Agree on checks before review and CI after publication. CI-only results remain unverified until run. For capture, verify startup, auth and data. Agree on screen, width, actions and expected display under `必要媒体`.
 
 For each blocked or manual step, agree on one option verbatim and reassess alternatives. Never assign deferred work to `launch.ts` or its implementation or review sessions.

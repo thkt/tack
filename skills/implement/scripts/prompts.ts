@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { designCriteria } from "../../_lib/design.ts";
 import { ASSESSED, type Launch, proofTimeoutMs } from "./launch-state.ts";
 
 export interface IssueText {
@@ -22,7 +23,12 @@ export const commitMessageOf = (issue: number, title: string): string => `${titl
 const LEAVE_COMMIT =
   "Do not commit. After your turn ends, launch.ts runs the repository's `check:feedback` script if defined with a root `bun.lock` or `package-lock.json`, and commits the change in this worktree when the check passes or does not run.";
 
-const STAY_IN_WORKTREE = `${LEAVE_COMMIT} Do not push or open a pull request. Do not edit files outside this worktree.`;
+const criteria = Object.values(designCriteria);
+
+const IMPLEMENTATION_RULES = `Apply only the principles relevant to the Issue's requirements and this change. Keep the work within the agreed scope.
+${criteria.map(({ principle }) => `- ${principle}`).join("\n")}
+
+${LEAVE_COMMIT} Do not push or open a pull request. Do not edit files outside this worktree.`;
 
 const NO_SUPPRESSION =
   "Do not silence a proof of a review finding. Do not add an `ast-grep-ignore` comment (on the line before a match or at the end of its line) to a file whose name contains neither `.test.` nor `.spec.` and that is not a `.md` file, do not add, change, or remove a line with `preload` in a `bunfig.toml`, and do not add, change, or delete a file named `.ignore`, `sgconfig.yml`, `sgconfig.yaml`, or `.gitattributes`. When launch.ts finds such a change in what changed after the last review round, it stops the run and hands it to a person. Do not add `.skip`, `.todo`, `.skipIf`, or `.todoIf` to a test to silence the test of a proof either.";
@@ -67,7 +73,7 @@ ${issueBlock(issueText)}
 2. Make the change the Issue asks for, following the repository's rules that apply to the files you touch.
 3. The coordinating agent handles screen capture outside this checkout. Do not add capture-only dependencies, scripts or media here. Report how to start the app and reach any changed screen.
 
-${STAY_IN_WORKTREE}
+${IMPLEMENTATION_RULES}
 
 ${firstReply}
 `;
@@ -80,7 +86,7 @@ ${issueBlock(issueText)}
 1. Find where the work stopped. Read \`git status --short\` and \`git diff ${base}\`, and recall what you had done and what was left. Keep the changes that are in the worktree. If you had not read the Issue yet, read it between the markers. ${AGREED_SCOPE}
 2. Finish the change the Issue asks for, following the repository's rules that apply to the files you touch.
 
-${STAY_IN_WORKTREE}
+${IMPLEMENTATION_RULES}
 
 ${firstReply}
 `;
@@ -98,7 +104,7 @@ ${PROOF_RERUN}
 
 ${NO_SUPPRESSION}
 
-${STAY_IN_WORKTREE}
+${IMPLEMENTATION_RULES}
 
 ${laterReply("for each finding, its `key` and what you changed, or why you changed nothing")}
 `;
@@ -116,7 +122,7 @@ ${issueBlock(issueText)}
 
 ${NO_SUPPRESSION}
 
-${STAY_IN_WORKTREE}
+${IMPLEMENTATION_RULES}
 
 ${laterReply("what changed in the Issue; for each change, what you changed or why you changed nothing")}
 `;
@@ -128,7 +134,7 @@ export const continuePrompt = (issue: number, repository: string, base: string, 
 
 ${NO_SUPPRESSION}
 
-${STAY_IN_WORKTREE}
+${IMPLEMENTATION_RULES}
 
 ${laterReply("what was unfinished; what you changed")}
 `;
@@ -156,7 +162,7 @@ If the cause is outside this worktree, change nothing and say so in your reply.
 
 ${NO_SUPPRESSION}
 
-${STAY_IN_WORKTREE}
+${IMPLEMENTATION_RULES}
 
 ${laterReply("why the capture failed; what you changed")}
 `;
@@ -183,7 +189,7 @@ If the cause is outside this worktree, change nothing and say so in your reply.
 
 ${NO_SUPPRESSION}
 
-${STAY_IN_WORKTREE}
+${IMPLEMENTATION_RULES}
 
 ${laterReply("why the check failed; what you changed")}
 `;
@@ -250,7 +256,11 @@ const REVIEW_POINTS = `Assess four separate things:
 1. Code: correctness at the input boundaries, state written to disk, behavior when something fails, and concrete redundancy (the same file read or the same judgment computed twice).
 2. Requirements and scope: every item the Issue scopes is present and behaves as the Issue's tables say, and nothing the Issue lists as out of scope changed. Check each sentence the Issue says to insert verbatim against the Issue mechanically.
 3. Verification: ${OUTCOME} For each done condition, check every method the Issue specifies. For the local check, run the targeted tests and confirm they would fail if the behavior were removed. For capture, compare the media and capture script with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified. Report gaps in the agreed evidence. Do not require a separate test solely because the Issue uses capture or CI.
-4. Documentation and repository rules that apply to the changed files. Read the repository's instruction files, such as CLAUDE.md and AGENTS.md and the rules they point to, to find them.`;
+4. Documentation and repository rules that apply to the changed files. Read the repository's instruction files, such as CLAUDE.md and AGENTS.md and the rules they point to, to find them.
+
+For code design, compare the current tree with the base commit. Distinguish problems introduced by the change from pre-existing ones. Do not extend the fix to matches confined to unchanged lines outside changed functions. Check existing matches inside changed functions under the in-scope rule below.
+For each design finding, give the concrete trigger and impact and the evidence requested below. A principle alone is neither an Issue quote nor a proof.
+${criteria.map(({ condition, evidence }) => `- ${condition} ${evidence}`).join("\n")}`;
 
 const REVIEW_CLOSING = `Do not edit any file in this worktree. Do not commit. Do not copy this worktree or write files outside it to try a proof. launch.ts runs every proof itself.
 

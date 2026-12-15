@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import { designCriteria } from "../../_lib/design.ts";
+import { PASSED_CHECK } from "./check.ts";
 import { ASSESSED, type Launch, proofTimeoutMs } from "./launch-state.ts";
 
 export interface IssueText {
@@ -255,7 +256,7 @@ const INDEPENDENT_JUDGING_SCHEMA = requiredObject({ ...JUDGING_SCHEMA.properties
 const REVIEW_POINTS = `Assess four separate things:
 1. Code: correctness at the input boundaries, state written to disk, behavior when something fails, and concrete redundancy (the same file read or the same judgment computed twice).
 2. Requirements and scope: every item the Issue scopes is present and behaves as the Issue's tables say, and nothing the Issue lists as out of scope changed. Check each sentence the Issue says to insert verbatim against the Issue mechanically.
-3. Verification: ${OUTCOME} For each done condition, check every method the Issue specifies. For the local check, run the targeted tests and confirm they would fail if the behavior were removed. For capture, compare the media and capture script with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified. Report gaps in the agreed evidence. Do not require a separate test solely because the Issue uses capture or CI.
+3. Verification: ${OUTCOME} For each done condition, check every method the Issue specifies. Inspect the local check and targeted tests to assess coverage and whether they would fail if the behavior were removed. Do not request or attempt reruns that require writes. Distinguish your inability to rerun a check from missing evidence of its execution. For capture, compare the media and capture script with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified. Report gaps in the agreed evidence. Do not require a separate test solely because the Issue uses capture or CI.
 4. Documentation and repository rules that apply to the changed files. Read the repository's instruction files, such as CLAUDE.md and AGENTS.md and the rules they point to, to find them.
 
 For code design, compare the current tree with the base commit. Distinguish problems introduced by the change from pre-existing ones. Do not extend the fix to matches confined to unchanged lines outside changed functions. Check existing matches inside changed functions under the in-scope rule below.
@@ -339,6 +340,7 @@ const earlierLine = ({ key, side, location, condition, problem, action, basis, q
   JSON.stringify({ key, side, location, condition, problem, action, basis, quote, proof, in_scope, state });
 
 interface ReviewContext {
+  checkPassed?: boolean;
   captured?: string;
   judged?: Record<string, unknown>[];
   rechecked?: Record<string, unknown>[];
@@ -348,10 +350,13 @@ interface ReviewContext {
 export function reviewPrompts(
   { issue, repository, base }: Pick<Launch, "issue" | "repository" | "base">,
   text: IssueText,
-  { captured = notCapturedParagraph, judged = [], rechecked = [], reply = null }: ReviewContext = {},
+  { checkPassed = false, captured = notCapturedParagraph, judged = [], rechecked = [], reply = null }: ReviewContext = {},
 ) {
   const keys = judged.length ? judged.map(entry => String(entry.key)) : null;
-  const shared = [captured];
+  const check = checkPassed
+    ? `${PASSED_CHECK} The PR body states this separately. Do not list reconfirmation as a gap or handoff just because you cannot rerun it. This result alone does not establish that any individual test, fault injection, experiment or CI passed. Identify any remaining gaps and necessary follow-up.`
+    : "No confirmed check:feedback success from launch.ts for this tree. Do not infer success from earlier rounds.";
+  const shared = [check, captured];
   if (keys) shared.push(earlierParagraph(judged.map(earlierLine).join("\n")));
   if (rechecked.length) shared.push(recheckedParagraph(rechecked.map(earlierLine).join("\n")));
   const closing = keys ? [JUDGE_EARLIER, REVIEW_POINTS] : [REVIEW_POINTS];

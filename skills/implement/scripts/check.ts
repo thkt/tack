@@ -8,6 +8,8 @@ const CHECK_TIMEOUT_MS = 600_000;
 
 type CheckRecord = Record<string, unknown> & { n: number; outcome: string; exit_code: number | null; log_tail: string };
 
+export const PASSED_CHECK = `launch.ts: \`${CHECK_SCRIPT}\` passed for the reviewed tree (exit code 0).`;
+
 export const checkCommandOf = (worktree: string): string[] | null => checkDetailsOf(worktree).command;
 
 export const passedCheckFor = (check: Record<string, unknown> | null, tree: unknown): boolean =>

@@ -10,6 +10,11 @@ import {
   BACKGROUND_CHILD,
   assertStopped,
   baseOf,
+  ASSESSMENTS,
+  bodyText,
+  callOf,
+  CLEAN,
+  writeBody,
   BOTH_OPEN,
   commitToBase,
   continueWork,
@@ -313,6 +318,71 @@ test("in a repository without a check:feedback script or without a lockfile, lau
   }
 });
 
+const success = "launch.ts: `check:feedback` passed for the reviewed tree (exit code 0).";
+
+function assertReviewEvidence(f: Fixture, passed: boolean): void {
+  for (const side of ["self", "independent"]) {
+    const { stdin } = callOf(f, side);
+    assert.equal(stdin.includes(success), passed, side);
+    assert.doesNotMatch(stdin, /private-check|run the targeted tests/);
+    assert.match(stdin, /Do not .*rerun.*writ/);
+    if (passed) assert.match(stdin, /do not .*handoff/i);
+    else assert.match(stdin, /No confirmed .*check:feedback/);
+  }
+}
+
+test("review evidence separates a successful local check from unverified work in both prompts and the body", () => {
+  const f = checking();
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+  assert.equal(implementAt(f).status, 0);
+  const [check] = checksOf(f);
+  rewriteLaunch(f, stored => ({ ...stored, checks: [{ ...check, command: "private-check", log_tail: "/private-check/log" }] }));
+  const gap = "Individual test, fault injection, experiment and CI unverified.";
+  const followUp = "Run the individual test and fault injection experiment.";
+  const structured_output = { findings: [], verified: "read-only review", assessments: { ...ASSESSMENTS, tests: gap }, documents: [], handoff: [followUp] };
+  fakeReviewer(f, { self: CLEAN.self, independent: { reply: { ...CLEAN.independent.reply, structured_output } } });
+  assert.equal(review(f).status, 0);
+  assertReviewEvidence(f, true);
+  const text = bodyText(f);
+  const [before, remaining] = text.split("## Remaining work and owners");
+  const verified = before.split("## Verification and unverified items")[1].split("## Documents and sources")[0];
+  assert.ok(verified.includes(success));
+  assert.ok(verified.includes(gap));
+  assert.ok(remaining.includes(followUp));
+  assert.doesNotMatch(remaining, /check:feedback/);
+  assert.doesNotMatch(text, /private-check/);
+  rewriteLaunch(f, stored => ({ ...stored, checks: [check, { ...check, exit_code: 1 }] }));
+  assert.ok(!bodyText(f).includes(success));
+});
+
+for (const [label, change] of Object.entries({ missing: null, stale: { tree: "other" }, failed: { outcome: "failed", action: "continue" }, inconsistent: { exit_code: 1 } })) {
+  test(`review evidence excludes the ${label} latest check`, () => {
+    const f = implemented();
+    const passed = { tree: headOf(f, "HEAD^{tree}"), outcome: "passed", exit_code: 0 };
+    if (change) rewriteLaunch(f, stored => ({ ...stored, checks: [passed, { ...passed, ...change }] }));
+    fakeReviewer(f, CLEAN);
+    assert.equal(review(f).status, 0);
+    assertReviewEvidence(f, false);
+    if (label === "failed") assertStopped(writeBody(f), "not-accepted");
+    else assert.ok(!bodyText(f).includes(success));
+  });
+}
+
+test("review evidence does not carry the previous success to a repaired tree", () => {
+  const f = checking();
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+  assert.equal(implementAt(f).status, 0);
+  fakeReviewer(f, REJECTED);
+  assert.equal(review(f).status, 0);
+  const prior = checksOf(f);
+  fakeRepairer(f, EDIT_FILE + REPAIR_REPLY);
+  assert.equal(repair(f).status, 0);
+  rewriteLaunch(f, stored => ({ ...stored, checks: prior }));
+  fakeReviewer(f, BOTH_OPEN);
+  assert.equal(review(f).status, 0);
+  assertReviewEvidence(f, false);
+});
+
 test("a repair amends the one commit on the base, and a later turn on the same tree does not run the passed check again", () => {
   const f = checking();
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
@@ -330,6 +400,7 @@ test("a repair amends the one commit on the base, and a later turn on the same t
 
   fakeReviewer(f, BOTH_OPEN);
   assert.equal(review(f).status, 0);
+  assertReviewEvidence(f, true);
   const repairedCommit = headOf(f);
   fakeRepairer(f, REPAIR_REPLY);
   assert.equal(repair(f).status, 0);

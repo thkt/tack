@@ -65,7 +65,7 @@ function fakeCodex(f: Fixture, plan: CodexPlan): void {
 const stdin = fs.readFileSync(0, "utf8");
 const schema = args.includes("--output-schema");
 const role = args[1] === "fork" ? "self" : args[1] === "resume" ? (schema ? "again" : "resume") : schema ? "independent" : "implement";
-if (schema) fs.copyFileSync(args[args.indexOf("--output-schema") + 1], logs + "/codex-schema-" + role + ".json");
+if (schema && !stdin.includes("EVALUATION_INPUT")) fs.copyFileSync(args[args.indexOf("--output-schema") + 1], logs + "/codex-schema-" + role + ".json");
 `, `
 const parent = args[1] === "fork" || args[1] === "resume" ? args[2] : null;
 const thread = args[1] === "resume" ? args[2] : turn.thread;
@@ -264,7 +264,7 @@ test("codex gets a review schema whose findings carry quote and proof and no req
   for (const role of ["self", "independent"]) {
     const schema = JSON.parse(readFileSync(join(f.logs, `codex-schema-${role}.json`), "utf8"));
     const finding = schema.properties.findings.items;
-    assert.deepEqual(Object.keys(finding.properties).sort(), ["action", "condition", "location", "problem", "proof", "quote"], role);
+    assert.deepEqual(Object.keys(finding.properties).sort(), ["action", "condition", "evidence", "location", "problem", "proof", "quote"], role);
     assert.deepEqual(finding.properties.proof.properties.kind.enum, ["none", "test", "ast-grep"], role);
     assert.ok(!finding.required.includes("required"), role);
   }
@@ -345,7 +345,7 @@ test("a codex run that implements, reviews, repairs, and reviews again totals ex
   assert.deepEqual(summary.recorded_runs, [{ provider: "codex", usage: out.usage }]);
   assert.equal(summary.review_output_tokens, sumOf(calls.filter(call => call.role !== "implement").map(call => call.own)).output_tokens);
   assert.deepEqual((summary.usage_history as Record<string, unknown>[]).map((row: Record<string, unknown>) => [row.action, row.round]), [
-    ["implement", 1], ["review", 1], ["review", 1], ["repair", 1], ["review", 2], ["review", 2],
+    ["implement", 1], ...Array(4).fill(["review", 1]), ["repair", 1], ...Array(4).fill(["review", 2]),
   ]);
   const implementCall = calls.find(({ role }) => role === "implement") as CodexCall;
   assert.deepEqual(out.steps[0].usage, implementCall.own);

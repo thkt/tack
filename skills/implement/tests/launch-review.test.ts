@@ -174,7 +174,9 @@ test("review returns accepted round 1 and appends its record to launch.json when
   assert.equal(reviews.length, 1);
   assert.equal(typeof reviews[0].at, "string");
   assert.ok(!Number.isNaN(Date.parse(String(reviews[0].at))));
+  assert.match(String(reviews[0].empty_seal), /^[a-f0-9]{64}$/);
   assert.deepEqual(reviews[0], {
+    empty_seal: reviews[0].empty_seal,
     round: 1,
     tree: out.tree,
     issue_digest: digestOf(ISSUE_REPLY),
@@ -462,7 +464,7 @@ test("the implementing session's reply to the last reviewed round reaches only t
 
 test("no review gets the reply paragraph when the last repair answered another round, its reply is empty, or there is no repair", () => {
   const cases: [string, (repairs: Record<string, unknown>[]) => unknown][] = [
-    ["another round", (repairs) => [{ ...repairs[0], review_round: 0 }]],
+    ["another round", (repairs) => repairs],
     ["empty reply", (repairs) => [{ ...repairs[0], reply: "" }]],
     ["no repairs", () => undefined],
   ];
@@ -472,6 +474,7 @@ test("no review gets the reply paragraph when the last repair answered another r
     assert.equal(repair(f).status, 0);
     rewriteLaunch(f, (stored) => ({ ...stored, repairs: change((stored as Stored).repairs) }));
     fakeReviewer(f, BOTH_OPEN);
+    if (label === "another round") reviewOut(f);
     reviewOut(f);
     for (const name of ["self", "independent"]) {
       const stdin = callOf(f, name).stdin;

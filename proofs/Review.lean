@@ -141,6 +141,57 @@ theorem innermost_iff (f : Span) (later : List Span)
       exact (nestedOrApart next mem).resolve_left fun ends =>
         h ⟨next, mem, ordered.1 next mem, ends⟩
 
+inductive Priority where
+  | mandatory | pending | optional
+  deriving DecidableEq
+
+def priority (a b : Priority) (conflict : Bool) : Priority :=
+  if conflict || a != b then .pending else a
+
+theorem mandatory_iff (a b : Priority) (c : Bool) :
+    priority a b c = .mandatory ↔ a = .mandatory ∧ b = .mandatory ∧ ¬c := by
+  cases a <;> cases b <;> cases c <;> decide
+
+def effective (original : Priority) (waive confirm : Bool) :=
+  if waive then Priority.optional
+  else if original = .pending ∧ confirm then Priority.mandatory
+  else original
+
+theorem waiver_excludes (original : Priority) (confirm : Bool) :
+    effective original true confirm = .optional := by rfl
+
+def confirmedPriority (selected sameIdentity sameOutcome : Bool) :=
+  effective .pending false (selected || (sameIdentity && sameOutcome))
+
+theorem confirmed_duplicate : confirmedPriority false true true = .mandatory := by rfl
+
+theorem different_pending : confirmedPriority false false true = .pending := by rfl
+
+theorem conflicting_duplicate_pending : confirmedPriority false true false = .pending := by rfl
+
+def repairable (confirmed valid dependent duplicateDependent passed : Bool) :=
+  confirmed && valid && !dependent && !duplicateDependent && !passed
+
+theorem passing_is_not_repaired (c d other : Bool) :
+    repairable c true d other true = false := by decide +revert
+
+theorem confirmation_needs_verification (d other p : Bool) :
+    repairable true false d other p = false := by rfl
+
+theorem duplicate_dependency_blocks (c v d p : Bool) :
+    repairable c v d true p = false := by decide +revert
+
+def route (rejected pending mandatory changed : Bool) : String :=
+  if pending && changed then "refresh" else if mandatory then "repair" else if pending then "stop" else if rejected then "review" else "accept"
+
+theorem last_waived : route true false false false = "review" := by rfl
+
+theorem pending_stops (r : Bool) : route r true false false = "stop" := by rfl
+
+theorem independent_first (r : Bool) : route r true true false = "repair" := by rfl
+
+theorem stale_pending_refreshes (r m : Bool) : route r true m true = "refresh" := by rfl
+
 end Review
 
 def main : IO Unit := do
@@ -148,3 +199,20 @@ def main : IO Unit := do
     let bit := Nat.testBit mask
     let result := Review.failed (bit 0) (bit 1) (bit 2) (bit 3) (bit 4) (bit 5) (bit 6)
     IO.println (match result with | .fixed => "fixed" | .openIssue => "open" | .unrunnable => "unrunnable")
+
+  let choices := [Review.Priority.mandatory, .pending, .optional]
+  for a in choices do
+    for b in choices do
+      for c in [false, true] do
+        let p := Review.priority a b c
+        IO.println (match p with | .mandatory => "required" | .pending => "pending" | .optional => "optional")
+  for mask in [:16] do
+    let b := Nat.testBit mask
+    IO.println (Review.route (b 0) (b 1) (b 2) (b 3))
+  for mask in [:8] do
+    let p := Review.confirmedPriority (mask.testBit 0) (mask.testBit 1) (mask.testBit 2)
+    IO.println (match p with | .mandatory => "required" | .pending => "pending" | .optional => "optional")
+
+  for mask in [:32] do
+    let b := Nat.testBit mask
+    IO.println (Review.repairable (b 0) (b 1) (b 2) (b 3) (b 4))

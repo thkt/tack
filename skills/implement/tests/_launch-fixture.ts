@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import type { LaunchStep, PrepareOptions, WorktreeStep } from "./_launch-step.ts";
+import { panelContext, sealPanel } from "../scripts/decisions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { type SpawnSyncReturns, spawn, spawnSync } from "node:child_process";
@@ -33,7 +34,7 @@ export const ISSUE = 42;
 
 export const FEATURE_TITLE = "[Feature] publish_gate.ts が、サブシェルの中の公開を見つける";
 
-export const SCOPE_LINE = "publish_gate.ts は、サブシェルの中の公開を止める。";
+export const SCOPE_LINE = "README.md must contain `publish_gate.ts`";
 
 export const ISSUE_REPLY = { number: ISSUE, url: `https://github.com/owner/repo/issues/${ISSUE}`, title: FEATURE_TITLE, body: `## 範囲\n\n- ${SCOPE_LINE}`, state: "OPEN" };
 
@@ -122,7 +123,7 @@ function copierOf(template: Fixture): () => Fixture {
     if (entry.isSymbolicLink() && readlinkSync(path).includes(template.root)) throw new Error(`symlink into template: ${path}`);
     if (!entry.isFile()) continue;
     const bytes = readFileSync(path);
-    if (bytes.includes(from)) files.set(path.slice(template.root.length), bytes);
+    if (bytes.includes(from) || path.endsWith("/agent-gate/launch.json")) files.set(path.slice(template.root.length), bytes);
   }
   return () => {
     const copy = layoutOf(newRoot());
@@ -133,6 +134,17 @@ function copierOf(template: Fixture): () => Fixture {
       const result = Buffer.from(bytes);
       for (let i = bytes.indexOf(from); i >= 0; i = bytes.indexOf(from, i + from.length)) to.copy(result, i);
       writeFileSync(copy.root + suffix, result);
+    }
+    for (const suffix of files.keys()) {
+      if (!suffix.endsWith("/agent-gate/launch.json")) continue;
+      const path = copy.root + suffix;
+      const stored = JSON.parse(readFileSync(path, "utf8"));
+      for (const review of stored.reviews ?? []) {
+        const { panel_seal, ...original } = review;
+        if (review.empty_seal) review.empty_seal = panelContext(worktreeOf(copy), stored, review);
+        if (panel_seal) review.panel_seal = sealPanel(worktreeOf(copy), stored, original);
+      }
+      if (stored.reviews?.some((r: Stored) => r.panel_seal || r.empty_seal)) writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
     }
     const bodies = builtBodies.get(template);
     if (bodies) builtBodies.set(copy, new Map(bodies));
@@ -367,7 +379,7 @@ export const REVIEW_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["quote", "proof", "location", "condition", "problem", "action"],
+        required: ["quote", "proof", "evidence", "location", "condition", "problem", "action"],
         properties: {
           quote: { type: "string" },
           proof: {
@@ -380,6 +392,11 @@ export const REVIEW_SCHEMA = {
               content: { type: "string" },
               rule: { type: "string" },
             },
+          },
+          evidence: {
+            type: "object", additionalProperties: false,
+            required: ["occurrence", "expected", "observed", "impact"],
+            properties: { occurrence: { type: "string" }, expected: { type: "string" }, observed: { type: "string" }, impact: { type: "string" } },
           },
           location: { type: "string" },
           condition: { type: "string" },
@@ -423,7 +440,36 @@ const args = process.argv.slice(2);
 ${script}`);
 }
 
-const scriptedClaude = (f: Fixture, script: string) => bunCommand(f, "claude", `const stdin = fs.readFileSync(0, "utf8");\n${script}`);
+const assessmentScript = (prompt: string, provider: string) => `
+if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
+  const input = JSON.parse(${prompt}.split("EVALUATION_INPUT\\n").at(-1).split("\\n")[0]);
+  const { scriptedVotes } = require(${JSON.stringify(join(HERE, "_panel.ts"))});
+  const votes = scriptedVotes(input);
+  const side = ${prompt}.includes("You are the self reviewer.") ? "self" : "independent";
+  const answers = logs + "/assessment.json";
+  if (fs.existsSync(answers)) {
+    const change = JSON.parse(fs.readFileSync(answers, "utf8"))[input.phase]?.[side];
+    if (change === "failed") process.exit(3);
+    if (change === "missing") votes.pop();
+    else if (change) Object.assign(votes[0], change);
+    fs.writeFileSync(logs + "/" + input.phase + "-" + side, JSON.stringify(input));
+  }
+  const structured_output = { votes };
+  const emit = event => console.log(JSON.stringify(event));
+  const usage = { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, total_tokens: 0 };
+  if ("${provider}" === "codex") {
+    emit({ type: "thread.started", thread_id: "assessment" });
+    emit({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(structured_output) } });
+    emit({ type: "turn.completed", usage });
+  } else if ("${provider}" === "agy") {
+    emit({ event: "init", conversation_id: "assessment", model: "fake" });
+    emit({ event: "result", result: { conversation_id: "assessment", status: "SUCCESS", response: JSON.stringify(structured_output), structured_output, usage } });
+  } else emit({ session_id: "assessment", structured_output, total_cost_usd: 0 });
+  process.exit(0);
+}
+`;
+
+const scriptedClaude = (f: Fixture, script: string) => bunCommand(f, "claude", `const stdin = fs.readFileSync(0, "utf8");\n${assessmentScript("stdin", "claude")}${script}`);
 
 export function fakeReviewer(f: Fixture, plan: Record<string, Step>): void {
   writeFileSync(join(f.logs, "plan.json"), JSON.stringify(plan));
@@ -501,7 +547,14 @@ export function assertResumedSession(f: Fixture, action: "continue" | "repair" |
 
 export const NO_PROOF = { kind: "none", path: "", content: "", rule: "" };
 
-export const QUOTED = { quote: SCOPE_LINE, proof: NO_PROOF };
+export const NEGATIVE_INPUT = {
+  condition: "double(-1)",
+  evidence: { occurrence: "calc.ts", expected: "-2", observed: "0", impact: "negative values lost" },
+};
+
+export const DOC = { occurrence: "README.md", expected: "publish_gate.ts", observed: "missing", impact: "no guidance" };
+
+export const QUOTED = { evidence: DOC, quote: SCOPE_LINE, proof: NO_PROOF };
 
 export const UNQUOTED = { quote: "", proof: NO_PROOF };
 
@@ -1122,7 +1175,12 @@ export function rewriteReview(f: Fixture, index: number, change: (review: Record
 }
 
 export function rewriteLastIndependent(f: Fixture, change: (independent: Record<string, unknown>) => Record<string, unknown>): void {
-  rewriteReview(f, -1, (last) => ({ ...last, independent: change(last.independent as Record<string, unknown>) }));
+  rewriteLaunch(f, stored => {
+    const reviews = stored.reviews as Record<string, unknown>[];
+    const last = reviews.at(-1)!;
+    const updated = { ...last, independent: change(last.independent as Record<string, unknown>) };
+    return { ...stored, reviews: reviews.with(-1, last.empty_seal ? { ...updated, empty_seal: panelContext(worktreeOf(f), stored, updated) } : updated) };
+  });
 }
 
 export const FAKE = "fake-capture";
@@ -1452,6 +1510,7 @@ export const findingsOf = (findings: Record<string, unknown>[], extra: Record<st
 export function fakeProvider(f: Fixture, provider: "agy" | "codex", plan: object, identify: string, respond: string): void {
   writeFileSync(join(f.logs, `${provider}-plan.json`), JSON.stringify(plan));
   bunCommand(f, provider, `${identify}
+${assessmentScript(provider === "agy" ? "prompt" : "stdin", provider)}
 const log = logs + "/${provider}-calls";
 const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : []).filter((line) => line.startsWith(role + " ")).length;
 const turn = (JSON.parse(fs.readFileSync(logs + "/${provider}-plan.json", "utf8"))[role] || [])[index] || {};
@@ -1548,4 +1607,17 @@ export function failedLockCheck(change = "") {
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, "echo '{}' > package-lock.json\n" + change + SESSION_REPLY);
   return { f, failure: assertStopped(implementAt(f), "check-failed") };
+}
+
+export function decideFinding(f: Fixture, key: string, judgment: string, reason: string) {
+  const args = assertSucceeded(run(f, { action: "inspect", worktree: worktreeOf(f) })).decision_args as string[];
+  return run(f, [...args, key, judgment, reason]);
+}
+
+export function legacyReview({ evidence: _, panel: _panel, panel_seal: _seal, empty_seal: _empty, pending: _pending, ...review }: Record<string, unknown>) {
+  for (const side of ["self", "independent"]) {
+    const earlier = review[side] as { findings: Record<string, unknown>[] };
+    review[side] = { ...earlier, findings: earlier.findings.map(({ evidence: _claim, ...finding }) => finding) };
+  }
+  return review;
 }

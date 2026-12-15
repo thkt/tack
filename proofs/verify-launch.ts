@@ -211,13 +211,16 @@ if (enabled("resume") || enabled("capture")) {
   for (mask = 0; mask < resume.length; mask++) {
     const implement = { session_id: "s", at: bit(1) ? "now" : undefined, issue_digest: bit(2) ? "d" : "old" };
     const check = { outcome: bit(3) ? "failed" : "passed", action: bit(5) ? "continue" : "implement", tree: bit(13) ? "tree" : "old", exit_code: bit(3) ? 1 : 0 };
-    const required = bit(8) ? [{ key: "1-self-1" }] : [];
+    const key = "1-self-1";
+    const reason = "unresolved";
+    const judged = (round: number) => ({ previous: bit(8) && round ? [{ key, state: "open", reason }] : [] });
     const reviews = Array.from({ length: bit(9) ? 3 : 1 }, (_, i) => ({
-      round: i + 1, required,
+      round: i + 1, self: judged(i), independent: judged(i),
+      required: bit(8) ? [{ key, reopened: i ? [{ side: "self", reason }, { side: "independent", reason }] : [] }] : [],
       ...(bit(14) ? (bit(0) ? { verdict: null } : {}) : { verdict: bit(0) ? "accepted" : "rejected" }),
       tree: bit(7) ? "tree" : "old", issue_digest: "d",
     }));
-    verify({ implement, checks: [check], reviews }, bit(4));
+    verify({ implement, checks: [check], reviews, repairs: bit(9) && bit(8) ? [{review_round:1},{review_round:2}] : [] }, bit(4));
   }
   for (mask = primary; mask < primary + route.length; mask++) {
     verify({

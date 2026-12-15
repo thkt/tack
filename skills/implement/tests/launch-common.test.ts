@@ -163,6 +163,8 @@ test("inspect joins later observations to a still required finding by key", () =
   const f = rejected();
   const stored = JSON.parse(launchFile(f));
   const first = stored.reviews[0];
+  delete first.panel;
+  delete first.panel_seal;
   const key = "1-self-1";
   const side = { findings: [], treatments: [], previous: [] };
   const recheck = { key, state: "open" };
@@ -181,6 +183,8 @@ test("inspect keeps missing judgments and incomplete treatments visible even aft
   const f = rejected();
   const stored = JSON.parse(launchFile(f));
   const first = stored.reviews[0];
+  delete first.panel;
+  delete first.panel_seal;
   first.self.treatments.pop();
   const side = { findings: [], treatments: [], previous: [{ key: "1-self-1", state: "fixed" }] };
   stored.reviews.push({ round: 2, tree: "later", verdict: "accepted", required: [], rechecks: [], self: side, independent: { ...side, previous: [] } });
@@ -201,6 +205,8 @@ test("inspect never clears a finding on conflicting rechecks or loses remaining 
   const f = rejected();
   const stored = JSON.parse(launchFile(f));
   const first = stored.reviews[0];
+  delete first.panel;
+  delete first.panel_seal;
   const matches = [{ file: "old.ts", line: 4, text: "log()" }];
   first.required[1].out_of_scope = matches;
   first.independent.treatments = [];

@@ -230,7 +230,7 @@ test("a base match on another line of the function whose line the change edited 
   assert.deepEqual(treated.out_of_scope, [{ file: "other.ts", text: "one(9)", line: 1, end_line: 1 }]);
 });
 
-test("a required finding preserves mixed matches in order, including repeated matches on the same line", () => {
+test("a pending finding preserves mixed matches in order, including repeated matches on the same line", () => {
   const f = fixture();
   const original = "mixed(0); mixed(0);\nmixed(1); mixed(1);\nmixed(2);\nmixed(3);\n";
   const edited = original.replaceAll(/mixed\([13]\);$/gm, "$& extra();");
@@ -239,15 +239,16 @@ test("a required finding preserves mixed matches in order, including repeated ma
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, `printf '%s' '${edited}' > mixed.ts\n${SESSION_REPLY}`);
   assert.equal(run(f, { action: "implement", worktree: worktreeOf(f) }).status, 0);
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ ...findingOf(callRule("mixed")) }]) } });
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ ...findingOf(callRule("mixed")), evidence: { occurrence: "mixed.ts", expected: "no mixed call", observed: "mixed call", impact: "duplicate output" } }]) } });
   const result = reviewOut(f);
   assert.equal(result.verdict, "rejected");
-  const [required] = result.required;
+  assert.deepEqual(result.required, []);
+  const [required] = lastReview(f).pending as Record<string, unknown>[];
   assert.equal(required.basis, "in-scope");
   const match = (line: number) => ({ file: "mixed.ts", text: `mixed(${line - 1})`, line, end_line: line });
   assert.deepEqual(required.in_scope, [match(2), match(2), match(4)]);
   assert.deepEqual(required.out_of_scope, [match(1), match(1), match(3)]);
-  assert.deepEqual(lastReview(f).required, [required]);
+  assert.deepEqual(lastReview(f).required, []);
 });
 
 test("in_scope and out_of_scope split the matches of the current tree without overlap", async () => {

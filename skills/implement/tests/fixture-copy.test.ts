@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import fc from "fast-check";
+import { panelContext } from "../scripts/decisions.ts";
 import {
   type Fixture,
   reused,
@@ -60,7 +61,12 @@ for (const [label, arrange] of ARRANGEMENTS) {
     assert.equal(new Set([first.root, second.root, third.root]).size, 3);
     for (const copy of [second, third]) {
       assert.equal(readFileSync(join(worktreeOf(copy), "README.md"), "utf8"), readme);
-      assert.equal(launchFile(copy).replaceAll(copy.root, first.root), launch);
+      const stored = JSON.parse(launchFile(copy));
+      for (const review of stored.reviews ?? []) {
+        assert.equal(review.empty_seal, panelContext(worktreeOf(copy), stored, review));
+        review.empty_seal = panelContext(worktreeOf(first), stored, review);
+      }
+      assert.deepEqual(JSON.parse(JSON.stringify(stored).replaceAll(copy.root, first.root)), JSON.parse(launch));
     }
     for (const copy of [first, second, third]) {
       const worktree = worktreeOf(copy);

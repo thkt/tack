@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { effective } from "./decisions.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -91,7 +92,10 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
   const digest = digestOf(found);
   if (expected && digest !== expected) return stop({ reason: "requirements-changed", detail: "Issue changed during agreement." });
   const changed = digest !== launch.issue_digest;
-  const updated = { ...stored, ...restrictions, issue_digest: digest };
+  const after = listOf(stored, "reviews").length;
+  const boundaries = listOf(stored, "agreement_changes");
+  const updated = { ...stored, ...restrictions, issue_digest: digest,
+    ...(changed && after ? { agreement_changes: [...boundaries, { after, issue_digest: digest, rereads: listOf(stored, "rereads").length }] } : {}) };
   if (!updated.no_publish) {
     const last = lastPublicationOf(prepared);
     if (last && "reason" in last) return stop(last);
@@ -564,7 +568,9 @@ const requiredLines = (stored: Record<string, unknown>, publicText: (value: stri
   const judgments = new Map<string, Record<string, unknown>>();
   for (const review of listOf(stored, "reviews")) {
     const record = objectOf(review) ?? {};
-    for (const entry of listOf(record, "required")) {
+    const { required, waived } = effective(record);
+    for (const key of waived.keys()) firsts.delete(String(key));
+    for (const entry of required) {
       const finding = objectOf(entry);
       if (typeof finding?.key === "string") firsts.getOrInsert(finding.key, finding);
     }

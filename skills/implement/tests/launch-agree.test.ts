@@ -170,3 +170,14 @@ test("run cannot report local completion when the required check never ran", () 
   assertStopped(runLaunch(f), "check-unverified", "ask");
   assertStopped(writeBody(f), "no-publish", "report");
 });
+
+test("restoring the text before any intermediate review does not revive the accepted tree", () => {
+  const f = committed();
+  const call = () => run(f, { action: "body", worktree: worktreeOf(f) });
+  assertSucceeded(call());
+  fakeGh(f, CHANGED_BODY);
+  assertSucceeded(agree(f));
+  fakeGh(f, ISSUE_REPLY);
+  assertSucceeded(agree(f));
+  assertStopped(call(), "not-accepted");
+});

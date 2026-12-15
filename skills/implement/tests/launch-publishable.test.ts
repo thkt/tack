@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  legacyReview,
   commitChange,
   recordedBase,
   headOf,
@@ -488,7 +489,7 @@ function assertBlockedRecord(f: Fixture, reason: string) {
 test("a legacy review without a verdict still uses its required findings", () => {
   for (const setup of [committed, rejected]) {
     const f = setup();
-    const review = { ...lastReview(f), verdict: undefined };
+    const review = { ...legacyReview(lastReview(f)), verdict: undefined };
     rewriteLaunch(f, stored => ({ ...stored, reviews: [review] }));
     const before = launchFile(f);
     if (setup === committed) {

@@ -19,8 +19,14 @@ export interface Match {
 
 type UnrunnableReason = "expand" | "path" | "not-bun" | "install" | "timeout" | "no-testcase" | "no-ast-grep" | "rule" | "error";
 
+interface AssertionFailure {
+  line: number;
+  column: number;
+  message: string;
+}
+
 export type Judgment =
-  | { verdict: "fails" | "passes"; output: string; matches?: Match[] }
+  | { verdict: "fails" | "passes"; output: string; matches?: Match[]; failures?: AssertionFailure[]; coverage?: string[]; coverage_reason?: string; failure_reason?: string }
   | { verdict: "unrunnable"; reason: UnrunnableReason; output: string };
 
 const OUTPUT_TAIL = 2_000;
@@ -90,9 +96,24 @@ const isWritableAt = (root: string, path: string): boolean => {
 };
 
 const testcasesOf = (xml: string): string[] =>
-  Array.from(xml.matchAll(/<testcase(?:\s+[\w:-]+="[^"]*")*\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g), (found) => found[1] ?? "");
+  Array.from(xml.matchAll(/<testcase(?:\s+[\w:-]+="[^"]*")*\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g), (found) => found[0]);
 
 const unrunnable = (reason: UnrunnableReason, output: string): Judgment => ({ verdict: "unrunnable", reason, output });
+
+const assertionFailures = (cases: string[], path: string): AssertionFailure[] => cases.flatMap(body => {
+  const failure = /<failure type="AssertionError" message="([^"]*)">([\s\S]*?)<\/failure>/.exec(body);
+  if (!failure) return [];
+  const decode = (text: string) => text.replaceAll("&#10;", "\n").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+  const frame = /^\s*at (.+):(\d+):(\d+)$/m.exec(decode(failure[2]));
+  const file = path.replace(/^\.\//, "");
+  if (!frame) {
+    const single = / file="([^"]+)" line="(\d+)" assertions="1"/.exec(body);
+    if (!single || single[1] !== file || cases.length !== 1) return [];
+    return [{ line: Number(single[2]), column: 0, message: decode(failure[1]).trim() }];
+  }
+  if (frame[1] !== file) return [];
+  return [{ line: Number(frame[2]), column: Number(frame[3]), message: decode(failure[1]).trim() }];
+});
 
 const judgeTest = async (work: string, root: string, path: string, content: string): Promise<Judgment> => {
   if (!usesBun(root)) return unrunnable("not-bun", "");
@@ -113,12 +134,17 @@ const judgeTest = async (work: string, root: string, path: string, content: stri
   }
   const xml = join(work, "junit.xml");
   const timeoutMs = proofTimeoutMs();
-  const ran = await runGroup(["bun", "test", `./${path}`, `--timeout=${timeoutMs}`, "--reporter=junit", `--reporter-outfile=${xml}`], root, timeoutMs);
+  const ran = await runGroup(["bun", "test", `./${path}`, `--timeout=${timeoutMs}`, "--coverage", "--coverage-reporter=lcov", `--coverage-dir=${work}`, "--reporter=junit", `--reporter-outfile=${xml}`], root, timeoutMs);
   if ("error" in ran) return unrunnable("no-testcase", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const cases = testcasesOf(existsSync(xml) ? readFileSync(xml, "utf8") : "");
-  if (cases.some((body) => /<failure[\s/>]/.test(body))) return { verdict: "fails", output: ran.output };
-  if (ran.code === 0 && cases.some((body) => !/<skipped[\s/>]/.test(body))) return { verdict: "passes", output: ran.output };
+  const lcov = join(work, "lcov.info");
+  const lines = existsSync(lcov) ? readFileSync(lcov, "utf8").split("\n").filter(line => /^(SF|DA):/.test(line)) : [];
+  const coverage = lines.length ? { coverage: lines } : { coverage_reason: "Bun provided no line coverage" };
+  const failures = assertionFailures(cases, path);
+  const position = failures.length ? { failures } : { failures, failure_reason: "JUnit provided no matching assertion frame" };
+  if (cases.some((body) => /<failure[\s/>]/.test(body))) return { verdict: "fails", output: ran.output, ...position, ...coverage };
+  if (ran.code === 0 && cases.some((body) => !/<skipped[\s/>]/.test(body))) return { verdict: "passes", output: ran.output, ...coverage };
   return unrunnable("no-testcase", ran.output);
 };
 
@@ -202,11 +228,22 @@ const judgeInTree = async (repo: string, tree: string, judge: (work: string, roo
   }
 };
 
-export const runProof = async (repo: string, tree: string, proof: Proof): Promise<Judgment> => {
+export interface Fault { path: string; before: string; after: string }
+
+export const runProof = async (repo: string, tree: string, proof: Proof, fault?: Fault): Promise<Judgment> => {
   if (proof.kind === "test" && !isProofPath(proof.path)) return unrunnable("path", "");
-  return judgeInTree(repo, tree, (work, root) =>
-    proof.kind === "test" ? judgeTest(work, root, proof.path, proof.content) : judgeAstGrep(work, root, proof.rule),
-  );
+  return judgeInTree(repo, tree, async (work, root) => {
+    if (fault) {
+      const { path, before, after } = fault;
+      if (!before || after === before || path.split("/").some(part => !part || part === ".." || part === ".") ||
+        isTestName(path) || !isWritableAt(root, path)) return unrunnable("path", "Invalid fault target");
+      const target = join(root, path);
+      const source = readFileSync(target, "utf8");
+      if (source.split(before).length !== 2) return unrunnable("path", "Fault target must occur once");
+      writeFileSync(target, source.replace(before, () => after));
+    }
+    return proof.kind === "test" ? judgeTest(work, root, proof.path, proof.content) : judgeAstGrep(work, root, proof.rule);
+  });
 };
 
 export const scanTree = (repo: string, tree: string, rule: string, paths: string[]): Promise<Judgment> =>

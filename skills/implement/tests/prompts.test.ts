@@ -195,16 +195,11 @@ test("the repair prompt says an in-scope finding is judged by the scope found ag
   }
 });
 
-test("the review prompt requires new ast-grep matches and distinguishes unknown scope from in-scope matches", () => {
-  const prompt = self.prompt;
-  assert.match(prompt, /An `ast-grep` proof matches .*: required \(`proven`\)/);
-  assert.match(prompt, /An `ast-grep` proof also matches .*: not required \(`scope-unrunnable`\)/);
-  assert.match(prompt, /An `ast-grep` proof also matches .*: required \(`in-scope`\)/);
-});
-
-test("reviewers consider new matches before scope and optional observations", () => {
-  const prompt = self.prompt;
-  assert.match(prompt, /An `ast-grep` proof matches .*?`scope-unrunnable`.*?`in-scope`.*?`fails-on-both`/s);
+test("both reviewers separate evidence and prioritize repairs while allowing new examples", () => {
+  for (const { prompt } of [self, independent]) {
+    for (const text of ["Both reviewers assess every candidate independently", "both versions", "occurrence", "expected", "observed", "impact", "prioritize the previous fixes", "new counterexamples", "matches syntax only", "do not alone establish a violation"]) assert.ok(prompt.includes(text), text);
+    assert.match(prompt, /scope-unrunnable.*in-scope.*fails-on-both/s);
+  }
 });
 
 test("the self-review prompt carries the Issue between the markers", () => {

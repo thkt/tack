@@ -11,7 +11,8 @@ import { objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Laun
 import { capture, endCommands } from "./capture.ts";
 import { fetchBase, checkDetailsOf, remoteRepository, runnerOf } from "../../_lib/repository.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
-import { continueWork, implement, inspect, repair, review, reviewOrderProblem, runFields, runRounds } from "./rounds.ts";
+import { decide } from "./decisions.ts";
+import { recordProblem, continueWork, implement, inspect, repair, review, reviewOrderProblem, runFields, runRounds } from "./rounds.ts";
 import { agree, body, publish, publishable, published, ready } from "./publish.ts";
 import { cleanupOnExit, sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
 
@@ -171,7 +172,7 @@ const recovery: Record<Recovery, (call: WorktreeCall) => Result | Promise<Result
 };
 
 const USAGE = "usage: launch.ts start <issue> [--repo <path>] [--no-publish]\n" +
-  "       launch.ts resume <worktree> [--agree <id> | --publish <id> | --verify <id> | --ready <id> | --run-id <id> | --inspect local|publication | --recover " +
+  "       launch.ts resume <worktree> [--decide <id> <key> require|waive <reason> | --agree <id> | --publish <id> | --verify <id> | --ready <id> | --run-id <id> | --inspect local|publication | --recover " +
   Object.keys(recovery).join("|") + "] [--capture] [--require-check] [--no-publish] [--allow-publish] [--description <words>] [--media-checked <id>] [--model <name>] [--effort <level>] [--provider claude|codex|agy]\n";
 
 export const gateDirOf = (worktree: string): string | null => {
@@ -309,7 +310,9 @@ const localReport = (summary: Record<string, unknown>, runId?: string) => {
 
 const resume = async ([worktree, ...options]: string[]): Promise<Result | null> => {
   if (!worktree || !isAbsolute(worktree)) return null;
-  const modes = ["--agree", "--publish", "--verify", "--ready", "--run-id", "--inspect", "--recover"];
+  const decision = options[0] === "--decide" ? options.splice(2) : [];
+  if (decision.length > 3) return null;
+  const modes = ["--decide", "--agree", "--publish", "--verify", "--ready", "--run-id", "--inspect", "--recover"];
   const childFlags = ["--provider", "--model", "--effort"];
   const flags = readFlags(options, [...modes, ...childFlags, "--description", "--media-checked"], [...LIMITS, "--allow-publish", "--capture"]);
   if (!flags) return null;
@@ -354,6 +357,11 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
   const advance = async (): Promise<Result> => {
     const prepared = currentWorktree(worktree);
     if (!prepared) return mismatch();
+    if (mode === "--decide") {
+      const problem = recordProblem(worktree, prepared.stored);
+      if (problem) return stopped("decide", problem);
+      return decide(prepared, flags[mode], decision[0], decision[1], decision[2]);
+    }
     if (mode === "--inspect") return publishable(call);
     if (mode === "--recover") {
       const result = await recovery[flags[mode] as Recovery](call);

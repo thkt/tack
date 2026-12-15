@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  legacyReview,
   git,
   fixture,
   fakeGh,
@@ -30,6 +31,7 @@ import {
   fakeRepairer,
   repair,
   rejected,
+  commitToBase,
   type Stored,
   judging,
   allStates,
@@ -63,8 +65,16 @@ const FIRST_ROUND_LINES = [
   JSON.stringify({ key: "1-independent-1", side: "independent", location: "", condition: "c3", problem: "p3", action: "a3", reopened: [], ...CITED }),
 ];
 
-const assertRepairPrompt = (stdin: string, base: string, lines = FIRST_ROUND_LINES): void =>
-  assertIncludesAll(stdin, ["reported findings", "#42", `commit ${base}`, `\n\n${lines.join("\n")}\n\n`, "Do not commit. After your turn ends, launch.ts runs"]);
+const assertRepairPrompt = (stdin: string, base: string, lines = FIRST_ROUND_LINES): void => {
+  assertIncludesAll(stdin, ["reported findings", "#42", `commit ${base}`, "Do not commit. After your turn ends, launch.ts runs"]);
+  const actual = stdin.split("\n").filter(line => line.startsWith('{"key"')).map(line => {
+    const { confirmed, ...original } = JSON.parse(line);
+    assert.equal(confirmed.length, 2);
+    for (const vote of confirmed) assert.equal(vote.quote, SCOPE_LINE);
+    return original;
+  });
+  assert.deepEqual(actual, lines.map(line => JSON.parse(line)));
+};
 
 test("repair resumes the implement session, appends round 1 to repairs, and reports ok with changed true when the child edits and commits the change", () => {
   const f = rejected();
@@ -91,6 +101,7 @@ test("repair resumes the implement session, appends round 1 to repairs, and repo
   assert.equal(repairs.length, 1);
   assert.ok(!Number.isNaN(Date.parse(String(repairs[0].at))));
   assert.deepEqual(repairs[0], {
+    targets: ["1-self-1","1-independent-1"],
     round: 1,
     review_round: 1,
     session_id: "s-1",
@@ -117,7 +128,9 @@ test("repair starts claude in the worktree resuming the implement session withou
 
 test("repair gives claude the base commit that launch.json records, not HEAD or origin's main", () => {
   const f = rejected();
-  const base = moveBaseToParent(f);
+  const base = baseOf(f);
+  commitToBase(f, { "later.txt": "unrelated" });
+  assert.notEqual(git(f.origin, "rev-parse", "main"), base);
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f, { model: "sonnet" }).status, 0);
   assert.equal(flagValue(readFileSync(join(f.logs, "repair-args"), "utf8").split("\n"), "--model"), "sonnet");
@@ -277,7 +290,7 @@ test("repair stops with not-reviewed when the last record has no required array 
     const f = rejected();
     rewriteLaunch(f, (stored) => {
       const reviews = (stored as Stored).reviews;
-      return { ...stored, reviews: [{ ...reviews[0], verdict: "rejected", required }] };
+      return { ...stored, reviews: [{ ...legacyReview(reviews[0]), verdict: "rejected", required }] };
     });
     const before = launchRecord(worktreeOf(f));
     fakeRepairer(f, REPAIR_REPLY);
@@ -348,4 +361,12 @@ test("repair, reread, and continue each record the results of both turns joined 
   fakeContinuer(continued, SESSION_CHANGE + printing(continued, TWO_TURNS));
   assert.equal(continueWork(continued).status, 0);
   assert.equal((launchRecord(worktreeOf(continued)) as Continued).continues[0].reply, JOINED_REPLY);
+});
+
+test("repair rejects changing the comparison base after assessment", () => {
+  const f = rejected();
+  moveBaseToParent(f);
+  const before = launchFile(f);
+  assertStopped(repair(f), "review-inconsistent");
+  assert.equal(launchFile(f), before);
 });

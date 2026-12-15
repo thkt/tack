@@ -122,6 +122,13 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
   assert.equal(out.cost_usd, 2.5);
   const summary = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }));
   assert.deepEqual(summary.recorded_runs, [{ provider: "claude", cost_usd: 2.5 }]);
+  assert.equal(summary.review_output_tokens, null);
+  assert.deepEqual((summary.usage_history as Record<string, unknown>[]).map(({ action, round, duration_ms, cost_usd, output_tokens }: Record<string, unknown>) =>
+    [action, round, duration_ms, cost_usd, output_tokens]), [
+    ["implement", 1, 1200, 0.5, null],
+    ["review", 1, 10, 1, null],
+    ["review", 1, 10, 1, null],
+  ]);
   assert.equal(Object.hasOwn(JSON.parse(launchFile(f)), "recorded_runs"), false);
   assert.deepEqual(summary.verdicts, ["accepted"]);
   assert.deepEqual(out.report, { reply: "run implement reply" });
@@ -980,4 +987,14 @@ test("run that continues an unfinished implement and repairs a rejected round ta
   assert.deepEqual(actionsOf(out), ["continue", "review", "repair", "review"]);
   assert.equal(out.verdict, "accepted");
   assert.deepEqual(out.report, { cannot_reach: "repair limit", better_approach: "repair idea" });
+});
+
+test("unavailable usage history warns without blocking review", () => {
+  const f = prepared();
+  mkdirSync(join(dirname(launchPathOf(f)), "usage.jsonl"));
+  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  const result = runLaunch(f);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(runOut(result).verdict, "accepted");
+  assert.match(result.stderr, /warning.*usage.jsonl/);
 });

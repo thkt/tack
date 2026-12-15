@@ -1,7 +1,8 @@
 /// <reference types="node" />
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { type Phase, recordUsage, usageOf, warningOf } from "./usage.ts";
+import { dirname, join } from "node:path";
 import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
@@ -68,7 +69,7 @@ const issueChange = (launch: Launch, worktree: string): Problem | null => {
 const alreadyImplemented = (worktree: string): string =>
   `The implementing session of ${worktree} has finished.`;
 
-type Outcome = ChildOutcome & ({ provider: "claude" } | { provider: Exclude<Provider, "claude">; reply: Record<string, unknown> | string });
+type Outcome = ChildOutcome & { provider: Provider; reply: Record<string, unknown> | string };
 
 const NO_SESSION: Record<Exclude<Provider, "agy">, string> = { claude: "No conversation found with session ID", codex: NO_ROLLOUT };
 
@@ -91,10 +92,9 @@ const failureOf = (outcome: Outcome): string | null => {
   return null;
 };
 
-const replyOf = (outcome: Outcome, everyTurn = false): Record<string, unknown> | string => {
-  const failure = failureOf(outcome);
-  if (failure !== null) return failure;
-  if (outcome.provider !== "claude") return outcome.reply;
+const replyOf = (outcome: Outcome) => failureOf(outcome) ?? outcome.reply;
+
+const claudeReplyOf = (outcome: ChildOutcome, everyTurn = false): Record<string, unknown> | string => {
   if (!everyTurn) return parseObject(outcome.stdout) ?? `claude -p printed no JSON object. ${tailOf(outcome)}`;
   const turns = eventsOf(outcome.stdout).filter(event => event.type === "result");
   if (turns.length === 0) return `claude -p printed no result event. ${tailOf(outcome)}`;
@@ -103,7 +103,7 @@ const replyOf = (outcome: Outcome, everyTurn = false): Record<string, unknown> |
 };
 
 const sessionReplyOf = (outcome: Outcome): (Record<string, unknown> & { session_id: string }) | string => {
-  const reply = replyOf(outcome, true);
+  const reply = replyOf(outcome);
   if (typeof reply === "string") return reply;
   if (typeof reply.session_id !== "string") return "the JSON claude -p printed has no session_id string.";
   return reply as Record<string, unknown> & { session_id: string };
@@ -149,21 +149,43 @@ const childAt = (call: WorktreeCall): Implemented | Problem => {
   return typeof provider === "string" ? { ...prepared, child: { ...call, provider } } : provider;
 };
 
-const noteThreadUsage = (launchPath: string, reply: Record<string, unknown>): void => {
-  const current = objectOf(readJson(launchPath));
+const noteThreadUsage = (launchPath: string, current: Record<string, unknown> | null, reply: Record<string, unknown>): void => {
   if (current === null) return;
   const threads = objectOf(current.thread_usage) ?? {};
   const thread = String(reply.session_id);
   writeLaunch(launchPath, { ...current, thread_usage: { ...threads, [thread]: maxUsage(addUsage(NO_USAGE, threads[thread]), reply.usage) } });
 };
 
-const runChild = async (provider: Provider, run: ChildRun, launchPath: string): Promise<Outcome> => {
+const runChild = async (provider: Provider, run: ChildRun, launchPath: string, phase: Phase): Promise<Outcome> => {
   const once = { claude: runClaudeOnce, codex: runCodexOnce, agy: runAgyOnce }[provider];
   const outcome = await once({ ...run, onStart: (pid) => holding?.started(pid) });
   holding?.ended();
-  if (!countsTokens(provider)) return { ...outcome, provider };
-  const parsed = provider === "agy" ? agyReplyOf(outcome.stdout, run.schema !== undefined) : codexReplyOf(outcome.stdout);
-  if (typeof parsed !== "string") noteThreadUsage(launchPath, parsed);
+  const root = dirname(launchPath);
+  if (!countsTokens(provider)) {
+    const reply = claudeReplyOf(outcome, run.everyTurn);
+    const data = typeof reply === "string" ? {} : reply;
+    recordUsage(root, phase, provider, {
+      session_id: data.session_id,
+      duration_ms: typeof data.duration_ms === "number" ? data.duration_ms : outcome.durationMs,
+      output_tokens: objectOf(data.usage)?.output_tokens,
+      cost_usd: data.total_cost_usd,
+    });
+    return { ...outcome, provider, reply };
+  }
+  const events = eventsOf(outcome.stdout);
+  const parsed = provider === "agy" ? agyReplyOf(events, run.schema !== undefined) : codexReplyOf(events);
+  const session = typeof parsed === "string" ? run.resume : parsed.session_id;
+  const stored = objectOf(readJson(launchPath));
+  const baseline = baselineOf(stored ?? {}, run.fork ? run.resume : session);
+  const event = provider === "agy" ? objectOf(events.findLast(e => e.event === "result")?.result) : events.findLast(e => e.type === "turn.completed");
+  recordUsage(root, phase, provider, {
+    session_id: session,
+    baseline: baseline.output_tokens,
+    duration_ms: outcome.durationMs,
+    output_tokens: objectOf(event?.usage)?.output_tokens,
+    cost_usd: event?.total_cost_usd,
+  });
+  if (typeof parsed !== "string") noteThreadUsage(launchPath, stored, parsed);
   const reply = typeof parsed === "string" ? `${parsed} ${tailOf(outcome)}` : { ...parsed, duration_ms: outcome.durationMs };
   return { ...outcome, provider, reply };
 };
@@ -171,8 +193,8 @@ const runChild = async (provider: Provider, run: ChildRun, launchPath: string): 
 const implementingRun = ({ worktree, model, effort }: WorktreeCall) =>
   ({ model, effort, schema: undefined, cwd: worktree, timeoutMs: CHILD_TIMEOUT_MS, everyTurn: true });
 
-const resumeImplementing = (call: ChildCall, prompt: string, resume: string, launchPath: string): Promise<Outcome> =>
-  runChild(call.provider, { ...implementingRun(call), prompt, resume }, launchPath);
+const resumeImplementing = (call: ChildCall, prompt: string, resume: string, launchPath: string, phase: Phase): Promise<Outcome> =>
+  runChild(call.provider, { ...implementingRun(call), prompt, resume }, launchPath, phase);
 
 export const implement = async (given: WorktreeCall): Promise<Result> => {
   const { worktree, fresh } = given;
@@ -198,14 +220,14 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     writeLaunch(launchPath, base);
     const onSession = sessionId === undefined ? (id: string) => writeLaunch(launchPath, recordOn(id)) : undefined;
     const prompt = promptFor(launch.issue, launch.repository, issueText);
-    const outcome = await runChild(provider, { ...implementingRun(call), prompt, sessionId, onSession }, launchPath);
+    const outcome = await runChild(provider, { ...implementingRun(call), prompt, sessionId, onSession }, launchPath, { action: "implement", round: 1 });
     return { outcome, resumed: false, issueDigest: launch.issue_digest, base, baseline: NO_USAGE };
   };
   const resume = async (): Promise<ImplementChild> => {
     const earlier = objectOf(stored.implement) ?? {};
     const prompt = resumePrompt(launch.issue, launch.repository, issueText, launch.base);
     const baseline = baselineOf(stored, earlier.session_id);
-    const outcome = await resumeImplementing(call, prompt, earlier.session_id as string, launchPath);
+    const outcome = await resumeImplementing(call, prompt, earlier.session_id as string, launchPath, { action: "implement", round: 1 });
     return noSessionOf(outcome, earlier.session_id as string) ? startNew() : { outcome, resumed: true, issueDigest: earlier.issue_digest, base: stored, baseline };
   };
   const child = state === "unfinished" && !fresh ? await resume() : await startNew();
@@ -351,6 +373,7 @@ const unshapedOf = (keys: readonly string[] | null, published: HoldsDocument | n
 };
 
 interface ReviewCall {
+  phase: Phase;
   keys: readonly string[] | null;
   published: HoldsDocument | null;
   body: string;
@@ -358,16 +381,16 @@ interface ReviewCall {
   baseline: Usage;
 }
 
-const runReview = async (provider: Provider, run: ChildRun, { keys, published, body, launchPath, baseline }: ReviewCall): Promise<Review | string> => {
+const runReview = async (provider: Provider, run: ChildRun, { keys, published, body, launchPath, baseline, phase }: ReviewCall): Promise<Review | string> => {
   const unshaped = unshapedOf(keys, published);
-  const firstReply = replyOf(await runChild(provider, run, launchPath));
+  const firstReply = replyOf(await runChild(provider, run, launchPath, phase));
   if (typeof firstReply === "string") return firstReply;
   const first = sinceBaseline(provider, firstReply, baseline);
   const review = reviewOf(provider, first, keys, published, body);
   if (!("unaccepted" in review)) return review;
   if (!nonEmpty(first.session_id)) return `${unshaped}, and the JSON has no session_id to ask again in.`;
   const prompt = review.unaccepted === null ? GIVE_REPLY : notAcceptedPrompt(review.unaccepted);
-  const again = replyOf(await runChild(provider, { ...run, prompt, resume: first.session_id, fork: undefined }, launchPath));
+  const again = replyOf(await runChild(provider, { ...run, prompt, resume: first.session_id, fork: undefined }, launchPath, phase));
   if (typeof again === "string") return `${unshaped}; asked once more, ${again}`;
   const answered = reviewOf(provider, sinceBaseline(provider, again, baseline), keys, published, body);
   if ("unaccepted" in answered) return `${unshaped}, also after asking once more.${answered.unaccepted === null ? "" : ` ${answered.unaccepted}`}`;
@@ -492,12 +515,12 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     runReview(
       provider,
       { ...common, ...selfReview, resume: implemented, fork: true },
-      { keys, published: null, body, launchPath, baseline: baselineOf(stored, implemented) },
+      { phase: { action: "review", round, side: "self" }, keys, published: null, body, launchPath, baseline: baselineOf(stored, implemented) },
     ),
     runReview(
       provider,
       { ...common, ...independentReview },
-      { keys, published: path => regularFileIn(gate.root, tree, path), body, launchPath, baseline: NO_USAGE },
+      { phase: { action: "review", round, side: "independent" }, keys, published: path => regularFileIn(gate.root, tree, path), body, launchPath, baseline: NO_USAGE },
     ),
   ]);
   const results = Object.entries({ self, independent });
@@ -554,14 +577,14 @@ const resumeRound = async (
   const { action } = round;
   const { gate, stored, launch, launchPath, implemented, child: call } = prepared;
   const baseline = baselineOf(stored, implemented);
-  const replied = sessionReplyOf(await resumeImplementing(call, prompt, implemented, launchPath));
+  const key = `${action}s`;
+  const earlier = listOf(stored, key);
+  const replied = sessionReplyOf(await resumeImplementing(call, prompt, implemented, launchPath, { action, round: earlier.length + 1 }));
   if (typeof replied === "string") return stopped(action, { reason: "child-failed", detail: replied });
   const reply = sinceBaseline(call.provider, replied, baseline);
 
   const { checks, problem } = await settleTurn(call.worktree, prepared, title, action);
   const tree = treeHash(gate.root);
-  const key = `${action}s`;
-  const earlier = listOf(stored, key);
   const record = {
     round: earlier.length + 1,
     ...(round.action === "repair" ? { review_round: round.reviewRound } : {}),
@@ -1027,6 +1050,7 @@ export const inspect = ({ worktree, runId }: WorktreeCall): Result => {
     implement_reply: objectOf(stored.implement)?.reply ?? null,
     latest_reply: reply,
     ...runsOf(prepared.gate.dir, runId),
+    ...usageOf(prepared.gate.dir),
     ...checkEvidenceOf(stored),
     check_required: launch.check_required ?? false,
     no_publish: launch.no_publish ?? false,
@@ -1113,7 +1137,8 @@ export const runRounds = async (call: WorktreeCall, progressPath?: string): Prom
     progress.cost_usd += countOf(step.cost_usd);
     if (progress.usage) progress.usage = addUsage(progress.usage, step.usage);
     const total = progress.usage ? { total_usage: progress.usage } : { total_cost_usd: progress.cost_usd };
-    const line = `${JSON.stringify({ ...step, ...total })}\n`;
+    const warning = prepared && warningOf(usageOf(prepared.gate.dir).review_output_tokens);
+    const line = `${JSON.stringify({ ...step, ...total, ...(warning && { warning }) })}\n`;
     process.stderr.write(line);
     if (progressPath) {
       try {

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /// <reference types="node" />
+import { warningOf } from "./usage.ts";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
@@ -288,6 +289,15 @@ const localReport = (summary: Record<string, unknown>, runId?: string) => {
       `実行 ${i + 1}（${provider}） ${typeof cost_usd === "number" ? cost_usd + " USD" : JSON.stringify(usage) ?? "未確認"}`,
     ));
   } else lines.push("実行別の費用・使用量は未確認");
+  const total = typeof summary.review_output_tokens === "number" ? summary.review_output_tokens : null;
+  if (Array.isArray(summary.usage_history) && summary.usage_history.length) {
+    for (const { action, side, round, duration_ms, output_tokens, cost_usd } of summary.usage_history) {
+      lines.push(`${action} ${side ?? ""}第${round}巡 ${duration_ms} ms、${output_tokens === null ? "出力未取得（集計対象外）" : output_tokens + " 出力トークン"}${cost_usd === null ? "" : "、" + cost_usd + " USD"}`);
+    }
+    lines.push(`初回レビュー以降の出力（取得分） ${total ?? "未確認"}`);
+    const warning = warningOf(total);
+    if (warning) lines.push(warning);
+  }
   if (runId) lines.push(`中断分（${runId}） ${interrupted ? JSON.stringify(interrupted) : "未確認"}`);
   if (summary.no_publish) lines.push("公開禁止。未実施の確認と CI は未確認");
   if (Array.isArray(review_gaps) && review_gaps.length) lines.push(`レビュー未確認 ${JSON.stringify(review_gaps)}`);

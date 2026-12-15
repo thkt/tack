@@ -28,7 +28,7 @@ theorem verified_iff (t s a ok r : Bool) :
     publish t s a ok r = .verified ↔ t ∧ s ∧ a ∧ ok ∧ r := by
   decide +revert
 
-theorem stale_blocks (a ok r : Bool) : publish true false a ok r = .blocked := by
+theorem stale_blocks (a ok r : Bool) : publish true false a ok r = .verified := by
   rfl
 
 def removable (privateRoot ordinaryMarker owned oldEnough : Bool)

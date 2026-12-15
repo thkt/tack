@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
+import { designCriteria } from "../../_lib/design.ts";
 import {
   captureFailedPrompt,
   checkFailedPrompt,
@@ -32,6 +33,30 @@ const changingPrompts: [string, string][] = [
   ["capture", captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "" })],
   ["check", checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "npm run check:feedback", exitCode: 1, logTail: "" })],
 ];
+
+test("every implementation turn receives only the short design principles relevant to the Issue and change", () => {
+  for (const [name, prompt] of changingPrompts) {
+    for (const { principle, condition, evidence } of Object.values(designCriteria)) {
+      assert.ok(prompt.includes(principle), name + ": " + principle);
+      assert.ok(!prompt.includes(condition), name + ": " + condition);
+      assert.ok(!prompt.includes(evidence), name + ": " + evidence);
+    }
+    assert.ok(!prompt.includes("Check the selected files"), name);
+  }
+});
+
+test("both reviewers compare every design condition with the base and require its evidence even on re-review", () => {
+  const next = reviewPrompts(launch, TEXT, { judged: [{}] });
+  for (const { prompt } of [self, independent, next.self, next.independent]) {
+    for (const { condition, evidence } of Object.values(designCriteria)) {
+      assert.ok(prompt.includes(condition), condition);
+      assert.ok(prompt.includes(evidence), evidence);
+    }
+    assert.match(prompt, /base commit.*introduced.*pre-existing/);
+    assert.match(prompt, /trigger.*impact/);
+    assert.match(prompt, /principle alone.*quote.*proof/);
+  }
+});
 
 test("implementation and both reviews check the agreed outcome and counterexample even after checks pass", () => {
   for (const prompt of [...changingPrompts.map(([, prompt]) => prompt), self.prompt, independent.prompt, followup]) {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { designCriteria } from "../../_lib/design.ts";
 import { GIVE_REPLY } from "../scripts/claude-child.ts";
 import {
   ISSUE_REPLY,
@@ -239,12 +240,13 @@ test("the round is rejected with ok true when either side reports a finding that
   }
 });
 
-test("the round is accepted when every finding has no proof and an empty quote, and each such finding is treated unproven", () => {
+test("a design principle alone without a quote or proof is unproven and the round is accepted", () => {
   const f = implemented();
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [{ ...UNQUOTED, ...FINDING }]) } });
+  const finding = { ...UNQUOTED, ...FINDING, problem: designCriteria.modules.principle };
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [finding]) } });
   const out = assertSucceeded(review(f)) as { verdict: string; reviews: { self: { findings: unknown[]; treatments: unknown[] } } };
   assert.equal(out.verdict, "accepted");
-  assert.deepEqual(out.reviews.self.findings, [{ ...UNQUOTED, ...FINDING }]);
+  assert.deepEqual(out.reviews.self.findings, [finding]);
   assert.deepEqual(out.reviews.self.treatments, [{ treatment: "unproven", quote_valid: false, current: null, base: null }]);
 });
 

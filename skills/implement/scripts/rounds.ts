@@ -484,7 +484,8 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const reply = required.length === 0 ? null : repairReplyTo(stored, last?.round);
   const requiredByKey = Map.groupBy(required, entry => entry.key);
   const rechecked = settled.map(({ key, state }) => ({ ...requiredByKey.get(key)?.[0], state }));
-  const { keys, self: selfReview, independent: independentReview } = reviewPrompts(launch, issueText, { captured, judged, rechecked, reply });
+  const checkPassed = passedCheckFor(lastOf(stored, "checks"), tree);
+  const { keys, self: selfReview, independent: independentReview } = reviewPrompts(launch, issueText, { checkPassed, captured, judged, rechecked, reply });
   const common = { model, effort, cwd: worktree, timeoutMs: CHILD_TIMEOUT_MS, tools: REVIEW_TOOLS };
   const { body } = issueText;
   const [self, independent] = await Promise.all([
@@ -523,6 +524,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const record = {
     round,
     tree,
+    ...(checkPassed ? { review_check: "passed" } : {}),
     ...(state.decision === "reused" ? { capture: state.passed.n } : {}),
     issue_digest: launch.issue_digest,
     at: new Date().toISOString(),

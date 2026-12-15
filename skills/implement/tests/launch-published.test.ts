@@ -11,6 +11,7 @@ import {
   worktreeOf,
   launchRecord,
   rewriteLaunch,
+  rewriteReview,
   lastReview,
   fakeRounds,
   roundCalls,
@@ -207,6 +208,19 @@ test("published with a recorded publication stops with pr-mismatch naming number
   const f = publishedOnce();
   withPulls(f, [matchingPull(f, { number: 12 })]);
   assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail("number"));
+});
+
+test("legacy review with a passing check recovers only the exact original body and digest", () => {
+  const f = committed();
+  rewriteReview(f, -1, ({ review_check: _check, ...legacy }) => legacy);
+  rewriteLaunch(f, stored => ({ ...stored, checks: [{ tree: lastReview(f).tree, outcome: "passed", exit_code: 0 }] }));
+  const text = expectedBody({ commit: headOf(f) });
+  assert.equal(bodyText(f), text);
+  withPulls(f, [matchingPull(f, { body: text + "changed" })]);
+  assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail("body"));
+  withPulls(f, [matchingPull(f, { body: text })]);
+  assert.equal(outputOf(published(f)).body_digest, sha256(text));
+  assert.equal(publicationsOf(f)[0].body_digest, sha256(text));
 });
 
 test("published succeeds when the pull request body equals the body launch.ts body writes, and records its SHA-256 as body_digest in launch.json and on stdout", () => {

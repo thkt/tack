@@ -8,6 +8,7 @@ import { git } from "../../_lib/gate_record.ts";
 import { agreedIssueOf, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveSafeInteger, lastOf, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, sha256, writeLaunch } from "./launch-state.ts";
 import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
+import { PASSED_CHECK, passedCheckFor } from "./check.ts";
 import { captureStateOf } from "./capture.ts";
 import { currentReviewOf, nextOf, publishedUnaccepted } from "./rounds.ts";
 
@@ -606,10 +607,10 @@ const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem 
   const { issue, repository } = launch;
   const fields = bodyFieldsOf(worktree, stored);
   if ("reason" in fields) return fields;
-  const reviewed = currentReviewOf(stored)?.capture;
+  const review = currentReviewOf(stored);
   const capture = captureStateOf(facts.prepared, facts.tree);
   const captured = capture.decision === "reused" ? capture.passed.n : undefined;
-  if (capture.decision === "execute" || captured !== reviewed) {
+  if (capture.decision === "execute" || captured !== review?.capture) {
     return { reason: "not-captured", next: resumeWith(worktree), detail: "Capture and review the current script and tree before publishing." };
   }
   const attachments = capture.decision === "reused" ? capture.media.data : new Map<string, Buffer>();
@@ -632,6 +633,7 @@ const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem 
     "## Verification and unverified items",
     `Target commit: ${commit}`,
     `launch.ts: the target commit holds the tree that the last review round accepted. Self review: accepted. Independent review: accepted.`,
+    ...(review?.review_check === "passed" && passedCheckFor(lastOf(stored, "checks"), facts.tree) ? [PASSED_CHECK] : []),
     publicText(fields.assessments.tests),
     ...(findingLines.length > 0 ? ["## Findings and responses", ...findingLines] : []),
     "## Documents and sources",

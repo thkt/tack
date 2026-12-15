@@ -43,6 +43,7 @@ import { checkImplementationExit, isAlive, skipIfPsUnavailable, spawnGrandchild 
 useLaunchFixture();
 
 interface CodexTurn {
+  output?: number | null;
   grandchild?: boolean;
   thread?: string;
   message?: string | Record<string, unknown>;
@@ -79,7 +80,7 @@ if (turn.message !== undefined) {
   say({ type: "item.completed", item: { id: "item_1", type: "agent_message", text: "an earlier message" } });
   say({ type: "item.completed", item: { id: "item_2", type: "agent_message", text: typeof turn.message === "string" ? turn.message : JSON.stringify(turn.message) } });
 }
-if (!turn.noTurn) say({ type: "turn.completed", usage: total });
+if (!turn.noTurn) say({ type: "turn.completed", usage: { ...total, output_tokens: turn.output === undefined ? total.output_tokens : turn.output } });
 `);
 }
 
@@ -342,6 +343,10 @@ test("a codex run that implements, reviews, repairs, and reviews again totals ex
   assert.deepEqual(progress, [1, 3, 4, 6].map(n => sumOf(calls.slice(0, n).map(({ own }) => own))));
   const summary = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }));
   assert.deepEqual(summary.recorded_runs, [{ provider: "codex", usage: out.usage }]);
+  assert.equal(summary.review_output_tokens, sumOf(calls.filter(call => call.role !== "implement").map(call => call.own)).output_tokens);
+  assert.deepEqual((summary.usage_history as Record<string, unknown>[]).map((row: Record<string, unknown>) => [row.action, row.round]), [
+    ["implement", 1], ["review", 1], ["review", 1], ["repair", 1], ["review", 2], ["review", 2],
+  ]);
   const implementCall = calls.find(({ role }) => role === "implement") as CodexCall;
   assert.deepEqual(out.steps[0].usage, implementCall.own);
 });
@@ -537,3 +542,62 @@ for (const grandchild of [false, true]) {
     });
   });
 }
+
+test("review usage crosses 150000 without stopping, including after SIGTERM during repair", async () => {
+  const previous = [{ key: "1-independent-1", state: "fixed", reason: "seen fixed" }];
+  for (const restart of [false, true]) {
+    const f = prepared();
+    const worktree = worktreeOf(f);
+    fakeCodex(f, {
+      implement: [{ ...IMPLEMENTED, output: 200000 }],
+      self: [
+        { thread: "self-1", output: 349999, message: findingsOf([]) },
+        { thread: "self-2", output: 200002, message: findingsOf([], { previous }) },
+      ],
+      independent: [
+        { thread: "ind-1", output: 0, message: findingsOf([SELF_REQUIRED]) },
+        { thread: "ind-2", output: null, message: findingsOf([], { previous }) },
+      ],
+      resume: [...(restart ? [{ thread: "t-impl", hang: true }] : []), { thread: "t-impl", output: 200001, change: true, message: "repaired" }],
+    });
+    const inspect = () => outputOf(run(f, ["resume", worktree, "--inspect", "local"]));
+    if (restart) {
+      const { child, closed } = spawnLaunch(f, { action: "run", worktree, provider: "codex" });
+      try {
+        assert.ok(await waitFor(() => hangingPids(f).length === 1, 20_000));
+        child.kill("SIGTERM");
+        assert.equal((await closed).code, 143);
+      } finally {
+        if (child.exitCode === null) child.kill("SIGKILL");
+        killPids(hangingPids(f));
+      }
+      const before = inspect();
+      assert.equal((before.summary as Record<string, unknown>).review_output_tokens, 149999);
+      assert.doesNotMatch(String(before.local_report), /警告/);
+    }
+    const result = run(f, { action: "run", worktree, provider: "codex" });
+    assert.equal(assertSucceeded(result).verdict, "accepted");
+    const progress = result.stderr.trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(progress.filter(step => step.warning).map(step => step.action), ["repair", "review"]);
+    assert.match(progress.at(-2).warning, /150000/);
+    const after = inspect();
+    assert.equal((after.summary as Record<string, unknown>).review_output_tokens, 150001);
+    assert.match(String(after.local_report), /警告.*150001/);
+    assert.match(String(after.local_report), /independent.*第2巡.*集計対象外/);
+  }
+});
+
+test("retrying an invalid review with the same cumulative usage counts the session only once", () => {
+  const f = codexImplemented();
+  fakeCodex(f, {
+    self: [{ thread: "self", output: 12, message: findingsOf([]) }],
+    independent: [{ thread: "ind", output: 42, message: "invalid" }],
+    again: [{ thread: "ind", output: 42, message: findingsOf([]) }],
+  });
+  const worktree = worktreeOf(f);
+  assertSucceeded(run(f, { action: "run", worktree }));
+  const summary = outputOf(run(f, { action: "inspect", worktree }));
+  assert.equal(summary.review_output_tokens, 52);
+  const history = summary.usage_history as Record<string, unknown>[];
+  assert.deepEqual(history.filter(row => row.side === "independent").map(row => row.output_tokens), [42, 0]);
+});

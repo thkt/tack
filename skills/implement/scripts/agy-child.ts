@@ -42,8 +42,8 @@ export const agyConversationLost = (outcome: ChildOutcome, expectedId: string): 
 
 const errorOf = (error: unknown): string => (error === undefined ? "" : `: ${typeof error === "string" ? error : JSON.stringify(error)}`);
 
-export const agyReplyOf = (stdout: string, expectSchema: boolean): Record<string, unknown> | string => {
-  const events = eventsOf(stdout);
+export const agyReplyOf = (stdout: string | Record<string, unknown>[], expectSchema: boolean): Record<string, unknown> | string => {
+  const events = typeof stdout === "string" ? eventsOf(stdout) : stdout;
   const result = agyResultOf(events);
   if (result === null) return "agy printed no result event whose result is an object.";
   if (result.status !== "SUCCESS") return `agy ended with the status ${String(result.status)}${errorOf(result.error)}.`;

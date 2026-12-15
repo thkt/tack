@@ -54,8 +54,8 @@ export const maxUsage = (kept: Usage, value: unknown) => combineUsage(kept, valu
 
 export const usageSince = (total: unknown, baseline: Usage) => combineUsage(baseline, total, (a, b) => Math.max(0, b - a));
 
-export const codexReplyOf = (stdout: string): Record<string, unknown> | string => {
-  const events = eventsOf(stdout);
+export const codexReplyOf = (stdout: string | Record<string, unknown>[]): Record<string, unknown> | string => {
+  const events = typeof stdout === "string" ? eventsOf(stdout) : stdout;
   const thread = events.values().map(threadIdOf).find((id) => id !== null);
   if (thread === undefined) return "codex exec printed no thread.started event with a thread_id.";
   const turn = events.findLast((event) => event.type === "turn.completed");

@@ -13,7 +13,7 @@
 | usage | 観測ごとに累計の最大値を更新し、増分だけを加算 | 0〜3 の 3 回の観測全 64 列、3 項目の fast-check 1,000 列 |
 | budget | 完了・停止の優先、20 操作の上限、連続する同一操作の停止 | 初回 8 通りと 1〜20 操作後の各 48 通り、計 968 通り |
 | convergence | 巡番号の整合性と同じ仕様行の反例が再発した場合の停止 | 巡番号 781 列。4 巡の履歴、比較元の結果、引用、証明の種類、再掲の有無など 4,096 通り |
-| resume | 再開時の操作、停止、完了 | 14 条件の全 16,384 通り |
+| resume | 再開時の操作、停止、完了 | 判定 4 種と 13 条件の全 32,768 通り |
 | capture | 再利用、再撮影、再レビュー、撮影番号 | 実ファイル 512 通り、遷移 1,536 通り、fast-check 2,000 組 |
 | stack | 親コミットと前回公開点から積み直しを決定 | Git の履歴 14 通り |
 | restrictions | 3 制約の欠落、真偽、型不正を判別 | 保存記録 64 通り |
@@ -28,6 +28,8 @@ Lean の定理は抽象化した入力に対して成立する。TypeScript と�
 ### 検査が任意でも停止する場合
 
 `failure_persists` での「未実行」は履歴に要素を追加しないことを表す。失敗の後に未知の判定を書き足す場合には適用できない。`unknown_after_failure` が示すとおり、末尾が未知なら直近の失敗も成功の証拠も得られない。修正前はこの履歴で他の条件が揃うと検査任意の `nextOf` が完了を返した。`unknown_stops` はこの場合に先に停止することを証明する。[公開の結合テスト](../skills/implement/tests/launch-publishable.test.ts) は停止後も元の記録を読めることを検査する。
+
+末尾が `passed` でも終了コードが数値の 0 でなければ、`check-unverified` で止める。`inconsistent_pass_stops` は検査の必須・任意や先行履歴にかかわらず停止することを示す。Lean では終了コードの欠落を none で表す。結合テストでは null、キー欠落、文字列の "0" も区別して検査する。履歴がなければ任意検査は省略できる。必須検査では引き続きレビュー対象の tree と一致する成功記録が必要になる。
 
 ## 再開するときの判定順
 
@@ -85,9 +87,9 @@ flowchart TD
   A{準備済み} -->|いいえ| X[停止]
   A -->|はい| V{レビュー履歴は未作成または 1 からの連番}
   V -->|いいえ| X
-  V -->|はい| Q{最終判定と必須件数に明示的な矛盾}
+  V -->|はい| Q{最終判定に不正値または必須件数との矛盾}
   Q -->|あり| X
-  Q -->|なし| U{検査履歴の形式不正または末尾の判定が不明}
+  Q -->|なし| U{検査履歴の形式不正、末尾の判定不明、成功と終了コードの矛盾のいずれか}
   U -->|はい| X
   U -->|いいえ| B{実装完了}
   B -->|いいえ| I[implement]
@@ -196,7 +198,7 @@ Git の接頭辞は固定し、リネーム検出を無効にしている。引�
 | 再検査で判定済みのキーが確定 | partition と disjoint。自動判定と両レビューへの委託の間でキーに漏れも重複もない | launch-rechecks |
 | 通常の再開。明示的な fresh は除く | pinned、mismatch、finished_iff。保存済み provider を維持し、相違時は停止。完了は空白でない ID と文字列の at が揃った場合だけ | launch-implement、launch-codex、launch-agy |
 | 以前のキーが一意で両者の回答が揃う | closed_iff。再検査で解消、または判定を委ねた両者が open 以外のときだけ解消 | launch-rechecks と launch-review |
-| 最終レビューの required が配列で判定が accepted か rejected | inconsistent_iff と conflict_stops。判定と件数の矛盾は他の操作より先に停止する | launch-publishable で両方向の矛盾、実行手順が空、inspect で読み取り可能、記録の不変を確認 |
+| 最終レビューの required が配列 | inconsistent_iff と conflict_stops。判定の欠落は許容し、不正値や件数との矛盾は他の操作より先に停止する | launch-publishable で旧記録、不正値、両方向の矛盾、実行手順が空、inspect で読み取り可能、記録の不変を確認 |
 | 各操作と次の判定が戻る | Budget.bounded と exhausted_at_limit。任意の操作列で上限を守り、上限停止時の操作数はちょうど上限。completion_first と alternating_limit で完了の優先と交互実行の停止を確認 | [launch-run](../skills/implement/tests/launch-run.test.ts) で 4 巡目の受理、10 巡目までの指摘キー、再開後の残り 2 操作と 11 巡目の受理を確認 |
 | 準備済みで各観測が固定 | done_iff と failed_retry_iff。手元の完了条件と検査失敗後の自動続行条件 | launch-run と launch-check。inspectTree は reviewOrContinue に委ねる分岐全体 |
 | [check.ts](../skills/implement/scripts/check.ts) の有効な tree を正の番号で表す | only_last、failed_iff、prefix_irrelevant。末尾だけで失敗と認証を判定。failure_excludes_certificate と unique_tree。失敗時は認証できず、同じ履歴で認証できる tree は高々一つ | fast-check 1,000 履歴と lockfile を消す 3 ケース |
@@ -207,16 +209,17 @@ Git の接頭辞は固定し、リネーム検出を無効にしている。引�
 | [launch-state.ts](../skills/implement/scripts/launch-state.ts) の未コミット変更がない場合 | first_commit と after_publish。初回は親が base 一つ、公開後は公開済み HEAD または親が公開済み commit 一つ | launch-worktree-state |
 | [launch.ts](../skills/implement/scripts/launch.ts) と [publish.ts](../skills/implement/scripts/publish.ts) | no_implicit_release と ready_requires_all。明示解除なしで禁止を解除できない。draft の CI 通過には取得成功と空でない全件 pass が必要 | launch-workflow と launch-ready |
 
-再開判定は準備済みで作業完了の worktree に固定し、次の 14 条件の真偽を変えた 16,384 通りで Lean と nextOf を照合する。各行で操作名・停止・完了を比較する。停止理由と保存記録は別途、結合テストで確認する。
+再開判定は準備済みで作業完了の worktree に固定し、最終判定 4 種と 13 条件を組み合わせた 32,768 通りで Lean と nextOf を照合する。各行で操作名・停止・完了を比較する。停止理由と保存記録は別途、結合テストで確認する。
 
 | ビット | 下位から順に表す観測 |
 | --- | --- |
-| 0〜3 | accepted、実装完了、合意版を既読、検査失敗 |
+| 0、14 | 14 が 0 なら 0 番ビットで rejected と accepted、14 が 1 ならキー欠落と不正値（null）を切り替える |
+| 1〜3 | 実装完了、合意版を既読、検査失敗 |
 | 4〜7 | 自動実行、直近の検査が continue、検査コマンドあり、レビューと tree が一致 |
 | 8〜10 | 必須指摘あり、同じ内容が 3 巡、撮影不要 |
 | 11〜13 | Issue が合意版と一致、検査必須、検査対象と tree が一致 |
 
-上の表では撮影が必要な場合は初回撮影とし、レビュー後の修正履歴は空とする。別に、撮影不要・同番号・別番号・未撮影・破損・失敗の 6 状態で、tree 一致、Issue 版一致、修正済み、自動実行、作業完了、読取不能、未完了のまま同じ tree、同じ撮影に対する続行済みの 8 条件を変える。こちらは停止理由も比較する。2 表の合計は 17,920 行で、全観測の直積ではない。
+上の表では撮影が必要な場合は初回撮影とし、レビュー後の修正履歴は空とする。別に、撮影不要・同番号・別番号・未撮影・破損・失敗の 6 状態で、tree 一致、Issue 版一致、修正済み、自動実行、作業完了、読取不能、未完了のまま同じ tree、同じ撮影に対する続行済みの 8 条件を変える。こちらは停止理由も比較する。2 表の合計は 34,304 行で、全観測の直積ではない。
 
 撮影の再利用は別に、撮影必須フラグと reuse_iff の 8 条件を変えて照合する。実際のスクリプトと PNG ヘッダーを含むテスト用バイト列を一時領域に置き、記録のハッシュを変えて媒体の不一致を作る。画像のデコードや表示内容の保証は含まない。再開判定で Git、Issue、検査コマンド、撮影状態の読み取りを置き換えるのは独立プロセス内だけ。その他の対応は上表の前提を人が確認する。Lean は TypeScript、Git、GitHub、ファイルシステム、外部エージェントの実行自体を検証しない。
 

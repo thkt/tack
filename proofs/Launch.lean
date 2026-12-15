@@ -6,17 +6,21 @@ inductive Step where
 
 open Step
 
-def conflicts (accepted : Option Bool) (required : Nat) :=
-  match accepted with
-  | none => false
-  | some verdict => verdict != (required == 0)
+inductive Verdict where
+  | missing | accepted | rejected | invalid
+  deriving DecidableEq
 
-theorem inconsistent_iff (verdict : Option Bool) (n : Nat) :
+def conflicts (verdict : Verdict) (required : Nat) :=
+  match verdict with
+  | .missing => false
+  | .accepted => required != 0
+  | .rejected => required == 0
+  | .invalid => true
+
+theorem inconsistent_iff (verdict : Verdict) (n : Nat) :
     conflicts verdict n = true ↔
-      (verdict = some true ∧ 0 < n) ∨ (verdict = some false ∧ n = 0) := by
-  cases verdict with
-  | none => simp [conflicts]
-  | some b => cases b <;> simp [conflicts] <;> omega
+      verdict = .invalid ∨ (verdict = .accepted ∧ 0 < n) ∨ (verdict = .rejected ∧ n = 0) := by
+  cases verdict <;> simp [conflicts] <;> omega
 
 def next (conflict finished read failed running retried command current required stalled media agreed checkRequired passed : Bool) : Step :=
   if conflict then stop
@@ -146,15 +150,23 @@ theorem unknown_after_failure (history : List Check) (tree : Nat) :
     failed prior ∧ ¬failed later ∧ ¬certified tree later := by
   simp [failed, certified]
 
-def unknown (records : List Check) : Bool :=
-  records.getLast?.any fun c => c.outcome == .other
+def unverified (records : List Check) : Bool :=
+  records.getLast?.any fun c => c.outcome == .other || (c.outcome == .passed && c.exitCode != some 0)
 
 theorem unknown_stops (history : List Check) (tree : Nat) (code : Option Int)
     (conflict f r x run retry cmd current req stalled media agreed need pass : Bool) :
     let records := history ++ [⟨tree, .other, code⟩]
-    Launch.next (conflict || unknown records) f r x run retry cmd current req stalled media
+    Launch.next (conflict || unverified records) f r x run retry cmd current req stalled media
       agreed need pass = .stop := by
-  simp [unknown, Launch.conflict_stops]
+  simp [unverified, Launch.conflict_stops]
+
+theorem inconsistent_pass_stops (history : List Check) (tree : Nat) (code : Option Int)
+    (h : code ≠ some 0)
+    (conflict f r x run retry cmd current req stalled media agreed need pass : Bool) :
+    let records := history ++ [⟨tree, .passed, code⟩]
+    Launch.next (conflict || unverified records) f r x run retry cmd current req stalled media
+      agreed need pass = .stop := by
+  simp [unverified, show (code != some 0) = true from bne_iff_ne.mpr h, Launch.conflict_stops]
 
 def reusable (required present sameTree sameScript sameIssue passed numbered zero valid : Bool) :=
   if !required && !present then false
@@ -645,13 +657,16 @@ def main (models : List String) : IO Unit := do
         for outcome in [Evidence.Outcome.passed, .failed, .other] do
           for code in [none, some 0, some 1, some (-1)] do
             let records : List Evidence.Check := [⟨stored, outcome, code⟩]
-            IO.println s!"{Evidence.failed records} {Evidence.certified tree records} {Evidence.unknown records}"
+            IO.println s!"{Evidence.failed records} {Evidence.certified tree records} {Evidence.unverified records}"
 
   if enabled "resume" then
     IO.println "[resume]"
-    for mask in [:16384] do
+    for mask in [:32768] do
       let b := Nat.testBit mask
-      let conflict := Launch.conflicts (some (b 0)) (if b 8 then 1 else 0)
+      let verdict : Launch.Verdict :=
+        if b 14 then (if b 0 then .invalid else .missing)
+        else if b 0 then .accepted else .rejected
+      let conflict := Launch.conflicts verdict (if b 8 then 1 else 0)
       let step := Launch.next conflict (b 1) (b 2) (b 3) (b 4) (b 5) (b 6)
         (b 7) (b 8) (b 9) (b 10) (b 11) (b 12) (b 13)
       IO.println (match step with

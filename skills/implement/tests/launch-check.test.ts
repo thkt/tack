@@ -351,7 +351,7 @@ test("review evidence separates a successful local check from unverified work in
   assert.ok(remaining.includes(followUp));
   assert.doesNotMatch(remaining, /check:feedback/);
   assert.doesNotMatch(text, /private-check/);
-  rewriteLaunch(f, stored => ({ ...stored, checks: [check, { ...check, exit_code: 1 }] }));
+  rewriteLaunch(f, stored => ({ ...stored, checks: [check, { ...check, tree: "other" }] }));
   assert.ok(!bodyText(f).includes(success));
 });
 
@@ -364,6 +364,7 @@ for (const [label, change] of Object.entries({ missing: null, stale: { tree: "ot
     assert.equal(review(f).status, 0);
     assertReviewEvidence(f, false);
     if (label === "failed") assertStopped(writeBody(f), "not-accepted");
+    else if (label === "inconsistent") assertStopped(writeBody(f), "check-unverified");
     else assert.ok(!bodyText(f).includes(success));
   });
 }

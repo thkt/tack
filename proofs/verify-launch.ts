@@ -94,7 +94,7 @@ if (properties.length) {
   });
 }
 
-const primary = 2 ** 14;
+const primary = 2 ** 15;
 const plans = [
   { decision: "not_required" },
   { decision: "reused", passed: { n: 1 } },
@@ -213,7 +213,9 @@ if (enabled("resume") || enabled("capture")) {
     const check = { outcome: bit(3) ? "failed" : "passed", action: bit(5) ? "continue" : "implement", tree: bit(13) ? "tree" : "old", exit_code: bit(3) ? 1 : 0 };
     const required = bit(8) ? [{ key: "1-self-1" }] : [];
     const reviews = Array.from({ length: bit(9) ? 3 : 1 }, (_, i) => ({
-      round: i + 1, required, verdict: bit(0) ? "accepted" : "rejected", tree: bit(7) ? "tree" : "old", issue_digest: "d",
+      round: i + 1, required,
+      ...(bit(14) ? (bit(0) ? { verdict: null } : {}) : { verdict: bit(0) ? "accepted" : "rejected" }),
+      tree: bit(7) ? "tree" : "old", issue_digest: "d",
     }));
     verify({ implement, checks: [check], reviews }, bit(4));
   }

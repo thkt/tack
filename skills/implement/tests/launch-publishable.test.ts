@@ -31,6 +31,7 @@ import {
   fakeRounds,
   roundCalls,
   runLaunch,
+  ranOk,
   CHANGED_BODY,
   launchFile,
   indexBroken,
@@ -475,29 +476,86 @@ for (const digest of [undefined, "invalid"]) {
 
 function assertBlockedRecord(f: Fixture, reason: string) {
   const before = launchFile(f);
-  assertBothStop(f, reason);
   assert.deepEqual(assertStopped(runLaunch(f), reason).steps, []);
+  assertBothStop(f, reason);
+  assert.deepEqual(assertStopped(runLaunch(f, { restrictions: { no_publish: true } }), reason).steps, []);
   const summary = outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }));
   assert.equal(summary.ok, true);
   assert.equal(launchFile(f), before);
   return summary;
 }
 
-for (const [verdict, setup] of [["rejected", committed], ["accepted", rejected]] as const) {
-  test(`a contradictory ${verdict} verdict blocks publication and automatic work but remains inspectable`, () => {
+test("a legacy review without a verdict still uses its required findings", () => {
+  for (const setup of [committed, rejected]) {
     const f = setup();
-    const review = { ...lastReview(f), verdict };
+    const review = { ...lastReview(f), verdict: undefined };
     rewriteLaunch(f, stored => ({ ...stored, reviews: [review] }));
-    assert.deepEqual(assertBlockedRecord(f, "review-inconsistent").reviews, [review]);
-  });
+    const before = launchFile(f);
+    if (setup === committed) {
+      assertPublishFields(f);
+      assert.deepEqual(ranOk(f).steps, []);
+    } else {
+      assert.equal(assertBothStop(f, "not-accepted").detail, notAcceptedDetail(f, "repair"));
+    }
+    assert.equal(launchFile(f), before);
+  }
+});
+
+for (const [count, setup, contradiction] of [["no", committed, "rejected"], ["open", rejected, "accepted"]] as const) {
+  for (const verdict of [contradiction, "unknown", 42, null]) {
+    test(`invalid verdict ${verdict} with ${count} required findings blocks publication and automatic work`, () => {
+      const f = setup();
+      const review = { ...lastReview(f), verdict };
+      rewriteLaunch(f, stored => ({ ...stored, reviews: [review] }));
+      fakeRounds(f, {});
+      assert.deepEqual(assertBlockedRecord(f, "review-inconsistent").reviews, [review]);
+      assert.deepEqual(roundCalls(f), []);
+    });
+  }
 }
 
-test("an unknown last check blocks publication and automatic work even when optional and remains inspectable", () => {
-  const f = committed();
-  const last = { outcome: "unknown" };
-  rewriteLaunch(f, stored => ({ ...stored, check_required: false, checks: [{ outcome: "failed", exit_code: 1 }, last] }));
-  assert.deepEqual(assertBlockedRecord(f, "check-unverified").last_check, last);
-});
+for (const check_required of [false, true]) {
+  test(`no check history with check_required=${check_required}`, () => {
+    const f = committed();
+    rewriteLaunch(f, stored => ({ ...stored, check_required, checks: undefined }));
+    if (check_required) {
+      assertStopped(publishable(f), "check-unverified");
+      assert.deepEqual(assertStopped(runLaunch(f), "check-unverified").steps, []);
+    } else {
+      assertPublishFields(f);
+      assert.deepEqual(ranOk(f).steps, []);
+    }
+  });
+
+  for (const prior of [false, true]) {
+    for (const [last, expected] of [
+      [{ outcome: "unknown" }, "check-unverified"],
+      [{ outcome: "passed", exit_code: 1 }, "check-unverified"],
+      [{ outcome: "passed", exit_code: null }, "check-unverified"],
+      [{ outcome: "passed" }, "check-unverified"],
+      [{ outcome: "passed", exit_code: "0" }, "check-unverified"],
+      [{ outcome: "passed", exit_code: 0 }, "done"],
+      [{ outcome: "failed", exit_code: 1 }, "check-failed"],
+    ] as const) {
+      test(`last check ${JSON.stringify(last)}, check_required=${check_required}, prior failure=${prior}`, () => {
+        const f = committed();
+        const tree = lastReview(f).tree;
+        const check = { tree, action: "implement", ...last };
+        const checks = prior ? [{ tree, action: "implement", outcome: "failed", exit_code: 1 }, check] : [check];
+        rewriteLaunch(f, stored => ({ ...stored, check_required, checks }));
+        if (expected === "check-failed") {
+          assertStopped(publishable(f), "not-accepted");
+          assertStopped(runLaunch(f), "check-failed");
+        } else if (expected === "done") {
+          assertPublishFields(f);
+          assert.deepEqual(ranOk(f).steps, []);
+        } else {
+          assert.deepEqual(assertBlockedRecord(f, expected).last_check, check);
+        }
+      });
+    }
+  }
+}
 
 test("duplicate review rounds block publication and automatic work without hiding or changing the history", () => {
   const f = committed();
@@ -506,7 +564,6 @@ test("duplicate review rounds block publication and automatic work without hidin
   rewriteLaunch(f, stored => ({ ...stored, reviews }));
   const before = launchFile(f);
   assert.deepEqual(assertBlockedRecord(f, "review-inconsistent").reviews, reviews);
-  assertStopped(runLaunch(f, { restrictions: { no_publish: true } }), "review-inconsistent");
   const worktree = worktreeOf(f);
   assertStopped(run(f, { action: "publish", worktree }), "review-inconsistent");
   assertStopped(run(f, ["resume", worktree]), "review-inconsistent");

@@ -8,7 +8,7 @@ import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./c
 import { addUsage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
 import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, type Side, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
-import { checkCommandOf, checkFailure, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
+import { checkCommandOf, checkFailure, checkRecordProblem, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
 import { capture, captureStateOf } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
 import { citedTextOf } from "../../_lib/issue.ts";
@@ -796,20 +796,24 @@ export const reviewOrderProblem = ({ reviews }: Record<string, unknown>): Proble
   return { reason: "review-inconsistent", detail: "Review rounds must be numbered consecutively from 1. Inspect launch.json before resuming." };
 };
 
+const recordProblem = (stored: Record<string, unknown>): Problem | null => {
+  const problem = reviewOrderProblem(stored);
+  if (problem) return problem;
+  const current = currentReviewOf(stored);
+  if (current && Object.hasOwn(current, "verdict") && current.verdict !== verdictOf(current.required.length > 0)) {
+    const detail = current.verdict === "accepted" || current.verdict === "rejected"
+      ? `The last review says ${current.verdict} but records ${current.required.length} required findings. Inspect launch.json before resuming.`
+      : "The last review verdict must be accepted or rejected. Inspect launch.json before resuming.";
+    return { reason: "review-inconsistent", detail };
+  }
+  return checkRecordProblem(stored);
+};
+
 export const nextOf = (worktree: string, prepared: Prepared | null, running = false): Next => {
   if (prepared === null) return { kind: "stop", ...notPrepared(worktree) };
   const { gate, stored, launch } = prepared;
-  const problem = reviewOrderProblem(stored);
+  const problem = recordProblem(stored);
   if (problem) return { kind: "stop", ...problem };
-  const current = currentReviewOf(stored);
-  if (current && (current.verdict === "accepted" || current.verdict === "rejected") && current.verdict !== verdictOf(current.required.length > 0)) {
-    const detail = `The last review says ${current.verdict} but records ${current.required.length} required findings. Inspect launch.json before resuming.`;
-    return { kind: "stop", reason: "review-inconsistent", detail };
-  }
-  const checks = stored.checks;
-  if (checks !== undefined && (!Array.isArray(checks) || checks.length > 0 && !["passed", "failed"].includes(checks.at(-1)?.outcome))) {
-    return { kind: "stop", reason: "check-unverified", detail: "Cannot determine the last check outcome. Inspect launch.json before resuming." };
-  }
   if (implementStateOf(stored) !== "finished") return { kind: "call", action: "implement" };
   if (readDigestOf(stored) !== launch.issue_digest) return { kind: "call", action: "reread" };
   const failed = failedCheckOf(stored);
@@ -819,6 +823,7 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
     }
     return { kind: "call", action: "continue" };
   }
+  const current = currentReviewOf(stored);
   const tree = treeHash(gate.root);
   if (!current || tree === null || tree !== current.tree || current.issue_digest !== launch.issue_digest || repairAnswering(stored, current.round) !== null) {
     return reviewOrContinue(worktree, prepared, tree);
@@ -1078,7 +1083,7 @@ export const boundedNext = (next: Next, steps: readonly Record<string, unknown>[
 export const runRounds = async (call: WorktreeCall, progressPath?: string): Promise<Result> => {
   const { worktree, model, effort } = call;
   let prepared = preparedAt(worktree);
-  if (prepared && Object.keys(call.restrictions ?? {}).length && !reviewOrderProblem(prepared.stored)) {
+  if (prepared && Object.keys(call.restrictions ?? {}).length && !recordProblem(prepared.stored)) {
     writeLaunch(prepared.launchPath, { ...prepared.stored, ...call.restrictions });
     prepared = preparedAt(worktree);
   }

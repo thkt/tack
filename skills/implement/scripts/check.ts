@@ -12,8 +12,22 @@ export const PASSED_CHECK = `launch.ts: \`${CHECK_SCRIPT}\` passed for the revie
 
 export const checkCommandOf = (worktree: string): string[] | null => checkDetailsOf(worktree).command;
 
+const passed = (check: Record<string, unknown> | null): boolean =>
+  check?.outcome === "passed" && check.exit_code === 0;
+
+export const checkRecordProblem = (stored: Record<string, unknown>): Problem | null => {
+  const { checks } = stored;
+  if (checks === undefined || (Array.isArray(checks) && checks.length === 0)) return null;
+  const last = lastOf(stored, "checks");
+  if (last?.outcome === "failed" || passed(last)) return null;
+  const detail = last?.outcome === "passed"
+    ? "The last check says passed without a numeric exit code of 0. Inspect launch.json before resuming."
+    : "Cannot determine the last check outcome. Inspect launch.json before resuming.";
+  return { reason: "check-unverified", detail };
+};
+
 export const passedCheckFor = (check: Record<string, unknown> | null, tree: unknown): boolean =>
-  nonEmpty(tree) && check?.tree === tree && check.outcome === "passed" && check.exit_code === 0;
+  nonEmpty(tree) && check?.tree === tree && passed(check);
 
 export const failedCheckOf = (stored: Record<string, unknown>): CheckRecord | null => {
   const last = lastOf(stored, "checks");

@@ -248,7 +248,7 @@ if (enabled("pull")) {
   for (mask = 0; mask < 16; mask++) {
     const pull = { number: bit(0) ? 9 : 10, html_url: bit(1) ? "https://github.com/owner/repo/pull/9" : "other",
       state: bit(2) ? "open" : "closed", base: { repo: { full_name: bit(3) ? "owner/repo" : "other/repo" } } };
-    assert.equal(String(!pullDifferences(pull, "owner/repo", 9).length), observations[mask], JSON.stringify(pull));
+    assert.equal(String(!pullDifferences(pull, "owner/repo", 10).length), observations[mask], JSON.stringify(pull));
   }
   console.log("pullDifferences: 16 PR observations agree with Lean");
 }

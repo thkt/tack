@@ -89,8 +89,18 @@ const isWritableAt = (root: string, path: string): boolean => {
   return target === undefined || (!target.isSymbolicLink() && !target.isDirectory());
 };
 
-const testcasesOf = (xml: string): string[] =>
-  Array.from(xml.matchAll(/<testcase(?:\s+[\w:-]+="[^"]*")*\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g), (found) => found[1] ?? "");
+const xmlText = (value: string) => value.replaceAll("&quot;", '"').replaceAll("&apos;", "'")
+  .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+export const testcasesOf = (xml: string, path?: string) =>
+  Array.from(xml.matchAll(/<testcase((?:\s+[\w:-]+="[^"]*")*)\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g))
+    .filter(found => !path || xmlText(/ file="([^"]*)"/.exec(found[1])?.[1] ?? "") === path)
+    .map(found => ({
+      name: xmlText(/ name="([^"]*)"/.exec(found[1])?.[1] ?? ""),
+      ...(/<error[\s/>]/.test(found[2] ?? "") && { error: true }),
+      skipped: /<skipped[\s/>]/.test(found[2] ?? ""),
+      failed: /<failure[\s/>]/.test(found[2] ?? ""),
+    }));
 
 const unrunnable = (reason: UnrunnableReason, output: string): Judgment => ({ verdict: "unrunnable", reason, output });
 
@@ -117,8 +127,9 @@ const judgeTest = async (work: string, root: string, path: string, content: stri
   if ("error" in ran) return unrunnable("no-testcase", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const cases = testcasesOf(existsSync(xml) ? readFileSync(xml, "utf8") : "");
-  if (cases.some((body) => /<failure[\s/>]/.test(body))) return { verdict: "fails", output: ran.output };
-  if (ran.code === 0 && cases.some((body) => !/<skipped[\s/>]/.test(body))) return { verdict: "passes", output: ran.output };
+  if (cases.some(item => item.error)) return unrunnable("error", ran.output);
+  if (cases.some(item => item.failed)) return { verdict: "fails", output: ran.output };
+  if (ran.code === 0 && cases.some(item => !item.skipped)) return { verdict: "passes", output: ran.output };
   return unrunnable("no-testcase", ran.output);
 };
 

@@ -111,10 +111,21 @@ export const sha256 = (data: string | Buffer) => hash("sha256", data);
 export const digestOf = ({ title, body, state }: Record<string, unknown>): string =>
   sha256(JSON.stringify([title, body, state]));
 
-export const agreedIssueOf = ({ issue, repository, issue_digest }: Launch, worktree: string, purpose?: "start"): { found: ViewedIssue } | Problem => {
-  const found = viewIssue(issue, repository, worktree, purpose);
+export const agreedIssueOf = ({ issue, repository, issue_digest, base }: Launch, worktree: string, purpose?: "start" | "inspect"): { found: ViewedIssue } | Problem => {
+  const found = viewIssue(issue, repository, worktree, purpose === "start" ? purpose : undefined);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   if (digestOf(found) === issue_digest) return { found };
+  if (purpose !== "inspect") {
+    const prepared = preparedAt(worktree);
+    if (prepared && prepared.launch.base === base && prepared.launch.issue_digest === issue_digest) {
+      const { stored, launchPath } = prepared;
+      const record = objectOf(stored.verification);
+      if (record?.history || record?.patch || record?.rejectedDrafts) writeLaunch(launchPath, {
+        ...stored, agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
+        verification: { base, invalidated_digest: issue_digest },
+      });
+    }
+  }
   const detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
   return { reason: "requirements-changed", next: guide("verify", "Issue が OPEN で変更に合意済みなら start から合意を確認して再開。他は /scoping に戻す。"), detail };
 };

@@ -245,7 +245,7 @@ const start = ([input, ...options]: string[]): Result | null => {
   const state = confirmation(existing?.stored);
   const id = confirmation(base, issue, issueDigest, comments, state, limits);
   const instruction = [
-    "題・本文・コメントと検証方法を照合する。調査仮説は実装担当だけに渡り、期待値には使わない。検証担当の初回入力は合意確認後の verification だけ。コメントだけの決定や未合意、矛盾、要求変更は根拠を示して /scoping へ戻す。",
+    "題・本文・コメントと検証方法を照合する。調査仮説は実装担当だけに渡り、期待値には使わない。検証担当の初回入力は合意確認後の verification だけ。コメントだけの決定や未合意、矛盾は根拠を示して人に確認し、合意の変更が必要な場合だけ /scoping へ戻す。",
     "担当分を公開前・公開後・マージ後に分ける。必須のローカル検査が check: null で準備も合意外なら /scoping へ戻す。ローカル検査が必須なら --require-check を追加。CI だけで検証する条件は check: null でも戻さない。",
     "画面変更か必要媒体があれば --capture を追加。",
     existing?.launch.no_publish && !limits.length && "公開禁止の解除を明示的に依頼された場合だけ --allow-publish を追加。",
@@ -365,7 +365,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
       return verifyDraft(call, mode === "--ready");
     }
     if (mode === "--publish") {
-      const draft = body(call);
+      const draft = body(call, false);
       if (!draft.ok) return draft;
       if (flags[mode] !== confirmation(mode, worktree, prepared.stored, draft.body_digest)) return mismatch();
       const sent = publish({ ...call, bodyDigest: String(draft.body_digest) });
@@ -391,7 +391,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     if (!result.ok || result.verdict !== "accepted") return { ...result, summary };
     if (summary.no_publish) return { ...result, summary, next: guide("report", "手元で終了。未実施の確認と CI は未確認と伝える。") };
     if (summary.head && objectOf(summary.last_publication)?.commit === summary.head) return { ...await verifyDraft(call), summary };
-    const draft = body(call);
+    const draft = body(call, false);
     if (!draft.ok) return { ...draft, summary };
     const version = preparedAt(worktree)?.stored;
     const next = resumeWith(worktree, "公開依頼がある場合だけ進む。summary の最終巡の両レビューと実装の返答を読み、公開前の担当分を実行し、撮影時は last_capture.output を開く。body 全文で評価と根拠、修正と再検証、引き継ぎ、制約と検証不足を照合する。未採用の指摘・範囲外の一致・候補・起票結果の混入、不備や未確認があれば公開せず人に示す。", "--publish", confirmation("--publish", worktree, version, draft.body_digest));

@@ -610,6 +610,7 @@ export const REQUIRED_FIELDS = ["key", "side", "location", "condition", "problem
 
 export interface Turn {
   acceptance?: boolean;
+  files?: Record<string, string>;
   reply?: Record<string, unknown> | string;
   exit?: number;
   edit?: boolean;
@@ -649,7 +650,7 @@ export const actionsOf = (out: RunOut): unknown[] => out.steps.map((step) => ste
 
 export function fakeRounds(f: Fixture, script: Script): void {
   writeFileSync(join(f.logs, "script.json"), JSON.stringify({
-    verify: [{ edit: true, reply: { session_id: "verifier", result: JSON.stringify({ expected: "observable outcome" }) } }],
+    verify: [{ files: { "result.test.ts": "verify 0\n" }, reply: { session_id: "verifier", result: JSON.stringify({ expected: "observable outcome" }) } }],
     compare: [{ reply: { session_id: "comparison", result: "MATCH" } }],
     ...script,
   }));
@@ -673,6 +674,7 @@ const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : 
 fs.appendFileSync(log, role + " " + JSON.stringify(args) + "\\n");
 fs.writeFileSync(logs + "/" + role + "-" + index + "-stdin", stdin);
 const turn = (JSON.parse(fs.readFileSync(logs + "/script.json", "utf8"))[role] || [])[index] || {};
+for (const [name, content] of Object.entries(turn.files || {})) fs.writeFileSync(name, content);
 if (turn.acceptance) fs.writeFileSync("acceptance.test.ts", 'import {test,expect} from "bun:test"; import {allowed} from "./value"; test("boundary",()=>expect(allowed(10)).toBe(true));');
 if (turn.edit) fs.appendFileSync("README.md", role + " " + index + "\\n");
 if (turn.screen) fs.appendFileSync("app.tsx", role + " " + index + "\\n");

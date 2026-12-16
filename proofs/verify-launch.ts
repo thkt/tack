@@ -48,9 +48,9 @@ const table = (name: string, size: number) => {
 
 if (enabled("verification")) {
   const { joinDecision } = await import("../skills/implement/scripts/verification.ts");
-  const decisions = Array.from({ length: 8 }, (_, mask) => joinDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4)));
-  assert.deepEqual(decisions, table("verification", 8));
-  console.log("verification: 8 join decisions agree with Lean");
+  const decisions = Array.from({ length: 16 }, (_, mask) => joinDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
+  assert.deepEqual(decisions, table("verification", 16));
+  console.log("verification: 16 join decisions agree with Lean");
 }
 
 const launch = { issue: 1, branch: "b", base: "base", base_branch: "main", repository: "a/b", issue_digest: "d" };

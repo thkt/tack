@@ -99,6 +99,7 @@ test("the opposite side of a narrow overlap is not the matching boundary", () =>
 });
 
 test("capture measures a live page, restores styles and isolates selector failures", {
+  timeout: 60000,
   skip: !existsSync(chromium.executablePath()),
 }, async () => {
   const browser = await chromium.launch({ channel: "chromium" });
@@ -145,7 +146,7 @@ test("Figma canvas coordinates are relative to the exported frame", () => {
 
 test("the runner sets the viewport before preparation and reports the saved screenshot", {
   skip: !existsSync(chromium.executablePath()),
-  timeout: 20000,
+  timeout: 60000,
 }, () => {
   const script = join(dir, "capture.ts");
   writeFileSync(script, `

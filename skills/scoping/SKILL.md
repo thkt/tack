@@ -29,6 +29,9 @@ Before handoff, agree on one user-visible outcome and one concrete case within s
 
 Use `--check` to assess draft PR coverage and gaps. Agree on checks before review and CI after publication. CI-only results remain unverified until run. For capture, verify startup, auth and data. Agree on screen, width, actions and expected display under `必要媒体`.
 
+For design comparison only, put one fenced `design` JSON array under `## 必要媒体`. Agree on one entry per state and width. Include `state` (filename-safe ID), `viewport` (width and height), `actions`, `origins` (exact allowed origins, empty for offline), `publish` (whether to attach the implementation screenshot), and `targets`. Never include credentials.
+Each target specifies `id`, unique `selector`, local PNG filename `reference`, `version`, `cssWidth` (full reference width in CSS pixels), `layoutTolerance` (CSS px), `threshold` (fraction), and `exclude` rectangles in reference CSS px. For Figma add `figma` with `url`, `nodeId`, `nodes` (local JSON filename) and optional `frameOrigin` for canvas coordinates. Use the same version for both exports. State in the Issue that the coordinator supplies these files outside the checkout and `cssWidth` describes the full image.
+
 For each blocked or manual step, agree on one option verbatim and reassess alternatives. Never assign deferred work to `launch.ts` or its implementation or review sessions.
 
 | Option | Agreement |

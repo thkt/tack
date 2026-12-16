@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { screenName, type Job } from "./design-plan.ts";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser, Page } from "playwright";
@@ -106,8 +108,62 @@ async function measureScene(browser: Browser, output: string, scene: DesignScene
   }
 }
 
+async function runDesign(browser: Browser, folder: string, prepare: (input: Pick<Job, "state" | "viewport" | "actions"> & { page: Page }) => Promise<void>) {
+  const { jobs }: { jobs: Job[] } = JSON.parse(readFileSync(join(folder, "inputs.json"), "utf8"));
+  const results = [];
+  for (const job of jobs) {
+    const { state, viewport, origins, actions, targets } = job;
+    const context = await browser.newContext({ viewport, serviceWorkers: "block" });
+    const denied = new Set<string>();
+    try {
+      await context.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (!origins.includes(url.origin)) {
+          denied.add(url.origin);
+          return route.abort();
+        }
+        const response = await route.fetch({ maxRedirects: 0 });
+        const location = response.headers().location;
+        if (location && response.status() >= 300 && response.status() < 400) {
+          const destination = new URL(location, url).origin;
+          if (!origins.includes(destination)) {
+            denied.add(destination);
+            return route.abort();
+          }
+        }
+        await route.fulfill({ response });
+      });
+      await context.routeWebSocket("**/*", socket => {
+        const origin = new URL(socket.url()).origin;
+        if (origins.includes(origin)) socket.connectToServer();
+        else {
+          denied.add(origin);
+          void socket.close();
+        }
+      });
+      const page = await context.newPage();
+      await prepare({ page, state, viewport, actions });
+      const actual = page.viewportSize();
+      if (actual?.width !== viewport.width || actual.height !== viewport.height) throw Error("Viewport changed");
+      results.push(...await measureDesign(page, targets, join(folder, screenName(job))));
+    } catch {
+      if (!denied.size) {
+        writeFileSync(join(folder, "failure.json"), JSON.stringify({ state, width: viewport.width, reason: "Could not prepare or capture this screen" }));
+        throw Error("Design capture failed");
+      }
+    } finally {
+      await context.close();
+    }
+    if (denied.size) {
+      writeFileSync(join(folder, "failure.json"), JSON.stringify({ state, width: viewport.width, denied: [...denied] }));
+      throw Error("Unapproved origin");
+    }
+  }
+  writeFileSync(join(folder, "results.json"), JSON.stringify(results));
+}
+
 if (import.meta.main) {
-  const [script, output] = process.argv.slice(2);
+  const [script, output, folder] = process.argv.slice(2);
   if (!script || !output || !isAbsolute(script) || !isAbsolute(output)) {
     throw Error("Usage: bun capture-runner.ts ABSOLUTE_SCRIPT ABSOLUTE_OUTPUT");
   }
@@ -121,7 +177,8 @@ if (import.meta.main) {
 
   try {
     const capture = await import(pathToFileURL(script).href);
-    await capture.default({ browser, output, measureDesign: measureScene.bind(null, browser, output) });
+    if (folder) await runDesign(browser, folder, capture.default);
+    else await capture.default({ browser, output, measureDesign: measureScene.bind(null, browser, output) });
   } finally {
     await browser.close();
   }

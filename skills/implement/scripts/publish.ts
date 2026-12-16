@@ -9,6 +9,7 @@ import { agreedIssueOf, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveSaf
 import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { PASSED_CHECK, passedCheckFor } from "./check.ts";
+import { designOf, fingerprint } from "./design-plan.ts";
 import { captureStateOf } from "./capture.ts";
 import { currentReviewOf, nextOf, publishedUnaccepted } from "./rounds.ts";
 
@@ -91,7 +92,15 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
   const digest = digestOf(found);
   if (expected && digest !== expected) return stop({ reason: "requirements-changed", detail: "Issue changed during agreement." });
   const changed = digest !== launch.issue_digest;
-  const updated = { ...stored, ...restrictions, issue_digest: digest, ...(changed && verification ? { verification } : {}) };
+  let design;
+  try {
+    design = designOf(String(found.body));
+  } catch (error) {
+    return stop({ reason: "invalid-design", detail: String(error) });
+  }
+  const updated = { ...stored, ...restrictions, design, design_digest: design && fingerprint(design),
+    ...(changed && { design_fixes: undefined }),
+    ...(design && { capture_required: true }), issue_digest: digest, ...(changed && verification ? { verification } : {}) };
   if (!updated.no_publish) {
     const last = lastPublicationOf(prepared);
     if (last && "reason" in last) return stop(last);

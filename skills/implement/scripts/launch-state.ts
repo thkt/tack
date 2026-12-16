@@ -7,6 +7,7 @@ import { openDraftOf, viewIssue, type ViewedIssue } from "../../_lib/issue.ts";
 import { BRANCH_NAME, fixAccess, nonEmpty, objectOf, oneLine, outputOf, repositoryInfoOf, runQuiet } from "../../_lib/repository.ts";
 export { nonEmpty, objectOf, oneLine, outputOf, parseObject, REMOTE, remoteProblem, runQuiet } from "../../_lib/repository.ts";
 import { type GateLocation, gateLocation, LAUNCH_FILE, readJson } from "../../_lib/gate_record.ts";
+import { designOf, fingerprint, type Scene } from "./design-plan.ts";
 import { type Holding } from "./holders.ts";
 
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -36,6 +37,7 @@ export interface Restrictions {
 }
 
 export interface Launch extends Restrictions {
+  design?: Scene[];
   issue: number;
   repository: string;
   branch: string;
@@ -111,10 +113,16 @@ export const sha256 = (data: string | Buffer) => hash("sha256", data);
 export const digestOf = ({ title, body, state }: Record<string, unknown>): string =>
   sha256(JSON.stringify([title, body, state]));
 
-export const agreedIssueOf = ({ issue, repository, issue_digest }: Launch, worktree: string, purpose?: "start"): { found: ViewedIssue } | Problem => {
+export const agreedIssueOf = ({ issue, repository, issue_digest, design }: Launch, worktree: string, purpose?: "start"): { found: ViewedIssue } | Problem => {
   const found = viewIssue(issue, repository, worktree, purpose);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
-  if (digestOf(found) === issue_digest) return { found };
+  if (digestOf(found) === issue_digest) {
+    try {
+      if (JSON.stringify(designOf(String(found.body))) === JSON.stringify(design)) return { found };
+    } catch (error) {
+      return { reason: "invalid-design", detail: String(error) };
+    }
+  }
   const detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
   return { reason: "requirements-changed", next: guide("verify", "Issue が OPEN で変更に合意済みなら start から合意を確認して再開。他は /scoping に戻す。"), detail };
 };
@@ -207,7 +215,10 @@ const launchOf = (value: unknown): Launch | null => {
     if (fields[key] !== undefined && typeof fields[key] !== "boolean") return null;
     if (fields[key]) restrictions[key] = true;
   }
-  return { ...restrictions, issue: issue as number, repository, branch, base, base_branch, issue_digest };
+  const design = fields.design;
+  if (design !== undefined && (!Array.isArray(design) || !design.length || fields.design_digest !== fingerprint(design))) return null;
+  if (design === undefined && fields.design_digest !== undefined) return null;
+  return { ...restrictions, ...(design && { design }), issue: issue as number, repository, branch, base, base_branch, issue_digest };
 };
 
 export type Provider = "claude" | "codex" | "agy";

@@ -16,10 +16,11 @@
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
     },
     {
-      "inputs": ["skills/implement/scripts/capture-runner.ts", "skills/implement/scripts/media.ts"],
+      "inputs": ["skills/implement/scripts/capture-runner.ts", "skills/implement/scripts/design-plan.ts", "skills/implement/scripts/media.ts"],
       "tests": [
         "skills/implement/tests/design-diff.test.ts",
         "skills/implement/tests/capture-adapter.test.ts",
+        "skills/implement/tests/launch-design.test.ts",
         "skills/implement/tests/launch-capture.test.ts"
       ]
     },

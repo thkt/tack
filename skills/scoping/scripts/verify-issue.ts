@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nonEmpty, objectOf, remoteProblem, repositoryInfoOf } from "../../_lib/repository.ts";
 import { check, packageInfo, trace } from "./investigate.ts";
+import { designOf } from "../../implement/scripts/design-plan.ts";
 import { investigationMarker, investigationsOf, addsMissingPrefix, closingFenceOf, issueDraftOf, issueFormat, openDraftOf, requirementsOf, viewIssue } from "../../_lib/issue.ts";
 
 const args = process.argv.slice(2);
@@ -191,6 +192,7 @@ if (operation === "--search" || operation === "--view" || operation === "--hando
   const issue = view();
   const draft = openDraftOf(parameter, issue);
   if ("reason" in draft) throw new Error(draft.detail);
+  designOf(issue.body);
   const { citable_lines, missing_sections } = requirementsOf(issue.body);
   if (missing_sections.length) throw new Error(`Missing requirements in ${missing_sections.join(", ")}.`);
   console.log(JSON.stringify({ issue, ...draft, citable_lines }));
@@ -202,6 +204,7 @@ const write = operation === "--create" || operation === "--edit";
 const [title, bodyFile] = args.slice(-2);
 const body = readFileSync(bodyFile, "utf8");
 if (local || write) {
+  designOf(body);
   const draft = issueDraftOf(title, body);
   if ("reason" in draft) throw new Error(draft.detail);
   const lines = body.trim().split(/\r\n?|\n/);

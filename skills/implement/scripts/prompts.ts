@@ -31,7 +31,7 @@ const LEAVE_COMMIT =
 
 const criteria = Object.values(designCriteria);
 
-const IMPLEMENTATION_RULES = `Apply only the principles relevant to the Issue's requirements and this change. Keep the work within the agreed scope.
+const IMPLEMENTATION_RULES = `Focus implementation tests on branches and state transitions. Preserve independent acceptance and regression tests. Apply only the principles relevant to the Issue's requirements and this change. Keep the work within the agreed scope.
 ${criteria.map(({ principle }) => `- ${principle}`).join("\n")}
 
 ${LEAVE_COMMIT} Do not push or open a pull request. Do not edit files outside this worktree.`;

@@ -609,6 +609,8 @@ export const lastReview = (f: Fixture): Record<string, unknown> & { required: Re
 export const REQUIRED_FIELDS = ["key", "side", "location", "condition", "problem", "action", "reopened", "basis", "quote", "proof", "current", "base"];
 
 export interface Turn {
+  acceptance?: boolean;
+  files?: Record<string, string>;
   reply?: Record<string, unknown> | string;
   exit?: number;
   edit?: boolean;
@@ -617,7 +619,7 @@ export interface Turn {
   issue?: Record<string, unknown>;
 }
 
-export type Script = Partial<Record<"implement" | "self" | "independent" | "repair" | "reread" | "continue", Turn[]>>;
+export type Script = Partial<Record<"verify" | "compare" | "implement" | "self" | "independent" | "repair" | "reread" | "continue", Turn[]>>;
 
 export const CLEAN_REVIEWS = { self: [CLEAN.self], independent: [CLEAN.independent] };
 
@@ -647,9 +649,15 @@ export const ranOk = (f: Fixture): RunOut => {
 export const actionsOf = (out: RunOut): unknown[] => out.steps.map((step) => step.action);
 
 export function fakeRounds(f: Fixture, script: Script): void {
-  writeFileSync(join(f.logs, "script.json"), JSON.stringify(script));
+  writeFileSync(join(f.logs, "script.json"), JSON.stringify({
+    verify: [{ files: { "result.test.ts": "verify 0\n" }, reply: { session_id: "verifier", result: JSON.stringify({ expected: "observable outcome" }) } }],
+    compare: [{ reply: { session_id: "comparison", result: "MATCH" } }],
+    ...script,
+  }));
   scriptedClaude(f, `
 function roleOf() {
+  if (stdin.startsWith("Independent acceptance verification")) return "verify";
+  if (stdin.startsWith("Compare expected results only")) return "compare";
   const resumed = args.includes("--resume");
   if (args.includes("--json-schema")) {
     if (!resumed) return "independent";
@@ -666,6 +674,8 @@ const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : 
 fs.appendFileSync(log, role + " " + JSON.stringify(args) + "\\n");
 fs.writeFileSync(logs + "/" + role + "-" + index + "-stdin", stdin);
 const turn = (JSON.parse(fs.readFileSync(logs + "/script.json", "utf8"))[role] || [])[index] || {};
+for (const [name, content] of Object.entries(turn.files || {})) fs.writeFileSync(name, content);
+if (turn.acceptance) fs.writeFileSync("acceptance.test.ts", 'import {test,expect} from "bun:test"; import {allowed} from "./value"; test("boundary",()=>expect(allowed(10)).toBe(true));');
 if (turn.edit) fs.appendFileSync("README.md", role + " " + index + "\\n");
 if (turn.screen) fs.appendFileSync("app.tsx", role + " " + index + "\\n");
 if (turn.change) fs.appendFileSync("CHANGE.md", role + " " + index + "\\n");

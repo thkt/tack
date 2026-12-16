@@ -79,7 +79,7 @@ interface PublishFacts {
   actor: string;
 }
 
-export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: string): Result => {
+export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: string, verification?: unknown): Result => {
   const stop = stopped.bind(null, "agree");
 
   const prepared = preparedAt(worktree);
@@ -91,7 +91,7 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
   const digest = digestOf(found);
   if (expected && digest !== expected) return stop({ reason: "requirements-changed", detail: "Issue changed during agreement." });
   const changed = digest !== launch.issue_digest;
-  const updated = { ...stored, ...restrictions, issue_digest: digest };
+  const updated = { ...stored, ...restrictions, issue_digest: digest, ...(changed && verification ? { verification } : {}) };
   if (!updated.no_publish) {
     const last = lastPublicationOf(prepared);
     if (last && "reason" in last) return stop(last);

@@ -15,7 +15,7 @@ import * as state from "../skills/implement/scripts/launch-state.ts";
 import * as checks from "../skills/implement/scripts/check.ts";
 import * as capture from "../skills/implement/scripts/capture.ts";
 
-const launchModels = ["convergence", "budget", "session", "check", "usage", "resume", "capture", "stack", "restrictions", "ci", "pull"];
+const launchModels = ["verification", "convergence", "budget", "session", "check", "usage", "resume", "capture", "stack", "restrictions", "ci", "pull"];
 const models = ["boundaries", "holders", ...launchModels, "review"];
 const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === "--list") {
@@ -45,6 +45,13 @@ const table = (name: string, size: number) => {
   tables.delete(`[${name}]`);
   return rows;
 };
+
+if (enabled("verification")) {
+  const { joinDecision } = await import("../skills/implement/scripts/verification.ts");
+  const decisions = Array.from({ length: 16 }, (_, mask) => joinDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
+  assert.deepEqual(decisions, table("verification", 16));
+  console.log("verification: 16 join decisions agree with Lean");
+}
 
 const launch = { issue: 1, branch: "b", base: "base", base_branch: "main", repository: "a/b", issue_digest: "d" };
 if (enabled("check")) {

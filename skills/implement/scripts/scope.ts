@@ -73,6 +73,16 @@ const innermost = (functions: Match[], from: number, to: number): Lines[] => {
   });
 };
 
+const mergeRanges = (ranges: Lines[]): Lines[] => {
+  const merged: Lines[] = [];
+  for (const { line, end_line } of ranges.sort((a, b) => a.line - b.line)) {
+    const last = merged.at(-1);
+    if (last && line <= last.end_line + 1) last.end_line = Math.max(last.end_line, end_line);
+    else merged.push({ line, end_line });
+  }
+  return merged;
+};
+
 export const diffOf = (repo: string, base: string, tree: string) => {
   const args = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, tree];
   const diff = spawnSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: DIFF_BUFFER });
@@ -95,11 +105,11 @@ export const scopeOf = async (repo: string, base: string, tree: string, scan = s
   for (const [path, { lines, gaps }] of changed) {
     const own = functions.get(path) ?? [];
     own.sort((a, b) => a.byteOffset!.start - b.byteOffset!.start);
-    scope.set(path, [
+    scope.set(path, mergeRanges([
       ...lines.map((line) => ({ line, end_line: line })),
       ...lines.flatMap((line) => innermost(own, line, line)),
       ...gaps.flatMap((gap) => innermost(own, gap, gap + 1)),
-    ]);
+    ]));
   }
   return { scope };
 };

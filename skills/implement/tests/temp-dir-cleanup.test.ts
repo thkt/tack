@@ -20,7 +20,7 @@ for (const cwd of [".", "skills/implement"]) {
     try {
       const paths = Object.keys(launchCases).map(file => relative(cwd, `skills/implement/tests/${file}.test.ts`));
       const result = spawnSync(process.execPath, ["test", "--timeout=300000", "-t", `^(${Object.values(launchCases).join("|")})`, ...paths], {
-        cwd: join(REPO_ROOT, cwd), env: { ...process.env, TMPDIR: scratch }, encoding: "utf8",
+        cwd: join(REPO_ROOT, cwd), env: { ...process.env, TMPDIR: scratch, CLAUDECODE: undefined, AGENT: undefined, REPL_ID: undefined }, encoding: "utf8",
       });
       const output = result.stdout + result.stderr;
       assert.equal(result.status, 0, output);

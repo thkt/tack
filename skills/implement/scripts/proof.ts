@@ -95,8 +95,20 @@ const isWritableAt = (root: string, path: string): boolean => {
   return target === undefined || (!target.isSymbolicLink() && !target.isDirectory());
 };
 
-const testcasesOf = (xml: string): string[] =>
-  Array.from(xml.matchAll(/<testcase(?:\s+[\w:-]+="[^"]*")*\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g), (found) => found[0]);
+const TESTCASE = /<testcase((?:\s+[\w:-]+="[^"]*")*)\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g;
+
+const xmlText = (value: string) => value.replaceAll("&quot;", '"').replaceAll("&apos;", "'")
+  .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+export const testcasesOf = (xml: string, path?: string) =>
+  Array.from(xml.matchAll(TESTCASE))
+    .filter(found => !path || xmlText(/ file="([^"]*)"/.exec(found[1])?.[1] ?? "") === path)
+    .map(found => ({
+      name: xmlText(/ name="([^"]*)"/.exec(found[1])?.[1] ?? ""),
+      ...(/<error[\s/>]/.test(found[2] ?? "") && { error: true }),
+      skipped: /<skipped[\s/>]/.test(found[2] ?? ""),
+      failed: /<failure[\s/>]/.test(found[2] ?? ""),
+    }));
 
 const unrunnable = (reason: UnrunnableReason, output: string): Judgment => ({ verdict: "unrunnable", reason, output });
 
@@ -137,14 +149,16 @@ const judgeTest = async (work: string, root: string, path: string, content: stri
   const ran = await runGroup(["bun", "test", `./${path}`, `--timeout=${timeoutMs}`, "--coverage", "--coverage-reporter=lcov", `--coverage-dir=${work}`, "--reporter=junit", `--reporter-outfile=${xml}`], root, timeoutMs);
   if ("error" in ran) return unrunnable("no-testcase", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
-  const cases = testcasesOf(existsSync(xml) ? readFileSync(xml, "utf8") : "");
+  const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
+  const cases = testcasesOf(report);
   const lcov = join(work, "lcov.info");
   const lines = existsSync(lcov) ? readFileSync(lcov, "utf8").split("\n").filter(line => /^(SF|DA):/.test(line)) : [];
   const coverage = lines.length ? { coverage: lines } : { coverage_reason: "Bun provided no line coverage" };
-  const failures = assertionFailures(cases, path);
+  const failures = assertionFailures(report.match(TESTCASE) ?? [], path);
   const position = failures.length ? { failures } : { failures, failure_reason: "JUnit provided no matching assertion frame" };
-  if (cases.some((body) => /<failure[\s/>]/.test(body))) return { verdict: "fails", output: ran.output, ...position, ...coverage };
-  if (ran.code === 0 && cases.some((body) => !/<skipped[\s/>]/.test(body))) return { verdict: "passes", output: ran.output, ...coverage };
+  if (cases.some(item => item.error)) return unrunnable("error", ran.output);
+  if (cases.some(item => item.failed)) return { verdict: "fails", output: ran.output, ...position, ...coverage };
+  if (ran.code === 0 && cases.some(item => !item.skipped)) return { verdict: "passes", output: ran.output, ...coverage };
   return unrunnable("no-testcase", ran.output);
 };
 

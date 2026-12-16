@@ -612,6 +612,18 @@ end CI
 
 namespace Verification
 
+def resolve (doubts objections reconsidered tests : Bool) : String :=
+  if doubts || objections then
+    if reconsidered then "stop" else "reconsider"
+  else if tests then "accept" else if reconsidered then "missing" else "reconsider"
+
+theorem accept_iff (d o r t : Bool) :
+    resolve d o r t = "accept" ↔ ¬d ∧ ¬o ∧ t := by
+  cases d <;> cases o <;> cases r <;> cases t <;> decide
+
+theorem bounded (d o t : Bool) : resolve d o true t ≠ "reconsider" := by
+  cases d <;> cases o <;> cases t <;> decide
+
 def joinTests (current testsOnly present applicable : Bool) : String :=
   if !current then "stale" else if !testsOnly then "reject" else if present then "joined" else if applicable then "apply" else "conflict"
 
@@ -633,6 +645,9 @@ def main (models : List String) : IO Unit := do
     IO.println "[verification]"
     for mask in [:16] do
       IO.println (Verification.joinTests (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
+    IO.println "[resolution]"
+    for mask in [:16] do
+      IO.println (Verification.resolve (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
   if enabled "convergence" then
     IO.println "[review-order]"
     let mut histories : List (List Nat) := [[]]

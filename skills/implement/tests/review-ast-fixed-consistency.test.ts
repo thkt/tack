@@ -1,4 +1,4 @@
-import { evidenceOf } from "../scripts/evidence.ts";
+import { evidenceSeal } from "../scripts/evidence.ts";
 import { finding, missing, failed } from "./_evidence.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -18,7 +18,16 @@ for (const scoped of [true, false])
     const t = scoped
       ? { treatment: "in-scope" as const, quote_valid: false, current, base: current, in_scope: current.matches, out_of_scope: [] }
       : { treatment: "proven" as const, quote_valid: false, current, base: { verdict: "passes" as const, output: "ok", matches: [] } };
-    const a = evidenceOf(".", "HEAD", "HEAD", f, t);
+    const assessment = {
+      priority: "pending" as const,
+      confirmed: current.matches,
+      missing: ["implementation impact", "applicable obligation"],
+      question: "Does the matched syntax violate the agreement for " + f.condition + "?",
+      identity: null,
+      facts: { root: ".", tree: "HEAD", base: "HEAD", check: t },
+      specification: "",
+    };
+    const a = { ...assessment, seal: evidenceSeal(f, t, assessment) };
     const p = targetOf(key, "self", f, t, a);
     const r = { ...missing, verdict: "rejected", self: { findings: [f], treatments: [t] }, evidence: [{ key, ...a }], pending: [p] };
     const target = decisionTarget(".", {}, r),

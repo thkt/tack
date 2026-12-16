@@ -245,18 +245,3 @@ export function evidenceSeal(finding: unknown, check: unknown, entry: Record<str
   const { priority, confirmed, missing, question, identity, facts, specification } = entry;
   return sha256(JSON.stringify([finding, check, priority, confirmed, missing, question, identity, facts, specification]));
 }
-
-export function evidenceOf(root: string, tree: string, base: string, finding: Finding, check: Treated) {
-  if (finding.proof.kind !== "ast-grep" || check.current?.verdict !== "fails" || !check.current.matches?.length)
-    throw Error("Legacy syntax evidence needs a recorded match");
-  const assessment = {
-    priority: "pending" as const,
-    confirmed: check.current.matches,
-    missing: ["implementation impact", "applicable obligation"],
-    question: "Does the matched syntax violate the agreement for " + finding.condition + "?",
-    identity: null,
-    facts: { root, tree, base, check },
-    specification: check.quote_valid ? finding.quote : "",
-  };
-  return { ...assessment, seal: evidenceSeal(finding, check, assessment) };
-}

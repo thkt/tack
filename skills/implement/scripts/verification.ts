@@ -404,7 +404,8 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison })}`);
     };
     if (!changed || !changed.every(permitted) ||
         [original.session_id, comparison.session_id].includes(correction.session_id)) return { ...failed(dir, "Invalid correction scope or session."), rejected: correction };
-    state = { phase: "corrected", original, comparison, correction, changed, failures: [] };
+    const kept = changed.filter(path => git(["--literal-pathspecs", "ls-tree", correction.tree, "--", path], dir) !== "");
+    state = { phase: "corrected", original, comparison, correction, changed: kept, failures: [] };
     const problem = save(state);
     if (problem) return problem;
   }

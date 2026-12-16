@@ -18,6 +18,7 @@
     {
       "inputs": ["skills/implement/scripts/capture-runner.ts", "skills/implement/scripts/media.ts"],
       "tests": [
+        "skills/implement/tests/design-diff.test.ts",
         "skills/implement/tests/capture-adapter.test.ts",
         "skills/implement/tests/launch-capture.test.ts"
       ]

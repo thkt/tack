@@ -119,7 +119,7 @@ test("multi-digit ranges exclude hunk-like text and deleted files, even when no 
   git(dir, "rm", "-q", "gone.ts");
   const after = commitAll(dir, { "note.md": prefix + "@@ -1 +99 @@\n" + "new\n".repeat(10) }, "new");
   const result = await scopeOf(dir, before, after, async () => ({ verdict: "unrunnable", reason: "no-ast-grep", output: "" }));
-  assert.deepEqual(result, { scope: new Map([["note.md", Array.from({ length: 11 }, (_, i) => ({ line: i + 13, end_line: i + 13 }))]]) });
+  assert.deepEqual(result, { scope: new Map([["note.md", [{ line: 13, end_line: 23 }]]]) });
 });
 
 test("only JavaScript and TypeScript source extensions expand a changed boundary to the whole function", async () => {
@@ -172,6 +172,28 @@ test("adjacent functions sharing a changed line are both in scope, including a o
   }
 });
 
+test("scope keeps only merged line bounds for repeated functions, overlapping bodies and adjacent edits, preserving gaps", async () => {
+  const dir = initRepo("compact");
+  const files = (n: number) => ({
+    "compact.ts": [
+      "function first() {",
+      ...Array(32).fill(`  work(${n});`),
+      "} function second() {",
+      `  more(${n});`,
+      "}",
+      `after(${n});`,
+      "keep();",
+      `last(${n});`,
+      "",
+    ].join("\n"),
+  });
+  const before = commitAll(dir, files(1), "before");
+  const after = commitAll(dir, files(2), "after");
+  const result = await scopeOf(dir, before, after);
+  assert.ok("scope" in result);
+  assert.deepEqual(result.scope.get("compact.ts"), [{ line: 1, end_line: 37 }, { line: 39, end_line: 39 }]);
+});
+
 test("nested functions sharing an end position only include the inner body, regardless of scan order", async () => {
   const dir = initRepo("arrows");
   const arrows = (n: number) => ({ "arrows.ts": `const outer = () =>\n  () => {\n    keep();\n    return ${n};\n  };\n` });
@@ -183,7 +205,7 @@ test("nested functions sharing an end position only include the inner body, rega
     return scan;
   });
   assert.ok("scope" in result);
-  assert.deepEqual(result.scope.get("arrows.ts")?.map(r => [r.line, r.end_line]), [[4, 4], [2, 5]]);
+  assert.deepEqual(result.scope.get("arrows.ts"), [{ line: 2, end_line: 5 }]);
 });
 
 test("changing the last line of a nested function does not create a deletion gap in its parent", async () => {
@@ -193,7 +215,7 @@ test("changing the last line of a nested function does not create a deletion gap
   const after = commitAll(dir, files(";"), "after");
   const result = await scopeOf(dir, before, after);
   assert.ok("scope" in result);
-  assert.deepEqual(result.scope.get("inner.ts")?.map(r => [r.line, r.end_line]), [[5, 5], [3, 5]]);
+  assert.deepEqual(result.scope.get("inner.ts"), [{ line: 3, end_line: 5 }]);
 });
 
 const findingOf = (rule: string): Finding => ({

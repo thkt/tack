@@ -7,6 +7,7 @@ import {
   checkFailedPrompt,
   commitMessageOf,
   continuePrompt,
+  evaluationPrompt,
   promptFor,
   repairPrompt,
   rereadPrompt,
@@ -267,5 +268,14 @@ test("both reviewers revisit pending inputs without inheriting a conclusion or a
     assert.match(prompt, /end precedes start/);
     assert.match(prompt, /ranges.ts:5/);
     assert.doesNotMatch(prompt, /reverse everything|private question/);
+  }
+});
+
+test("both assessors reserve separation for resolving a prior duplicate or candidate", () => {
+  for (const side of ["self", "independent"]) {
+    const prompt = evaluationPrompt(side, {});
+    assert.match(prompt, /only when prior_duplicate exists or prior_candidates is nonempty/);
+    assert.match(prompt, /Never set both duplicate and separation/);
+    assert.match(prompt, /new cases without prior links, set separation to ""/);
   }
 });

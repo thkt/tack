@@ -279,3 +279,23 @@ test("both assessors reserve separation for resolving a prior duplicate or candi
     assert.match(prompt, /new cases without prior links, set separation to ""/);
   }
 });
+
+test("reconsideration references only unchanged reports in their original slots", () => {
+  const original = ["a", "b", "c"].map(key => ({ key, check: { output: key }, evidence: ["source"] }));
+  const cases = original.map((item, i) => ({
+    ...structuredClone(item), measurement: ["coverage"], token: "token-" + item.key,
+    check: i === 1 ? { output: "corrected" } : item.check,
+  }));
+  for (const side of ["self", "independent"]) {
+    const render = (phase: string, reports = cases) => {
+      const prompt = evaluationPrompt(side, { phase, original, cases: reports });
+      return JSON.parse(prompt.split("\nEVALUATION_INPUT\n")[1]);
+    };
+    const input = render("reconsider");
+    assert.deepEqual(input.cases, cases);
+    assert.deepEqual(input.original, [{ case_index: 0, key: "a" }, original[1], { case_index: 2, key: "c" }]);
+    assert.deepEqual(render("verification").original, original);
+    assert.deepEqual(render("reconsider", [cases[2], cases[1], cases[0]]).original, original);
+    assert.deepEqual(render("reconsider", cases.map(item => ({ ...item, evidence: ["changed"] }))).original, original);
+  }
+});

@@ -16,7 +16,7 @@ import * as checks from "../skills/implement/scripts/check.ts";
 import * as capture from "../skills/implement/scripts/capture.ts";
 
 const launchModels = ["verification", "convergence", "budget", "session", "check", "usage", "resume", "capture", "stack", "restrictions", "ci", "pull"];
-const models = ["boundaries", "holders", ...launchModels, "review"];
+const models = ["boundaries", "holders", ...launchModels, "review", "relations"];
 const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === "--list") {
   console.log(models.join("\n"));
@@ -24,6 +24,7 @@ if (args.length === 1 && args[0] === "--list") {
 }
 for (const name of args) assert.ok(models.includes(name), `Unknown model ${name}. Choose from ${models.join(", ")}`);
 const enabled = (name: string) => !args.length || args.includes(name);
+if (enabled("relations")) await import("./relations.ts");
 const lean = "+leanprover/lean4:v4.36.0";
 if (enabled("boundaries") || enabled("holders")) {
   execFileSync("lean", [lean, "proofs/Boundaries.lean"], { stdio: "inherit" });

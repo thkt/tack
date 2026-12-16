@@ -16,31 +16,45 @@ const carriedSeal = (recheck: unknown, { key, identity, facts }: Item) => digest
 
 const assessmentsOf = (record: Item) => [...items(record, "evidence"), ...items(record, "carried_evidence")];
 
-function monitoredOf(record: Item) {
-  return items(objectOf(record.panel) ?? {}, "monitored");
+export function relationsOf(record: Item) {
+  const links = new Map<unknown, { identity: unknown; depends_on: string[]; possible_duplicates: unknown[] }>();
+  for (const entry of [...items(record, "dependency_links"), ...assessmentsOf(record)]) {
+    links.set(entry.key, { identity: entry.identity || entry.key, depends_on: listOf(entry, "depends_on").map(String), possible_duplicates: listOf(entry, "possible_duplicates") });
+  }
+  const panel = objectOf(record.panel) ?? {};
+  const silent = new Set<unknown>();
+  for (const report of items(panel, "monitored")) {
+    silent.add(report.key);
+    links.set(report.key, { identity: objectOf(report.prior_duplicate)?.key ?? report.key, depends_on: listOf(report, "prior_dependencies").map(String), possible_duplicates: [] });
+  }
+  const stage = items(panel, "stages").at(-1);
+  if (stage) {
+    const votes = objectOf(stage.votes) ?? {};
+    items(stage, "cases").forEach((report, i) => {
+      const link = links.get(report.key);
+      if (!link) return;
+      const pair = SIDES.map(side => objectOf(listOf(votes, side)[i]) ?? {});
+      link.depends_on = [...new Set([...listOf(report, "prior_dependencies"), ...pair.flatMap(vote => listOf(vote, "depends_on"))].map(String))];
+      const leader = objectOf(report.prior_duplicate)?.key;
+      if (leader && silent.has(leader) && !pair.every(vote => vote.separation)) link.identity = leader;
+    });
+  }
+  const group = (key: unknown) => {
+    for (let i = 0; i < links.size; i++) {
+      const next = links.get(key)?.identity;
+      if (!next || next === key) break;
+      key = next;
+    }
+    return key;
+  };
+  return { links, group };
 }
 
 export function groupOf(record: Item) {
-  const groups = new Map(assessmentsOf(record).map(item => [item.key, item.identity || item.key]));
-  const stage = items(objectOf(record.panel) ?? {}, "stages").at(-1);
-  const silentGroups = new Map(monitoredOf(record).map(report => [report.key, objectOf(report.prior_duplicate)?.key ?? report.key]));
-  if (stage && silentGroups.size) {
-    const votes = objectOf(stage.votes) ?? {};
-    items(stage, "cases").forEach(({ key, prior_duplicate }, i) => {
-      const leader = objectOf(prior_duplicate)?.key;
-      if (leader && silentGroups.has(leader) && !SIDES.every(side => objectOf(listOf(votes, side)[i])?.separation))
-        silentGroups.set(key, leader);
-    });
-  }
-  return (key: unknown) => {
-    const identity = groups.get(key) ?? key;
-    const leader = silentGroups.get(identity);
-    return leader ? groups.get(leader) ?? leader : identity;
-  };
+  return relationsOf(record).group;
 }
 
-function sharesDecision(record: Item) {
-  const group = groupOf(record);
+function sharesDecision(record: Item, group = groupOf(record)) {
   const votes = new Map(assessmentsOf(record).map(item => [item.key, items(item, "confirmed") as unknown as Vote[]]));
   return (key: unknown, other: unknown) => {
     if (key === other) return true;
@@ -58,11 +72,11 @@ export function effective(record: Item) {
   const pending = items(record, "pending");
   const waived = new Map<unknown, Item>();
   const assessments = assessmentsOf(record);
-  const group = groupOf(record);
+  const { links, group } = relationsOf(record);
   for (const item of items(record, "evidence")) {
     if (item.inherited) waived.set(item.key, item);
   }
-  const shares = sharesDecision(record);
+  const shares = sharesDecision(record, group);
   for (const decision of items(record, "decisions")) {
     const { key, judgment } = decision;
     const targets = new Set([key, ...assessments.filter(other => shares(key, other.key)).map(other => other.key)]);
@@ -82,10 +96,13 @@ export function effective(record: Item) {
   const invalid = new Set(remaining.filter(entry => entry.unverified || items(entry, "confirmed").some(v => v.valid === false)).map(entry => group(entry.key)));
   const unverified = open.filter(item => passed.has(item.key) || invalid.has(group(item.key)));
   for (const item of unverified) blocked.add(group(item.key));
-  const edges: Item[] = [...remaining, ...items(record, "dependency_links"), ...monitoredOf(record).map(report => ({ key: report.key, depends_on: report.prior_dependencies }))];
+  const excluded = new Set(Array.from(waived.keys(), group));
   for (let size = -1; size !== blocked.size;) {
     size = blocked.size;
-    for (const entry of edges) if ([...listOf(entry, "depends_on"), ...listOf(entry, "possible_duplicates")].some(k => blocked.has(group(k)))) blocked.add(group(entry.key));
+    for (const [key, link] of links) {
+      if (excluded.has(group(key))) continue;
+      if ([...link.depends_on, ...link.possible_duplicates].some(k => blocked.has(group(k)))) blocked.add(group(key));
+    }
   }
   return {
     required: open,
@@ -456,17 +473,10 @@ export function tracked(last: Item | null, issue: string, history: unknown[] = [
   const stage = panel?.stages.at(-1);
   const reports = stage?.cases ?? [];
   const entries = [...previous.required, ...(same ? previous.pending : [])];
-  const group = groupOf(last);
-  const dependencies = new Map<unknown, string[]>();
-  if (same) {
-    for (const report of panel?.monitored ?? []) dependencies.set(report.key, report.prior_dependencies ?? []);
-    for (const entry of assessmentsOf(last)) dependencies.set(entry.key, listOf(entry, "depends_on").map(String));
-    stage?.cases.forEach((report, i) => {
-      const direct = [...(report.prior_dependencies ?? []), ...SIDES.flatMap(side => stage.votes[side][i].depends_on)];
-      dependencies.set(report.key, [...new Set(direct)]);
-    });
-  }
-  const dependenciesOf = (key: unknown) => (dependencies.get(key) ?? []).filter(target => target !== key && !previous.waived.has(target));
+  const { links, group } = relationsOf(last);
+  const dependenciesOf = (key: unknown) => same
+    ? (links.get(key)?.depends_on ?? []).filter(target => target !== key && !previous.waived.has(target))
+    : [];
   const votes = stage?.votes.self ?? [];
   const leaders = new Map<unknown, string>();
   const duplicateOf = (key: string) => {
@@ -591,12 +601,18 @@ export function project(panel: Panel, history: unknown[], record: Item) {
   const watches = panel.watch_results ? [...(panel.monitored ?? []), ...(last?.cases ?? [])].flatMap(({ origin, key, check }) =>
     origin === "watch" && check.current ? [{ key, state: "watch" as const, current: check.current }] : []) : [];
   const previous = objectOf(history.at(-1));
-  const present = new Set([...silent, ...expected.map(item => item.key)]);
-  const links = previous?.issue_digest === issue
-    ? [...items(previous, "dependency_links"), ...assessmentsOf(previous)]
-      .filter(entry => !present.has(String(entry.key)) && listOf(entry, "depends_on").length)
-      .map(({ key, depends_on }) => ({ key, depends_on }))
-    : [];
+  const present = new Set(trackedCases.map(item => item.key));
+  const links = [];
+  if (previous?.issue_digest === issue) {
+    const prior = relationsOf(previous);
+    const leaders = new Map<unknown, unknown>();
+    for (const key of present) leaders.getOrInsert(prior.group(key), key);
+    for (const [key, { depends_on }] of prior.links) {
+      if (present.has(String(key))) continue;
+      const identity = leaders.get(prior.group(key)) ?? prior.group(key);
+      if (key !== identity || depends_on.length) links.push({ key, depends_on, ...(key !== identity ? { identity } : {}) });
+    }
+  }
   const relations = links.length ? { dependency_links: links } : {};
   if (!expected.length && !stages.length && silent.size) return { ...relations, required: [], rechecks: watches, verdict: "accepted" };
   if (first.phase !== "initial" || expected.length !== first.cases.length ||
@@ -709,6 +725,6 @@ export function project(panel: Panel, history: unknown[], record: Item) {
     } else required.push(target);
   }
   const result = { ...relations, evidence, required, pending, rechecks: [...rechecks, ...watches] };
-  const active = effective(result);
+  const active = effective({ ...result, panel });
   return { ...result, verdict: active.required.length || active.pending.length ? "rejected" : "accepted" };
 }

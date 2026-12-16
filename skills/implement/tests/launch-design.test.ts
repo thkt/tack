@@ -17,7 +17,8 @@ const scene = {
   state: "open", viewport: { width: 100, height: 100 }, actions: "Open card", origins: [], publish: true,
   targets: [target, { ...target, id: "label", selector: "#card" }],
 };
-const body = (scenes: unknown) => ISSUE_REPLY.body + "\n\n## 必要媒体\n\n```design\n" + JSON.stringify(scenes) + "\n```";
+const designBlock = (scenes: unknown) => "\n\n```design\n" + JSON.stringify(scenes) + "\n```";
+const body = (scenes: unknown) => ISSUE_REPLY.body + designBlock(scenes);
 const live = { skip: !existsSync(chromium.executablePath()) };
 const env = { LAUNCH_CAPTURE_ADAPTER: "" };
 const execute = (f: Fixture) => runLaunch(f, {}, env);
@@ -50,10 +51,18 @@ function setup(source: string, scenes: Scene[] = [scene]) {
   return f;
 }
 
-test("only a design block in 必要媒体 opts in, and states and targets must be unique", () => {
+test("a design block opts in regardless of heading", () => {
+  const block = designBlock([scene]);
+  assert.deepEqual(designOf(block), [scene]);
+  assert.deepEqual(designOf("## 検証" + block), [scene]);
+  assert.deepEqual(designOf("## 必要媒体" + block), [scene]);
   assert.equal(designOf("## 必要媒体\n- screenshot"), undefined);
-  assert.equal(designOf(body([scene]).replace("必要媒体", "検証")), undefined);
-  assert.deepEqual(designOf(body([scene])), [scene]);
+  assert.equal(designOf("````md" + block + "\n````"), undefined);
+  assert.throws(() => designOf(block + "\n## 検証" + block));
+  assert.throws(() => designOf(block.slice(0, -3)));
+});
+
+test("design scenes and targets must be valid and unique", () => {
   assert.throws(() => designOf(body([scene, scene])));
   assert.throws(() => designOf(body([{ ...scene, targets: [{ ...target, reference: "notes.txt" }] }])));
   assert.throws(() => designOf(body([{ ...scene, targets: [{ ...target, externalSource: {} }] }])));

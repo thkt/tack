@@ -14,7 +14,7 @@ description: 合意済みの GitHub Issue を実装し、検証・レビュー�
 
 ## デザイン比較
 
-見本 PNG が提供された GUI 実装で、Issue の「必要媒体」に `design` がある場合だけ比較する。`--capture` は追加しない。
+見本 PNG が提供された GUI 実装で、Issue 本文に `design` コードブロックがある場合だけ比較する。`--capture` は追加しない。
 
 1. `capture_script` が返ったら、同じ階層の `design/` に合意した見本 PNG を置く。
 2. `capture_script` に `export default async function ({ page, state, viewport, actions }) { … }` を書く。渡された `page` でログインや hover などの操作を再現し、描画を待つ。撮影と判定はランナーが行う。認証情報は保存せず、許可外の通信が必要なら止める。比較資料を PR に添付しない。

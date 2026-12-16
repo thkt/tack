@@ -56,17 +56,15 @@ function validateScene({ state, viewport, actions, origins, publish, targets }: 
 
 export function designOf(body: string): Scene[] | undefined {
   const lines = body.split(/\r?\n/);
-  let media = false;
   let scenes: Scene[] | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^ {0,3}#{1,2}(?:\s|$)/.test(line)) media = /^ {0,3}##\s+必要媒体(?:\s+#+)?\s*$/.test(line);
     const close = closingFenceOf(line);
     if (!close) continue;
     const start = ++i;
     while (i < lines.length && !close.test(lines[i])) i++;
-    if (!media || !/^(`{3,}|~{3,})\s*design\s*$/.test(line.trim())) continue;
-    if (scenes || i === lines.length) throw Error("Expected one closed design block under 必要媒体");
+    if (!/^(`{3,}|~{3,})\s*design\s*$/.test(line.trim())) continue;
+    if (scenes || i === lines.length) throw Error("Expected one closed design block");
     scenes = JSON.parse(lines.slice(start, i).join("\n"));
     if (!Array.isArray(scenes) || !scenes.length) throw Error("Missing design scenes");
     scenes.forEach(validateScene);

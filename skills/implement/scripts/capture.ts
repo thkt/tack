@@ -226,7 +226,7 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   const { script, digest } = state;
   if (launch.design) {
     if (!screenChanged(prepared, tree)) {
-      return stop({ reason: "design-no-screen", detail: "No GUI change could be confirmed for the agreed design.",
+      return stop({ reason: "design-no-screen", detail: "No web UI change could be confirmed for the agreed design.",
         next: guide("scoping", designGuide) });
     }
     const agreed = agreedIssueOf(launch, worktree);

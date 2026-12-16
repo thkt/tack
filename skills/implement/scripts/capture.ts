@@ -1,12 +1,12 @@
 /// <reference types="node" />
 import { spawn } from "node:child_process";
 import { copyFileSync, lstatSync, mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { designReport, screenName, startDesign, type Scene } from "./design-plan.ts";
 import { readJson, treeHash } from "../../_lib/gate_record.ts";
 import { isCaptureMedia } from "./media.ts";
 import { endGroup } from "./claude-child.ts";
-import { agreedIssueOf, holding, implementedAt, isPositiveSafeInteger, lastOf, listOf, notDoneOf, worktreeStateOf, objectOf, type Prepared, type Problem, type Result, runQuiet, guide, resumeWith, stopped, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
+import { agreedIssueOf, holding, implementedAt, isPositiveSafeInteger, lastOf, listOf, notDoneOf, worktreeStateOf, objectOf, type Launch, type Prepared, type Problem, type Result, runQuiet, guide, resumeWith, stopped, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
 
 const showChanges = guide("ask", "撮影中に変わった worktree または撮影スクリプトの差分を示し、判断を待つ。");
 const retryCapture = (worktree: string) => resumeWith(worktree, "detail と、あれば last_capture.log_tail を読む。担当 AI が撮影スクリプトと tack の Chromium を確認し、原因解消後に再開する。");
@@ -19,6 +19,15 @@ type CaptureState =
   | { decision: "reused"; passed: Record<string, unknown>; media: ReturnType<typeof verifiedCapture> }
   | { decision: "not_required" }
   | { decision: "execute"; script: string; digest: string | null; failed: Record<string, unknown> | null; invalid?: string };
+
+export const captureScript = (dir: string, launch: Launch) => join(dir, launch.design ? "design-capture.ts" : "capture.ts");
+
+const screenExtensions = new Set([".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".sass", ".less"]);
+
+function screenChanged({ gate, launch }: Prepared, tree: string) {
+  const diff = runQuiet("git", ["diff", "--no-renames", "--name-only", "-z", launch.base, tree, "--"], gate.root);
+  return diff.status === 0 ? diff.stdout.split("\0").some(path => screenExtensions.has(extname(path))) : undefined;
+}
 
 const captureFiles = (output: string, data?: Map<string, Buffer>, design?: Scene[]) => {
   if (!lstatSync(output).isDirectory()) throw Error("Invalid capture directory");
@@ -78,14 +87,14 @@ export const designFixes = (stored: Record<string, unknown>) => {
   return typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : 3;
 };
 
-export const captureStateOf = ({ gate, stored, launch }: Prepared, tree: string): CaptureState => {
+export const captureStateOf = (prepared: Prepared, tree: string): CaptureState => {
+  const { gate, stored, launch } = prepared;
   const last = lastOf(stored, "captures");
-  const script = join(gate.dir, "capture.ts");
+  const script = captureScript(gate.dir, launch);
   const digest = scriptDigest(script);
-  if (!launch.design && !launch.capture_required && !last && !lstatSync(script, { throwIfNoEntry: false })) {
-    const diff = runQuiet("git", ["diff", "--no-renames", "--name-only", "-z", launch.base, tree, "--"], gate.root);
-    const screen = /\.(tsx|jsx|vue|svelte|astro|html|css|scss|sass|less)$/;
-    if (diff.status === 0 && !diff.stdout.split("\0").some(path => screen.test(path))) return { decision: "not_required" };
+  if (!launch.design && !launch.capture_required && (!last || last.design) &&
+      !lstatSync(script, { throwIfNoEntry: false }) && screenChanged(prepared, tree) === false) {
+    return { decision: "not_required" };
   }
   const same = last?.tree === tree && last.script_digest === digest && last.issue_digest === launch.issue_digest;
   if (same && digest && launch.design && (last.outcome === "passed" || last.outcome === "exceeded")) {
@@ -214,11 +223,15 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   if (decision === "not_required") return result;
   if (decision === "reused") return { ...result, n: state.passed.n };
   const { script, digest } = state;
-  if (!digest) return stop({ reason: "capture-unavailable", next: resumeWith(worktree, "担当 AI が指定パスに撮影スクリプトを書いてから再開する。"), detail: `Cannot read the harness script ${script} as a regular file.` });
   if (launch.design) {
+    if (!screenChanged(prepared, tree)) {
+      return stop({ reason: "design-no-screen", detail: "No GUI change could be confirmed for the agreed design.",
+        next: guide("scoping", "変更した画面と見本を確認する。画面変更がなければ比較指定を見直す。") });
+    }
     const agreed = agreedIssueOf(launch, worktree);
     if ("reason" in agreed) return stop(agreed);
   }
+  if (!digest) return stop({ reason: "capture-unavailable", next: resumeWith(worktree, "担当 AI が指定パスに撮影スクリプトを書いてから再開する。"), detail: `Cannot read the harness script ${script} as a regular file.` });
   const adapter = process.env.LAUNCH_CAPTURE_ADAPTER || ADAPTER;
   if (!statSync(adapter, { throwIfNoEntry: false })?.isFile()) return stop({ reason: "capture-unavailable", next: retryCapture(worktree), detail: `Missing adapter: ${adapter}` });
   const captures = listOf(stored, "captures");
@@ -241,7 +254,7 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   if ("error" in shot) return stop({ reason: "capture-unavailable", next: retryCapture(worktree), detail: shot.error });
   const exitCode = shot.timedOut ? null : shot.code;
   const record = (outcome: string, extra: Record<string, unknown> = {}) => {
-    const entry = { n, tree, output, script_digest: digest, issue_digest: launch.issue_digest, outcome, exit_code: exitCode, ...extra, at: new Date().toISOString() };
+    const entry = { n, tree, output, ...(launch.design && { design: true }), script_digest: digest, issue_digest: launch.issue_digest, outcome, exit_code: exitCode, ...extra, at: new Date().toISOString() };
     writeLaunch(launchPath, { ...stored, captures: [...captures, entry] });
   };
   const stopAfterStart = (outcome: string, problem: Problem) => {

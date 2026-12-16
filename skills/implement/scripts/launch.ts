@@ -8,8 +8,8 @@ import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import { objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
-import { designOf, fingerprint } from "./design-plan.ts";
-import { capture, endCommands } from "./capture.ts";
+import { fingerprint } from "./design-plan.ts";
+import { capture, captureScript, endCommands } from "./capture.ts";
 import { fetchBase, checkDetailsOf, remoteRepository, runnerOf } from "../../_lib/repository.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
 import { continueWork, implement, inspect, repair, review, reviewOrderProblem, runFields, runRounds } from "./rounds.ts";
@@ -108,11 +108,7 @@ const planOf = ({ repo, issue, description }: PrepareCall): Plan | Result => {
   if ("reason" in target) return prepareStop(issue, target);
   const branch = `${type}/${issue}-${words}`;
   const worktree = worktreeOf(repo, issue);
-  try {
-    return { repository, baseBranch: target.defaultBranch, branch, worktree, issueDigest: digestOf(found), design: designOf(String(found.body)) };
-  } catch (error) {
-    return prepareStop(issue, { reason: "invalid-design", detail: String(error) });
-  }
+  return { repository, baseBranch: target.defaultBranch, branch, worktree, issueDigest: digestOf(found), design: opened.design };
 };
 
 export const preflight = (directory: string): Result => {
@@ -166,9 +162,9 @@ export const prepare = (call: PrepareCall, expected?: { repository: string; issu
   const gate = gateLocation(worktree);
   if (gate === null) return prepareStop(issue, { reason: "worktree-failed", next: keepWorktree, detail: `git could not locate the record directory of ${worktree}. ${kept}` });
   mkdirSync(gate.dir, { recursive: true });
-  const launch: Launch = { ...call.restrictions, ...(plan.design && { design: plan.design, design_digest: fingerprint(plan.design), capture_required: true }), issue, repository, branch, base, base_branch: baseBranch, issue_digest: issueDigest };
+  const launch: Launch = { ...call.restrictions, ...(plan.design && { design: plan.design, design_digest: fingerprint(plan.design) }), issue, repository, branch, base, base_branch: baseBranch, issue_digest: issueDigest };
   writeLaunch(join(gate.dir, LAUNCH_FILE), { ...launch, verification: expected?.verification });
-  return { action: "prepare", ok: true, issue, branch, worktree, base, ...(launch.capture_required ? { capture_script: join(gate.dir, "capture.ts") } : {}) };
+  return { action: "prepare", ok: true, issue, branch, worktree, base, ...(launch.design || launch.capture_required ? { capture_script: captureScript(gate.dir, launch) } : {}) };
 };
 
 const recovery: Record<Recovery, (call: WorktreeCall) => Result | Promise<Result>> = {
@@ -243,11 +239,6 @@ const start = ([input, ...options]: string[]): Result | null => {
   if ("reason" in opened) return stopped("start", opened);
   const { title, body, comments, url } = opened.found;
   if (!Array.isArray(comments)) return stopped("start", { reason: "issue-unreadable", detail: "Missing Issue comments." });
-  try {
-    designOf(String(body));
-  } catch (error) {
-    return stopped("start", { reason: "invalid-design", detail: String(error), next: guide("scoping", "必要媒体の design を確認する。") });
-  }
   const worktree = worktreeOf(repo, issue);
   const existing = currentWorktree(worktree);
   if (existsSync(worktree) && (!existing || existing.launch.repository !== repository || existing.launch.issue !== issue)) return mismatch();
@@ -258,7 +249,7 @@ const start = ([input, ...options]: string[]): Result | null => {
   const instruction = [
     "題・本文・コメントと検証方法を照合する。調査仮説は実装担当だけに渡り、期待値には使わない。検証担当の初回入力は合意確認後の verification だけ。コメントだけの決定や未合意、矛盾、要求変更は根拠を示して /scoping へ戻す。",
     "担当分を公開前・公開後・マージ後に分ける。必須のローカル検査が check: null で準備も合意外なら /scoping へ戻す。ローカル検査が必須なら --require-check を追加。CI だけで検証する条件は check: null でも戻さない。",
-    "画面変更か必要媒体があれば --capture を追加。",
+    opened.design ? "GUI 実装と提供された見本を確認する。design 指定で撮影するため --capture は不要。" : "画面変更か必要媒体があれば --capture を追加。",
     existing?.launch.no_publish && !limits.length && "公開禁止の解除を明示的に依頼された場合だけ --allow-publish を追加。",
     !existing && !descriptionOf(title) && "--description に小文字の英単語 2〜4 語をハイフンで結んで渡す。",
   ].filter(Boolean).join("");
@@ -349,7 +340,6 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     const plan = start([issue, "--repo", join(worktree, "../../.."), ...limits]);
     if (!plan?.ok) return plan;
     if (plan.worktree !== worktree || plan.confirmation !== flags[mode]) return mismatch();
-    if (designOf(String(plan.body))) restrictions.capture_required = true;
     if (plan.existing) {
       agreement = plan;
     } else {
@@ -364,7 +354,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
   const dir = gateDirOf(worktree);
   if (!dir) return mismatch();
   const advance = async (): Promise<Result> => {
-    const prepared = currentWorktree(worktree);
+    let prepared = currentWorktree(worktree);
     if (!prepared) return mismatch();
     if (mode === "--inspect") return publishable(call);
     if (mode === "--recover") {
@@ -390,10 +380,12 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
       if (agreement.state_digest !== confirmation(prepared.stored)) return mismatch();
       const agreed = agree(call, String(agreement.issue_digest), agreement.verification);
       if (!agreed.ok) return agreed;
+      prepared = currentWorktree(worktree);
+      if (!prepared) return mismatch();
     }
-    const script = join(dir, "capture.ts");
-    if (restrictions.capture_required || (prepared.launch.capture_required && !existsSync(script))) {
-      const design = (agreement ? designOf(String(agreement.body)) : prepared.launch.design);
+    const { design, capture_required } = prepared.launch;
+    const script = captureScript(dir, prepared.launch);
+    if (restrictions.capture_required || (design && mode === "--agree") || ((design || capture_required) && !existsSync(script))) {
       const instruction = design
         ? "capture_script と同じディレクトリの design/ に合意した見本 PNG とノード JSON を置く。capture_script の export default async function ({ page, state, viewport, actions }) で指定状態を再現し描画を待つ。撮影・判定はランナーが行う。許可外通信、認証情報の記録、比較資料の公開は禁止。"
         : "capture_script に export default async function ({ browser, output }) { … } を書く。tack の Chromium で worktree のアプリを開き、合意した幅・操作・表示を確かめ、媒体を output 直下に保存する。サーバーは finally で止め、対象 repo に撮影用の依存・設定・媒体を足さない。";

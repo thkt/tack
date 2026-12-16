@@ -22,6 +22,7 @@ const live = { skip: !existsSync(chromium.executablePath()) };
 const env = { LAUNCH_CAPTURE_ADAPTER: "" };
 const execute = (f: Fixture) => runLaunch(f, {}, env);
 const assets = (f: Fixture) => join(dirname(launchPathOf(f)), "design");
+const planDesign = (f: Fixture, source: string) => writeFileSync(join(dirname(launchPathOf(f)), "design-capture.ts"), source);
 const stored = (f: Fixture) => launchRecord(worktreeOf(f));
 const last = (f: Fixture) => (stored(f).captures as { output: string; outcome: string }[]).at(-1)!;
 
@@ -41,11 +42,11 @@ function setup(source: string, scenes: Scene[] = [scene]) {
   const f = fixture();
   fakeGh(f, { ...ISSUE_REPLY, body: body(scenes) });
   assertSucceeded(prepare(f, { restrictions: { no_publish: true } }));
-  planCapture(f, source);
+  planDesign(f, source);
   mkdirSync(assets(f));
   writeFileSync(join(assets(f), "card.png"), image(20));
   writeFileSync(join(assets(f), "nodes.json"), JSON.stringify({ version: "v1", nodes: { "1:2": { x: 20, y: 20, width: 20, height: 20 } } }));
-  const files = { "package.json": JSON.stringify({ scripts: { "check:feedback": "echo checked" } }), "bun.lock": "{}" };
+  const files = { "screen.html": "<div></div>", "package.json": JSON.stringify({ scripts: { "check:feedback": "echo checked" } }), "bun.lock": "{}" };
   fakeRounds(f, { implement: [{ ...IMPLEMENTED, files }], continue: [{ ...REPAIRED, files: { "fixed.txt": "done" } }, REPAIRED, REPAIRED], ...CLEAN_REVIEWS });
   return f;
 }
@@ -55,6 +56,7 @@ test("only a design block in 必要媒体 opts in, and states and targets must b
   assert.equal(designOf(body([scene]).replace("必要媒体", "検証")), undefined);
   assert.deepEqual(designOf(body([scene])), [scene]);
   assert.throws(() => designOf(body([scene, scene])));
+  assert.throws(() => designOf(body([{ ...scene, targets: [{ ...target, reference: "notes.txt" }] }])));
   assert.throws(() => designOf(body([{ ...scene, targets: [{ ...target, threshold: 2 }] }])));
   assert.throws(() => designOf(body([{ ...scene, targets: [{ ...target, exclude: [{}] }] }])));
   assert.throws(() => designOf(body([{ ...scene, targets: [target, target] }])));
@@ -99,7 +101,7 @@ test("a missing target takes priority over excess and recovery remeasures", live
   assert.match(String(assertStopped(execute(f), "design-unavailable").detail), /label/);
   assert.equal(stored(f).design_fixes, undefined);
   assert.equal(stored(f).reviews, undefined);
-  planCapture(f, script("20"));
+  planDesign(f, script("20"));
   assert.equal(assertSucceeded(execute(f)).verdict, "accepted");
 });
 
@@ -107,7 +109,7 @@ test("three completed repairs survive resume and a capture failure consumes none
   const f = setup('export default async ({page}) => page.goto("https://denied.invalid/")');
   assert.match(String(assertStopped(execute(f), "design-unavailable").detail), /denied.invalid/);
   assert.equal(stored(f).design_fixes, undefined);
-  planCapture(f, script("23"));
+  planDesign(f, script("23"));
   assert.match(String(assertStopped(execute(f), "design-limit").detail), /layoutError/);
   assertStopped(execute(f), "design-limit");
   assert.equal(stored(f).design_fixes, 3);
@@ -124,7 +126,7 @@ test("ordinary local capture still uses browser and output without design inputs
     await page.setContent("<button>Open</button>");
     await page.screenshot({ path: output + "/ordinary.png" });
   }`);
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, { implement: [{ ...IMPLEMENTED, files: { "screen.html": "<div></div>" } }], ...CLEAN_REVIEWS });
   assert.equal(assertSucceeded(execute(f)).verdict, "accepted");
   assert.deepEqual(readdirSync(last(f).output), ["ordinary.png"]);
   assert.equal(existsSync(last(f).output + "-design"), false);
@@ -136,11 +138,11 @@ test("start and agreement enable comparison without --capture, with no publicati
   const args = (result: Record<string, unknown>) => (result.next as { args: string[] }).args;
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
   const pause = assertSucceeded(run(f, args(plan)));
-  assert.match(String(pause.capture_script), /capture.ts$/);
-  planCapture(f, script("20"));
+  assert.equal(pause.capture_script, join(dirname(launchPathOf(f)), "design-capture.ts"));
+  planDesign(f, script("20"));
   mkdirSync(assets(f));
   writeFileSync(join(assets(f), "card.png"), image(20));
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, { implement: [{ ...IMPLEMENTED, files: { "screen.html": "<div></div>" } }], ...CLEAN_REVIEWS });
   const result = assertSucceeded(run(f, args(pause), env));
   assert.equal(result.verdict, "accepted");
   assert.equal(result.body, undefined);
@@ -182,11 +184,11 @@ test("draft body uses only approved media and refuses changed evidence", () => {
   const f = fixture();
   fakeGh(f, { ...ISSUE_REPLY, body: body([scene]) });
   assertSucceeded(prepare(f));
-  planCapture(f);
+  planDesign(f, script("20"));
   mkdirSync(assets(f));
   writeFileSync(join(assets(f), "card.png"), image(20));
   writeFileSync(join(assets(f), "nodes.json"), JSON.stringify({ version: "v1", nodes: { "1:2": { x: 20, y: 20, width: 20, height: 20 } } }));
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, { implement: [{ ...IMPLEMENTED, files: { "screen.html": "<div></div>" } }], ...CLEAN_REVIEWS });
   adapter(f, "pass");
   assert.equal(assertSucceeded(runLaunch(f)).verdict, "accepted");
   const draft = bodyText(f);
@@ -200,4 +202,37 @@ test("draft body uses only approved media and refuses changed evidence", () => {
   writeFileSync(join(assets(f), "card.png"), image(22));
   assertStopped(writeBody(f), "not-accepted");
   assert.equal(originBranchOf(f), null);
+});
+
+test("a design agreement cannot start comparison or review for a CLI-only change", () => {
+  const f = setup(script("20"));
+  fakeRounds(f, { implement: [{ ...IMPLEMENTED, files: { "cli.ts": "export {}" } }], ...CLEAN_REVIEWS });
+  adapter(f, "pass");
+  assertStopped(runLaunch(f), "design-no-screen");
+  assert.equal(stored(f).captures, undefined);
+  assert.equal(stored(f).reviews, undefined);
+});
+
+test("withdrawing design leaves CLI work free of old capture requirements and scripts", () => {
+  const f = setup(script("20"));
+  fakeGh(f, ISSUE_REPLY);
+  assertSucceeded(run(f, { action: "agree", worktree: worktreeOf(f) }));
+  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  const result = assertSucceeded(runLaunch(f));
+  assert.equal(result.verdict, "accepted");
+  assert.equal(stored(f).captures, undefined);
+});
+
+test("missing design references stop a screen change before browser launch", () => {
+  const f = setup(script("20"), [{ ...scene, targets: [{ ...target, reference: "missing.png" }] }]);
+  assert.match(String(assertStopped(runLaunch(f), "design-unavailable").detail), /missing.png/);
+  assert.equal(stored(f).captures, undefined);
+});
+
+test("a renamed text file cannot serve as a design PNG", () => {
+  const f = setup(script("20"));
+  writeFileSync(join(assets(f), "card.png"), "this is not a PNG file");
+  adapter(f, "pass");
+  assert.match(String(assertStopped(runLaunch(f), "design-unavailable").detail), /Invalid reference PNG/);
+  assert.equal(stored(f).captures, undefined);
 });

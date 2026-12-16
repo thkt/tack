@@ -14,7 +14,7 @@ import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, c
 import { capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkRecordProblem, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
 import { designContext, screenName } from "./design-plan.ts";
-import { capture, captureStateOf, designFixes } from "./capture.ts";
+import { capture, captureScript, captureStateOf, designFixes } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
 import { citedTextOf, investigationsOf } from "../../_lib/issue.ts";
 import { basisOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
@@ -538,7 +538,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   let captured;
   if (state.decision === "reused") {
     const { output, names } = state.media;
-    const script = join(gate.dir, "capture.ts");
+    const script = captureScript(gate.dir, launch);
     captured = launch.design
       ? capturedParagraph(output + "-design", launch.design.map(screenName), script)
       : capturedParagraph(output, names, script);
@@ -1133,7 +1133,7 @@ export const inspect = ({ worktree, runId }: WorktreeCall): Result => {
     ...checkEvidenceOf(stored),
     check_required: launch.check_required ?? false,
     no_publish: launch.no_publish ?? false,
-    capture_script: join(prepared.gate.dir, "capture.ts"),
+    capture_script: captureScript(prepared.gate.dir, prepared.launch),
     report: reportFieldOf(reply),
     verdicts: reviews.map(review => objectOf(review)?.verdict ?? null),
   };

@@ -2,7 +2,8 @@ import { hash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closingFenceOf } from "../../_lib/issue.ts";
-import type { Target, compareDesign } from "./design-diff.ts";
+import { isCaptureMedia } from "./media.ts";
+import type { Rect, Target, compareDesign } from "./design-diff.ts";
 
 export const designContext = "The coordinator provides references outside the checkout. Compare the entire viewport screenshot with the entire reference. cssWidth is the full reference width in CSS pixels. The selector identifies an element for layout measurement, never a crop. publish controls PR attachments only.";
 
@@ -25,6 +26,38 @@ const text = (value: unknown) => typeof value === "string" && value.trim().lengt
 export const screenName = ({ state, viewport }: Pick<Scene, "state" | "viewport">) => `${state}-${viewport.width}.png`;
 export const fingerprint = (value: unknown) => hash("sha256", JSON.stringify(value));
 
+export const validRect = (r: Rect) => r && [r.x, r.y, r.width, r.height].every(Number.isFinite)
+  && r.width > 0 && r.height > 0;
+
+export const limitsOf = ({ layoutTolerance = 1, threshold = 0.02 }: Pick<Target, "layoutTolerance" | "threshold">) =>
+  ({ layoutTolerance, threshold });
+
+export const designStatus = (layoutError: number, diffRatio: number, limits: ReturnType<typeof limitsOf>) =>
+  layoutError <= limits.layoutTolerance && diffRatio <= limits.threshold ? "pass" : "exceeded";
+
+function validTarget(target: Input) {
+  const { id, reference, selector, version, cssWidth, figma, exclude = [] } = target;
+  const { layoutTolerance, threshold } = limitsOf(target);
+  return [id, selector, version].every(text) && name(reference) && reference.toLowerCase().endsWith(".png")
+    && [cssWidth, layoutTolerance, threshold].every(Number.isFinite) && cssWidth > 0
+    && layoutTolerance >= 0 && threshold >= 0 && threshold <= 1
+    && Array.isArray(exclude) && exclude.every(validRect)
+    && (figma === undefined || (name(figma?.nodes) && text(figma.url) && text(figma.nodeId)));
+}
+
+function validOrigin(origin: string) {
+  const url = URL.parse(origin);
+  return url !== null && url.origin === origin && ["http:", "https:", "ws:", "wss:"].includes(url.protocol);
+}
+
+function validateScene({ state, viewport, actions, origins, publish, targets }: Scene) {
+  if (!name(state) || ![viewport?.width, viewport?.height].every(n => Number.isSafeInteger(n) && n > 0)
+    || !text(actions) || typeof publish !== "boolean") throw Error("Invalid design scene");
+  if (!Array.isArray(origins) || !origins.every(validOrigin)) throw Error("Invalid origins in " + state);
+  if (!Array.isArray(targets) || !targets.length || !targets.every(validTarget)
+    || new Set(targets.map(t => t.id)).size !== targets.length) throw Error("Invalid or duplicate design target in " + state);
+}
+
 export function designOf(body: string): Scene[] | undefined {
   const lines = body.split(/\r?\n/);
   let media = false;
@@ -40,27 +73,8 @@ export function designOf(body: string): Scene[] | undefined {
     if (scenes || i === lines.length) throw Error("Expected one closed design block under 必要媒体");
     scenes = JSON.parse(lines.slice(start, i).join("\n"));
     if (!Array.isArray(scenes) || !scenes.length) throw Error("Missing design scenes");
-    const names = new Set<string>();
-    for (const scene of scenes) {
-      const { state, viewport, actions, origins, publish, targets } = scene;
-      if (!name(state) || ![viewport?.width, viewport?.height].every(n => Number.isSafeInteger(n) && n > 0)
-        || !text(actions) || typeof publish !== "boolean" || !Array.isArray(origins)
-        || !origins.every(origin => /^(https?|wss?):\/\//.test(origin) && new URL(origin).origin === origin)
-        || !Array.isArray(targets) || !targets.length || names.has(screenName(scene))) throw Error("Invalid or duplicate design scene");
-      names.add(screenName(scene));
-      const ids = new Set<string>();
-      for (const target of targets) {
-        const { id, reference, selector, version, cssWidth, figma, layoutTolerance = 1, threshold = 0.02, exclude = [] } = target;
-        if (!text(id) || ids.has(id) || !name(reference) || !text(selector) || !text(version)
-          || ![cssWidth, layoutTolerance, threshold].every(Number.isFinite) || cssWidth <= 0
-          || layoutTolerance < 0 || threshold < 0 || threshold > 1
-          || !Array.isArray(exclude) || !exclude.every(r => r && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0 && r.height > 0)
-          || (figma !== undefined && (!name(figma?.nodes) || !text(figma.url) || !text(figma.nodeId)))) {
-          throw Error(`Invalid or duplicate design target in ${state}: ${id}`);
-        }
-        ids.add(id);
-      }
-    }
+    scenes.forEach(validateScene);
+    if (new Set(scenes.map(screenName)).size !== scenes.length) throw Error("Duplicate design scene");
   }
   return scenes;
 }
@@ -81,7 +95,7 @@ function designInputs(dir: string, scenes: Scene[]) {
   const jobs: Job[] = scenes.map(scene => ({
     ...scene,
     targets: scene.targets.map(({ reference, figma, version, ...target }) => {
-      read(reference);
+      if (!isCaptureMedia(reference, read(reference))) throw Error("Invalid reference PNG: " + reference);
       const nodes = figma && JSON.parse(read(figma.nodes).toString());
       if (figma && nodes.version !== version) throw Error(`Node version mismatch: ${target.id}`);
       return {
@@ -114,11 +128,11 @@ export function designReport(dir: string, output: string, scenes: Scene[]) {
   const missing = results.filter(r => r.status !== "pass" && r.status !== "exceeded");
   if (missing.length) throw Error(JSON.stringify(missing.map(({ state, viewportWidth, id, reason }) => ({ state, viewportWidth, id, reason }))));
   for (const [i, result] of results.entries()) {
-    const { layoutTolerance = 1, threshold = 0.02 } = targets[i];
+    const limits = limitsOf(targets[i]);
     const { layoutError, pixel } = result;
-    if (result.layoutTolerance !== layoutTolerance || result.threshold !== threshold
+    if (result.layoutTolerance !== limits.layoutTolerance || result.threshold !== limits.threshold
       || layoutError === undefined || !Number.isFinite(layoutError) || !pixel || !(pixel.compared > 0)
-      || !Number.isFinite(pixel.diffRatio) || (result.status === "pass") !== (layoutError <= layoutTolerance && pixel.diffRatio <= threshold)) {
+      || !Number.isFinite(pixel.diffRatio) || result.status !== designStatus(layoutError, pixel.diffRatio, limits)) {
       throw Error(`Invalid measurement for ${result.state}/${result.viewportWidth}/${result.id}`);
     }
   }

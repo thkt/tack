@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { isDeepStrictEqual } from "node:util";
 import { type SpawnSyncReturns } from "node:child_process";
 import { hash, randomUUID } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -99,11 +100,17 @@ export const writeLaunch = (path: string, value: unknown): void => {
 
 export const gateAt = (worktree: string): GateLocation | null => (existsSync(worktree) ? gateLocation(worktree) : null);
 
-export const openIssueOf = (issue: number, repository: string, repo: string, purpose?: "start"): { found: ViewedIssue; type: string } | Problem => {
+export const openIssueOf = (issue: number, repository: string, repo: string, purpose?: "start"): { found: ViewedIssue; type: string; design?: Scene[] } | Problem => {
   const found = viewIssue(issue, repository, repo, purpose);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   const draft = openDraftOf(issue, found);
-  if (!("reason" in draft)) return { found, type: draft.type };
+  if (!("reason" in draft)) {
+    try {
+      return { found, type: draft.type, design: designOf(String(found.body)) };
+    } catch (error) {
+      return { reason: "invalid-design", detail: String(error), next: guide("scoping", "必要媒体の design を確認する。") };
+    }
+  }
   const instruction = draft.reason === "issue-not-open" ? "再オープンするか人に確認する。" : "題・本文の修正を人と合意する。";
   return { ...draft, next: guide("scoping", instruction) };
 };
@@ -118,7 +125,7 @@ export const agreedIssueOf = ({ issue, repository, issue_digest, design }: Launc
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   if (digestOf(found) === issue_digest) {
     try {
-      if (JSON.stringify(designOf(String(found.body))) === JSON.stringify(design)) return { found };
+      if (isDeepStrictEqual(designOf(String(found.body)), design)) return { found };
     } catch (error) {
       return { reason: "invalid-design", detail: String(error) };
     }

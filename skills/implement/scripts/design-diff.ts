@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import pixelmatch from "pixelmatch";
+import { designStatus, limitsOf, validRect } from "./design-plan.ts";
 
 type Image = { width: number; height: number; data: Buffer };
 const { PNG } = createRequire(import.meta.url)("pngjs") as {
@@ -37,9 +38,6 @@ export type Shot = {
   hidden?: Buffer;
   text?: boolean;
 };
-
-const validRect = (r: Rect) => r && [r.x, r.y, r.width, r.height].every(Number.isFinite)
-  && r.width > 0 && r.height > 0;
 
 const scaleRect = (r: Rect, scale: number) => ({
   x: r.x * scale, y: r.y * scale, width: r.width * scale, height: r.height * scale,
@@ -182,7 +180,8 @@ type Result = Pick<Target, "id" | "state" | "viewportWidth" | "selector" | "refe
 };
 
 export function compareDesign(target: Target, capture: Shot | Error): Result {
-  const { state, id, viewportWidth, selector, figma, cssWidth, layoutTolerance = 1, threshold = 0.02, exclude = [] } = target;
+  const { state, id, viewportWidth, selector, figma, cssWidth, exclude = [] } = target;
+  const { layoutTolerance, threshold } = limitsOf(target);
   const context = {
     state, id, viewportWidth, selector, reference: target.reference, cssWidth, layoutTolerance, threshold,
     figma: figma && { url: figma.url, version: figma.version, nodeId: figma.nodeId },
@@ -208,7 +207,7 @@ export function compareDesign(target: Target, capture: Shot | Error): Result {
     const measured = layout.map(edge => edge.delta).filter(delta => delta !== undefined);
     if (!measured.length) return { ...context, pixel, box, layout, status: "unmeasurable", reason: "no measurable edges" };
     const layoutError = Math.max(...measured.map(Math.abs));
-    const status = layoutError <= layoutTolerance && pixel.diffRatio <= threshold ? "pass" : "exceeded";
+    const status = designStatus(layoutError, pixel.diffRatio, context);
     return { ...context, pixel, box, layout, layoutError, status };
   } catch (error) {
     return { ...context, status: "unmeasurable", reason: String(error) };

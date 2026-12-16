@@ -244,8 +244,8 @@ export const checksOf = (worktree: string, result: Pick<SpawnSyncReturns<string>
     checks.push({ name: check.name, bucket: check.bucket });
   }
   const failed = checks.filter(({ bucket }) => bucket !== "pass" && bucket !== "pending");
-  if (failed.length > 0) return { reason: "checks-failed", next: guide("verify", "draft のまま失敗・取消・スキップの原因を調べる。成果物に原因があれば既存 PR の修正手順へ。環境が原因なら人に示す。"), detail: `Unsuccessful checks: ${failed.map(({ name, bucket }) => `${name} (${bucket})`).join(", ")}` };
-  if (checks.some(({ bucket }) => bucket === "pending")) return { reason: "checks-pending", next: resumeWith(worktree, "CI 完了を待ってから同じ worktree で再開する。"), detail: "Checks are still pending." };
+  if (failed.length > 0) return { reason: "checks-failed", diagnostic: { checks }, next: guide("verify", "draft のまま失敗・取消・スキップの原因を調べる。成果物に原因があれば既存 PR の修正手順へ。環境が原因なら人に示す。"), detail: `Unsuccessful checks: ${failed.map(({ name, bucket }) => `${name} (${bucket})`).join(", ")}` };
+  if (checks.some(({ bucket }) => bucket === "pending")) return { reason: "checks-pending", diagnostic: { checks }, next: resumeWith(worktree, "CI 完了を待ってから同じ worktree で再開する。"), detail: "Checks are still pending." };
   return result.status === 0 ? checks : unreadable;
 };
 
@@ -309,11 +309,13 @@ export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly
   if (moved()) return notPublished(changedHead);
   if (verifyOnly) return { ...fields, action: "verify", checks };
   const switched = runQuiet("gh", ["pr", "ready", ...target], worktree);
-  const verifySwitch = guide("verify", "gh pr view で状態を確認し、まだ draft なら同じ worktree で再開する。", ["resume", worktree]);
-  if (switched.status !== 0) return stop({ reason: "ready-failed", next: verifySwitch, detail: `gh pr ready failed: ${outputOf(switched)}` });
   const after = readPull();
   if ("reason" in after) return stop(after);
-  if (after.pull.draft !== false) return stop({ reason: "ready-failed", next: verifySwitch, detail: `${last.url} is still a draft after gh pr ready.` });
+  if (after.pull.draft !== false) {
+    const detail = switched.status === 0 ? `${last.url} is still a draft after gh pr ready.` : `gh pr ready failed: ${outputOf(switched)}`;
+    return stop({ reason: "ready-failed", diagnostic: { draft: after.pull.draft }, detail,
+      next: guide("verify", "draft のまま。原因を解消してから再開する。", ["resume", worktree]) });
+  }
   return { ...fields, switched: true, checks, next: guide("report", "PR の URL と手元の報告を返す。マージは人が決める。") };
 };
 
@@ -410,7 +412,7 @@ const recordPublication = (action: "publish" | "published", facts: PublishFacts,
   };
 };
 
-const verifyDelivery = (worktree: string) => recoverWith(worktree, "published", "git ls-remote と gh pr view で先端・本文・添付を照合し、今回の PR が完成済みの場合だけ記録する。未反映と確認できれば start から再確認。分岐・添付不足・成否不明なら再送せず人に示す。", "verify");
+const verifyDelivery = (worktree: string) => recoverWith(worktree, "published", "今回の PR と確認できた場合だけ記録する。不一致・成否不明なら再送せず人に示す。", "verify");
 
 const commandFailure = (worktree: string, reason: string, command: string, run: SpawnSyncReturns<string>): Problem => ({
   reason,
@@ -461,29 +463,32 @@ interface Sharing {
 const sharePull = (worktree: string, facts: PublishFacts, { title, built, pull, pushed }: Sharing): { created?: number; attached: boolean } | Problem => {
   const { repository, branch } = facts.prepared.launch;
   const { text, attachments } = built;
+  const diagnose = (failure: Problem, created?: number) => {
+    const observed = publishedPullOf(worktree, facts, { built, phase: "record", created });
+    const diagnostic = "reason" in observed ? { publication: observed.reason } : { publication: "matched", url: observed.pull.html_url };
+    return { ...failure, diagnostic };
+  };
   if (pull === null) {
     const args = ["pr", "create", "--draft", "--repo", repository, "--base", facts.prepared.launch.base_branch, "--head", branch, "--title", title];
     const created = sendBody(worktree, args, text);
-    if (created.status !== 0) return commandFailure(worktree, "pr-create-failed", "gh pr create", created);
+    if (created.status !== 0) return diagnose(commandFailure(worktree, "pr-create-failed", "gh pr create", created));
     const url = created.stdout.trim().split("\n").at(-1)?.trim() ?? "";
     const number = Number(url.split("/").at(-1));
     if (!isPositiveSafeInteger(number) || url !== pullUrl(repository, number)) {
       const detail = `Expected a PR URL for ${repository} with a positive safe integer from gh pr create: ${oneLine(created.stdout).slice(0, STDERR_LIMIT)}`;
-      return { reason: "pr-create-failed", next: verifyDelivery(worktree), detail };
+      return diagnose({ reason: "pr-create-failed", next: verifyDelivery(worktree), detail });
     }
     if (attachments.size === 0) return { created: number, attached: false };
     const live = publishedPullOf(worktree, facts, { built, phase: "attach", created: number });
     if ("reason" in live) return { ...live, next: verifyDelivery(worktree) };
     const failure = editPull(worktree, number, facts, built);
-    if (failure) {
-      const next = recoverWith(worktree, "published", `PR #${number} の本文と添付を照合し、揃っている場合だけ記録する。不足や不明点があれば再送せず人に示す。`, "verify");
-      return { ...failure, next };
-    }
+    if (failure) return diagnose(failure, number);
     return { created: number, attached: true };
   }
   const settled = matchBody(built, pull.body)?.missing.length === 0;
   if (!pushed && settled) return { attached: false };
-  return editPull(worktree, pull.number, facts, built) ?? { attached: attachments.size > 0 };
+  const failure = editPull(worktree, pull.number, facts, built);
+  return failure ? diagnose(failure) : { attached: attachments.size > 0 };
 };
 
 export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
@@ -511,7 +516,11 @@ export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
   if ("reason" in remoteHead) return stop(remoteHead);
   const pushed = remoteHead.sha !== commit;
   const pushFailure = pushed ? pushCommit(worktree, REMOTE, commit, launch.branch) : null;
-  if (pushFailure !== null) return stop(pushFailure);
+  if (pushFailure) {
+    const observed = remoteHeadOf(worktree, REMOTE, launch.branch);
+    const diagnostic = "sha" in observed ? { remote_head: observed.sha, expected_head: commit } : { remote_error: observed.reason };
+    return stop({ ...pushFailure, diagnostic });
+  }
   const title = `${agreed.found.title} (#${launch.issue})`;
   const shared = sharePull(worktree, facts, { title, built, pull: existing.pull, pushed });
   if ("reason" in shared) return stop(shared);

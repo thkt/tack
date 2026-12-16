@@ -141,7 +141,7 @@ test("when check:feedback exits non-zero, implement stops with check-failed, com
   assert.equal(checks.length, 1);
   assert.equal(checks[0].outcome, "failed");
   assert.equal(checks[0].exit_code, 2);
-  assert.match(String(out.detail), /last_check.log_tail/);
+  assert.deepEqual(out.diagnostic, { check: 1, cause: "exit", exit_code: 2 });
   assert.deepEqual(outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).last_check, checks[0]);
   assert.match(String(checks[0].log_tail), /check 1 started/);
   assert.match(String(checks[0].log_tail), /lint error in src\.ts on run 1/);

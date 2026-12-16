@@ -6,7 +6,7 @@ import { recoverWith, resumeWith, lastOf, listOf, nonEmpty, type Problem } from 
 
 const CHECK_TIMEOUT_MS = 600_000;
 
-type CheckRecord = Record<string, unknown> & { n: number; outcome: string; exit_code: number | null; log_tail: string };
+type CheckRecord = Record<string, unknown> & { n: number; cause?: "start" | "timeout" | "signal"; outcome: string; exit_code: number | null; log_tail: string };
 
 export const PASSED_CHECK = `launch.ts: \`${CHECK_SCRIPT}\` passed for the reviewed tree (exit code 0).`;
 
@@ -37,11 +37,12 @@ export const failedCheckOf = (stored: Record<string, unknown>): CheckRecord | nu
 const runCheck = async (command: string[], worktree: string, tree: string | null, n: number): Promise<CheckRecord> => {
   const ran = await runInGroup(command, worktree, CHECK_TIMEOUT_MS);
   const at = new Date().toISOString();
-  if ("error" in ran) return { n, tree, outcome: "failed", exit_code: null, log_tail: `${command.join(" ")} could not start: ${ran.error}`, at };
+  if ("error" in ran) return { n, tree, outcome: "failed", cause: "start", exit_code: null, log_tail: `${command.join(" ")} could not start: ${ran.error}`, at };
   const ended = ran.timedOut ? `\nlaunch.ts ended ${command.join(" ")} at its ${CHECK_TIMEOUT_MS} ms limit.` : "";
   const exitCode = ran.timedOut ? null : ran.code;
   const outcome = exitCode === 0 ? "passed" : "failed";
-  return { n, tree, outcome, exit_code: exitCode, log_tail: logTailOf(`${ran.output}${ended}`), at };
+  const cause = ran.timedOut ? "timeout" : ran.signal ? "signal" : undefined;
+  return { n, tree, outcome, cause, exit_code: exitCode, log_tail: logTailOf(`${ran.output}${ended}`), at };
 };
 
 export const checkTurn = async (worktree: string, root: string, stored: Record<string, unknown>): Promise<CheckRecord | null> => {
@@ -52,9 +53,10 @@ export const checkTurn = async (worktree: string, root: string, stored: Record<s
   return runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
 };
 
-export const checkFailure = (worktree: string, { n, exit_code }: CheckRecord, canResume = false): Problem => {
+export const checkFailure = (worktree: string, { n, exit_code, cause }: CheckRecord, canResume = false): Problem => {
   const how = exit_code === null ? "did not end with an exit code" : `exited ${exit_code}`;
-  const detail = `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit. See last_check.log_tail in the summary for check ${n}.`;
-  const next = canResume ? resumeWith(worktree) : recoverWith(worktree, "continue", "summary の last_check.log_tail を人に示す。検査可能になり再試行に合意した場合だけ続行する。");
-  return { reason: "check-failed", detail, next };
+  const detail = `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit.`;
+  const next = canResume ? resumeWith(worktree) : recoverWith(worktree, "continue", "検査可能になり再試行に合意した場合だけ続行する。");
+  const diagnostic = { check: n, cause: cause ?? (exit_code === null ? "unknown" : "exit"), exit_code };
+  return { reason: "check-failed", diagnostic, detail, next };
 };

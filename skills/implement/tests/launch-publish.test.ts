@@ -210,6 +210,7 @@ test("publish stops with push-failed when the remote branch is not an ancestor o
   const out = assertStopped(publish(f), "push-failed");
   assert.ok(String(out.detail).startsWith(`git push of ${headOf(f)} to refs/heads/${BRANCH} of origin exited 1: `), String(out.detail));
   assert.ok(String(out.detail).length <= 500 + 200);
+  assert.deepEqual(out.diagnostic, { remote_head: diverged, expected_head: headOf(f) });
   assert.equal(originBranchOf(f), diverged);
   assert.deepEqual(ghCallsOf(f, "create"), []);
   assert.equal(publicationCount(f), 0);
@@ -220,6 +221,7 @@ test("publish stops with pr-create-failed when gh pr create fails without openin
   fakePublishGh(f, { failCreate: [1] });
   const out = assertStopped(publish(f), "pr-create-failed");
   assert.equal(out.detail, "gh pr create exited 1: gh create failed on purpose");
+  assert.deepEqual(out.diagnostic, { publication: "no-pr" });
   assert.equal(originBranchOf(f), headOf(f));
   assert.equal(publicationCount(f), 0);
   const again = succeeded(f);
@@ -386,6 +388,7 @@ test("the first publication stops with pr-edit-failed when the attaching edit fa
   assert.match((out.next as { instruction: string }).instruction, /再送せず人/);
   assert.doesNotMatch((out.next as { instruction: string }).instruction, /body/);
   assert.equal(out.detail, "gh pr edit exited 1: gh edit failed on purpose");
+  assert.deepEqual(out.diagnostic, { publication: "media-unattached" });
   assert.equal(publicationCount(f), 0);
   assertStopped(publish(f), "branch-pr-exists");
 });

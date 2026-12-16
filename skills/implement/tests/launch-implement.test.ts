@@ -194,6 +194,7 @@ test("implement stops with requirements-changed, starts no claude, and keeps lau
     fakeRounds(f, { implement: [IMPLEMENTED] });
     const out = assertStopped(implementAt(f), "requirements-changed");
     assert.equal(out.action, "implement", label);
+    assert.deepEqual(out.diagnostic, { issue: 42, state: reply.state, design_changed: false });
     assert.match(String(out.detail), /Issue #42 of owner\/repo/, label);
     assert.deepEqual(roundCalls(f), [], label);
     assert.deepEqual(launchRecord(worktreeOf(f)), before, label);

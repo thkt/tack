@@ -21,8 +21,8 @@ export type Side = (typeof SIDES)[number];
 
 type Action = "start" | "resume" | "ask" | "retry" | "scoping" | "report" | "verify";
 export const guide = (action: Action, instruction: string, args?: string[]) => ({ action, instruction, args });
-export type Problem = { reason: string; detail: string; next?: ReturnType<typeof guide> };
-export type Result = Record<string, unknown> & { ok: boolean; next?: Problem["next"] };
+export type Problem = { reason: string; detail: string; diagnostic?: Record<string, unknown>; next?: ReturnType<typeof guide> };
+export type Result = Record<string, unknown> & { ok: boolean; diagnostic?: Problem["diagnostic"]; next?: Problem["next"] };
 export const resumeWith = (worktree: string, instruction = "同じ worktree で再開する。", ...args: string[]) =>
   guide("resume", instruction, ["resume", worktree, ...args]);
 export type Recovery = "review" | "repair" | "continue" | "capture" | "fresh" | "published";
@@ -48,12 +48,13 @@ export interface Launch extends Restrictions {
   issue_digest: string;
 }
 
-export const stopped = (action: string, { reason, detail, next }: Problem, extra: Record<string, unknown> = {}): Result => ({
+export const stopped = (action: string, { reason, detail, diagnostic, next }: Problem, extra: Record<string, unknown> = {}): Result => ({
   action,
   ok: false,
   ...extra,
   reason,
   detail,
+  ...(diagnostic && { diagnostic }),
   next: next ?? guide("ask", "状態を変えず、detail を人に示して判断を待つ。"),
 });
 
@@ -124,15 +125,17 @@ export const digestOf = ({ title, body, state }: Record<string, unknown>): strin
 export const agreedIssueOf = ({ issue, repository, issue_digest, design }: Launch, worktree: string, purpose?: "start"): { found: ViewedIssue } | Problem => {
   const found = viewIssue(issue, repository, worktree, purpose);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
-  if (digestOf(found) === issue_digest) {
-    try {
-      if (isDeepStrictEqual(designOf(String(found.body)), design)) return { found };
-    } catch (error) {
-      return { reason: "invalid-design", detail: String(error) };
-    }
+  let designChanged: boolean;
+  try {
+    designChanged = !isDeepStrictEqual(designOf(String(found.body)), design);
+  } catch (error) {
+    return { reason: "invalid-design", detail: String(error), next: guide("scoping", designGuide) };
   }
+  if (!designChanged && digestOf(found) === issue_digest) return { found };
   const detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
-  return { reason: "requirements-changed", next: guide("verify", "Issue が OPEN で変更に合意済みなら start から合意を確認して再開。他は /scoping に戻す。"), detail };
+  const next = found.state === "OPEN" ? guide("verify", "変更に合意済みなら start から再開する。未合意なら /scoping に戻す。")
+    : guide("scoping", "再オープンするか人に確認する。");
+  return { reason: "requirements-changed", diagnostic: { issue, state: found.state, design_changed: designChanged }, next, detail };
 };
 
 const publishedCommitOf = (stored: Record<string, unknown>): string | null => {

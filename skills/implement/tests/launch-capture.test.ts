@@ -135,9 +135,10 @@ test("log_tail keeps the last 80 lines and at most the last 6000 characters", ()
 test("exit 78 stops with capture-unavailable and records unavailable, also when the adapter wrote into the worktree", () => {
   const f = capturing("exit 78\n");
   const out = assertStopped(captureAt(f), "capture-unavailable");
-  assert.deepEqual(Object.keys(out), STOPPED_AFTER_START);
+  assert.deepEqual(Object.keys(out), [...STOPPED_AFTER_START.slice(0, -1), "diagnostic", "next"]);
   assert.equal(out.detail, "The capture command reported that the capture cannot run here (exit 78).");
   assert.equal(out.exit_code, 78);
+  assert.deepEqual(out.diagnostic, { cause: "adapter-unavailable" });
   fakeCapture(f, "echo written > written.txt\nexit 78\n");
   assertStopped(captureAt(f), "capture-unavailable");
   assert.deepEqual(
@@ -155,6 +156,7 @@ test("an adapter that writes a file git does not ignore into the worktree stops 
     }
     const out = assertStopped(captureAt(f), "source-changed");
     assert.match((out.next as { instruction: string }).instruction, /差分/);
+    assert.deepEqual(out.diagnostic, { changed_files: [`written-${exit}.txt`], script_changed: false });
     const match = TREE_DETAIL.exec(String(out.detail));
     assert.ok(match, String(out.detail));
     assert.equal(match[1], out.tree);
@@ -162,6 +164,12 @@ test("an adapter that writes a file git does not ignore into the worktree stops 
     assert.equal(out.exit_code, exit);
     assert.equal(capturesOf(f).at(-1)?.outcome, "source_changed");
   }
+});
+
+test("a script change during capture is distinguished from checkout changes", () => {
+  const f = capturing('echo changed >> "$1"\n');
+  const out = assertStopped(captureAt(f), "source-changed", "ask");
+  assert.deepEqual(out.diagnostic, { changed_files: [], script_changed: true });
 });
 
 test("a capture past the time limit stops with capture-timeout and leaves no adapter or child, also when it wrote into the worktree or its child ignores SIGTERM", async () => {
@@ -271,6 +279,7 @@ test("the tack adapter reports unavailable when Chromium is not installed", () =
   const f = capturing();
   const out = assertStopped(captureAt(f, { LAUNCH_CAPTURE_ADAPTER: "", PLAYWRIGHT_BROWSERS_PATH: join(f.logs, "empty") }), "capture-unavailable");
   assert.equal(out.exit_code, 78);
+  assert.deepEqual(out.diagnostic, { cause: "browser-unavailable" });
   assert.match(String(out.log_tail), /chromium/i);
 });
 

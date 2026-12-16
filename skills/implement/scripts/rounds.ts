@@ -1208,7 +1208,7 @@ export const runRounds = async (call: WorktreeCall, progressPath?: string): Prom
     const { run, advanceOn } = stepsByAction[next.action];
     const result = await run(childCall);
     prepared = preparedAt(worktree);
-    const failure = () => finish({ reason: String(result.reason), detail: String(result.detail), next: result.next });
+    const failure = () => finish({ reason: String(result.reason), detail: String(result.detail), diagnostic: result.diagnostic, next: result.next });
     if (next.action === "continue" && result.reason === "check-failed" && result.round === undefined) return failure();
 
     const step = stepOf(provider, next.action, result);

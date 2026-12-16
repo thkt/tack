@@ -3,13 +3,12 @@ import { spawn } from "node:child_process";
 import { copyFileSync, lstatSync, mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import { designReport, screenName, startDesign, type Scene } from "./design-plan.ts";
-import { readJson, treeHash } from "../../_lib/gate_record.ts";
+import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { isCaptureMedia } from "./media.ts";
 import { endGroup } from "./claude-child.ts";
 import { designGuide, agreedIssueOf, holding, implementedAt, isPositiveSafeInteger, lastOf, listOf, notDoneOf, worktreeStateOf, objectOf, type Launch, type Prepared, type Problem, type Result, runQuiet, guide, resumeWith, stopped, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
 
-const showChanges = guide("ask", "撮影中に変わった worktree または撮影スクリプトの差分を示し、判断を待つ。");
-const retryCapture = (worktree: string) => resumeWith(worktree, "detail と、あれば last_capture.log_tail を読む。担当 AI が撮影スクリプトと tack の Chromium を確認し、原因解消後に再開する。");
+const retryCapture = (worktree: string) => resumeWith(worktree, "撮影できない原因を解消してから再開する。");
 const ADAPTER = join(import.meta.dirname, "capture-runner.ts");
 const CAPTURE_TIMEOUT_MS = 570_000;
 const KILL_DELAY_MS = 2_000;
@@ -188,17 +187,20 @@ export const runInGroup = (
 
 export const logTailOf = (text: string): string => text.replace(/\n+$/, "").split("\n").slice(-80).join("\n").slice(-6000);
 
-const shotOutcomeOf = (worktree: string, shot: Shot, tree: string, after: string | null, timeoutMs: number): { outcome: string; stop: Problem | null } => {
+const shotOutcomeOf = (worktree: string, shot: Shot, tree: string, after: string | null, scriptChanged: boolean, timeoutMs: number): { outcome: string; stop: Problem | null } => {
   if (shot.timedOut) {
     return { outcome: "timed_out", stop: { reason: "capture-timeout", next: retryCapture(worktree), detail: `The capture did not end within ${timeoutMs} ms.` } };
   }
   if (shot.code === 78) {
     const detail = "The capture command reported that the capture cannot run here (exit 78).";
-    return { outcome: "unavailable", stop: { reason: "capture-unavailable", next: retryCapture(worktree), detail } };
+    const cause = process.env.LAUNCH_CAPTURE_ADAPTER ? "adapter-unavailable" : "browser-unavailable";
+    return { outcome: "unavailable", stop: { reason: "capture-unavailable", diagnostic: { cause }, next: retryCapture(worktree), detail } };
   }
-  if (after !== tree) {
-    const detail = `The working tree was ${tree} before the capture and ${after} after it. A capture does not write into the checkout.`;
-    return { outcome: "source_changed", stop: { reason: "source-changed", next: showChanges, detail } };
+  if (after !== tree || scriptChanged) {
+    const files = after && git(["diff", "--no-renames", "--name-only", "-z", tree, after, "--"], worktree);
+    const diagnostic = { changed_files: files?.split("\0").filter(Boolean) ?? null, script_changed: scriptChanged };
+    const detail = after === tree ? "Capture script changed during capture." : `The working tree was ${tree} before the capture and ${after} after it. A capture does not write into the checkout.`;
+    return { outcome: "source_changed", stop: { reason: "source-changed", diagnostic, next: guide("ask", "撮影中の差分を示し、判断を待つ。"), detail } };
   }
   if (shot.code !== 0) {
     return { outcome: "failed", stop: { reason: "capture-failed", next: resumeWith(worktree, "last_capture.log_tail を確認する。スクリプトの誤りは担当 AI が直して再開する。実装の修正が進まなければ人に示す。"), detail: `The capture command exited ${shot.code ?? shot.signal}.` } };
@@ -215,7 +217,7 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   const notDone = notDoneOf(worktree, worktreeStateOf(worktree, stored, launch));
   if (notDone !== null) return stop(notDone);
   const tree = treeHash(gate.root);
-  if (tree === null) return stop({ reason: "capture-unavailable", next: retryCapture(worktree), detail: `The working tree of ${worktree} has no tree id.` });
+  if (tree === null) return stop({ reason: "capture-unavailable", diagnostic: { cause: "tree-unreadable" }, next: retryCapture(worktree), detail: `The working tree of ${worktree} has no tree id.` });
 
   const state = captureStateOf(prepared, tree);
   const { decision } = state;
@@ -231,9 +233,9 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
     const agreed = agreedIssueOf(launch, worktree);
     if ("reason" in agreed) return stop(agreed);
   }
-  if (!digest) return stop({ reason: "capture-unavailable", next: resumeWith(worktree, "担当 AI が指定パスに撮影スクリプトを書いてから再開する。"), detail: `Cannot read the harness script ${script} as a regular file.` });
+  if (!digest) return stop({ reason: "capture-unavailable", diagnostic: { cause: "script-unreadable", script }, next: retryCapture(worktree), detail: `Cannot read the harness script ${script} as a regular file.` });
   const adapter = process.env.LAUNCH_CAPTURE_ADAPTER || ADAPTER;
-  if (!statSync(adapter, { throwIfNoEntry: false })?.isFile()) return stop({ reason: "capture-unavailable", next: retryCapture(worktree), detail: `Missing adapter: ${adapter}` });
+  if (!statSync(adapter, { throwIfNoEntry: false })?.isFile()) return stop({ reason: "capture-unavailable", diagnostic: { cause: "adapter-missing", adapter }, next: retryCapture(worktree), detail: `Missing adapter: ${adapter}` });
   const captures = listOf(stored, "captures");
   const n = nextCaptureNumber(stored);
   const output = mkdtempSync(join(gate.dir, "media-"));
@@ -251,7 +253,7 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
     }
   }
   const shot = await runInGroup(args, worktree, timeoutMs);
-  if ("error" in shot) return stop({ reason: "capture-unavailable", next: retryCapture(worktree), detail: shot.error });
+  if ("error" in shot) return stop({ reason: "capture-unavailable", diagnostic: { cause: "start" }, next: retryCapture(worktree), detail: shot.error });
   const exitCode = shot.timedOut ? null : shot.code;
   const record = (outcome: string, extra: Record<string, unknown> = {}) => {
     const entry = { n, tree, output, ...(launch.design && { design: true }), script_digest: digest, issue_digest: launch.issue_digest, outcome, exit_code: exitCode, ...extra, at: new Date().toISOString() };
@@ -263,13 +265,12 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
     return stop(problem, { tree, n, output, exit_code: exitCode, log_tail });
   };
 
-  const shotResult = shotOutcomeOf(worktree, shot, tree, treeHash(gate.root), timeoutMs);
+  const shotResult = shotOutcomeOf(worktree, shot, tree, treeHash(gate.root), digest !== scriptDigest(script), timeoutMs);
   if (launch.design && shotResult.stop?.reason === "capture-failed") {
     const failure = readJson(join(output + "-design", "failure.json"));
     return stopAfterStart("unavailable", unavailable(failure ? JSON.stringify(failure) : shotResult.stop.detail));
   }
   if (shotResult.stop !== null) return stopAfterStart(shotResult.outcome, shotResult.stop);
-  if (digest !== scriptDigest(script)) return stopAfterStart("source_changed", { reason: "source-changed", next: showChanges, detail: "Capture script changed during capture." });
   if (launch.design) {
     try {
       const report = designReport(gate.dir, output, launch.design);

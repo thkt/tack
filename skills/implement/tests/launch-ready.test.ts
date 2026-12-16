@@ -98,7 +98,10 @@ for (const [stdout, status, stderr, reason] of [
   [checks("pending", "fail"), 8, "", "checks-failed"],
 ] as const) {
   test(`ready stops at ${reason} for checks exiting ${status} with ${stdout || stderr}`, () => {
-    blocked(draft({ checks: { stdout, status, stderr } }), reason);
+    const f = draft({ checks: { stdout, status, stderr } });
+    const out = assertStopped(ready(f), reason);
+    assert.deepEqual(ghCallsOf(f, "ready"), []);
+    if (reason === "checks-pending" || reason === "checks-failed") assert.deepEqual(out.diagnostic, { checks: JSON.parse(stdout) });
   });
 }
 
@@ -179,6 +182,10 @@ test("ready stops when the switch fails or the PR remains a draft", () => {
   const failed = assertStopped(ready(f), "ready-failed", "verify");
   assert.deepEqual((failed.next as { args: string[] }).args, ["resume", worktreeOf(f)]);
   assert.match(String(failed.detail), /on purpose/);
+  assert.deepEqual(failed.diagnostic, { draft: true });
+  const changed = draft({ failReady: true, pulls: ["live", "live", { live: { draft: false } }] });
+  assert.equal(outputOf(ready(changed)).switched, true);
+  assert.equal(ghCallsOf(changed, "ready").length, 1);
   assertStopped(ready(draft({ pulls: ["live", "live", { live: { draft: true } }] })), "ready-failed");
 });
 

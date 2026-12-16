@@ -1,4 +1,5 @@
-import { outputOf, parseObject, runQuiet } from "./repository.ts";
+import { hash } from "node:crypto";
+import { objectOf, outputOf, parseObject, runQuiet } from "./repository.ts";
 
 const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
 
@@ -116,3 +117,17 @@ export const viewIssue = (issue: number | string, repository: string, cwd: strin
 
 export const openDraftOf = (issue: number | string, found: ViewedIssue) =>
   found.state === "OPEN" ? issueDraftOf(found.title, found.body) : { reason: "issue-not-open", detail: `Issue #${issue} is ${found.state}, not OPEN.` };
+
+export const investigationMarker = (title: string, body: string) =>
+  `<!-- tack:investigation ${hash("sha256", JSON.stringify([title, body]))} -->`;
+
+export const investigationsOf = (title: string, body: string, comments: unknown[]) => {
+  const marker = investigationMarker(title, body);
+  return comments.flatMap(comment => {
+    const text = objectOf(comment)?.body;
+    if (typeof text !== "string") throw new Error("Unreadable Issue comment.");
+    const [first, ...lines] = text.split(/\r?\n/);
+    const detail = lines.join("\n").trim();
+    return first === marker && detail ? [detail] : [];
+  });
+};

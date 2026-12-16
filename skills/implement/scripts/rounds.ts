@@ -12,17 +12,24 @@ import { capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText,
 import { checkCommandOf, checkFailure, checkRecordProblem, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
 import { capture, captureStateOf } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
-import { citedTextOf } from "../../_lib/issue.ts";
+import { citedTextOf, investigationsOf } from "../../_lib/issue.ts";
 import { basisOf, type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
 import { type Recheck, recheckAll, rerunByProof, suppressionOf } from "./rechecks.ts";
 
 const CHILD_TIMEOUT_MS = 3_600_000;
 
-const agreedTextOf = (launch: Launch, worktree: string): IssueText | Problem => {
-  const agreed = agreedIssueOf(launch, worktree);
+const agreedTextOf = (launch: Launch, worktree: string, purpose?: "start"): IssueText | Problem => {
+  const agreed = agreedIssueOf(launch, worktree, purpose);
   if (!("found" in agreed)) return agreed;
-  const { title, body } = agreed.found;
-  return { title, body: typeof body === "string" ? body : "" };
+  const { title, body, comments } = agreed.found;
+  if (typeof body !== "string") return { reason: "issue-unreadable", next: retryRead, detail: "Missing Issue body." };
+  if (!purpose) return { title, body };
+  if (!Array.isArray(comments)) return { reason: "issue-unreadable", next: retryRead, detail: "Missing Issue comments." };
+  try {
+    return { title, body, investigations: investigationsOf(title, body, comments) };
+  } catch (error) {
+    return { reason: "issue-unreadable", next: retryRead, detail: String(error) };
+  }
 };
 
 const restack = (worktree: string, stored: Record<string, unknown>, launch: Launch): WorktreeState | Problem => {
@@ -208,7 +215,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   const call: ChildCall = { ...given, provider };
   const state = implementStateOf(stored);
   if (state === "finished" && !fresh) return stop({ reason: "already-implemented", next: recoverWith(worktree, "fresh", "人が実装・レビュー記録の破棄を選んだ場合だけ新しく始める。"), detail: alreadyImplemented(worktree) });
-  const issueText = agreedTextOf(launch, worktree);
+  const issueText = agreedTextOf(launch, worktree, "start");
   if ("reason" in issueText) return stop(issueText);
 
   const startNew = async (): Promise<ImplementChild> => {
@@ -650,7 +657,7 @@ export const reread = async (call: WorktreeCall): Promise<Result> => {
   if (readDigestOf(stored) === launch.issue_digest) {
     return stop({ reason: "nothing-to-reread", next: resumeWith(worktree), detail: `The implementing session of ${worktree} has already read the agreed version of Issue #${launch.issue}.` });
   }
-  const issueText = agreedTextOf(launch, worktree);
+  const issueText = agreedTextOf(launch, worktree, "start");
   if ("reason" in issueText) return stop(issueText);
 
   const before = treeHash(gate.root);

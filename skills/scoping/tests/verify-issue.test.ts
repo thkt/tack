@@ -173,6 +173,11 @@ else if (op === "list") {
   const issue = issues.find(i => i.url === args[0] || i.url.endsWith("/" + args[0]));
   if (!issue || (process.env.FAIL_READBACK && issue.body !== "Before")) process.exit(1);
   result(issue);
+} else if (op === "comment") {
+  if (args[0] !== "12" || value("--repo") !== "owner/repo" || value("--body-file") !== "-" || args.includes("--edit-last")) process.exit(2);
+  issues[0].comments.push({ body: readFileSync(0, "utf8") });
+  writeFileSync("live", JSON.stringify(issues));
+  if (process.env.FAIL_WRITE) process.exit(1);
 } else if (op === "create" || op === "edit") {
   if (value("--repo") !== "owner/repo" || value("--body-file") !== "-") process.exit(2);
   const issue = op === "create" ? { url: "https://github.com/owner/repo/issues/" + (issues.length + 12), state: "OPEN", comments: [] } : issues.find(i => i.url.endsWith("/" + args[0]));
@@ -354,4 +359,24 @@ test("saved review returns publication arguments bound to the original target an
       assert.equal(live().at(-1).body, body);
     });
   }
+});
+
+test("investigation appends once after a lost response, preserves others and refuses a stale snapshot", () => {
+  withTempHome(home => {
+    const { view, run, live, save } = publication(home);
+    const other = { author: { login: "bob" }, body: "preserve this" };
+    const issue = { ...original, title, body, state: "OPEN", comments: [other] };
+    save("live", [issue]);
+    view();
+    const publish = () => run(["--investigate", repository, "12", "target", "view", "details"], { FAIL_WRITE: "1" });
+    writeFileSync(join(home, "details"), "wrong cause\n");
+    assert.equal(publish().status, 0);
+    assert.equal(publish().status, 0);
+    const comment = live()[0].comments[1];
+    assert.match(comment.body, /^<!-- tack:investigation [a-f0-9]{64} -->\nwrong cause$/);
+    assert.deepEqual(live(), [{ ...issue, comments: [other, comment] }]);
+    writeFileSync(join(home, "details"), "another cause");
+    assert.notEqual(publish().status, 0);
+    assert.deepEqual(live(), [{ ...issue, comments: [other, comment] }]);
+  });
 });

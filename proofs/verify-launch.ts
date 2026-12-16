@@ -196,7 +196,7 @@ if (enabled("resume") || enabled("capture")) {
   mock.module("../skills/_lib/gate_record.ts", () => ({ ...gate, treeHash: () => "tree" }));
   mock.module("../skills/implement/scripts/launch-state.ts", () => ({
     ...state, worktreeStateOf: () => ({ done: !mediaCase() || bit(4), unreadable: bit(5), head: "head" }),
-    agreedIssueOf: () => mediaCase() || bit(11) ? { found: { title: "title" } } : { reason: "requirements-changed" },
+    agreedIssueOf: () => mediaCase() || bit(11) ? { found: { title: "title", body: "body" } } : { reason: "requirements-changed" },
   }));
   mock.module("../skills/implement/scripts/check.ts", () => ({ ...checks, checkCommandOf: () => bit(6) ? ["check"] : null }));
   mock.module("../skills/implement/scripts/capture.ts", () => ({

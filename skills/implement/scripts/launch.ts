@@ -143,7 +143,7 @@ const createWorktree = ({ repo, issue, restrictions, base: expected }: PrepareCa
   return prepareStop(issue, { reason: "worktree-failed", next: keepWorktree, detail: `git worktree add for ${branch} at ${worktree} ${exitOf(added)}.` });
 };
 
-export const prepare = (call: PrepareCall, expected?: { repository: string; issueDigest: string }): Result => {
+export const prepare = (call: PrepareCall, expected?: { repository: string; issueDigest: string; verification: unknown }): Result => {
   sweepTempDirs();
   const plan = planOf(call);
   if ("ok" in plan) return plan;
@@ -161,7 +161,7 @@ export const prepare = (call: PrepareCall, expected?: { repository: string; issu
   if (gate === null) return prepareStop(issue, { reason: "worktree-failed", next: keepWorktree, detail: `git could not locate the record directory of ${worktree}. ${kept}` });
   mkdirSync(gate.dir, { recursive: true });
   const launch: Launch = { ...call.restrictions, issue, repository, branch, base, base_branch: baseBranch, issue_digest: issueDigest };
-  writeLaunch(join(gate.dir, LAUNCH_FILE), launch);
+  writeLaunch(join(gate.dir, LAUNCH_FILE), { ...launch, verification: expected?.verification });
   return { action: "prepare", ok: true, issue, branch, worktree, base, ...(call.restrictions?.capture_required ? { capture_script: join(gate.dir, "capture.ts") } : {}) };
 };
 
@@ -345,7 +345,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
       const made = prepare({
         repo: String(plan.repo), issue: Number(issue), base: String(plan.base), description: flags["--description"],
         restrictions,
-      }, { repository: String(plan.repository), issueDigest: String(plan.issue_digest) });
+      }, { repository: String(plan.repository), issueDigest: String(plan.issue_digest), verification: plan.verification });
       if (!made.ok) return made;
     }
   }
@@ -376,7 +376,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     if (problem) return stopped("resume", problem);
     if (agreement) {
       if (agreement.state_digest !== confirmation(prepared.stored)) return mismatch();
-      const agreed = agree(call, String(agreement.issue_digest));
+      const agreed = agree(call, String(agreement.issue_digest), agreement.verification);
       if (!agreed.ok) return agreed;
     }
     const script = join(dir, "capture.ts");

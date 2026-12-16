@@ -610,8 +610,26 @@ theorem failure_first (rows : List Bucket) (ok : Bool) (valid : invalid ∉ rows
 
 end CI
 
+namespace Verification
+
+def joinTests (current present applicable : Bool) : String :=
+  if !current then "stale" else if present then "joined" else if applicable then "apply" else "conflict"
+
+theorem apply_iff (current present applicable : Bool) :
+    joinTests current present applicable = "apply" ↔ current ∧ ¬present ∧ applicable := by
+  cases current <;> cases present <;> cases applicable <;> decide
+
+theorem stale (present applicable : Bool) :
+    joinTests false present applicable = "stale" := rfl
+
+end Verification
+
 def main (models : List String) : IO Unit := do
   let enabled := fun name => models.isEmpty || models.contains name
+  if enabled "verification" then
+    IO.println "[verification]"
+    for mask in [:8] do
+      IO.println (Verification.joinTests (mask.testBit 0) (mask.testBit 1) (mask.testBit 2))
   if enabled "convergence" then
     IO.println "[review-order]"
     let mut histories : List (List Nat) := [[]]

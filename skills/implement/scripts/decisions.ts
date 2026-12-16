@@ -688,8 +688,8 @@ export function project(panel: Panel, history: unknown[], record: Item) {
     if (SIDES.every((side, i) => {
       const vote = last.votes[side][index];
       const previous = votes[i];
-      return vote.priority === "pending" && vote.valid && !vote.new_question && previous?.valid === true &&
-        previous.current === vote.current && previous.base === vote.base;
+      return vote.priority === "pending" && vote.valid && !vote.new_question && (previous?.valid === true || last.cases[index].finding.proof.kind === "none") &&
+        previous?.current === vote.current && previous.base === vote.base;
     })) answered.add(key);
   }
   const evidence = consensus(last, unresolved, invalid, unexecuted, answered);

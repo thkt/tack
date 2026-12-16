@@ -22,21 +22,8 @@ import { type Recheck, recheckAll, rerunByProof, suppressionOf } from "./recheck
 const CHILD_TIMEOUT_MS = 3_600_000;
 
 const agreedTextOf = (launch: Launch, worktree: string, purpose?: "start" | "inspect"): IssueText | Problem => {
-  const agreed = agreedIssueOf(launch, worktree, purpose === "start" ? purpose : undefined);
-  if (!("found" in agreed)) {
-    if (agreed.reason === "requirements-changed" && purpose !== "inspect") {
-      const prepared = preparedAt(worktree);
-      if (prepared && prepared.launch.base === launch.base && prepared.launch.issue_digest === launch.issue_digest) {
-        const { stored, launchPath } = prepared;
-        const record = objectOf(stored.verification);
-        if (record?.history || record?.patch || record?.rejectedDrafts) writeLaunch(launchPath, {
-          ...stored, agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
-          verification: { base: launch.base, invalidated_digest: launch.issue_digest },
-        });
-      }
-    }
-    return agreed;
-  }
+  const agreed = agreedIssueOf(launch, worktree, purpose);
+  if (!("found" in agreed)) return agreed;
   const { title, body, comments } = agreed.found;
   if (typeof body !== "string") return { reason: "issue-unreadable", next: retryRead, detail: "Missing Issue body." };
   if (purpose !== "start") return { title, body };
@@ -925,7 +912,7 @@ const recordProblem = (stored: Record<string, unknown>): Problem | null => {
   return checkRecordProblem(stored);
 };
 
-export const nextOf = (worktree: string, prepared: Prepared | null, running = false): Next => {
+export const nextOf = (worktree: string, prepared: Prepared | null, running = false, inspect = !running): Next => {
   if (prepared === null) return { kind: "stop", ...notPrepared(worktree) };
   const { gate, stored, launch } = prepared;
   const problem = recordProblem(stored);
@@ -949,7 +936,7 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
   const capture = captureStateOf(prepared, tree);
   if (!running && capture.decision === "execute" && capture.invalid) return { kind: "stop", reason: "invalid-capture", next: resumeWith(worktree, "媒体を確認し、原因解消後に撮り直して再レビューする。"), detail: capture.invalid };
   if (capture.decision === "execute" || (capture.decision === "reused" && capture.passed.n !== current.capture)) return reviewOrContinue(worktree, prepared, tree, capture);
-  const changed = issueChange(launch, worktree, running ? undefined : "inspect");
+  const changed = issueChange(launch, worktree, inspect ? "inspect" : undefined);
   if (changed) return { kind: "stop", ...changed };
   if (launch.check_required && !checkEvidenceOf(stored).review_check) {
     return { kind: "stop", reason: "check-unverified", detail: "No passing local check for the reviewed tree." };

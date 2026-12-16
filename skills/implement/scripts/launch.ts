@@ -365,7 +365,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
       return verifyDraft(call, mode === "--ready");
     }
     if (mode === "--publish") {
-      const draft = body(call);
+      const draft = body(call, false);
       if (!draft.ok) return draft;
       if (flags[mode] !== confirmation(mode, worktree, prepared.stored, draft.body_digest)) return mismatch();
       const sent = publish({ ...call, bodyDigest: String(draft.body_digest) });
@@ -391,7 +391,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     if (!result.ok || result.verdict !== "accepted") return { ...result, summary };
     if (summary.no_publish) return { ...result, summary, next: guide("report", "手元で終了。未実施の確認と CI は未確認と伝える。") };
     if (summary.head && objectOf(summary.last_publication)?.commit === summary.head) return { ...await verifyDraft(call), summary };
-    const draft = body(call);
+    const draft = body(call, false);
     if (!draft.ok) return { ...draft, summary };
     const version = preparedAt(worktree)?.stored;
     const next = resumeWith(worktree, "公開依頼がある場合だけ進む。summary の最終巡の両レビューと実装の返答を読み、公開前の担当分を実行し、撮影時は last_capture.output を開く。body 全文で評価と根拠、修正と再検証、引き継ぎ、制約と検証不足を照合する。未採用の指摘・範囲外の一致・候補・起票結果の混入、不備や未確認があれば公開せず人に示す。", "--publish", confirmation("--publish", worktree, version, draft.body_digest));

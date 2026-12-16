@@ -1005,3 +1005,32 @@ test("a recovery cannot replace tests from a refused draft", () => {
   assert.ok(!roles().includes("compare"));
   assertSucceeded(resume());
 });
+
+for (const action of ["publish", "ready", "published"] as const) {
+  test("read-only checks preserve bytes and only " + action + " invalidates the old agreement", () => {
+    const { start, resume, worktree, f } = setup({
+      verify: [0, 1].map(n => ({ files: { "known.test.ts": passing }, reply: draft("v" + n, "known") })),
+      compare: [comparison("c"), comparison("new")],
+      reread: [{ ...IMPLEMENTED, change: false }],
+      self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
+      independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
+    });
+    assertSucceeded(start());
+    rewriteLaunch(f, stored => ({ ...stored, no_publish: false }));
+    fakeGh(f, { ...ISSUE_REPLY, title: "B" });
+    const path = preparedAt(worktree)!.launchPath;
+    const bytes = readFileSync(path);
+    assertSucceeded(run(f, ["resume", worktree, "--inspect", "local"]));
+    assert.deepEqual(readFileSync(path), bytes);
+    assertStopped(run(f, ["resume", worktree, "--inspect", "publication"]), "requirements-changed");
+    assert.deepEqual(readFileSync(path), bytes);
+    assertStopped(run(f, { action, worktree, bodyDigest: "unused" }), "requirements-changed");
+    assert.equal(launchRecord(worktree).agreement_generation, 1);
+    rewriteLaunch(f, stored => ({ ...stored, no_publish: true }));
+    fakeGh(f, ISSUE_REPLY);
+    assertSucceeded(resume());
+    const record = launchRecord(worktree);
+    assert.equal((record.verification as {session_id: string}).session_id, "v1");
+    assert.equal((record.reviews as {agreement_generation:number}[]).at(-1)?.agreement_generation, 1);
+  });
+}

@@ -22,11 +22,21 @@ function monitoredOf(record: Item) {
 
 export function groupOf(record: Item) {
   const groups = new Map(assessmentsOf(record).map(item => [item.key, item.identity || item.key]));
-  for (const report of monitoredOf(record)) {
-    const leader = objectOf(report.prior_duplicate)?.key;
-    if (leader) groups.set(report.key, groups.get(leader) ?? leader);
+  const stage = items(objectOf(record.panel) ?? {}, "stages").at(-1);
+  const silentGroups = new Map(monitoredOf(record).map(report => [report.key, objectOf(report.prior_duplicate)?.key ?? report.key]));
+  if (stage && silentGroups.size) {
+    const votes = objectOf(stage.votes) ?? {};
+    items(stage, "cases").forEach(({ key, prior_duplicate }, i) => {
+      const leader = objectOf(prior_duplicate)?.key;
+      if (leader && silentGroups.has(leader) && !SIDES.every(side => objectOf(listOf(votes, side)[i])?.separation))
+        silentGroups.set(key, leader);
+    });
   }
-  return (key: unknown) => groups.get(key) ?? key;
+  return (key: unknown) => {
+    const identity = groups.get(key) ?? key;
+    const leader = silentGroups.get(identity);
+    return leader ? groups.get(leader) ?? leader : identity;
+  };
 }
 
 function sharesDecision(record: Item) {
@@ -72,7 +82,7 @@ export function effective(record: Item) {
   const invalid = new Set(remaining.filter(entry => entry.unverified || items(entry, "confirmed").some(v => v.valid === false)).map(entry => group(entry.key)));
   const unverified = open.filter(item => passed.has(item.key) || invalid.has(group(item.key)));
   for (const item of unverified) blocked.add(group(item.key));
-  const edges: Item[] = [...remaining, ...monitoredOf(record).map(report => ({ key: report.key, depends_on: report.prior_dependencies }))];
+  const edges: Item[] = [...remaining, ...items(record, "dependency_links"), ...monitoredOf(record).map(report => ({ key: report.key, depends_on: report.prior_dependencies }))];
   for (let size = -1; size !== blocked.size;) {
     size = blocked.size;
     for (const entry of edges) if ([...listOf(entry, "depends_on"), ...listOf(entry, "possible_duplicates")].some(k => blocked.has(group(k)))) blocked.add(group(entry.key));
@@ -186,7 +196,16 @@ function validPeriods(stored: Item, reviews: unknown[]) {
     if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 1 || after < start || after > reviews.length ||
       typeof rereads !== "number" || !Number.isSafeInteger(rereads) || rereads < reads || rereads > listOf(stored, "rereads").length ||
       !nonEmpty(issue_digest)) return false;
-    if (!start) current = objectOf(reviews[after - 1])?.issue_digest;
+    if (!start) {
+      const review = objectOf(reviews[after - 1]);
+      const at = Date.parse(String(review?.at));
+      const until = objectOf(reviews[after])?.at;
+      const lastRead = items(stored, "rereads").slice(0, rereads).findLast(read => {
+        const time = Date.parse(String(read.at));
+        return nonEmpty(read.issue_digest) && time > at && (!nonEmpty(until) || time < Date.parse(until));
+      });
+      current = lastRead?.issue_digest ?? review?.issue_digest;
+    }
     else if (reviews.slice(start, after).some(r => objectOf(r)?.issue_digest !== current)) return false;
     if (!nonEmpty(current) || current === issue_digest) return false;
     start = after;
@@ -450,15 +469,10 @@ export function tracked(last: Item | null, issue: string, history: unknown[] = [
   const dependenciesOf = (key: unknown) => (dependencies.get(key) ?? []).filter(target => target !== key && !previous.waived.has(target));
   const votes = stage?.votes.self ?? [];
   const leaders = new Map<unknown, string>();
-  const silentGroups = new Map((panel?.monitored ?? []).map(report => [report.key, report.prior_duplicate?.key ?? report.key]));
-  stage?.cases.forEach(({ key, prior_duplicate }, i) => {
-    if (prior_duplicate && silentGroups.has(prior_duplicate.key) && !SIDES.every(side => stage.votes[side][i].separation))
-      silentGroups.set(key, prior_duplicate.key);
-  });
   const duplicateOf = (key: string) => {
     if (!same) return undefined;
     const identity = group(key);
-    const leader = leaders.getOrInsert(silentGroups.get(String(identity)) ?? identity, key);
+    const leader = leaders.getOrInsert(identity, key);
     return leader === key ? undefined : {
       key: leader,
       prior: [leader, key].flatMap(id => votes.filter(vote => vote.key === id).map(duplicateDecision)),
@@ -576,7 +590,15 @@ export function project(panel: Panel, history: unknown[], record: Item) {
   }
   const watches = panel.watch_results ? [...(panel.monitored ?? []), ...(last?.cases ?? [])].flatMap(({ origin, key, check }) =>
     origin === "watch" && check.current ? [{ key, state: "watch" as const, current: check.current }] : []) : [];
-  if (!expected.length && !stages.length && silent.size) return { required: [], rechecks: watches, verdict: "accepted" };
+  const previous = objectOf(history.at(-1));
+  const present = new Set([...silent, ...expected.map(item => item.key)]);
+  const links = previous?.issue_digest === issue
+    ? [...items(previous, "dependency_links"), ...assessmentsOf(previous)]
+      .filter(entry => !present.has(String(entry.key)) && listOf(entry, "depends_on").length)
+      .map(({ key, depends_on }) => ({ key, depends_on }))
+    : [];
+  const relations = links.length ? { dependency_links: links } : {};
+  if (!expected.length && !stages.length && silent.size) return { ...relations, required: [], rechecks: watches, verdict: "accepted" };
   if (first.phase !== "initial" || expected.length !== first.cases.length ||
     expected.some(({ key, side, finding, origin }, i) => {
       const report = first.cases[i];
@@ -588,7 +610,6 @@ export function project(panel: Panel, history: unknown[], record: Item) {
         !isDeepStrictEqual(report.prior_dependencies, ("prior_dependencies" in expected[i] ? expected[i].prior_dependencies : undefined)) ||
         key !== report.key || side !== report.side || origin !== report.origin || digest(finding) !== digest(report.finding);
     })) throw Error("Missing or altered report");
-  const previous = objectOf(history.at(-1));
   const expectedChecks = new Map(rerunByProof(previous ? effective(previous).required : [], previous?.issue_digest !== issue)
     .map(item => [item.key, item]));
   for (const item of first.cases) {
@@ -687,7 +708,7 @@ export function project(panel: Panel, history: unknown[], record: Item) {
       required.push({ ...target, reopened: reopened.length ? reopened : [{ side, reason: assessment.confirmed[0].verification }] });
     } else required.push(target);
   }
-  const result = { evidence, required, pending, rechecks: [...rechecks, ...watches] };
+  const result = { ...relations, evidence, required, pending, rechecks: [...rechecks, ...watches] };
   const active = effective(result);
   return { ...result, verdict: active.required.length || active.pending.length ? "rejected" : "accepted" };
 }

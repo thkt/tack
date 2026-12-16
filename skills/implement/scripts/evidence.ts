@@ -107,7 +107,7 @@ export function checkVotes(stage: Stage, context: string, lines: string[], waive
       if (vote.separation !== undefined && (typeof vote.separation !== "string" ||
         (vote.separation && (!nonEmpty(vote.separation) || (!report.prior_duplicate && !report.prior_candidates?.length) || vote.duplicate)))) reject("invalid separation");
       if (vote.duplicate !== "" && !keys.slice(0, i).includes(vote.duplicate)) reject("unknown duplicate");
-      if (!Array.isArray(vote.depends_on) || vote.depends_on.some(k => k === key || !keys.includes(k))) reject("unknown dependency");
+      if (!Array.isArray(vote.depends_on) || vote.depends_on.some(k => k === key || (!keys.includes(k) && !report.prior_dependencies?.includes(k)))) reject("unknown dependency");
       if (![vote.fault.path, vote.fault.before, vote.fault.after, vote.correction.kind, vote.correction.path, vote.correction.content, vote.correction.rule].every(v => typeof v === "string")) reject("invalid verification request");
       if (phase !== "initial" && !(phase === "reconsider" && proposals && competing(proposals.votes, i)) &&
         (vote.fault.path || vote.correction.kind !== "none")) unexecuted.push([i, vote]);

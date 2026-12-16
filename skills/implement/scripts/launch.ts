@@ -245,7 +245,7 @@ const start = ([input, ...options]: string[]): Result | null => {
   const state = confirmation(existing?.stored);
   const id = confirmation(base, issue, issueDigest, comments, state, limits);
   const instruction = [
-    "題・本文・コメントと検証方法を照合する。調査仮説は実装担当だけに渡り、期待値には使わない。検証担当の初回入力は合意確認後の verification だけ。コメントだけの決定や未合意、矛盾、要求変更は根拠を示して /scoping へ戻す。",
+    "題・本文・コメントと検証方法を照合する。調査仮説は実装担当だけに渡り、期待値には使わない。検証担当の初回入力は合意確認後の verification だけ。コメントだけの決定や未合意、矛盾は根拠を示して人に確認し、合意の変更が必要な場合だけ /scoping へ戻す。",
     "担当分を公開前・公開後・マージ後に分ける。必須のローカル検査が check: null で準備も合意外なら /scoping へ戻す。ローカル検査が必須なら --require-check を追加。CI だけで検証する条件は check: null でも戻さない。",
     "画面変更か必要媒体があれば --capture を追加。",
     existing?.launch.no_publish && !limits.length && "公開禁止の解除を明示的に依頼された場合だけ --allow-publish を追加。",

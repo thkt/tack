@@ -91,7 +91,7 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
   const digest = digestOf(found);
   if (expected && digest !== expected) return stop({ reason: "requirements-changed", detail: "Issue changed during agreement." });
   const changed = digest !== launch.issue_digest;
-  const updated = { ...stored, ...restrictions, issue_digest: digest, ...(changed && verification ? { verification } : {}) };
+  const updated = { ...stored, ...restrictions, issue_digest: digest, ...(changed && verification ? { verification, agreement_generation: Number(stored.agreement_generation ?? 0) + 1 } : {}) };
   if (!updated.no_publish) {
     const last = lastPublicationOf(prepared);
     if (last && "reason" in last) return stop(last);

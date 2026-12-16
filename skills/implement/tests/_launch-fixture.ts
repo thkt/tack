@@ -650,14 +650,14 @@ export const actionsOf = (out: RunOut): unknown[] => out.steps.map((step) => ste
 
 export function fakeRounds(f: Fixture, script: Script): void {
   writeFileSync(join(f.logs, "script.json"), JSON.stringify({
-    verify: [{ files: { "result.test.ts": "verify 0\n" }, reply: { session_id: "verifier", result: JSON.stringify({ expected: "observable outcome" }) } }],
-    compare: [{ reply: { session_id: "comparison", result: "MATCH" } }],
+    verify: [{ files: { "result.test.ts": "verify 0\n" }, reply: { session_id: "verifier", result: JSON.stringify({ expected: "observable outcome", findings: [] }) } }],
+    compare: [{ reply: { session_id: "comparison", result: JSON.stringify({ reason: "Assertion covers the agreed outcome", findings: [] }) } }],
     ...script,
   }));
   scriptedClaude(f, `
 function roleOf() {
-  if (stdin.startsWith("Independent acceptance verification")) return "verify";
-  if (stdin.startsWith("Compare expected results only")) return "compare";
+  if (stdin.startsWith("Independent acceptance verification") || stdin.startsWith("Reconsider once")) return "verify";
+  if (stdin.startsWith("Compare independent tests")) return "compare";
   const resumed = args.includes("--resume");
   if (args.includes("--json-schema")) {
     if (!resumed) return "independent";

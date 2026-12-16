@@ -47,10 +47,12 @@ const table = (name: string, size: number) => {
 };
 
 if (enabled("verification")) {
-  const { joinDecision } = await import("../skills/implement/scripts/verification.ts");
+  const { joinDecision, verificationDecision } = await import("../skills/implement/scripts/verification.ts");
   const decisions = Array.from({ length: 16 }, (_, mask) => joinDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
   assert.deepEqual(decisions, table("verification", 16));
-  console.log("verification: 16 join decisions agree with Lean");
+  const resolution = Array.from({ length: 16 }, (_, mask) => verificationDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
+  assert.deepEqual(resolution, table("resolution", 16));
+  console.log("verification: 16 resolution and 16 join decisions agree with Lean");
 }
 
 const launch = { issue: 1, branch: "b", base: "base", base_branch: "main", repository: "a/b", issue_digest: "d" };
@@ -225,16 +227,21 @@ if (enabled("resume") || enabled("capture")) {
       tree: bit(7) ? "tree" : "old", issue_digest: "d",
     }));
     verify({ implement, checks: [check], reviews }, bit(4));
+    verify({ agreement_generation: 2, implement: { ...implement, issue_digest: "d", agreement_generation: bit(2) ? 2 : 0 },
+      checks: [check], reviews: reviews.map(review => ({ ...review, agreement_generation: 2 })) }, bit(4));
   }
   for (mask = primary; mask < primary + route.length; mask++) {
-    verify({
+    const stored = {
       implement: { session_id: "s", at: "now", issue_digest: "d" },
       reviews: [{ round: 1, required: [], verdict: "accepted", tree: bit(0) ? "tree" : "old", issue_digest: bit(1) ? "d" : "old", capture: 1 }],
       repairs: bit(2) ? [{ review_round: 1 }] : [],
       continues: [{ done: false, tree: bit(6) ? "tree" : "old", capture: bit(7) ? 2 : 1 }],
-    }, bit(3));
+    };
+    verify(stored, bit(3));
+    verify({ ...stored, agreement_generation: 2, implement: { ...stored.implement, agreement_generation: 2 },
+      reviews: [{ ...stored.reviews[0], issue_digest: "d", agreement_generation: bit(1) ? 2 : 0 }] }, bit(3));
   }
-  console.log(`nextOf: ${resume.length + route.length} transitions agree with Lean`);
+  console.log(`nextOf: ${2 * (resume.length + route.length)} transitions agree with Lean`);
 }
 const { checksOf, pullDifferences } = await import("../skills/implement/scripts/publish.ts");
 if (enabled("ci")) {

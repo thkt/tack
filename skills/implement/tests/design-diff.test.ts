@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { chromium } from "playwright";
-import { measureDesign } from "../scripts/design-capture.ts";
+import { measureDesign } from "../scripts/capture-runner.ts";
 import { compareDesign, type Shot, type Target } from "../scripts/design-diff.ts";
 
 const { PNG } = createRequire(import.meta.url)("pngjs");

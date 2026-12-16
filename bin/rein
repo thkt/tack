@@ -15,7 +15,31 @@ if [ "$head" != "$pin" ] || [ -n "$changes" ]; then
 fi
 
 if [ "${1-}" = --repo ]; then
-  CDPATH='' cd "${2:?--repo requires a target directory}"
+  CDPATH='' cd -P "${2:?--repo requires a target directory}"
   shift 2
+
+  prefix=$(git rev-parse --show-prefix)
+  dir=$PWD
+  bins=$dir/node_modules/.bin
+  while [ -n "$prefix" ]; do
+    prefix=${prefix#*/}
+    dir=${dir%/*}
+    bins=$bins:$dir/node_modules/.bin
+  done
+  remaining=$PATH:
+  while [ -n "$remaining" ]; do
+    entry=${remaining%%:*}
+    remaining=${remaining#*:}
+    path=${entry%/}
+    case "$path" in
+      */node_modules/.bin)
+        case "$cli" in
+          "${path%/node_modules/.bin}/"*) continue ;;
+        esac
+        ;;
+    esac
+    bins=$bins:$entry
+  done
+  export PATH=$bins
 fi
 exec "$cli" "$@"

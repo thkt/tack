@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { checkDetailsOf } from "../../_lib/repository.ts";
+import { compareTests } from "./compare-tests.ts";
 import { joinTests, reservedTests, verify } from "./verification.ts";
 import { randomUUID } from "node:crypto";
 import { type Phase, recordUsage, usageOf, warningOf } from "./usage.ts";
@@ -214,6 +215,11 @@ const verifyBeforeWork = (prepared: Prepared, call: ChildCall, body: string) =>
 const integrate = (prepared: Prepared, session: unknown) => prepared.stored.verification === undefined ? null :
   issueChange(prepared.launch, prepared.gate.root) ?? joinTests(prepared, session);
 
+const comparisonOf = async ({ gate, stored, launch }: Prepared, tree: string | null) => {
+  const paths = objectOf(stored.verification)?.paths;
+  return Array.isArray(paths) ? { test_comparison: await compareTests(gate.root, launch.base, tree, paths.filter(nonEmpty)) } : {};
+};
+
 export const implement = async (given: WorktreeCall): Promise<Result> => {
   const { worktree, fresh } = given;
   const stop = stopped.bind(null, "implement");
@@ -284,7 +290,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     ...recordedUsageOf(provider, reply),
     at: new Date().toISOString(),
   };
-  writeLaunch(launchPath, { ...child.base, ...checks, ...latestThreadUsage(launchPath), implement: finished });
+  writeLaunch(launchPath, { ...child.base, ...await comparisonOf(prepared, tree), ...checks, ...latestThreadUsage(launchPath), implement: finished });
   const shown = { session_id: reply.session_id, tree, ...shownOf(provider, reply), ...(child.resumed ? { resumed: true } : {}) };
   if (unsettled !== null) return stop(unsettled, shown);
   return { action: "implement", ok: true, ...shown };
@@ -651,7 +657,7 @@ const resumeRound = async (
     at: new Date().toISOString(),
   };
   const recorded = action !== "reread" || problem === null || problem.reason === "check-failed";
-  writeLaunch(launchPath, { ...stored, ...checks, ...latestThreadUsage(launchPath), ...(recorded ? { [key]: [...earlier, entry] } : {}) });
+  writeLaunch(launchPath, { ...stored, ...(action === "reread" && recorded ? await comparisonOf(prepared, tree) : {}), ...checks, ...latestThreadUsage(launchPath), ...(recorded ? { [key]: [...earlier, entry] } : {}) });
   const shown = { ...record, ...shownOf(call.provider, reply) };
   return problem ? stopped(action, problem, shown) : { action, ok: true, ...shown };
 };
@@ -1098,6 +1104,7 @@ export const inspect = ({ worktree, runId }: WorktreeCall): Result => {
     last_publication: lastOf(stored, "publications"),
     verified: { self: objectOf(last?.self)?.verified ?? null, independent: objectOf(last?.independent)?.verified ?? null },
     reviews: stored.reviews ?? null, ...unresolvedOf(stored),
+    test_comparison: stored.test_comparison,
     implement_reply: objectOf(stored.implement)?.reply ?? null,
     latest_reply: reply,
     ...runsOf(prepared.gate.dir, runId),

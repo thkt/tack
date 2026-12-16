@@ -44,6 +44,7 @@ test("verification keeps hypotheses and concrete tests out of the expected-resul
   assert.deepEqual(JSON.parse(prompt("compare").split("\n").at(-1)!), { body: ISSUE_REPLY.body, expected: "observable outcome" });
   assert.match(prompt("implement"), /wrong hypothesis/);
   assertSucceeded(resume());
+  assert.match(String((launchRecord(worktree).test_comparison as { skipped: string }).skipped), /No separate changed tests/);
   assert.equal(read("result.test.ts"), "verify 0\n");
   assert.equal(git(worktree, "status", "--porcelain"), "");
   assert.deepEqual(roles().slice(0, 4), ["verify", "compare", "implement", "implement"]);

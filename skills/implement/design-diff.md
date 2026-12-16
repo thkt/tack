@@ -1,17 +1,9 @@
-# 撮影中の画面を見本と比較する
+# 撮影した画面を見本と比較する
 
-撮影スクリプトで画面状態ごとに `measureDesign` を呼ぶ。`prepare` で対象画面を開き、操作やデータの読み込みが終わるまで待つ。
+撮影ランナーから受け取った `measureDesign` を画面状態・表示幅ごとに呼ぶ。`prepare` で対象画面を開き、比較したい状態になるまで操作やデータの読み込みを待つ。
 
-```ts
-export default async function capture({ measureDesign }) {
-  await measureDesign({
-    state: "open", viewport: { width: 100, height: 100 },
-    prepare: page => page.setContent('<div style="position:absolute;left:20px;top:20px;width:20px;height:20px;background:black"></div>'),
-    targets: [{ id: "card", selector: "div", reference: "/absolute/path/open.png", cssWidth: 100 }],
-  });
-}
-```
+- 見本には表示領域と同じ縦横比のローカル PNG を使う。`cssWidth` は書き出し倍率をかける前の幅を CSS px で指定する。
+- 対象ごとに要素を一意に特定できるセレクタを選ぶ。配置の許容値は CSS px、画素差分の許容値は比率で指定する。除外矩形は見本の左上を原点とする CSS px で指定する。
+- Figma では同じ版から PNG とノード矩形を書き出し、ノード ID とセレクタを対応づける。矩形がキャンバス座標なら、書き出したフレームの左上を `frameOrigin` に指定する。フレーム相対座標なら省略する。
 
-- `reference` は表示領域と同じ縦横比のローカル PNG、`cssWidth` は書き出し倍率をかける前の見本の CSS 幅。
-- 必要に応じて対象ごとに `layoutTolerance`（CSS px）、`threshold`（画素差分率）、`exclude`（見本左上を原点とする CSS px の矩形配列）を指定する。
-- Figma では同じ版の PNG とノード矩形を用意する。対象の `figma` に `url`、`version`、`nodeId`、ID ごとの `nodes`（各矩形は `{ x, y, width, height }`）を渡す。キャンバス座標なら書き出しフレームの左上を `frameOrigin: { x, y }` に指定する。フレーム相対座標なら省略する。
+入力の型は [DesignScene](scripts/capture-design.ts) と [Target](scripts/design-diff.ts)、呼び出し例は [撮影ランナーのテスト](tests/design-diff.test.ts) を参照する。

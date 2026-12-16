@@ -1246,6 +1246,7 @@ export interface PublishGh {
   pulls?: PullsReply[];
   view?: { stdout: string; status?: number };
   checks?: { stdout: string; stderr?: string; status?: number };
+  checksAfterWait?: { stdout: string; status?: number };
   failReady?: boolean;
   failCreate?: number[];
   createdOnFail?: boolean;
@@ -1339,7 +1340,11 @@ if (call === "issue") {
   process.stdout.write(JSON.stringify(pulls));
 } else if (call === "view" || call === "checks") {
   record(null);
-  const reply = plan[call];
+  if (call === "checks" && args.includes("--watch")) {
+    state.waited = true;
+    save();
+  }
+  const reply = call === "checks" && state.waited && plan.checksAfterWait ? plan.checksAfterWait : plan[call];
   const value = call === "view"
     ? { closingIssuesReferences: [{ number: s.issueNumber, repository: { owner: { login: "owner" }, name: "repo" } }] }
     : [{ name: "check", state: "SUCCESS", bucket: "pass" }];

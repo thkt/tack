@@ -6,7 +6,7 @@ import { joinTests, reservedTests, verify } from "./verification.ts";
 import { randomUUID } from "node:crypto";
 import { type Phase, recordUsage, usageOf, warningOf } from "./usage.ts";
 import { dirname, join } from "node:path";
-import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts";
+import { changedFiles, git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
@@ -516,14 +516,16 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const head = headOf(gate.root);
   const unreadable = { reason: "worktree-unreadable", next: retryRead, detail: `Cannot read HEAD of ${worktree}.` };
   if (!head) return stop(unreadable);
+  const tree = treeHash(gate.root);
+  if (tree === null) return stop({ reason: "capture-unavailable", detail: `The working tree of ${worktree} has no tree id.` });
   const headMoved = (): Problem | null => {
     const after = headOf(gate.root);
     if (!after) return unreadable;
     if (head === after) return null;
-    return { reason: "head-moved", next: guide("ask", "前後の HEAD と git reflog を示し、復元や再開は人の判断を待つ。"), detail: `The worktree's HEAD was ${head} before the reviews and ${after} after them.` };
+    const reflog = git(["reflog", "-5", "--format=%h %gs", "HEAD"], gate.root)?.split("\n") ?? null;
+    const diagnostic = { before: head, after, reflog, changed_files: changedFiles(gate.root, tree, treeHash(gate.root)) };
+    return { reason: "head-moved", diagnostic, next: guide("ask", "復元や再開は人の判断を待つ。"), detail: `The worktree's HEAD was ${head} before the reviews and ${after} after them.` };
   };
-  const tree = treeHash(gate.root);
-  if (tree === null) return stop({ reason: "capture-unavailable", detail: `The working tree of ${worktree} has no tree id.` });
   const conflict = joinTests(prepared, implemented, true);
   if (conflict) return stop(conflict);
   if (stored.verification && !passedCheckFor(lastOf(stored, "checks"), tree) &&
@@ -532,7 +534,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   }
   const treeChanged = (what: string): Problem | null => {
     const after = treeHash(gate.root);
-    return after === tree ? null : { reason: "tree-changed", next: verifyChange(worktree), detail: `The working tree was ${tree} before the reviews and ${after} after ${what}.` };
+    return after === tree ? null : { reason: "tree-changed", diagnostic: { changed_files: changedFiles(gate.root, tree, after) }, next: verifyChange(worktree), detail: `The working tree was ${tree} before the reviews and ${after} after ${what}.` };
   };
   const state = captureStateOf(prepared, tree);
   if (state.decision === "execute") return stop({ reason: "not-captured", next: resumeWith(worktree), detail: `Capture ${tree} before review.` });

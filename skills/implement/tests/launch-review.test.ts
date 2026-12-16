@@ -319,6 +319,7 @@ test("review stops with tree-changed and keeps launch.json when a review edits t
   const before = launchRecord(worktreeOf(f));
   fakeReviewer(f, { ...CLEAN, self: { ...CLEAN.self, edit: "README.md" } });
   const out = assertStopped(review(f), "tree-changed", "verify") as { reviews: Record<string, unknown>; next: { args: string[] } };
+  assert.deepEqual((out as Record<string, unknown>).diagnostic, { changed_files: ["README.md"] });
   assert.deepEqual(out.next.args, ["resume", worktreeOf(f)]);
   assert.deepEqual(Object.keys(out.reviews).sort(), ["independent", "self"]);
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
@@ -331,6 +332,9 @@ test("review stops with head-moved and keeps launch.json when a review commits i
   fakeReviewer(f, { ...CLEAN, self: { ...CLEAN.self, git: [["commit", "--allow-empty", "-m", "by the reviewer"]] } });
   const out = assertStopped(review(f), "head-moved", "ask") as { detail: string; reviews: Record<string, unknown> };
   assert.match(out.detail, new RegExp(`was ${head} on refs/heads/`));
+  const diagnostic = (out as Record<string, unknown>).diagnostic as { reflog: string[]; changed_files: string[] };
+  assert.deepEqual(diagnostic.changed_files, []);
+  assert.match(diagnostic.reflog[0], /by the reviewer/);
   assert.notEqual(git(worktreeOf(f), "rev-parse", "HEAD"), head);
   assert.deepEqual(Object.keys(out.reviews).sort(), ["independent", "self"]);
   assert.deepEqual(launchRecord(worktreeOf(f)), before);

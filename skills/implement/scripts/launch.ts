@@ -264,7 +264,7 @@ const start = ([input, ...options]: string[]): Result | null => {
 const verifyDraft = async (call: WorktreeCall, switchNow = false): Promise<Result> => {
   const { worktree } = call;
   const version = preparedAt(worktree)?.stored;
-  const checked = await ready(call, !switchNow);
+  const checked = await ready(call, switchNow ? "switch" : "verify");
   if (checked.switched !== undefined) return checked;
   if (!checked.ok && checked.reason !== "checks-pending" && checked.reason !== "media-unverified") return checked;
   const flag = checked.ok ? "--ready" : "--verify";

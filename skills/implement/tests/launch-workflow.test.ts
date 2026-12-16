@@ -102,6 +102,18 @@ test("local-only stays local on existing work and capture pauses before implemen
   assert.equal(originBranchOf(f), null);
 });
 
+test("pending CI is reverified without repeating publication or switching the draft", () => {
+  const f = committed();
+  fakePublishGh(f, { checks: { stdout: '[{"name":"ci","bucket":"pending"}]', status: 8 },
+    checksAfterWait: { stdout: '[{"name":"ci","bucket":"pass"}]' } });
+  const draft = outputOf(run(f, ["resume", worktreeOf(f)]));
+  const checked = resume(f, draft);
+  assert.deepEqual(checked.checks, [{ name: "ci", bucket: "pass" }]);
+  assert.ok(args(checked).includes("--ready"));
+  assert.equal(ghCallsOf(f, "create").length, 1);
+  assert.equal(ghCallsOf(f, "ready").length, 0);
+});
+
 test("pending checks and recovery after a draft never offer a second publication", () => {
   const f = committed();
   fakePublishGh(f, { checks: { stdout: '[{"name":"ci","state":"PENDING","bucket":"pending"}]', status: 8 } });

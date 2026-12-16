@@ -405,6 +405,14 @@ test("body stops with no-assessments and returns no body when the last independe
   }
 });
 
+test("body cannot claim both reviews accepted without verification evidence", () => {
+  const f = committed();
+  rewriteLastIndependent(f, independent => ({ ...independent, verified: "" }));
+  const out = assertStopped(writeBody(f), "review-inconsistent");
+  assert.deepEqual(out.diagnostic, { missing: ["independent.verified"] });
+  assert.ok(!("body" in out));
+});
+
 test("body called twice returns the current review without overwriting an existing file", () => {
   const f = committed();
   const draft = join(dirname(launchPathOf(f)), "pr-body.md");

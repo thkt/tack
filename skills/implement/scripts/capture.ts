@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { copyFileSync, lstatSync, mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import { designReport, screenName, startDesign, type Scene } from "./design-plan.ts";
-import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
+import { changedFiles, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { isCaptureMedia } from "./media.ts";
 import { endGroup } from "./claude-child.ts";
 import { designGuide, agreedIssueOf, holding, implementedAt, isPositiveSafeInteger, lastOf, listOf, notDoneOf, worktreeStateOf, objectOf, type Launch, type Prepared, type Problem, type Result, runQuiet, guide, resumeWith, stopped, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
@@ -197,8 +197,7 @@ const shotOutcomeOf = (worktree: string, shot: Shot, tree: string, after: string
     return { outcome: "unavailable", stop: { reason: "capture-unavailable", diagnostic: { cause }, next: retryCapture(worktree), detail } };
   }
   if (after !== tree || scriptChanged) {
-    const files = after && git(["diff", "--no-renames", "--name-only", "-z", tree, after, "--"], worktree);
-    const diagnostic = { changed_files: files?.split("\0").filter(Boolean) ?? null, script_changed: scriptChanged };
+    const diagnostic = { changed_files: changedFiles(worktree, tree, after), script_changed: scriptChanged };
     const detail = after === tree ? "Capture script changed during capture." : `The working tree was ${tree} before the capture and ${after} after it. A capture does not write into the checkout.`;
     return { outcome: "source_changed", stop: { reason: "source-changed", diagnostic, next: guide("ask", "撮影中の差分を示し、判断を待つ。"), detail } };
   }

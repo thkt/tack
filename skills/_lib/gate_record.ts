@@ -26,6 +26,9 @@ export function gateLocation(cwd: string): GateLocation | null {
   return root && dir ? { root, dir } : null;
 }
 
+export const changedFiles = (root: string, before: string, after: string | null) =>
+  after === null ? null : git(["diff", "--no-renames", "--name-only", "-z", before, after, "--"], root)?.split("\0").filter(Boolean) ?? null;
+
 export function treeHash(root: string): string | null {
   const scratch = createTempDir("done-gate-index-");
   try {

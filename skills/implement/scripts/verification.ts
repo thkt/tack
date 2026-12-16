@@ -1,9 +1,10 @@
 /// <reference types="node" />
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { designContext } from "./prompts.ts";
 import { isProofPath } from "./proof.ts";
-import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
+import { changedFiles, git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { agreedIssueOf, guide, nonEmpty, objectOf, parseObject, resumeWith, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 
 type Reply = { session_id: string; result: unknown };
@@ -40,7 +41,7 @@ export const verify = async (prepared: Prepared, body: string, ask: Ask): Promis
   const tree = treeHash(dir);
   const diff = tree && git(["diff", "--binary", "--no-ext-diff", "--no-renames", base, tree], dir);
   if (!diff) return failed(dir, "No independent test changes.");
-  const paths = git(["diff", "--no-renames", "--name-only", "-z", base, tree], dir)?.split("\0").filter(Boolean);
+  const paths = changedFiles(dir, base, tree);
   if (!paths?.length) return failed(dir, "Cannot identify independent test files.");
   const patch = diff + "\n";
   writeFileSync(join(dir, ".git", "tests.patch"), patch, { flag: "wx" });
@@ -58,6 +59,19 @@ ${JSON.stringify({ body, expected: result.expected, ...(launch.design && { desig
 
 export const joinDecision = (current: boolean, testsOnly: boolean, present: boolean, applicable: boolean) =>
   !current ? "stale" : !testsOnly ? "reject" : present ? "joined" : applicable ? "apply" : "conflict";
+
+function conflictsOf(root: string, patch: string, paths: string[]) {
+  const parts = patch.split(/^diff --git /m).slice(1);
+  if (parts.length !== paths.length) return null;
+  return paths.flatMap((path, index) => {
+    const result = spawnSync("git", ["apply", "--check", "--whitespace=nowarn", "-"], {
+      cwd: root, input: "diff --git " + parts[index], encoding: "utf8", env: { ...process.env, LC_ALL: "C" },
+    });
+    if (result.status === 0) return [];
+    const line = result.stderr?.match(/^error: patch failed: .*:(\d+)$/m)?.[1];
+    return [{ path, line: line ? Number(line) : null }];
+  });
+}
 
 export const joinTests = ({ gate, stored, launch, launchPath }: Prepared, session: unknown, inspect = false): Problem | null => {
   if (stored.verification === undefined) return null;
@@ -77,15 +91,15 @@ export const joinTests = ({ gate, stored, launch, launchPath }: Prepared, sessio
   if (decision === "stale") return failed(gate.root, "Stale verification.");
   if (decision === "reject") {
     const detail = `Non-test paths: ${JSON.stringify(rejected)}. Kept verification in ${String(record.dir)} and implementation in ${gate.root}.`;
-    if (inspect) return { reason: "verification-non-test", detail, next: guide("ask", "合流済みの変更を確認し、テスト以外の差分を人に示して復旧方法を決める。") };
+    if (inspect) return { reason: "verification-non-test", diagnostic: { rejected }, detail, next: guide("ask", "合流済みの変更を確認し、テスト以外の差分を人に示して復旧方法を決める。") };
     const current = objectOf(readJson(launchPath));
     if (!current) return failed(gate.root, detail);
     writeLaunch(launchPath, { ...current, verification: { ...record, retry: true } });
-    return { reason: "verification-non-test", detail, next: resumeWith(gate.root, "両方の作業場所を残し、同じ worktree で再開して比較元から検証をやり直す。") };
+    return { reason: "verification-non-test", diagnostic: { rejected }, detail, next: resumeWith(gate.root, "両方の作業場所を残し、同じ worktree で再開して比較元から検証をやり直す。") };
   }
   if (decision === "joined") return null;
   if (decision === "apply" && apply()) return null;
-  return { reason: "test-conflict", detail: `Preserve both changes. Reconcile ${String(record.dir)}/.git/tests.patch with ${gate.root} before resuming.` };
+  return { reason: "test-conflict", diagnostic: { conflicts: conflictsOf(gate.root, patch, paths) }, detail: `Preserve both changes. Reconcile ${String(record.dir)}/.git/tests.patch with ${gate.root} before resuming.` };
 };
 
 export const reservedTests = (stored: Record<string, unknown>) => {

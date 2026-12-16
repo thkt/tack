@@ -58,9 +58,21 @@ test("verification failure can retry from base and disagreement returns to scopi
   assert.deepEqual(roles(), ["verify", "verify", "compare"]);
 });
 
+test("verification identifies the failed hunk and excludes applicable files", () => {
+  const path = "implementation.test.ts";
+  const { start, read } = setup({
+    verify: [{ files: { [path]: "void 1;", "other.test.ts": "void 2;" }, reply: verified }],
+    implement: [{ ...IMPLEMENTED, files: { [path]: "void 3;" } }],
+  }, true);
+  const out = assertStopped(start(), "test-conflict");
+  assert.deepEqual(out.diagnostic, { conflicts: [{ path, line: 1 }] });
+  assert.equal(read(path), "void 3;");
+});
+
 test("verification conflict preserves both edits without partial application", () => {
   const { start, resume, worktree, read, roles } = setup({ implement: [{ ...IMPLEMENTED, files: { "result.test.ts": "implement 0\n" } }] });
-  assertStopped(start(), "test-conflict");
+  const conflict = assertStopped(start(), "test-conflict");
+  assert.deepEqual(conflict.diagnostic, { conflicts: [{ path: "result.test.ts", line: null }] });
   assert.equal(read("result.test.ts"), "implement 0\n");
   const record = launchRecord(worktree).verification as { dir: string };
   assert.equal(readFileSync(join(record.dir, "result.test.ts"), "utf8"), "verify 0\n");

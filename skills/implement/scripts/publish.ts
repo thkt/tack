@@ -5,12 +5,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
-import { agreedIssueOf, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveSafeInteger, lastOf, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, sha256, writeLaunch } from "./launch-state.ts";
+import { SIDES, agreedIssueOf, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveSafeInteger, lastOf, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, sha256, writeLaunch } from "./launch-state.ts";
 import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { PASSED_CHECK, passedCheckFor } from "./check.ts";
 import { fingerprint } from "./design-plan.ts";
-import { captureStateOf } from "./capture.ts";
+import { captureStateOf, runInGroup } from "./capture.ts";
 import { currentReviewOf, nextOf, publishedUnaccepted } from "./rounds.ts";
 
 const parseArray = (text: string): unknown[] | null => {
@@ -249,7 +249,7 @@ export const checksOf = (worktree: string, result: Pick<SpawnSyncReturns<string>
   return result.status === 0 ? checks : unreadable;
 };
 
-export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly = false): Promise<Result> => {
+export const ready = async ({ worktree, mediaChecked }: WorktreeCall, mode: "switch" | "verify" | "recheck" = "switch"): Promise<Result> => {
   const stop = stopped.bind(null, "ready");
   const facts = publishFactsOf(worktree);
   if ("reason" in facts) return stop(facts);
@@ -277,13 +277,17 @@ export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly
     return stop({ reason: "closes-mismatch", detail: `${last.url} must close only ${repository}#${issue}.` });
   }
   const checks = checksOf(worktree, runQuiet("gh", ["pr", "checks", ...target, "--json", "name,state,bucket"], worktree));
-  if ("reason" in checks) return stop(checks);
+  if ("reason" in checks) {
+    if (mode !== "verify" || checks.reason !== "checks-pending") return stop(checks);
+    await runInGroup(["gh", "pr", "checks", ...target, "--watch", "--fail-fast"], worktree, 600_000, { tail: 1024 });
+    return ready({ worktree, mediaChecked }, "recheck");
+  }
   const body = String(found.pull.body);
   const url = pullUrl(repository, number);
   const built = bodyTextOf(worktree, facts);
   if ("reason" in built) return stop(built);
   const matched = matchBody(built, body);
-  if (verifyOnly && !matched) return stop({ reason: "body-changed", detail: "Published body differs from the current review." });
+  if (mode !== "switch" && !matched) return stop({ reason: "body-changed", detail: "Published body differs from the current review." });
   if (built.attachments.size && matched?.missing.length !== 0) {
     return stop({ reason: "media-mismatch", detail: "The published body does not include the reviewed media. Leave the PR in draft." });
   }
@@ -307,7 +311,7 @@ export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly
   if ("reason" in before) return stop(before);
   if (!before.pull.draft) return stop({ reason: "pr-mismatch", detail: `${last.url} became ready during verification.` });
   if (moved()) return notPublished(changedHead);
-  if (verifyOnly) return { ...fields, action: "verify", checks };
+  if (mode !== "switch") return { ...fields, action: "verify", checks };
   const switched = runQuiet("gh", ["pr", "ready", ...target], worktree);
   const after = readPull();
   if ("reason" in after) return stop(after);
@@ -497,6 +501,10 @@ export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
   const facts = publishFactsOf(worktree);
   if ("reason" in facts) return stop(facts);
   const commit = facts.head;
+  const { stored } = facts.prepared;
+  if (currentReviewOf(stored)?.review_check === "passed" && !passedCheckFor(lastOf(stored, "checks"), facts.tree)) {
+    return stop({ reason: "check-unverified", detail: "The passing check recorded by the review does not match the reviewed tree." });
+  }
   const built = bodyTextOf(worktree, facts);
   if ("reason" in built) return stop(built);
   if (sha256(built.text) !== bodyDigest) {
@@ -561,13 +569,20 @@ interface BodyFields {
 }
 
 const bodyFieldsOf = (worktree: string, stored: Record<string, unknown>): BodyFields | Problem => {
-  const independent = objectOf(currentReviewOf(stored)?.independent);
-  if (independent && publishedUnaccepted(independent, path => path !== "") === null) {
+  const review = currentReviewOf(stored);
+  const missing = SIDES.flatMap(side => {
+    const record = objectOf(review?.[side]);
+    return nonEmpty(record?.verified) ? [] : [side + ".verified"];
+  });
+  if (missing.length) return { reason: "review-inconsistent", diagnostic: { missing }, detail: "Missing verification evidence from the last review." };
+  const independent = objectOf(review?.independent);
+  const invalid = independent && publishedUnaccepted(independent, path => path !== "");
+  if (independent && !invalid) {
     const { assessments, documents, handoff } = independent;
     return { assessments, documents, handoff } as BodyFields;
   }
   const detail = `The last review round of ${worktree} has no assessments, documents, and handoff from the independent review.`;
-  return { reason: "no-assessments", next: recoverWith(worktree, "review", "再レビューして新しい巡を記録する。", "resume"), detail };
+  return { reason: "no-assessments", diagnostic: { invalid }, next: recoverWith(worktree, "review", "再レビューして新しい巡を記録する。", "resume"), detail };
 };
 
 const textOf = (value: unknown): string => (typeof value === "string" ? value : "");

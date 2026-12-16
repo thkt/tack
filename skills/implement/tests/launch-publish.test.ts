@@ -52,6 +52,7 @@ import {
   review,
   rewriteLastIndependent,
   rewriteLaunch,
+  rewriteReview,
   sha256,
   stacked,
   twoMedia,
@@ -196,6 +197,17 @@ test("publish stops with branch-pr-exists with recovery arguments when an open p
   assert.deepEqual((out.next as { args: string[] }).args, ["resume", worktreeOf(f), "--recover", "published"]);
   assert.equal(out.detail, `An open pull request already uses the branch ${BRANCH}: ${PR_URL}.`);
   assert.equal(originBranchOf(f), null);
+});
+
+test("a stale review check allows a preview but stops publication before push", () => {
+  const f = committed();
+  fakePublishGh(f);
+  rewriteReview(f, 0, review => ({ ...review, review_check: "passed" }));
+  rewriteLaunch(f, stored => ({ ...stored, checks: [{ tree: "0".repeat(40), outcome: "passed", exit_code: 0 }] }));
+  const preview = assertSucceeded(writeBody(f));
+  assertStopped(publish(f, {}, String(preview.body_digest)), "check-unverified");
+  assert.equal(originBranchOf(f), null);
+  assert.deepEqual(ghCallsOf(f, "create"), []);
 });
 
 test("publish stops with push-failed when the remote branch is not an ancestor of the commit, and opens no pull request", () => {

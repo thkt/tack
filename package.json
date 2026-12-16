@@ -21,7 +21,9 @@
     "@mizchi/mutator": "0.5.8",
     "@types/node": "24.19.4",
     "fast-check": "4.11.0",
-    "oxlint": "1.95.0"
+    "oxlint": "1.95.0",
+    "pixelmatch": "7.2.0",
+    "pngjs": "7.0.0"
   },
   "dependencies": {
     "playwright": "1.65.1"

@@ -3,14 +3,46 @@ import { pathToFileURL } from "node:url";
 import type { Browser, Page } from "playwright";
 import type { Shot, Target } from "./design-diff.ts";
 
-const options = { scale: "css", animations: "disabled" } as const;
+const screenshotOptions = { scale: "css", animations: "disabled" } as const;
 
 async function screenshot(page: Page, path?: string) {
   await page.evaluate(async () => {
     await document.fonts.ready;
-    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const nextFrame = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
+    await nextFrame();
+    await nextFrame();
   });
-  return page.screenshot({ ...options, path });
+  return page.screenshot({ ...screenshotOptions, path });
+}
+
+function elementGeometry(el: Node) {
+  if (!(el instanceof Element)) throw Error("expected element");
+  if (!el.isConnected) throw Error("detached element");
+  const { x, y, width, height } = el.getBoundingClientRect();
+  let left = 0, top = 0, right = innerWidth, bottom = innerHeight;
+  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+    const style = getComputedStyle(parent);
+    const rect = parent.getBoundingClientRect();
+    if (style.overflowX !== "visible") {
+      left = Math.max(left, rect.left + parent.clientLeft);
+      right = Math.min(right, rect.left + parent.clientLeft + parent.clientWidth);
+    }
+    if (style.overflowY !== "visible") {
+      top = Math.max(top, rect.top + parent.clientTop);
+      bottom = Math.min(bottom, rect.top + parent.clientTop + parent.clientHeight);
+    }
+  }
+  const style = getComputedStyle(el);
+  const borders = [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth];
+  const text = Boolean(el.textContent?.trim())
+    && style.backgroundColor === "rgba(0, 0, 0, 0)"
+    && style.backgroundImage === "none"
+    && !borders.some(value => Number.parseFloat(value) > 0);
+  return {
+    box: { x, y, width, height },
+    clip: { x: left, y: top, width: right - left, height: bottom - top },
+    text,
+  };
 }
 
 export async function captureDesign(page: Page, target: Target, image?: Buffer): Promise<Shot> {
@@ -20,29 +52,7 @@ export async function captureDesign(page: Page, target: Target, image?: Buffer):
   const elements = await page.locator(target.selector).elementHandles();
   if (elements.length !== 1) throw Error(`expected one element, found ${elements.length}`);
   const element = elements[0]!;
-  const geometry = await element.evaluate(el => {
-    if (!(el instanceof Element)) throw Error("expected element");
-    if (!el.isConnected) throw Error("detached element");
-    const { x, y, width, height } = el.getBoundingClientRect();
-    let left = 0, top = 0, right = innerWidth, bottom = innerHeight;
-    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
-      const style = getComputedStyle(parent);
-      const rect = parent.getBoundingClientRect();
-      if (style.overflowX !== "visible") {
-        left = Math.max(left, rect.left + parent.clientLeft);
-        right = Math.min(right, rect.left + parent.clientLeft + parent.clientWidth);
-      }
-      if (style.overflowY !== "visible") {
-        top = Math.max(top, rect.top + parent.clientTop);
-        bottom = Math.min(bottom, rect.top + parent.clientTop + parent.clientHeight);
-      }
-    }
-    const style = getComputedStyle(el);
-    const text = Boolean(el.textContent?.trim()) && style.backgroundColor === "rgba(0, 0, 0, 0)"
-      && style.backgroundImage === "none" && !["Top", "Bottom", "Left", "Right"].some(side =>
-        parseFloat(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0);
-    return { box: { x, y, width, height }, clip: { x: left, y: top, width: right - left, height: bottom - top }, text };
-  });
+  const geometry = await element.evaluate(elementGeometry);
   const shot = { image, viewportWidth: viewport.width, ...geometry };
   if (target.figma) return shot;
   const original = await element.evaluate(el => {
@@ -52,7 +62,7 @@ export async function captureDesign(page: Page, target: Target, image?: Buffer):
     return previous;
   });
   try {
-    return { ...shot, hidden: await page.screenshot(options) };
+    return { ...shot, hidden: await page.screenshot(screenshotOptions) };
   } finally {
     await element.evaluate((el, previous) => {
       if (!(el instanceof Element)) throw Error("expected element");
@@ -87,9 +97,8 @@ async function measureScene(browser: Browser, output: string, scene: DesignScene
   try {
     await prepare(page);
     const path = join(output, `${encodeURIComponent(state)}-${viewport.width}.png`);
-    const results = await measureDesign(page, targets.map(target => ({
-      ...target, state, viewportWidth: viewport.width,
-    })), path);
+    const inputs = targets.map(target => ({ ...target, state, viewportWidth: viewport.width }));
+    const results = await measureDesign(page, inputs, path);
     console.log(JSON.stringify(results));
     return results;
   } finally {
@@ -112,7 +121,7 @@ if (import.meta.main) {
 
   try {
     const capture = await import(pathToFileURL(script).href);
-    await capture.default({ browser, output, measureDesign: (scene: DesignScene) => measureScene(browser, output, scene) });
+    await capture.default({ browser, output, measureDesign: measureScene.bind(null, browser, output) });
   } finally {
     await browser.close();
   }

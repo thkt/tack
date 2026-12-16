@@ -22,9 +22,9 @@ function image(x = 20, colorRows = 0, scale = 1) {
   const width = 100 * scale;
   const data = Buffer.alloc(width * width * 4, 255);
   for (let y = 20 * scale; y < 40 * scale; y++) {
-    for (let col = x * scale; col < (x + 20) * scale; col++) {
-      data.writeUInt32BE(y < (20 + colorRows) * scale ? 0xff0000ff : 0xff, (y * width + col) * 4);
-    }
+    const start = (y * width + x * scale) * 4;
+    const color = y < (20 + colorRows) * scale ? "ff0000ff" : "000000ff";
+    data.fill(color, start, start + 20 * scale * 4, "hex");
   }
   return PNG.sync.write({ data, width, height: width }) as Buffer;
 }

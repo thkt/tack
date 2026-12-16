@@ -100,7 +100,7 @@ export function effective(record: Item) {
   for (let size = -1; size !== blocked.size;) {
     size = blocked.size;
     for (const [key, link] of links) {
-      if (excluded.has(group(key))) continue;
+      if (excluded.has(group(key)) && !open.some(item => item.key === key)) continue;
       if ([...link.depends_on, ...link.possible_duplicates].some(k => blocked.has(group(k)))) blocked.add(group(key));
     }
   }

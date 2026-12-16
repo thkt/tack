@@ -61,7 +61,39 @@ tack を clone し、repo のルートで使う agent を `agent=codex`、`agent
 
 ## 開発
 
-`bun install` で依存を入れる。コードやテストを変えたら、commit の前と作業を終える前に `bun run check:feedback` を走らせる。assurance のテストや、影響を判断できない変更では、`bun run check` も走らせる。
+コードやテストを変えたら、commit の前と作業を終える前に `bun run check:feedback` を走らせる。assurance のテストや、影響を判断できない変更では、`bun run check` も走らせる。
+
+### Rein で検査する
+
+tack は共有 CLI を置く Home Repo で、`rein/` は [Rein](https://github.com/thkt/rein) の submodule である。ローカルと CI は tack が記録した同じコミットを使う。検査対象の repo がテスト、依存、`.rein.json` と検査記録 `.rein-records/` を持つ。tack 自身も検査対象になる。
+
+Git 2.36 以上と Bun 1.4.5 以上を用意し、clone した tack のルートで次を実行する。別 worktree を作ったときも、そのルートで初期化する。既存の checkout は移動せず、各 worktree で依存を個別に入れる。
+
+```sh
+git submodule update --init -- rein
+bun install --frozen-lockfile
+bun run check:classification --json
+REIN_FULL=1 bun run check:feedback
+bun run check
+```
+
+初回の全 quality 検査には `REIN_FULL=1` を付ける。以後は変更があるときに `bun run check:feedback` で関連テストを実行する。
+
+別の対象を検査する例を示す。`../project` は Rein を設定済みの package への相対パスに置き換え、対象側の手順で依存を入れておく。`src/example.ts` は対象 package 内の検査したいファイルに置き換える。
+
+```sh
+target=../project
+git -C "$target" rev-parse --show-toplevel
+bun run rein --repo "$target" classification --json
+REIN_FULL=1 bun run rein --repo "$target" affected
+bun run rein --repo "$target" mutation src/example.ts
+```
+
+Rein は同じ repo の別 worktree に互換性のある依存記録があれば再利用する。記録は別 repo からコピーしない。選択の理由は `bun run check:affected --explain` で確認できる。
+
+PATH の別版は使わない。未初期化や版違いで止まったら `git -C rein status` で変更を確認し、必要な変更を退避してから `git submodule update --init -- rein` を実行する。固定版を更新する場合は `git -C rein fetch origin`、`git -C rein switch --detach <commit>`、`git add rein` の順に実行し、上の検査を通して tack に固定版の変更を commit する。
+
+### 状態遷移の検証
 
 [状態遷移と検証範囲](proofs/README.md) に、再開・再検査の判定順と反例をまとめた。elan と Lean 4.36.0 があれば `bun run check:proofs` で証明と再検査の照合を実行できる。
 

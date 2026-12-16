@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+
+cli=$PWD/rein/bin/rein
+if [ ! -x "$cli" ] || [ ! -f rein/.git ]; then
+  echo 'Rein を初期化してください: git submodule update --init -- rein' >&2
+  exit 1
+fi
+pin=$(git rev-parse --verify :rein)
+head=$(git -C rein rev-parse HEAD)
+changes=$(git -C rein status --porcelain)
+if [ "$head" != "$pin" ] || [ -n "$changes" ]; then
+  echo "rein の変更を確認し、固定版 $pin に戻してください: git submodule update -- rein" >&2
+  exit 1
+fi
+
+if [ "${1-}" = --repo ]; then
+  CDPATH='' cd -P "${2:?--repo requires a target directory}"
+  shift 2
+
+  prefix=$(git rev-parse --show-prefix)
+  dir=$PWD
+  bins=$dir/node_modules/.bin
+  while [ -n "$prefix" ]; do
+    prefix=${prefix#*/}
+    dir=${dir%/*}
+    bins=$bins:$dir/node_modules/.bin
+  done
+  remaining=$PATH:
+  while [ -n "$remaining" ]; do
+    entry=${remaining%%:*}
+    remaining=${remaining#*:}
+    path=${entry%/}
+    case "$path" in
+      */node_modules/.bin)
+        case "$cli" in
+          "${path%/node_modules/.bin}/"*) continue ;;
+        esac
+        ;;
+    esac
+    bins=$bins:$entry
+  done
+  export PATH=$bins
+fi
+exec "$cli" "$@"

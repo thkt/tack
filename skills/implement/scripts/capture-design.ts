@@ -1,15 +1,24 @@
-import type { Page } from "playwright";
+import { join } from "node:path";
+import type { Browser, Page } from "playwright";
 import { compareDesign, type Shot, type Target } from "./design-diff.ts";
 
-export async function captureDesign(page: Page, target: Target): Promise<Shot> {
+const options = { scale: "css", animations: "disabled" } as const;
+
+async function screenshot(page: Page, path?: string) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+  return page.screenshot({ ...options, path });
+}
+
+export async function captureDesign(page: Page, target: Target, image?: Buffer): Promise<Shot> {
   const viewport = page.viewportSize();
   if (!viewport || viewport.width !== target.viewportWidth) throw Error("viewport mismatch");
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  image ??= await screenshot(page);
   const elements = await page.locator(target.selector).elementHandles();
   if (elements.length !== 1) throw Error(`expected one element, found ${elements.length}`);
   const element = elements[0]!;
-  const options = { scale: "css", animations: "disabled" } as const;
-  const image = await page.screenshot(options);
   const geometry = await element.evaluate(el => {
     if (!(el instanceof Element)) throw Error("expected element");
     if (!el.isConnected) throw Error("detached element");
@@ -52,11 +61,36 @@ export async function captureDesign(page: Page, target: Target): Promise<Shot> {
   }
 }
 
-export async function measureDesign(page: Page, targets: Target[]) {
+export async function measureDesign(page: Page, targets: Target[], path?: string) {
+  const image = await screenshot(page, path).catch(error => new Error(String(error)));
+  if (image instanceof Error) return targets.map(target => compareDesign(target, image));
   const results = [];
   for (const target of targets) {
-    const shot = await captureDesign(page, target).catch(error => new Error(String(error)));
+    const shot = await captureDesign(page, target, image).catch(error => new Error(String(error)));
     results.push(compareDesign(target, shot));
   }
   return results;
+}
+
+export type DesignScene = {
+  state: string;
+  viewport: { width: number; height: number };
+  prepare: (page: Page) => Promise<unknown>;
+  targets: Omit<Target, "state" | "viewportWidth">[];
+};
+
+export async function measureScene(browser: Browser, output: string, scene: DesignScene) {
+  const { state, viewport, prepare, targets } = scene;
+  const page = await browser.newPage({ viewport });
+  try {
+    await prepare(page);
+    const path = join(output, `${encodeURIComponent(state)}-${viewport.width}.png`);
+    const results = await measureDesign(page, targets.map(target => ({
+      ...target, state, viewportWidth: viewport.width,
+    })), path);
+    console.log(JSON.stringify(results));
+    return results;
+  } finally {
+    await page.close();
+  }
 }

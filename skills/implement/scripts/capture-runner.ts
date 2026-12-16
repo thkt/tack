@@ -15,8 +15,8 @@ const browser = await import("playwright")
 
 try {
   const capture = await import(pathToFileURL(script).href);
-  const measureDesign: typeof import("./capture-design.ts").measureDesign = async (...args) =>
-    (await import("./capture-design.ts")).measureDesign(...args);
+  const measureDesign = async (scene: import("./capture-design.ts").DesignScene) =>
+    (await import("./capture-design.ts")).measureScene(browser, output, scene);
   await capture.default({ browser, output, measureDesign });
 } finally {
   await browser.close();

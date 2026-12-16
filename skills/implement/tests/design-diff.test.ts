@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -120,7 +121,45 @@ test("capture measures a live page, restores styles and isolates selector failur
     await page.setContent('<div style="width:20px;height:20px"></div>');
     const [transparent] = await measureDesign(page, [target]);
     assert.equal(transparent!.reason, "no measurable edges");
+    await page.close();
+    const failed = await measureDesign(page, [target, { ...target, id: "other" }]);
+    assert.deepEqual(failed.map(r => [r.id, r.status]), [["card", "unmeasurable"], ["other", "unmeasurable"]]);
   } finally {
     await browser.close();
   }
+});
+
+test("Figma canvas coordinates are relative to the exported frame", () => {
+  const source = {
+    ...figma,
+    frameOrigin: { x: -120, y: 80 },
+    nodes: { "1:2": { ...box, x: -100, y: 100 } },
+  };
+  const result = compareDesign({ ...target, figma: source }, shot);
+  assert.equal(result.status, "pass");
+  assert.equal(result.layoutError, 0);
+  assert.equal(source.nodes["1:2"].x, -100);
+  const moved = compareDesign({ ...target, figma: source }, { ...shot, box: { ...box, x: 23 } });
+  assert.equal(moved.layoutError, 3);
+});
+
+test("the runner sets the viewport before preparation and reports the saved screenshot", {
+  skip: !existsSync(chromium.executablePath()),
+  timeout: 20000,
+}, () => {
+  const script = join(dir, "capture.ts");
+  writeFileSync(script, `
+    export default async ({ measureDesign }) => measureDesign({
+      state: "open", viewport: { width: 100, height: 100 },
+      prepare: page => page.setContent('<div style="position:absolute;left:20vw;top:20vh;width:20px;height:20px;background:black"></div>'),
+      targets: [{ id: "card", selector: "div", reference: ${JSON.stringify(reference)}, cssWidth: 100 }],
+    });
+  `);
+  const run = spawnSync("bun", [join(import.meta.dirname, "../scripts/capture-runner.ts"), script, dir], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  const [result] = JSON.parse(run.stdout);
+  assert.equal(result.status, "pass");
+  assert.equal(result.state, "open");
+  assert.equal(result.viewportWidth, 100);
+  assert.equal(compareDesign({ ...target, reference: join(dir, "open-100.png") }, shot).pixel?.changed, 0);
 });

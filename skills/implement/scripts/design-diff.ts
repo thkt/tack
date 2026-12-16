@@ -18,7 +18,7 @@ export type Target = {
   layoutTolerance?: number;
   threshold?: number;
   exclude?: Rect[];
-  figma?: { url: string; version: string; nodeId: string; nodes: Record<string, Rect> };
+  figma?: { url: string; version: string; nodeId: string; frameOrigin?: Pick<Rect, "x" | "y">; nodes: Record<string, Rect> };
 };
 
 export type Shot = {
@@ -176,10 +176,13 @@ export function compareDesign(target: Target, capture: Shot | Error): Result {
     const box = scaleRect(capture.box, 1 / scale);
     let layout;
     if (figma !== undefined) {
-      const node = figma.nodes?.[figma.nodeId];
-      if (!figma.url?.trim() || !figma.version?.trim() || !figma.nodeId?.trim() || !valid(node)) {
+      const bounds = figma.nodes?.[figma.nodeId];
+      const { x, y } = figma.frameOrigin ?? { x: 0, y: 0 };
+      if (!figma.url?.trim() || !figma.version?.trim() || !figma.nodeId?.trim() || !valid(bounds)
+        || !Number.isFinite(x) || !Number.isFinite(y)) {
         throw Error("missing Figma source or node");
       }
+      const node = { ...bounds, x: bounds.x - x, y: bounds.y - y };
       layout = (["x", "y", "width", "height"] as const).map(side =>
         ({ side, reference: node[side], actual: box[side], delta: box[side] - node[side] }));
     } else {

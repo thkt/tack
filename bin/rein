@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+cli=$PWD/rein/bin/rein
+if [ ! -x "$cli" ] || [ ! -f rein/.git ]; then
+  echo 'Rein を初期化してください: git submodule update --init -- rein' >&2
+  exit 1
+fi
+pin=$(git rev-parse --verify :rein)
+head=$(git -C rein rev-parse HEAD)
+changes=$(git -C rein status --porcelain)
+if [ "$head" != "$pin" ] || [ -n "$changes" ]; then
+  echo "rein の変更を確認し、固定版 $pin に戻してください: git submodule update -- rein" >&2
+  exit 1
+fi
+
+if [ "${1-}" = --repo ]; then
+  CDPATH='' cd "${2:?--repo requires a target directory}"
+  shift 2
+fi
+exec "$cli" "$@"

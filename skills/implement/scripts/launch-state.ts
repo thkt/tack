@@ -122,16 +122,29 @@ export const sha256 = (data: string | Buffer) => hash("sha256", data);
 export const digestOf = ({ title, body, state }: Record<string, unknown>): string =>
   sha256(JSON.stringify([title, body, state]));
 
-export const agreedIssueOf = ({ issue, repository, issue_digest, design }: Launch, worktree: string, purpose?: "start"): { found: ViewedIssue } | Problem => {
-  const found = viewIssue(issue, repository, worktree, purpose);
+export const agreedIssueOf = ({ issue, repository, issue_digest, base, design }: Launch, worktree: string, purpose?: "start" | "inspect"): { found: ViewedIssue } | Problem => {
+  const found = viewIssue(issue, repository, worktree, purpose === "start" ? purpose : undefined);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
-  let designChanged: boolean;
+  let designChanged = true;
+  let invalid: Problem | undefined;
   try {
     designChanged = !isDeepStrictEqual(designOf(String(found.body)), design);
   } catch (error) {
-    return { reason: "invalid-design", detail: String(error), next: guide("scoping", designGuide) };
+    invalid = { reason: "invalid-design", detail: String(error), next: guide("scoping", designGuide) };
   }
   if (!designChanged && digestOf(found) === issue_digest) return { found };
+  if (purpose !== "inspect") {
+    const prepared = preparedAt(worktree);
+    if (prepared && prepared.launch.base === base && prepared.launch.issue_digest === issue_digest) {
+      const { stored, launchPath } = prepared;
+      const record = objectOf(stored.verification);
+      if (record?.history || record?.patch || record?.rejectedDrafts) writeLaunch(launchPath, {
+        ...stored, agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
+        verification: { base, invalidated_digest: issue_digest },
+      });
+    }
+  }
+  if (invalid) return invalid;
   const detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
   const next = found.state === "OPEN" ? guide("verify", "変更に合意済みなら start から再開する。未合意なら /scoping に戻す。")
     : guide("scoping", "再オープンするか人に確認する。");

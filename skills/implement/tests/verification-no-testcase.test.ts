@@ -1,0 +1,49 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  fixture,
+  fakeGh,
+  fakeRounds,
+  ISSUE_REPLY,
+  IMPLEMENTED,
+  CLEAN_REVIEWS,
+  assertSucceeded,
+  run,
+  roundCalls,
+  useLaunchFixture,
+} from "./_launch-fixture.ts";
+useLaunchFixture();
+test("a skipped corrected test is not evidence of a rerun", () => {
+  const f = fixture();
+  fakeGh(f, ISSUE_REPLY);
+  const draft = (id: string, text: string) => ({
+    files: { "boundary.test.ts": text },
+    reply: { session_id: id, result: JSON.stringify({ expected: "allow ten", findings: [] }) },
+  });
+  const compare = (id: string, findings: unknown[]) => ({
+    reply: { session_id: id, result: JSON.stringify({ reason: "checked boundary", findings }) },
+  });
+  const problem = {
+    kind: "test",
+    clause: "allow ten",
+    example: "ten",
+    reason: "wrong expectation",
+    remaining: "fix",
+    paths: ["boundary.test.ts"],
+  };
+  fakeRounds(f, {
+    ...CLEAN_REVIEWS,
+    verify: [
+      draft("v", "wrong"),
+      draft("v2", `import test from 'node:test'; test('ten',{skip:true},()=>{});`),
+    ],
+    compare: [compare("c", [problem]), compare("c2", [])],
+    implement: [IMPLEMENTED],
+  });
+  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  run(f, (plan.next as { args: string[] }).args);
+  assert.equal(
+    roundCalls(f).some((x) => x.role === "implement"),
+    false,
+  );
+});

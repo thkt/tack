@@ -95,7 +95,7 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
   const { design } = opened;
   const updated = { ...stored, ...restrictions, design, design_digest: design && fingerprint(design),
     ...(changed && { design_fixes: undefined }),
-    issue_digest: digest, ...(changed && verification ? { verification } : {}) };
+    issue_digest: digest, ...(changed && verification ? { verification, agreement_generation: Number(stored.agreement_generation ?? 0) + 1 } : {}) };
   if (!updated.no_publish) {
     const last = lastPublicationOf(prepared);
     if (last && "reason" in last) return stop(last);
@@ -113,12 +113,12 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
   return { action: "agree", ok: true, issue: launch.issue, issue_digest: digest, changed, title: found.title, body: found.body };
 };
 
-const publishFactsOf = (worktree: string): PublishFacts | Problem => {
+const publishFactsOf = (worktree: string, inspect = false): PublishFacts | Problem => {
   const prepared = preparedAt(worktree);
   if (prepared === null) return notPrepared(worktree);
   const { stored, launch } = prepared;
   if (launch.no_publish) return { reason: "no-publish", detail: "Publication disabled for this worktree.", next: guide("report", "手元の結果と未確認事項を返して終える。") };
-  const next = nextOf(worktree, prepared);
+  const next = nextOf(worktree, prepared, false, inspect);
   if (next.kind === "stop") return next;
   if (next.kind === "call") {
     const detail = `run would call ${next.action} next for ${worktree}, so the current working tree has no accepted review against the agreed Issue. Resume the worktree first.`;
@@ -251,7 +251,7 @@ export const checksOf = (worktree: string, result: Pick<SpawnSyncReturns<string>
 
 export const ready = async ({ worktree, mediaChecked }: WorktreeCall, mode: "switch" | "verify" | "recheck" = "switch"): Promise<Result> => {
   const stop = stopped.bind(null, "ready");
-  const facts = publishFactsOf(worktree);
+  const facts = publishFactsOf(worktree, mode !== "switch");
   if ("reason" in facts) return stop(facts);
   const { last, prepared: { launch: { issue, repository } } } = facts;
   const moved = () => git(["rev-parse", "HEAD"], worktree) !== facts.head;
@@ -339,7 +339,7 @@ const publishableAt = (
 export const publishable = ({ worktree }: WorktreeCall): Result => {
   const stop = stopped.bind(null, "publishable");
 
-  const facts = publishFactsOf(worktree);
+  const facts = publishFactsOf(worktree, true);
   if ("reason" in facts) return stop(facts);
   const found = publishableAt(worktree, facts);
   if ("reason" in found) return stop(found);
@@ -678,10 +678,10 @@ const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem 
   return { text: text.replaceAll(NUL_ESCAPE, GITHUB_NUL), attachments };
 };
 
-export const body = ({ worktree }: WorktreeCall): Result => {
+export const body = ({ worktree }: WorktreeCall, inspect = true): Result => {
   const stop = stopped.bind(null, "body");
 
-  const facts = publishFactsOf(worktree);
+  const facts = publishFactsOf(worktree, inspect);
   if ("reason" in facts) return stop(facts);
   const { launchPath, launch } = facts.prepared;
   const built = bodyTextOf(worktree, facts);

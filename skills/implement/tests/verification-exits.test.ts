@@ -1,0 +1,71 @@
+/// <reference types="node" />
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { preparedAt } from "../scripts/launch-state.ts";
+import { joinTests, pendingVerification, verify } from "../scripts/verification.ts";
+import { assertStopped, assertSucceeded, fakeGh, fakeRounds, fixture, git, ISSUE_REPLY, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+
+useLaunchFixture();
+
+const stages = ["draft", "comparison", "correction", "recheck"];
+const faults = ["launch", "timeout", "invalid", "scope", "unavailable", "changed", "mixed", "interrupt"];
+const question = (example: string) => ({ kind: "question", clause: "require", example, reason: "save or reject", remaining: "confirm" });
+const file = "known.test.ts";
+const passing = 'import test from "node:test"; test("measured",()=>{});\n';
+
+for (const [index, stage] of stages.entries()) for (const fault of faults) {
+  test(stage + " / " + fault, async () => {
+    const f = fixture();
+    fakeGh(f, ISSUE_REPLY);
+    fakeRounds(f, { verify: [{ exit: 1 }] });
+    const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+    assertStopped(run(f, (plan.next as { args: string[] }).args), "verification-failed");
+    const root = worktreeOf(f);
+    const state = () => preparedAt(root)!;
+    const markers = new Set<string>();
+    const counts = [0, 0, 0, 0];
+    const attempt = async () => verify(state(), ISSUE_REPLY.body, async (dir, prompt) => {
+      const n = prompt.startsWith("Independent") ? 0 : prompt.startsWith("Reconsider") ? 2 : prompt.includes("Recheck once") ? 3 : 1;
+      counts[n]!++;
+      const hit = n === index;
+      if (hit && fault === "interrupt" && counts[n] === 1) throw new Error("interrupted");
+      if (hit && (fault === "launch" || fault === "timeout")) return fault;
+      if (n === 0) writeFileSync(join(dir, file), passing);
+      if (n === 2) writeFileSync(join(dir, "added.test.ts"), passing);
+      if (hit && ["scope", "mixed"].includes(fault)) writeFileSync(join(dir, "source.ts"), "changed");
+      const marker = "evidence-" + n;
+      markers.add(marker);
+      const findings: unknown[] = [question(marker)];
+      if (hit && fault === "invalid") findings.push({});
+      if (hit && (fault === "unavailable" || fault === "mixed")) {
+        markers.add("missing-version");
+        findings.push({ ...question("missing-version"), kind: "technical" });
+      }
+      if (hit && fault === "changed") git(dir, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "moved");
+      const result = n % 2 ? { reason: marker, findings } : { expected: marker, findings };
+      return { session_id: n + "-" + counts[n], result: JSON.stringify(result) };
+    });
+    if (fault === "interrupt") await assert.rejects(attempt(), /interrupted/);
+    for (let pass = 0; pass < 2; pass++) {
+      const problem = await attempt();
+      assert.ok(problem);
+      const prepared = state();
+      const { stop, ...record } = prepared.stored.verification as Record<string, unknown>;
+      const history = JSON.stringify(record);
+      if (fault === "launch" || fault === "timeout") assert.ok(problem.detail.includes(fault));
+      if (fault === "launch" || fault === "timeout") assert.ok(JSON.stringify(stop)?.includes(fault));
+      for (const marker of markers) {
+        assert.ok(history.includes(marker), "history " + marker);
+        assert.ok(problem.detail.includes(marker), "stop " + marker);
+      }
+      if (index === 3) assert.ok(history.includes('measured'));
+      if (history.includes('"verified":true')) assert.ok(problem.detail.includes("measured"));
+      assert.ok(pendingVerification(prepared.stored));
+      assert.ok(joinTests(prepared, "implementation"));
+      assert.ok(counts[2]! <= 1 && counts[3]! <= 1);
+    }
+    assert.ok(counts[index]! > 0);
+  });
+}

@@ -10,6 +10,8 @@ import { failedCheckOf, passedCheckFor } from "../scripts/check.ts";
 import { finishedSessionOf, implementStateOf, lastOf } from "../scripts/launch-state.ts";
 import { introducedMatches, type Judgment, type Match } from "../scripts/proof.ts";
 import { boundedNext, convergenceStop, reviewOrderProblem } from "../scripts/rounds.ts";
+import { priorityOf } from "../scripts/evidence.ts";
+import { effective, reviewRoute } from "../scripts/decisions.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
 import { type Found } from "../scripts/scope.ts";
 
@@ -117,7 +119,39 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
       }
     }
   }
-  if (lean) assert.equal(covered.size, 64);
+  if (lean) {
+    assert.equal(covered.size, 64);
+    let index = 128;
+    const choices = ["required", "pending", "optional"] as const;
+    for (const a of choices) for (const b of choices) for (const conflict of [false, true]) {
+      assert.equal(priorityOf(a, b, conflict), lean[index++]);
+    }
+    for (let mask = 0; mask < 16; mask++) {
+      const bit = (n: number) => (mask & (1 << n)) !== 0;
+      if (mask < 8) {
+        const pending = [{ key: "a" }, { key: "b" }];
+        const evidence = pending.map(({ key }) => {
+          const vote = { quote: "contract", expected: key === "a" || bit(2) ? "2" : "3" };
+          return { key, identity: bit(1) ? "first" : key, confirmed: [vote, vote] };
+        });
+        const decisions = [{ key: bit(0) ? "a" : "b", judgment: "require" }];
+        const result = effective({ pending, evidence, decisions });
+        assert.equal(result.required.some(entry => entry.key === "a") ? "required" : "pending", lean[index + 16 + mask]);
+      }
+      assert.equal(reviewRoute(bit(0), bit(1), bit(2), bit(3)), lean[index + mask]);
+    }
+    for (let mask = 0; mask < 32; mask++) {
+      const bit = (n: number) => (mask & (1 << n)) !== 0;
+      const vote = { quote: "contract", expected: "2", valid: bit(1), current: bit(4) ? "passes" : "fails" };
+      const evidence = ["a", "b"].map((key, i) => ({
+        key, identity: "a", confirmed: [vote, vote], depends_on: bit(2 + i) ? ["order"] : [],
+      }));
+      const pending = [{ key: "a" }, { key: "b" }, { key: "order" }];
+      const decisions = bit(0) ? [{ key: "a", judgment: "require" }] : [];
+      const active = effective({ evidence, pending, decisions });
+      assert.equal(String(active.repairable.some(item => item.key === "a")), lean[index + 24 + mask]);
+    }
+  }
   assert.equal(cases, 2 * SCOPE_RECORDS.length * JUDGMENTS.length * subsets.length * JUDGMENTS.length * FOUNDS.length);
 });
 
@@ -158,8 +192,8 @@ test("convergence / only new counterexamples on the same line and base outcome c
       proof: { kind: bit(9) ? "test" : "ast-grep" }, reopened: bit(10) ? [] : [{}],
     }] };
     const result = convergenceStop(".", { reviews: [...history, latest] }, latest);
-    const hits = history.filter(r => r.issue_digest === "d").length;
-    const expected = hits >= 2 && prior === base && (prior === "fails" || bit(6)) && [7, 8, 9, 10, 11].every(bit);
+    const hits = history.length - 1 - history.findLastIndex(r => r.issue_digest !== "d");
+    const expected = hits >= 2 && prior === base && bit(6) && [7, 8, 9, 10, 11].every(bit);
     const label = `mask=${mask}`;
     if (rows) assert.equal(String(result !== null), rows[mask], label);
     if (expected) {

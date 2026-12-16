@@ -7,7 +7,7 @@ import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify, joinTests } from "../scripts/verification.ts";
 import { investigationMarker } from "../../_lib/issue.ts";
-import { assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, type Script, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import { assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, SCOPE_LINE, type Script, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -124,7 +124,7 @@ test("mixed verification preserves the reviewed test and reports excluded files 
   });
   const stopped = assertStopped(start(), "verification-non-test", "resume");
   for (const path of ["product.ts", "README.md"]) assert.ok(String(stopped.detail).includes(path));
-  assert.doesNotMatch(readFileSync(join(f.logs, "compare-0-stdin"), "utf8"), /product.ts|README.md/);
+  assert.doesNotMatch(readFileSync(join(f.logs, "compare-0-stdin"), "utf8").replace(SCOPE_LINE, ""), /product.ts|README.md/);
   const instruction = readFileSync(join(f.logs, "implement-0-stdin"), "utf8");
   assert.match(instruction, /Reserved paths .*\["accepted\.test\.ts"\]/);
   assert.equal(read("implementation.ts"), "kept");

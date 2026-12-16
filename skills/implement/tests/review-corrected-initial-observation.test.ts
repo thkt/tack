@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { answer } from "./_panel.ts";
+import { finding, missing, optional, required } from "./_evidence.ts";
+import { project, tracked, sealPanel } from "../scripts/decisions.ts";
+import { recordProblem } from "../scripts/rounds.ts";
+import { type Report, type Vote, type Stage, tokenFor } from "../scripts/evidence.ts";
+test("a correction cannot conceal contradictory initial measurements", () => {
+  const check = missing.self.treatments[0],
+    good = { ...check, current: { verdict: "passes" as const, output: "ok" }, treatment: "not-shown" as const };
+  const stage = (phase: Stage["phase"], c: Report, choice: Partial<Vote>) => {
+    const v = answer({ ...c, token: tokenFor("d", phase, c) }, choice);
+    return { phase, cases: [c], votes: { self: [v], independent: [v] } };
+  };
+  const fresh = { key: "1-self-1", origin: "new" as const, side: "self" as const, finding, check };
+  const initial = { context: "d", lines: [finding.quote], scope: {}, monitored: [], stages: [stage("initial", fresh, required)] };
+  const one = { ...missing, panel: initial, ...project(initial, [], missing) };
+  const history = [{ ...one, panel_seal: sealPanel(".", {}, one) }];
+  assert.equal(recordProblem(".", { reviews: history }), null);
+  const src = { round: 2, tree: "b", issue_digest: "d", self: missing.independent, independent: missing.independent };
+  const t = tracked(one, "d", history)[0];
+  const correction = { ...finding.proof, path: "corrected.test.ts" };
+  function read(first: Report["check"], timeout = false) {
+    const previous = timeout ? [{ key: t.key, state: "open", reason: "previous check timed out" }] : [];
+    const side = { ...missing.independent, previous };
+    const source = { ...src, self: side, independent: side };
+    const c = {
+      ...t,
+      check: first,
+      recheck: {
+        key: t.key,
+        current: timeout ? first.current! : check.current,
+        state: timeout ? ("unrunnable" as const) : ("open" as const),
+        reason: "fails",
+      },
+    };
+    const fixed = {
+      ...c,
+      finding: { ...t.finding, proof: correction },
+      check: good,
+      recheck: { key: t.key, current: good.current, state: "fixed" as const, reason: "passes" },
+    };
+    const panel = {
+      context: "d",
+      lines: [finding.quote],
+      scope: {},
+      monitored: [],
+      stages: [stage("initial", c, { valid: false, correction }), stage("verification", fixed, optional)],
+    };
+    try {
+      const r = { ...source, panel, ...project(panel, history, source) };
+      return r.verdict === "accepted" && recordProblem(".", { reviews: [...history, { ...r, panel_seal: sealPanel(".", {}, r) }] }) === null;
+    } catch {
+      return false;
+    }
+  }
+  assert.equal(read({ ...check, current: { verdict: "unrunnable", reason: "timeout", output: "" } }, true), true);
+  assert.equal(read(check), true);
+  assert.equal(read(good), false);
+});

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
+  legacyReview,
   commitChange,
   commitFile,
   baseOf,
@@ -81,6 +82,7 @@ import {
   runOut,
   FINDING,
   SCOPE_LINE,
+  DOC,
   proofImplemented,
   type Fixture,
   type Stored,
@@ -300,7 +302,7 @@ const readmeProof = (text: string): Record<string, unknown> => ({
 const quotedCounterexample = (quote: string, text: string, condition: string): Record<string, unknown> => ({
   ...FINDING,
   quote,
-  proof: readmeProof(text),
+  proof: readmeProof(text), evidence: DOC,
   condition,
 });
 
@@ -359,8 +361,15 @@ const carried = (key: string, quote = LINE): Entry => counterexample(key, quote,
 const withHistory = (rounds: Entry[][]): Fixture => {
   const f = rejected();
   rewriteLaunch(f, (stored) => {
-    const last = (stored as Stored).reviews[0];
-    const reviews = rounds.map((required, index) => ({ ...last, round: index + 1, required }));
+    const last = legacyReview((stored as Stored).reviews[0]);
+    const reviews = rounds.map((required, index) => {
+      const rechecks = (rounds[index - 1] ?? []).map(({ key }) => {
+        const open = required.some(item => item.key === key);
+        return { key, state: open ? "open" : "fixed", current: { verdict: open ? "fails" : "passes", output: "" },
+          reason: open ? "still fails" : "now passes" };
+      });
+      return { ...last, round: index + 1, required, rechecks };
+    });
     return { ...stored, reviews, repairs: [] };
   });
   fakeRounds(f, { repair: [{ exit: 3 }, { exit: 3 }] });
@@ -393,7 +402,10 @@ test("run returns repeated failures without a base comparison to the user before
   fakeRounds(f, { self: [judged("self-4", { c: "withdrawn" })], independent: [judged("ind-4", { c: "withdrawn" })] });
   const next = runOut(runLaunch(f));
   assert.deepEqual(actionsOf(next), ["review"]);
-  assert.equal(next.verdict, "accepted");
+  assert.equal(next.verdict, "rejected");
+  assert.equal(next.reason, "review-pending");
+  assert.match(String(next.detail), /a.*expected behavior/);
+  assert.match(String(next.detail), /b.*expected behavior/);
 });
 
 test("run repairs when two counterexamples quoting the same line come from only 2 rounds", () => {
@@ -408,7 +420,7 @@ test("run stops with not-settling when a round quoting only another line comes b
 });
 
 test("run stops with not-settling when the latest round also carries an earlier finding besides the counterexample", () => {
-  const f = withHistory([[counterexample("1-self-1")], [counterexample("2-self-1")], [carried("2-independent-1", OTHER_LINE), counterexample("3-self-1")]]);
+  const f = withHistory([[counterexample("1-self-1")], [counterexample("2-self-1"), counterexample("2-independent-1", OTHER_LINE)], [carried("2-independent-1", OTHER_LINE), counterexample("3-self-1")]]);
   const out = assertStopped(runLaunch(f), "not-settling") as RunOut;
   assert.equal(out.detail, settlingDetail(LINE, "round 1 (1-self-1), round 2 (2-self-1), round 3 (3-self-1)"));
   assert.deepEqual(out.required.map((entry) => entry.key), ["2-independent-1", "3-self-1"]);
@@ -658,7 +670,7 @@ test("run starts with reread when implement wrote no issue_digest, and with revi
   assert.equal(runOut(fromImplement).steps[0].action, "reread");
 
   const g = accepted();
-  rewriteReview(g, -1, ({ issue_digest: _digest, ...last }) => last);
+  rewriteReview(g, -1, ({ issue_digest: _digest, empty_seal: _seal, ...last }) => last);
   fakeRounds(g, { self: [{ reply: shaped("self-2") }], independent: [{ reply: shaped("ind-2") }] });
   const fromReview = runLaunch(g);
   assert.equal(fromReview.status, 0, fromReview.stderr);

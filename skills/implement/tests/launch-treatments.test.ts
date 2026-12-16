@@ -16,6 +16,7 @@ import {
   lastReview,
   launchRecord,
   NO_PROOF,
+  NEGATIVE_INPUT,
   proofImplemented,
   QUOTED,
   useLaunchFixture,
@@ -42,18 +43,18 @@ const CONSOLE_ONE = astGrepProof("console.log(1)");
 
 const SELF_FINDINGS = [
   { quote: "", proof: BASE_PASSES },
-  { quote: SCOPE_LINE, proof: BOTH_FAIL },
+  { ...QUOTED, proof: BOTH_FAIL },
   { quote: "", proof: BOTH_FAIL },
-  { quote: SCOPE_LINE, proof: CURRENT_PASSES },
-  { quote: SCOPE_LINE, proof: NO_TESTCASE },
+  { ...QUOTED, proof: CURRENT_PASSES },
+  { ...QUOTED, proof: NO_TESTCASE },
   { quote: "", proof: NO_TESTCASE },
   { quote: "", proof: ANY_CONSOLE },
   { quote: "", proof: CONSOLE_ONE },
   QUOTED,
   UNQUOTED,
-].map((finding, index) => ({ ...finding, ...FINDING, condition: `c${index + 1}` }));
+].map((finding, index) => ({ ...finding, ...FINDING, condition: `c${index + 1}`, ...(index === 0 ? NEGATIVE_INPUT : {}) }));
 
-const INDEPENDENT_FINDINGS = [UNQUOTED, { quote: "", proof: BASE_PASSES }].map((finding) => ({ ...finding, ...FINDING }));
+const INDEPENDENT_FINDINGS = [{ ...UNQUOTED, ...FINDING }, { ...FINDING, ...NEGATIVE_INPUT, quote: "", proof: BASE_PASSES }];
 
 type Treated = { treatment: string; quote_valid: boolean; current: Record<string, unknown> | null; base: Record<string, unknown> | null };
 
@@ -101,27 +102,26 @@ test("a test proof that fails on both trees is required as quoted with a valid q
   assert.equal(requiredOf("1-self-3"), undefined);
 });
 
-test("a proof that passes on the current tree is treated not-shown with a valid quote, is not run on the base, and is not required", () => {
+test("a proof that passes on the current tree is treated not-shown with a valid quote, is also measured on the base, and is not required", () => {
   const treated = selfTreated(4);
-  assert.deepEqual([treated.treatment, treated.quote_valid, treated.current?.verdict, treated.base], ["not-shown", true, "passes", null]);
+  assert.deepEqual([treated.treatment, treated.quote_valid, treated.current?.verdict, treated.base?.verdict], ["not-shown", true, "passes", "passes"]);
   assert.equal(requiredOf("1-self-4"), undefined);
 });
 
-test("a proof that cannot run on the current tree is required as quoted with a valid quote and treated current-unrunnable without one, and neither runs on the base", () => {
+test("a proof that cannot run on the current tree is required as quoted with a valid quote and treated current-unrunnable without one, and both record base results", () => {
   const quoted = selfTreated(5);
-  assert.deepEqual([quoted.treatment, quoted.current?.verdict, quoted.current?.reason, quoted.base], ["quoted", "unrunnable", "no-testcase", null]);
+  assert.deepEqual([quoted.treatment, quoted.current?.verdict, quoted.current?.reason, quoted.base?.reason], ["quoted", "unrunnable", "no-testcase", "no-testcase"]);
   assert.equal(requiredOf("1-self-5")?.basis, "quoted");
   const unquoted = selfTreated(6);
-  assert.deepEqual([unquoted.treatment, unquoted.current?.verdict, unquoted.base], ["current-unrunnable", "unrunnable", null]);
+  assert.deepEqual([unquoted.treatment, unquoted.current?.verdict, unquoted.base?.verdict], ["current-unrunnable", "unrunnable", "unrunnable"]);
   assert.equal(requiredOf("1-self-6"), undefined);
 });
 
-test("an ast-grep proof matching what the change added is required as proven with the base match of a.ts, and one matching only what the base had is out-of-scope", () => {
+test("an ast-grep proof matching what the change added stays nonmandatory with the base match of a.ts, and one matching only what the base had is out-of-scope", () => {
   const added = selfTreated(7);
   assert.equal(added.treatment, "proven");
   assert.deepEqual(added.base?.matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
-  assert.equal(requiredOf("1-self-7")?.basis, "proven");
-  assert.deepEqual((requiredOf("1-self-7")?.base as Record<string, unknown> | undefined)?.matches, [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }]);
+  assert.equal(requiredOf("1-self-7"), undefined);
   assert.equal(selfTreated(8).treatment, "out-of-scope");
   assert.equal(requiredOf("1-self-8"), undefined);
 });
@@ -135,7 +135,7 @@ test("a finding with no proof is required as quoted with a valid quote and treat
 test("the key of a required finding counts every finding of its review, so only the second independent finding being required gives 1-independent-2", () => {
   assert.deepEqual(
     sharedReview().record.required.map((entry) => entry.key),
-    ["1-self-1", "1-self-2", "1-self-5", "1-self-7", "1-self-9", "1-independent-2"],
+    ["1-self-1", "1-self-2", "1-self-5", "1-self-9", "1-independent-2"],
   );
 });
 

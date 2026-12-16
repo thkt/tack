@@ -238,7 +238,7 @@ inductive Base where
   deriving DecidableEq
 
 def eligible (base : Base) (fails quoted nonblank test fresh : Bool) :=
-  quoted && nonblank && test && fresh && (base == .fails || base == .unrunnable && fails)
+  quoted && nonblank && test && fresh && fails && (base == .fails || base == .unrunnable)
 
 def settles (prior : List Bool) (latest : Bool) :=
   latest && decide (2 ≤ prior.count true)
@@ -662,7 +662,7 @@ def main (models : List String) : IO Unit := do
       let base := if b 5 then (if b 4 then Convergence.Base.absent else .passes)
                   else if b 4 then .unrunnable else .fails
       let latest := Convergence.eligible base (b 6) (b 7) (b 8) (b 9) (b 10)
-      IO.println (Convergence.settles [b 0, b 1, b 2] (latest && b 11 && base == prior))
+      IO.println (Convergence.settles [b 0 && b 1 && b 2, b 1 && b 2, b 2] (latest && b 11 && base == prior))
   if enabled "budget" then
     IO.println "[budget]"
     let actions : List Budget.Decision := [.implement, .reread, .resumeWork, .review, .capture, .repair]

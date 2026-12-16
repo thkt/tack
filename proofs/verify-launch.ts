@@ -16,7 +16,7 @@ import * as checks from "../skills/implement/scripts/check.ts";
 import * as capture from "../skills/implement/scripts/capture.ts";
 
 const launchModels = ["verification", "convergence", "budget", "session", "check", "usage", "resume", "capture", "stack", "restrictions", "ci", "pull"];
-const models = ["boundaries", "holders", ...launchModels, "review"];
+const models = ["boundaries", "holders", ...launchModels, "review", "relations"];
 const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === "--list") {
   console.log(models.join("\n"));
@@ -24,6 +24,7 @@ if (args.length === 1 && args[0] === "--list") {
 }
 for (const name of args) assert.ok(models.includes(name), `Unknown model ${name}. Choose from ${models.join(", ")}`);
 const enabled = (name: string) => !args.length || args.includes(name);
+if (enabled("relations")) await import("./relations.ts");
 const lean = "+leanprover/lean4:v4.36.0";
 if (enabled("boundaries") || enabled("holders")) {
   execFileSync("lean", [lean, "proofs/Boundaries.lean"], { stdio: "inherit" });
@@ -220,15 +221,19 @@ if (enabled("resume") || enabled("capture")) {
   for (mask = 0; mask < resume.length; mask++) {
     const implement = { session_id: "s", at: bit(1) ? "now" : undefined, issue_digest: bit(2) ? "d" : "old" };
     const check = { outcome: bit(3) ? "failed" : "passed", action: bit(5) ? "continue" : "implement", tree: bit(13) ? "tree" : "old", exit_code: bit(3) ? 1 : 0 };
-    const required = bit(8) ? [{ key: "1-self-1" }] : [];
+    const key = "1-self-1";
+    const reason = "unresolved";
+    const judged = (round: number) => ({ previous: bit(8) && round ? [{ key, state: "open", reason }] : [] });
     const reviews = Array.from({ length: bit(9) ? 3 : 1 }, (_, i) => ({
-      round: i + 1, required,
+      round: i + 1, self: judged(i), independent: judged(i),
+      required: bit(8) ? [{ key, reopened: i ? [{ side: "self", reason }, { side: "independent", reason }] : [] }] : [],
       ...(bit(14) ? (bit(0) ? { verdict: null } : {}) : { verdict: bit(0) ? "accepted" : "rejected" }),
       tree: bit(7) ? "tree" : "old", issue_digest: "d",
     }));
-    verify({ implement, checks: [check], reviews }, bit(4));
+    const repairs = bit(9) && bit(8) ? [{review_round:1},{review_round:2}] : [];
+    verify({ implement, checks: [check], reviews, repairs }, bit(4));
     verify({ agreement_generation: 2, implement: { ...implement, issue_digest: "d", agreement_generation: bit(2) ? 2 : 0 },
-      checks: [check], reviews: reviews.map(review => ({ ...review, agreement_generation: 2 })) }, bit(4));
+      checks: [check], reviews: reviews.map(review => ({ ...review, agreement_generation: 2 })), repairs }, bit(4));
   }
   for (mask = primary; mask < primary + route.length; mask++) {
     const stored = {

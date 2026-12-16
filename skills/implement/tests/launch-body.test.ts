@@ -24,6 +24,7 @@ import {
   UNQUOTED,
   rewriteLaunch,
   rewriteReview,
+  legacyReview,
   REJECTED,
   REPAIR_REPLY,
   EDIT_FILE,
@@ -129,6 +130,7 @@ const CONCERN = { location: "", condition: "c7", problem: "p7", action: "a7" };
 
 test("body omits optional treatments and failure reasons", () => {
   const f = committed();
+  rewriteReview(f, -1, legacyReview);
   const unrunnable = (reason: string) => ({ verdict: "unrunnable", reason, output: "" });
   const failed = { verdict: "fails", output: "" };
   rewriteLastIndependent(f, (independent) => ({
@@ -167,6 +169,13 @@ const acceptedAfterRepair = reused("acceptedAfterRepair", (roundOne: Record<stri
   return f;
 });
 
+function legacyAfterRepair() {
+  const f = acceptedAfterRepair();
+  rewriteReview(f, 0, legacyReview);
+  rewriteReview(f, 1, legacyReview);
+  return f;
+}
+
 function assertFindings(f: Fixture, findings: string[]): string {
   const text = bodyText(f);
   assert.equal(text, expectedBody({ commit: headOf(f), findings }));
@@ -178,17 +187,18 @@ const repairedFindings = (basis = "quoted") => [
   `- reported by independent / ${basis} / withdrawn: ind-2 saw 1-independent-1 withdrawn`,
 ];
 
-test("body lists the required findings in the order their keys first appear, with the original side and the first matching judgment in the latest independent review", () => {
-  const f = acceptedAfterRepair();
+test("body lists the required findings in the order their keys first appear, with the original side and refuses a contradictory open judgment", () => {
+  const f = legacyAfterRepair();
+  assertFindings(f, repairedFindings());
   rewriteLastIndependent(f, (independent) => ({
     ...independent,
     previous: [...(independent.previous as unknown[]), { key: "1-self-1", state: "open", reason: "later duplicate" }],
   }));
-  assertFindings(f, repairedFindings());
+  assertStopped(writeBody(f), "review-inconsistent");
 });
 
 test("body labels a required finding of a record without basis as review", () => {
-  const f = acceptedAfterRepair();
+  const f = legacyAfterRepair();
   rewriteReview(f, 0, (first) => {
     const required = (first.required as Record<string, unknown>[]).map(({ basis: _, ...entry }) => entry);
     return { ...first, required };
@@ -197,7 +207,7 @@ test("body labels a required finding of a record without basis as review", () =>
 });
 
 test("body includes required fixes and omits their out-of-scope matches", () => {
-  const f = acceptedAfterRepair();
+  const f = legacyAfterRepair();
   const outOfScope = [
     { file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 },
     { file: "ü/é.ts", text: "console.log(1)", line: 4, end_line: 4 },
@@ -215,14 +225,19 @@ test("body includes required fixes and omits their out-of-scope matches", () => 
 });
 
 test("body keeps the recheck result and omits the moved out-of-scope match", () => {
-  const f = acceptedAfterRepair();
+  const f = legacyAfterRepair();
   rewriteLaunch(f, (stored) => {
     const [first, second, ...rest] = stored.reviews as Record<string, unknown>[];
+    const match = { file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 };
+    const moved = { ...match, line: 3, end_line: 3 };
+    const removed = { ...match, file: "b.ts" };
+    const base = { verdict: "fails", output: "", matches: [match, removed] };
+    const proof = { kind: "ast-grep", path: "", content: "", rule: "id: log\nlanguage: TypeScript\nrule:\n  pattern: console.log(1)" };
     const required = (first.required as Record<string, unknown>[]).map((entry) =>
-      entry.key === "1-self-1" ? { ...entry, basis: "in-scope", in_scope: [], out_of_scope: [{ file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 }] } : entry,
+      entry.key === "1-self-1" ? { ...entry, basis: "in-scope", proof, base, current: base, in_scope: [removed], out_of_scope: [match] } : entry,
     );
     const rechecks = [
-      { key: "1-self-1", state: "fixed", current: { verdict: "fails", output: "" }, reason: "gone.", in_scope: [], out_of_scope: [{ file: "a.ts", text: "console.log(1)", line: 3, end_line: 3 }] },
+      { key: "1-self-1", state: "fixed", current: { ...base, matches: [moved] }, reason: "gone.", in_scope: [], out_of_scope: [moved] },
     ];
     return { ...stored, reviews: [{ ...first, required }, { ...second, rechecks }, ...rest] };
   });
@@ -232,7 +247,7 @@ test("body keeps the recheck result and omits the moved out-of-scope match", () 
 });
 
 test("body omits the worktree path of a required finding's judgment reason and quotes its mention and Issue number as code", () => {
-  const f = acceptedAfterRepair();
+  const f = legacyAfterRepair();
   rewriteLastIndependent(f, (independent) => ({
     ...independent,
     previous: (independent.previous as Record<string, unknown>[]).map((judgment) =>
@@ -255,7 +270,7 @@ const withOutOfScope = (f: Fixture, change: Record<string, unknown>): void =>
   });
 
 test("body leaves the out-of-scope problem and match out of the public judgment", () => {
-  const f = acceptedAfterRepair();
+  const f = legacyAfterRepair();
   withOutOfScope(f, {
     problem: `${worktreeOf(f)}/a.ts pings @someone about #7.`,
     out_of_scope: [{ file: "a.ts", text: "@someone #7", line: 1, end_line: 1 }],
@@ -266,7 +281,7 @@ test("body leaves the out-of-scope problem and match out of the public judgment"
 });
 
 test("body omits the worktree path of an out-of-scope match's text", () => {
-  const f = acceptedAfterRepair();
+  const f = legacyAfterRepair();
   withOutOfScope(f, { out_of_scope: [{ file: "a.ts", text: `load("${worktreeOf(f)}/a.ts")`, line: 1, end_line: 1 }] });
   const text = bodyText(f);
   assert.ok(!text.includes("load("), text);
@@ -274,13 +289,13 @@ test("body omits the worktree path of an out-of-scope match's text", () => {
 });
 
 test("body adds no out-of-scope concern for an in-scope finding whose out_of_scope is empty", () => {
-  const f = acceptedAfterRepair();
+  const f = legacyAfterRepair();
   withOutOfScope(f, { in_scope: [{ file: "b.ts", text: "x", line: 2, end_line: 2 }], out_of_scope: [] });
   assert.ok(!bodyText(f).includes("out of scope"));
 });
 
 test("body uses the problem of a required finding whose judgment reason is only whitespace", () => {
-  const f = acceptedAfterRepair();
+  const f = legacyAfterRepair();
   rewriteLastIndependent(f, (independent) => ({
     ...independent,
     previous: (independent.previous as Record<string, unknown>[]).map((judgment) =>
@@ -290,10 +305,10 @@ test("body uses the problem of a required finding whose judgment reason is only 
   assertFindings(f, ["- reported by self / quoted / fixed: p1", "- reported by independent / quoted / withdrawn: ind-2 saw 1-independent-1 withdrawn"]);
 });
 
-test("body marks a required finding that no round judged as unjudged with its problem, and still writes the body", () => {
-  const f = acceptedAfterRepair();
+test("body stops when the independent judgments for previous required findings are missing", () => {
+  const f = legacyAfterRepair();
   rewriteLastIndependent(f, (independent) => ({ ...independent, previous: [] }));
-  assertFindings(f, ["- reported by self / quoted / unjudged: p1", "- reported by independent / quoted / unjudged: p3"]);
+  assertStopped(writeBody(f), "review-inconsistent");
 });
 
 test("body leaves out an optional finding that only an earlier round reported", () => {
@@ -340,6 +355,7 @@ for (const [label, paths] of pathCases) {
 
 test("body quotes a mention, an Issue number, and a reference to an Issue of another repository from every review text as code, keeps the mention inside a URL and an email address, and leaves the Closes line as it is", () => {
   const f = committed();
+  rewriteReview(f, -1, legacyReview);
   const said = (label: string) => `${label} pings @someone about #7 and thkt/tack#83, see https://www.npmjs.com/package/@types/node and user@example.com.`;
   const quoted = (label: string) => `${label} pings \`@someone\` about \`#7\` and \`thkt/tack#83\`, see https://www.npmjs.com/package/@types/node and user@example.com.`;
   rewriteLastIndependent(f, (independent) => ({
@@ -348,7 +364,7 @@ test("body quotes a mention, an Issue number, and a reference to an Issue of ano
     documents: [{ path: "README.md", role: "proposal", reason: said("reason") }],
     handoff: [said("step")],
     findings: [{ ...UNQUOTED, ...CONCERN, condition: said("condition"), problem: said("problem"), action: said("action") }],
-    treatments: null,
+    treatments: [{ treatment: "unproven", quote_valid: false, current: null, base: null }],
   }));
   const head = headOf(f);
   const text = bodyText(f);
@@ -424,14 +440,19 @@ test("body succeeds on the published commit and on a commit stacked on it, with 
 });
 
 const withRechecks = (f: Fixture, rechecks: Record<string, unknown>[], keptPrevious: string[]): void =>
-  rewriteReview(f, -1, (last) => {
+  rewriteLaunch(f, stored => {
+    const [first, last] = stored.reviews as Record<string, unknown>[];
+    const required = (first.required as Record<string, unknown>[]).map(entry => rechecks.some(check => check.key === entry.key) ? {
+      ...entry, proof: { kind: "test", path: "readme.test.ts", content: "expect(readme).toContain('publish_gate.ts')", rule: "" },
+      current: { verdict: "fails", output: "missing" }, base: { verdict: "fails", output: "missing" },
+    } : entry);
     const independent = last.independent as Record<string, unknown>;
     const previous = (independent.previous as Record<string, unknown>[]).filter((judgment) => keptPrevious.includes(String(judgment.key)));
-    return { ...last, rechecks, independent: { ...independent, previous } };
+    return { ...stored, reviews: [{ ...first, required }, { ...last, rechecks, independent: { ...independent, previous } }] };
   });
 
 test("body takes the state of a finding that launch.ts judged from rechecks and writes its problem followed by the recheck reason", () => {
-  const f = acceptedAfterRepair();
+  const f = legacyAfterRepair();
   withRechecks(
     f,
     [
@@ -440,11 +461,16 @@ test("body takes the state of a finding that launch.ts judged from rechecks and 
     ],
     [],
   );
-  assertFindings(f, ["- reported by self / quoted / fixed: p1 proof passes now.", "- reported by independent / quoted / open: p3 proof still fails."]);
+  assertStopped(writeBody(f), "review-inconsistent");
+  withRechecks(f, [
+    { key: "1-self-1", state: "fixed", current: { verdict: "passes", output: "" }, reason: "proof passes now." },
+    { key: "1-independent-1", state: "fixed", current: { verdict: "passes", output: "" }, reason: "also fixed." },
+  ], []);
+  assertFindings(f, ["- reported by self / quoted / fixed: p1 proof passes now.", "- reported by independent / quoted / fixed: p3 also fixed."]);
 });
 
 test("body ignores an unrunnable recheck and takes the state of that finding from the independent review of the same round", () => {
-  const f = acceptedAfterRepair();
+  const f = legacyAfterRepair();
   withRechecks(f, [{ key: "1-self-1", state: "unrunnable", current: { verdict: "unrunnable", reason: "timeout", output: "" }, reason: "timeout" }], ["1-self-1", "1-independent-1"]);
   assertFindings(f, repairedFindings());
 });

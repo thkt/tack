@@ -17,6 +17,7 @@ export interface ProofField {
 }
 
 export interface Finding {
+  evidence?: { occurrence: string; expected: string; observed: string; impact: string };
   quote: string;
   proof: ProofField;
   location: string;
@@ -44,11 +45,15 @@ const shapedFinding = (value: unknown): Finding | null => {
   const finding = objectOf(value);
   const proof = objectOf(finding?.proof);
   if (finding === null || proof === null) return null;
+  if (finding.evidence !== undefined) {
+    const evidence = objectOf(finding.evidence);
+    if (!evidence || ![evidence.occurrence, evidence.expected, evidence.observed, evidence.impact].every(isText)) return null;
+  }
   const texts = [finding.quote, finding.location, finding.condition, finding.problem, finding.action, proof.kind, proof.path, proof.content, proof.rule];
   return texts.every(isText) ? (finding as unknown as Finding) : null;
 };
 
-const proofUnaccepted = ({ kind, path, content, rule }: ProofField): string | null => {
+export const proofUnaccepted = ({ kind, path, content, rule }: ProofField): string | null => {
   if (!PROOF_KINDS.includes(kind)) return "`proof.kind` is none of `none`, `test`, and `ast-grep`";
   if (kind === "test") {
     if (path === "" || content === "") return "the `test` proof has an empty `path` or `content`";
@@ -82,7 +87,7 @@ export const findingsOf = (value: unknown, body: string): Finding[] | { unaccept
 export const proofOf = ({ kind, path, content, rule }: ProofField): Proof => (kind === "test" ? { kind, path, content } : { kind: "ast-grep", rule });
 
 export const treat = async (
-  repo: string, tree: string, base: string, body: string, { quote, proof }: Finding, scope: () => Promise<Found>,
+  repo: string, tree: string, base: string, body: string, { quote, proof }: Finding, scope: () => Promise<Found>, measured?: Judgment,
 ): Promise<Treated> => {
   const quoteValid = quoteValidIn(body, quote);
   const as = (treatment: Treatment, current: Judgment | null = null, atBase: Judgment | null = null): Treated => ({
@@ -93,10 +98,9 @@ export const treat = async (
   });
   if (proof.kind === "none") return as(quoteValid ? "quoted" : "unproven");
   const runnable = proofOf(proof);
-  const current = await runProof(repo, tree, runnable);
-  if (current.verdict === "passes") return as("not-shown", current);
-  if (current.verdict === "unrunnable") return as(quoteValid ? "quoted" : "current-unrunnable", current);
-  const atBase = await runProof(repo, base, runnable);
+  const [current, atBase] = await Promise.all([measured ?? runProof(repo, tree, runnable), runProof(repo, base, runnable)]);
+  if (current.verdict === "passes") return as("not-shown", current, atBase);
+  if (current.verdict === "unrunnable") return as(quoteValid ? "quoted" : "current-unrunnable", current, atBase);
   if (quoteValid) return as("quoted", current, atBase);
   if (atBase.verdict === "unrunnable") return as("base-unrunnable", current, atBase);
   if (runnable.kind === "test") return as(atBase.verdict === "passes" ? "proven" : "fails-on-both", current, atBase);

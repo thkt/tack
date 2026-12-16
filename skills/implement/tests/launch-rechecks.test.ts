@@ -4,6 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  legacyReview,
   agree,
   assertStopped,
   callOf,
@@ -25,6 +26,7 @@ import {
   NO_PROOF,
   assertSucceeded,
   outputOf,
+  NEGATIVE_INPUT,
   proofImplemented,
   rejected,
   useLaunchFixture,
@@ -38,6 +40,8 @@ import {
   run,
   runLaunch,
   SCOPE_LINE,
+  DOC,
+  decideFinding,
   shaped,
   type Stored,
   type Turn,
@@ -70,11 +74,21 @@ const UNRELATED_EDIT = "echo unrelated >> README.md\n";
 type Recheck = { key: string; state: string; current: Record<string, unknown>; reason: string };
 type Out = { verdict: string; required: Record<string, unknown>[]; rechecks: Recheck[] };
 
-const finding = (quote: string, proof: Record<string, unknown>, condition = "c") => ({ quote, proof, ...FINDING, condition });
+const finding = (quote: string, proof: Record<string, unknown>, condition = "c") => ({
+  quote, proof, ...FINDING, condition,
+  evidence: quote ? DOC : { occurrence: "calc.ts", expected: "no match", observed: "match", impact: "forbidden call" },
+  ...(!quote && proof.kind === "test" ? NEGATIVE_INPUT : {}),
+});
 
 const firstRound = (f: Fixture, findings: Record<string, unknown>[]): Out => {
   fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", findings) } });
-  return reviewOut(f) as unknown as Out;
+  const out = reviewOut(f);
+  if (findings[0]?.quote === "" && (findings[0].proof as { kind: string }).kind === "ast-grep") {
+    assert.deepEqual(out.required, []);
+    const result = assertSucceeded(decideFinding(f, "1-self-1", "require", "The repository contract forbids this call here."));
+    out.required = (result.summary as Out).required;
+  }
+  return out as unknown as Out;
 };
 
 const repaired = (f: Fixture, edit: string): void => {
@@ -130,7 +144,8 @@ test("a proven test finding whose proof still fails after the repair stays requi
   const [carried] = out.required;
   const { reopened, ...kept } = carried;
   const { reopened: _, ...earlier } = first;
-  assert.deepEqual(kept, earlier);
+  assert.deepEqual(kept, { ...earlier, current: out.rechecks[0].current, base: kept.base });
+  assert.equal((kept.base as Recheck["current"]).verdict, "passes");
   assert.deepEqual(reopened, [{ side: "launch", reason: out.rechecks[0].reason }]);
   assert.ok(out.rechecks[0].reason.includes("still fails"), out.rechecks[0].reason);
 });
@@ -215,7 +230,8 @@ test("a rerun proof that cannot run within LAUNCH_PROOF_TIMEOUT_MS goes to the r
   const stdin = callOf(f, "self").stdin;
   assert.ok(stdin.includes(EARLIER_OPENING) && stdin.includes('"key":"1-self-1"'), stdin);
   assert.ok(!stdin.includes(RECHECKED_OPENING), stdin);
-  assert.deepEqual(out.required.map((entry) => [entry.key, (entry.reopened as Record<string, unknown>[]).map((r) => r.side)]), [["1-self-1", ["independent"]]]);
+  assert.deepEqual(out.required, []);
+  assert.deepEqual((lastReview(f).pending as { key: string }[]).map(entry => entry.key), ["1-self-1"]);
 });
 
 test("after the Issue changes and agree is called, the reviews judge a quoted finding with a proof and may withdraw it, while a proof finding with an empty quote stays with launch.ts", () => {
@@ -331,7 +347,7 @@ test("review stops with suppression-unchecked and adds no round when the last ro
   const f = rejected();
   const path = join(git(worktreeOf(f), "rev-parse", "--path-format=absolute", "--git-path", "agent-gate"), "launch.json");
   const stored = launchRecord(worktreeOf(f)) as Stored;
-  writeFileSync(path, `${JSON.stringify({ ...stored, reviews: stored.reviews.map((record) => ({ ...record, tree: null })) }, null, 2)}\n`);
+  writeFileSync(path, `${JSON.stringify({ ...stored, reviews: stored.reviews.map((record) => ({ ...legacyReview(record), tree: null })) }, null, 2)}\n`);
   const calls = callCount(f);
   fakeReviewer(f, CLEAN);
   assertStopped(review(f), "suppression-unchecked");
@@ -368,7 +384,7 @@ test("an in-scope finding keeps in_scope and out_of_scope in launch.json, passes
   const [first] = firstRound(f, [finding("", SCOPED)]).required;
   assert.equal(first.basis, "in-scope");
   assert.deepEqual([first.in_scope, first.out_of_scope], [[CALC_MATCH], [A_MATCH]]);
-  assert.deepEqual(lastReview(f).required[0], first);
+  assert.deepEqual(lastReview(f).pending, [first]);
   repaired(f, "printf 'export const double = (n: number): number => n + n;\\n' > calc.ts\n");
   const repairPromptLine = readFileSync(join(f.logs, "repair-stdin"), "utf8").split("\n").find((line) => line.includes('"key":"1-self-1"'));
   assert.ok(repairPromptLine?.includes(`"in_scope":${JSON.stringify([CALC_MATCH])}`), repairPromptLine);
@@ -411,11 +427,14 @@ const withRequired = (f: Fixture, change: (entry: Record<string, unknown>) => Re
 test("after launch.json is read again, the next round judges an in-scope finding by its basis, its base, and the scope found again, not by the recorded in_scope and out_of_scope", () => {
   const f = proofImplemented();
   firstRound(f, [finding("", SCOPED)]);
+  rewriteReview(f, -1, ({ decisions: _, pending, ...record }) => legacyReview({ ...record, required: pending }));
   withRequired(f, (entry) => ({ ...entry, in_scope: [], out_of_scope: [CALC_MATCH, A_MATCH] }));
   repaired(f, UNRELATED_EDIT);
   const out = nextRound(f);
   assert.equal(out.rechecks[0].state, "open");
-  assert.deepEqual(out.required.map((entry) => [entry.in_scope, entry.out_of_scope]), [[[CALC_MATCH], [A_MATCH]]]);
+  assert.deepEqual(out.required, []);
+  const confirmed = assertSucceeded(decideFinding(f, "1-self-1", "require", "The contract forbids this call here."));
+  assert.deepEqual((confirmed.summary as Out).required.map((entry) => [entry.in_scope, entry.out_of_scope]), [[[CALC_MATCH], [A_MATCH]]]);
 });
 
 test("in one round the rechecks and the treatments share one scope, so launch.ts scans the functions once", () => {
@@ -426,7 +445,7 @@ test("in one round the rechecks and the treatments share one scope, so launch.ts
   fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-2", [finding("", SCOPED, "c2")]) } });
   const out = assertSucceeded(run(f, { action: "review", worktree: worktreeOf(f) }, { LAUNCH_AST_GREP: path })) as unknown as Out;
   assert.deepEqual(out.rechecks.map(({ state }) => state), ["open"]);
-  assert.deepEqual(out.required.map((entry) => [entry.key, entry.basis]), [["1-self-1", "in-scope"], ["2-self-1", "in-scope"]]);
+  assert.deepEqual(out.required.map((entry) => [entry.key, entry.basis]), [["1-self-1", "in-scope"]]);
   assert.deepEqual(readFileSync(log, "utf8").split("\n").filter(Boolean), ["scan"]);
 });
 

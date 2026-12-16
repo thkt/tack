@@ -7,6 +7,7 @@ import {
   checkFailedPrompt,
   commitMessageOf,
   continuePrompt,
+  evaluationPrompt,
   promptFor,
   repairPrompt,
   rereadPrompt,
@@ -195,16 +196,11 @@ test("the repair prompt says an in-scope finding is judged by the scope found ag
   }
 });
 
-test("the review prompt requires new ast-grep matches and distinguishes unknown scope from in-scope matches", () => {
-  const prompt = self.prompt;
-  assert.match(prompt, /An `ast-grep` proof matches .*: required \(`proven`\)/);
-  assert.match(prompt, /An `ast-grep` proof also matches .*: not required \(`scope-unrunnable`\)/);
-  assert.match(prompt, /An `ast-grep` proof also matches .*: required \(`in-scope`\)/);
-});
-
-test("reviewers consider new matches before scope and optional observations", () => {
-  const prompt = self.prompt;
-  assert.match(prompt, /An `ast-grep` proof matches .*?`scope-unrunnable`.*?`in-scope`.*?`fails-on-both`/s);
+test("both reviewers separate evidence and prioritize repairs while allowing new examples", () => {
+  for (const { prompt } of [self, independent]) {
+    for (const text of ["Both reviewers assess every candidate independently", "both versions", "occurrence", "expected", "observed", "impact", "prioritize the previous fixes", "new counterexamples", "matches syntax only", "do not alone establish a violation"]) assert.ok(prompt.includes(text), text);
+    assert.match(prompt, /scope-unrunnable.*in-scope.*fails-on-both/s);
+  }
 });
 
 test("the self-review prompt carries the Issue between the markers", () => {
@@ -262,4 +258,44 @@ test("the explanation of basis separates a proven test proof from a proven ast-g
   const paragraph = followup;
   assert.ok(paragraph.includes("whose `test` proof fails on the current tree and passes on the base commit"), paragraph);
   assert.ok(paragraph.includes("whose `ast-grep` proof has on the current tree a match that the base commit does not have"), paragraph);
+});
+
+test("both reviewers revisit pending inputs without inheriting a conclusion or a previous judgment task", () => {
+  const pending = [{ key: "1-self-2", condition: "end precedes start", location: "ranges.ts:5", action: "reverse everything", question: "private question" }];
+  const review = reviewPrompts(launch, TEXT, { pending });
+  assert.equal(review.keys, null);
+  for (const { prompt } of [review.self, review.independent]) {
+    assert.match(prompt, /end precedes start/);
+    assert.match(prompt, /ranges.ts:5/);
+    assert.doesNotMatch(prompt, /reverse everything|private question/);
+  }
+});
+
+test("both assessors reserve separation for resolving a prior duplicate or candidate", () => {
+  for (const side of ["self", "independent"]) {
+    const prompt = evaluationPrompt(side, {});
+    assert.match(prompt, /only when prior_duplicate exists or prior_candidates is nonempty/);
+    assert.match(prompt, /Never set both duplicate and separation/);
+    assert.match(prompt, /new cases without prior links, set separation to ""/);
+  }
+});
+
+test("reconsideration references only unchanged reports in their original slots", () => {
+  const original = ["a", "b", "c"].map(key => ({ key, check: { output: key }, evidence: ["source"] }));
+  const cases = original.map((item, i) => ({
+    ...structuredClone(item), measurement: ["coverage"], token: "token-" + item.key,
+    check: i === 1 ? { output: "corrected" } : item.check,
+  }));
+  for (const side of ["self", "independent"]) {
+    const render = (phase: string, reports = cases) => {
+      const prompt = evaluationPrompt(side, { phase, original, cases: reports });
+      return JSON.parse(prompt.split("\nEVALUATION_INPUT\n")[1]);
+    };
+    const input = render("reconsider");
+    assert.deepEqual(input.cases, cases);
+    assert.deepEqual(input.original, [{ case_index: 0, key: "a" }, original[1], { case_index: 2, key: "c" }]);
+    assert.deepEqual(render("verification").original, original);
+    assert.deepEqual(render("reconsider", [cases[2], cases[1], cases[0]]).original, original);
+    assert.deepEqual(render("reconsider", cases.map(item => ({ ...item, evidence: ["changed"] }))).original, original);
+  }
 });

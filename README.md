@@ -91,7 +91,21 @@ bun run rein --repo "$target" mutation src/example.ts
 
 Rein は同じ repo の別 worktree に互換性のある依存記録があれば再利用する。記録は別 repo からコピーしない。選択の理由は `bun run check:affected --explain` で確認できる。
 
-PATH の別版は使わない。未初期化や版違いで止まったら `git -C rein status` で変更を確認し、必要な変更を退避してから `git submodule update --init -- rein` を実行する。固定版を更新する場合は `git -C rein fetch origin`、`git -C rein switch --detach <commit>`、`git add rein` の順に実行し、上の検査を通して tack に固定版の変更を commit する。
+PATH の別版は使わない。未初期化や版違いで止まったら `git -C rein status` で変更を確認し、必要な変更を退避してから `git submodule update --init -- rein` を実行する。
+
+### Rein の更新を比較する
+
+更新元は tack の HEAD にある gitlink、更新先は確認済みの Rein の 40 桁のコミット SHA で指定する。新規 clone、worktree、CI とも上の初期化手順を使う。比較には Git、Bun、Rein と依存の取得権限が必要になる。指定版のコードを実行するため、信頼できる版だけを指定する。
+
+```sh
+bun run update:rein "$sha"
+```
+
+一時 clone ごとに固定版の CLI を使い、tack の分類と、同じ検査用 repo での関連テスト選択・変異結果を SHA とともに出力する。現在 tack が導入している API は CLI の classification、affected、mutation である。value.ts の変更で value.test.ts のみが選ばれ、境界条件の変異がすべて検出されることを確認する。取得失敗・検査失敗・結果の不一致で停止する。手元の変更や検査記録は比較に含めない。
+
+Draft PR を作るときだけ、thkt/tack の最新 main を checkout し、Git の作成者情報と gh の認証を設定して `bun run update:rein "$sha" --draft` を実行する。比較が通ると gitlink だけを push する。更新前後の SHA が同じ組の PR は終了済みも含めて再作成しない。push 後に作成が失敗した場合は同じコマンドで再試行できる。自動マージや push を起点にした更新は行わない。
+
+更新後は PR 本文の更新前 SHA を指定して逆方向に比較できる。復旧にも同じ `--draft` 手順を使う。互換性検査自体が動かない場合は gitlink の更新コミットを新規ブランチで revert し、上の初期化と検査を再実行する。
 
 ### 状態遷移の検証
 

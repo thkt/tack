@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { designContext } from "./design-plan.ts";
+import { designContext } from "./prompts.ts";
 import { isProofPath } from "./proof.ts";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { agreedIssueOf, guide, nonEmpty, objectOf, parseObject, resumeWith, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";

@@ -5,8 +5,6 @@ import { closingFenceOf } from "../../_lib/issue.ts";
 import { isCaptureMedia } from "./media.ts";
 import type { Rect, Target, compareDesign } from "./design-diff.ts";
 
-export const designContext = "The coordinator provides references outside the checkout. Compare the entire viewport screenshot with the entire reference. cssWidth is the full reference width in CSS pixels. The selector identifies an element for layout measurement, never a crop. publish controls PR attachments only.";
-
 type Input = Omit<Target, "state" | "viewportWidth"> & { version: string };
 const targetKeys = new Set<string>(["id", "selector", "reference", "version", "cssWidth", "layoutTolerance", "threshold", "exclude"] satisfies (keyof Input)[]);
 

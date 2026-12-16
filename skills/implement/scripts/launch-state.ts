@@ -28,6 +28,7 @@ export const resumeWith = (worktree: string, instruction = "同じ worktree で�
 export type Recovery = "review" | "repair" | "continue" | "capture" | "fresh" | "published";
 export const recoverWith = (worktree: string, step: Recovery, instruction: string, action: "ask" | "verify" | "resume" = "ask", ...flags: string[]) =>
   guide(action, instruction, ["resume", worktree, "--recover", step, ...flags]);
+export const designGuide = "SKILL.md の「デザイン比較」に従う。";
 export const retryRead = guide("retry", "対象・認証・通信と応答を確認し、原因を解消してから呼び直す。");
 export const retryCommit = (worktree: string) => resumeWith(worktree, "Git の出力を人に示し、原因解消後に再開して commit をやり直す。");
 
@@ -108,7 +109,7 @@ export const openIssueOf = (issue: number, repository: string, repo: string, pur
     try {
       return { found, type: draft.type, design: designOf(String(found.body)) };
     } catch (error) {
-      return { reason: "invalid-design", detail: String(error), next: guide("scoping", "必要媒体の design を確認する。") };
+      return { reason: "invalid-design", detail: String(error), next: guide("scoping", designGuide) };
     }
   }
   const instruction = draft.reason === "issue-not-open" ? "再オープンするか人に確認する。" : "題・本文の修正を人と合意する。";

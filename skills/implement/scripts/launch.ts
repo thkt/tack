@@ -7,7 +7,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
-import { objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
+import { designGuide, objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
 import { fingerprint } from "./design-plan.ts";
 import { capture, captureScript, endCommands } from "./capture.ts";
 import { fetchBase, checkDetailsOf, remoteRepository, runnerOf } from "../../_lib/repository.ts";
@@ -249,7 +249,7 @@ const start = ([input, ...options]: string[]): Result | null => {
   const instruction = [
     "題・本文・コメントと検証方法を照合する。調査仮説は実装担当だけに渡り、期待値には使わない。検証担当の初回入力は合意確認後の verification だけ。コメントだけの決定や未合意、矛盾、要求変更は根拠を示して /scoping へ戻す。",
     "担当分を公開前・公開後・マージ後に分ける。必須のローカル検査が check: null で準備も合意外なら /scoping へ戻す。ローカル検査が必須なら --require-check を追加。CI だけで検証する条件は check: null でも戻さない。",
-    opened.design ? "GUI 実装と提供された見本を確認する。design 指定で撮影するため --capture は不要。" : "画面変更か必要媒体があれば --capture を追加。",
+    opened.design ? designGuide : "画面変更か必要媒体があれば --capture を追加。",
     existing?.launch.no_publish && !limits.length && "公開禁止の解除を明示的に依頼された場合だけ --allow-publish を追加。",
     !existing && !descriptionOf(title) && "--description に小文字の英単語 2〜4 語をハイフンで結んで渡す。",
   ].filter(Boolean).join("");
@@ -387,7 +387,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     const script = captureScript(dir, prepared.launch);
     if (restrictions.capture_required || (design && mode === "--agree") || ((design || capture_required) && !existsSync(script))) {
       const instruction = design
-        ? "capture_script と同じディレクトリの design/ に合意した見本 PNG を置く。capture_script の export default async function ({ page, state, viewport, actions }) で指定状態を再現し描画を待つ。撮影・判定はランナーが行う。許可外通信、認証情報の記録、比較資料の公開は禁止。"
+        ? designGuide
         : "capture_script に export default async function ({ browser, output }) { … } を書く。tack の Chromium で worktree のアプリを開き、合意した幅・操作・表示を確かめ、媒体を output 直下に保存する。サーバーは finally で止め、対象 repo に撮影用の依存・設定・媒体を足さない。";
       const next = resumeWith(worktree, instruction, ...childFlags.flatMap(key => key in flags ? [key, flags[key]] : []));
       return { action: "resume", ok: true, worktree, capture_script: script, next };

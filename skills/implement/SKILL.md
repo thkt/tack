@@ -12,7 +12,13 @@ description: 合意済みの GitHub Issue を実装し、検証・レビュー�
 3. 依頼の範囲で `next.instruction` の条件を満たしたら、同じ出力の `next.args` をそのまま渡す。指定された追加オプションだけを付け、確認値を作ったり流用したりしない。長い処理はバックグラウンドで実行し、ポーリングせず待つ。
 4. 公開依頼がある場合だけ draft・ready に進む。各段階で不備・未確認があれば人に示して止める。
 
-見本が提供された GUI 実装で「必要媒体」に `design` がある場合だけ比較する。撮影スクリプトと同じ階層の `design/` に見本 PNGを置く。ログインや hover は渡された page で再現し、認証情報を保存しない。許可外の通信が必要なら停止する。比較資料を PR に添付しない。
+## デザイン比較
+
+見本 PNG が提供された GUI 実装で、Issue の「必要媒体」に `design` がある場合だけ比較する。`--capture` は追加しない。
+
+1. `capture_script` が返ったら、同じ階層の `design/` に合意した見本 PNG を置く。
+2. `capture_script` に `export default async function ({ page, state, viewport, actions }) { … }` を書く。渡された `page` でログインや hover などの操作を再現し、描画を待つ。撮影と判定はランナーが行う。認証情報は保存せず、許可外の通信が必要なら止める。比較資料を PR に添付しない。
+3. `invalid-design`・`design-no-screen` は画面変更と比較指定を `/scoping` で照合する。`design-unavailable` は見本・撮影条件・通信先を確認し、原因を解消して再開する。`design-limit` は残った差分を人に示して判断を待つ。
 
 ## 停止と報告
 

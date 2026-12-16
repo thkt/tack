@@ -6,7 +6,7 @@ import { designReport, screenName, startDesign, type Scene } from "./design-plan
 import { readJson, treeHash } from "../../_lib/gate_record.ts";
 import { isCaptureMedia } from "./media.ts";
 import { endGroup } from "./claude-child.ts";
-import { agreedIssueOf, holding, implementedAt, isPositiveSafeInteger, lastOf, listOf, notDoneOf, worktreeStateOf, objectOf, type Launch, type Prepared, type Problem, type Result, runQuiet, guide, resumeWith, stopped, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
+import { designGuide, agreedIssueOf, holding, implementedAt, isPositiveSafeInteger, lastOf, listOf, notDoneOf, worktreeStateOf, objectOf, type Launch, type Prepared, type Problem, type Result, runQuiet, guide, resumeWith, stopped, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
 
 const showChanges = guide("ask", "撮影中に変わった worktree または撮影スクリプトの差分を示し、判断を待つ。");
 const retryCapture = (worktree: string) => resumeWith(worktree, "detail と、あれば last_capture.log_tail を読む。担当 AI が撮影スクリプトと tack の Chromium を確認し、原因解消後に再開する。");
@@ -226,7 +226,7 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   if (launch.design) {
     if (!screenChanged(prepared, tree)) {
       return stop({ reason: "design-no-screen", detail: "No GUI change could be confirmed for the agreed design.",
-        next: guide("scoping", "変更した画面と見本を確認する。画面変更がなければ比較指定を見直す。") });
+        next: guide("scoping", designGuide) });
     }
     const agreed = agreedIssueOf(launch, worktree);
     if ("reason" in agreed) return stop(agreed);
@@ -241,7 +241,7 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   const args = [process.execPath, adapter, script, output];
   const unavailable = (error: unknown) => ({
     reason: "design-unavailable", detail: String(error),
-    next: resumeWith(worktree, "見本 PNG・撮影条件と許可した通信先を確認し、原因を解消して再比較する。"),
+    next: resumeWith(worktree, designGuide),
   });
   if (launch.design) {
     try {

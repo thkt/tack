@@ -7,6 +7,7 @@ import {
   checkFailedPrompt,
   commitMessageOf,
   continuePrompt,
+  designRepairPrompt,
   promptFor,
   repairPrompt,
   rereadPrompt,
@@ -30,6 +31,7 @@ const changingPrompts: [string, string][] = [
   ["repair", repairPrompt(ISSUE, BASE, "{}")],
   ["reread", rereadPrompt(ISSUE, "o/r", TEXT, BASE)],
   ["continue", continuePrompt(ISSUE, "o/r", BASE, NOT_DONE)],
+  ["design repair", designRepairPrompt(ISSUE, [])],
   ["capture", captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "" })],
   ["check", checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "npm run check:feedback", exitCode: 1, logTail: "" })],
 ];
@@ -246,6 +248,7 @@ const resumingPrompts: [string, string][] = [
   ["repair", repairPrompt(ISSUE, BASE, "{}")],
   ["check", checkFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, command: "bun run check:feedback", exitCode: 1, logTail: "" })],
   ["continue", continuePrompt(ISSUE, "o/r", BASE, NOT_DONE)],
+  ["design repair", designRepairPrompt(ISSUE, [])],
   ["capture", captureFailedPrompt({ issue: ISSUE, repository: "o/r", base: BASE, how: "with exit code 1", logTail: "" })],
   ["reread", rereadPrompt(ISSUE, "o/r", TEXT, BASE)],
 ];

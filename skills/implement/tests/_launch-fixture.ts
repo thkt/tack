@@ -664,7 +664,7 @@ function roleOf() {
     return args.includes("--fork-session") ? "self" : "again";
   }
   if (stdin.includes("changed after you last read it")) return "reread";
-  if (stdin.startsWith("Fix the implementation for all exceeded design targets") || stdin.includes("judged it not done") || stdin.includes("CAPTURE_OUTPUT_BEGIN") || stdin.includes("CHECK_OUTPUT_BEGIN")) return "continue";
+  if (stdin.includes("DESIGN_DIFF_BEGIN") || stdin.includes("judged it not done") || stdin.includes("CAPTURE_OUTPUT_BEGIN") || stdin.includes("CHECK_OUTPUT_BEGIN")) return "continue";
   if (stdin.includes("was interrupted")) return "implement";
   return resumed ? "repair" : "implement";
 }

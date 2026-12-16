@@ -162,10 +162,14 @@ test("a completed repair survives a stop for remeasurement without spending a re
   fakeGh(f, { ...ISSUE_REPLY, body: body([{ ...scene, actions: "Different action" }]) });
   assertStopped(run(f, { action: "capture", worktree: worktreeOf(f) }), "requirements-changed");
   fakeGh(f, { ...ISSUE_REPLY, body: body([scene]) });
-  assertStopped(run(f, { action: "capture", worktree: worktreeOf(f) }), "design-exceeded");
+  const exceeded = assertStopped(run(f, { action: "capture", worktree: worktreeOf(f) }), "design-exceeded");
   assertStopped(run(f, { action: "review", worktree: worktreeOf(f) }), "not-captured");
   assertSucceeded(run(f, { action: "continue", worktree: worktreeOf(f) }));
   assert.equal(stored(f).design_fixes, 1);
+  const prompt = readFileSync(join(f.logs, "continue-0-stdin"), "utf8");
+  const data = prompt.match(/DESIGN_DIFF_BEGIN\n(.*)\nDESIGN_DIFF_END/)?.[1];
+  assert.ok(data);
+  assert.deepEqual(JSON.parse(data), JSON.parse(String(exceeded.detail)));
   adapter(f, "unmeasurable");
   assertStopped(runLaunch(f), "design-unavailable");
   assert.equal(stored(f).design_fixes, 1);

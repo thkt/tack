@@ -241,7 +241,7 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   const args = [process.execPath, adapter, script, output];
   const unavailable = (error: unknown) => ({
     reason: "design-unavailable", detail: String(error),
-    next: resumeWith(worktree, "見本・ノード・撮影条件と許可した通信先を確認し、原因を解消して再比較する。"),
+    next: resumeWith(worktree, "見本 PNG・撮影条件と許可した通信先を確認し、原因を解消して再比較する。"),
   });
   if (launch.design) {
     try {

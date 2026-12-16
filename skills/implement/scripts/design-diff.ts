@@ -9,14 +9,6 @@ const { PNG } = createRequire(import.meta.url)("pngjs") as {
 };
 
 export type Rect = { x: number; y: number; width: number; height: number };
-type FigmaSource = {
-  url: string;
-  version: string;
-  nodeId: string;
-  frameOrigin?: Pick<Rect, "x" | "y">;
-  nodes: Record<string, Rect>;
-};
-
 export type Target = {
   id: string;
   state: string;
@@ -27,7 +19,6 @@ export type Target = {
   layoutTolerance?: number;
   threshold?: number;
   exclude?: Rect[];
-  figma?: FigmaSource;
 };
 
 export type Shot = {
@@ -155,20 +146,7 @@ function pngLayout(reference: Image, actual: Image, shot: Shot, scale: number) {
   });
 }
 
-function figmaLayout(figma: FigmaSource, box: Rect) {
-  const bounds = figma.nodes?.[figma.nodeId];
-  const { x, y } = figma.frameOrigin ?? { x: 0, y: 0 };
-  if (!figma.url?.trim() || !figma.version?.trim() || !figma.nodeId?.trim() || !validRect(bounds)
-    || !Number.isFinite(x) || !Number.isFinite(y)) {
-    throw Error("missing Figma source or node");
-  }
-  const node = { ...bounds, x: bounds.x - x, y: bounds.y - y };
-  return (["x", "y", "width", "height"] as const).map(side =>
-    ({ side, reference: node[side], actual: box[side], delta: box[side] - node[side] }));
-}
-
 type Result = Pick<Target, "id" | "state" | "viewportWidth" | "selector" | "reference" | "cssWidth"> & {
-  figma?: Pick<FigmaSource, "url" | "version" | "nodeId">;
   layoutTolerance: number;
   threshold: number;
   status: "pass" | "exceeded" | "unmeasurable";
@@ -180,11 +158,10 @@ type Result = Pick<Target, "id" | "state" | "viewportWidth" | "selector" | "refe
 };
 
 export function compareDesign(target: Target, capture: Shot | Error): Result {
-  const { state, id, viewportWidth, selector, figma, cssWidth, exclude = [] } = target;
+  const { state, id, viewportWidth, selector, cssWidth, exclude = [] } = target;
   const { layoutTolerance, threshold } = limitsOf(target);
   const context = {
     state, id, viewportWidth, selector, reference: target.reference, cssWidth, layoutTolerance, threshold,
-    figma: figma && { url: figma.url, version: figma.version, nodeId: figma.nodeId },
   };
   try {
     if (capture instanceof Error) throw capture;
@@ -201,9 +178,7 @@ export function compareDesign(target: Target, capture: Shot | Error): Result {
     const scale = viewportWidth / cssWidth;
     const pixel = pixels(normalized, actual, exclude, scale);
     const box = scaleRect(capture.box, 1 / scale);
-    const layout = figma === undefined
-      ? pngLayout(normalized, actual, capture, scale)
-      : figmaLayout(figma, box);
+    const layout = pngLayout(normalized, actual, capture, scale);
     const measured = layout.map(edge => edge.delta).filter(delta => delta !== undefined);
     if (!measured.length) return { ...context, pixel, box, layout, status: "unmeasurable", reason: "no measurable edges" };
     const layoutError = Math.max(...measured.map(Math.abs));

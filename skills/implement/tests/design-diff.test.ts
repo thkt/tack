@@ -15,7 +15,6 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const reference = join(dir, "reference.png");
 const clip = { x: 0, y: 0, width: 100, height: 100 };
 const box = { x: 20, y: 20, width: 20, height: 20 };
-const figma = { url: "https://www.figma.com/design/example/test", version: "v1", nodeId: "1:2", nodes: { "1:2": box } };
 const target: Target = { id: "card", state: "open", selector: "div", viewportWidth: 100, cssWidth: 100, reference };
 
 function image(x = 20, colorRows = 0, scale = 1) {
@@ -32,38 +31,34 @@ writeFileSync(reference, image(20, 0, 2));
 const hidden = PNG.sync.write({ width: 100, height: 100, data: Buffer.alloc(40000, 255) });
 const shot: Shot = { image: image(), hidden, box, clip, viewportWidth: 100 };
 
-for (const source of [undefined, figma]) {
-  const input = { ...target, figma: source };
-  const mode = source ? "Figma" : "PNG";
-  for (const [x, rows, error, ratio, status] of [
-    [20, 0, 0, 0, "pass"],
-    [21, 8, 1, 0.0192, "pass"],
-    [23, 0, 3, 0.012, "exceeded"],
-    [20, 20, 0, 0.04, "exceeded"],
-    [20, 10, 0, 0.02, "pass"],
-  ] as const) {
-    test(`${mode} at x=${x} with ${rows} red rows measures ${error}px and ${ratio}`, () => {
-      const result = compareDesign(input, { ...shot, box: { ...box, x }, image: image(x, rows) });
-      assert.equal(result.status, status);
-      assert.equal(result.layoutError, error);
-      assert.equal(result.pixel?.diffRatio, ratio);
-    });
-  }
-  test(`${mode} accepts exact limits and rejects even a small excess`, () => {
-    const moved = { ...shot, box: { ...box, x: 21 }, image: image(21) };
-    assert.equal(compareDesign({ ...input, threshold: 0.004 }, moved).status, "pass");
-    assert.equal(compareDesign({ ...input, threshold: 0.003999 }, moved).status, "exceeded");
-    assert.equal(compareDesign({ ...input, layoutTolerance: 0.99999 }, moved).status, "exceeded");
-  });
-  test(`${mode} counts overlapping exclusions once and refuses an empty sample`, () => {
-    const red = { ...shot, image: image(20, 20) };
-    const result = compareDesign({ ...input, exclude: [box, box] }, red);
-    assert.equal(result.status, "pass");
-    assert.deepEqual(result.pixel, { compared: 9600, changed: 0, diffRatio: 0, bounds: null });
-    assert.deepEqual(compareDesign(input, red).pixel?.bounds, box);
-    assert.equal(compareDesign({ ...input, exclude: [clip] }, red).status, "unmeasurable");
+for (const [x, rows, error, ratio, status] of [
+  [20, 0, 0, 0, "pass"],
+  [21, 8, 1, 0.0192, "pass"],
+  [23, 0, 3, 0.012, "exceeded"],
+  [20, 20, 0, 0.04, "exceeded"],
+  [20, 10, 0, 0.02, "pass"],
+] as const) {
+  test(`PNG at x=${x} with ${rows} red rows measures ${error}px and ${ratio}`, () => {
+    const result = compareDesign(target, { ...shot, box: { ...box, x }, image: image(x, rows) });
+    assert.equal(result.status, status);
+    assert.equal(result.layoutError, error);
+    assert.equal(result.pixel?.diffRatio, ratio);
   });
 }
+test(`PNG accepts exact limits and rejects even a small excess`, () => {
+  const moved = { ...shot, box: { ...box, x: 21 }, image: image(21) };
+  assert.equal(compareDesign({ ...target, threshold: 0.004 }, moved).status, "pass");
+  assert.equal(compareDesign({ ...target, threshold: 0.003999 }, moved).status, "exceeded");
+  assert.equal(compareDesign({ ...target, layoutTolerance: 0.99999 }, moved).status, "exceeded");
+});
+test(`PNG counts overlapping exclusions once and refuses an empty sample`, () => {
+  const red = { ...shot, image: image(20, 20) };
+  const result = compareDesign({ ...target, exclude: [box, box] }, red);
+  assert.equal(result.status, "pass");
+  assert.deepEqual(result.pixel, { compared: 9600, changed: 0, diffRatio: 0, bounds: null });
+  assert.deepEqual(compareDesign(target, red).pixel?.bounds, box);
+  assert.equal(compareDesign({ ...target, exclude: [clip] }, red).status, "unmeasurable");
+});
 
 test("reference CSS coordinates apply to dimensions, edges and masks", () => {
   const result = compareDesign({ ...target, cssWidth: 200, exclude: [{ x: 40, y: 40, width: 40, height: 40 }] },
@@ -71,16 +66,13 @@ test("reference CSS coordinates apply to dimensions, edges and masks", () => {
   assert.equal(result.layoutError, 2);
   assert.equal(result.pixel?.changed, 20);
   assert.equal(result.box?.width, 40);
-  assert.equal(compareDesign({ ...target, figma: { ...figma, nodes: { "1:2": { ...box, width: 24 } } } }, shot).layoutError, 4);
 });
 
-test("missing inputs identify the target and never fall back to a different mode", () => {
-  for (const input of [{ ...target, figma: { ...figma, nodes: {} } }, { ...target, reference: dir + "/absent" }]) {
-    const result = compareDesign(input, shot);
-    assert.equal(result.id, "card");
-    assert.equal(result.status, "unmeasurable");
-    assert.match(result.reason!, /missing Figma|ENOENT/);
-  }
+test("a missing PNG identifies the unmeasurable target", () => {
+  const result = compareDesign({ ...target, reference: join(dir, "absent.png") }, shot);
+  assert.equal(result.id, "card");
+  assert.equal(result.status, "unmeasurable");
+  assert.match(result.reason!, /ENOENT/);
 });
 
 test("a PNG replay without visibility evidence cannot pass", () => {
@@ -128,20 +120,6 @@ test("capture measures a live page, restores styles and isolates selector failur
   } finally {
     await browser.close();
   }
-});
-
-test("Figma canvas coordinates are relative to the exported frame", () => {
-  const source = {
-    ...figma,
-    frameOrigin: { x: -120, y: 80 },
-    nodes: { "1:2": { ...box, x: -100, y: 100 } },
-  };
-  const result = compareDesign({ ...target, figma: source }, shot);
-  assert.equal(result.status, "pass");
-  assert.equal(result.layoutError, 0);
-  assert.equal(source.nodes["1:2"].x, -100);
-  const moved = compareDesign({ ...target, figma: source }, { ...shot, box: { ...box, x: 23 } });
-  assert.equal(moved.layoutError, 3);
 });
 
 test("the runner sets the viewport before preparation and reports the saved screenshot", {

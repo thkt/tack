@@ -387,7 +387,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     const script = captureScript(dir, prepared.launch);
     if (restrictions.capture_required || (design && mode === "--agree") || ((design || capture_required) && !existsSync(script))) {
       const instruction = design
-        ? "capture_script と同じディレクトリの design/ に合意した見本 PNG とノード JSON を置く。capture_script の export default async function ({ page, state, viewport, actions }) で指定状態を再現し描画を待つ。撮影・判定はランナーが行う。許可外通信、認証情報の記録、比較資料の公開は禁止。"
+        ? "capture_script と同じディレクトリの design/ に合意した見本 PNG を置く。capture_script の export default async function ({ page, state, viewport, actions }) で指定状態を再現し描画を待つ。撮影・判定はランナーが行う。許可外通信、認証情報の記録、比較資料の公開は禁止。"
         : "capture_script に export default async function ({ browser, output }) { … } を書く。tack の Chromium で worktree のアプリを開き、合意した幅・操作・表示を確かめ、媒体を output 直下に保存する。サーバーは finally で止め、対象 repo に撮影用の依存・設定・媒体を足さない。";
       const next = resumeWith(worktree, instruction, ...childFlags.flatMap(key => key in flags ? [key, flags[key]] : []));
       return { action: "resume", ok: true, worktree, capture_script: script, next };

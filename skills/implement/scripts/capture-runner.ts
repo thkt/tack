@@ -56,7 +56,6 @@ export async function captureDesign(page: Page, target: Target, image?: Buffer):
   const element = elements[0]!;
   const geometry = await element.evaluate(elementGeometry);
   const shot = { image, viewportWidth: viewport.width, ...geometry };
-  if (target.figma) return shot;
   const original = await element.evaluate(el => {
     if (!(el instanceof HTMLElement || el instanceof SVGElement)) throw Error("unsupported element");
     const previous = el.getAttribute("style");

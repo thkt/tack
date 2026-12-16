@@ -7,10 +7,8 @@ import type { Rect, Target, compareDesign } from "./design-diff.ts";
 
 export const designContext = "The coordinator provides references outside the checkout. Compare the entire viewport screenshot with the entire reference. cssWidth is the full reference width in CSS pixels. The selector identifies an element for layout measurement, never a crop. publish controls PR attachments only.";
 
-type Input = Omit<Target, "state" | "viewportWidth" | "figma"> & {
-  version: string;
-  figma?: Omit<NonNullable<Target["figma"]>, "nodes" | "version"> & { nodes: string };
-};
+type Input = Omit<Target, "state" | "viewportWidth"> & { version: string };
+const targetKeys = new Set<string>(["id", "selector", "reference", "version", "cssWidth", "layoutTolerance", "threshold", "exclude"] satisfies (keyof Input)[]);
 
 export type Scene = {
   state: string;
@@ -36,13 +34,13 @@ export const designStatus = (layoutError: number, diffRatio: number, limits: Ret
   layoutError <= limits.layoutTolerance && diffRatio <= limits.threshold ? "pass" : "exceeded";
 
 function validTarget(target: Input) {
-  const { id, reference, selector, version, cssWidth, figma, exclude = [] } = target;
+  const { id, reference, selector, version, cssWidth, exclude = [] } = target;
   const { layoutTolerance, threshold } = limitsOf(target);
-  return [id, selector, version].every(text) && name(reference) && reference.toLowerCase().endsWith(".png")
+  return Object.keys(target).every(key => targetKeys.has(key))
+    && [id, selector, version].every(text) && name(reference) && reference.toLowerCase().endsWith(".png")
     && [cssWidth, layoutTolerance, threshold].every(Number.isFinite) && cssWidth > 0
     && layoutTolerance >= 0 && threshold >= 0 && threshold <= 1
-    && Array.isArray(exclude) && exclude.every(validRect)
-    && (figma === undefined || (name(figma?.nodes) && text(figma.url) && text(figma.nodeId)));
+    && Array.isArray(exclude) && exclude.every(validRect);
 }
 
 function validOrigin(origin: string) {
@@ -84,27 +82,21 @@ export type Job = Omit<Scene, "targets"> & { targets: Target[] };
 function designInputs(dir: string, scenes: Scene[]) {
   const root = join(dir, "design");
   if (!lstatSync(root).isDirectory()) throw Error("Expected a local design directory");
-  const files = new Map<string, string>();
-  const read = (file: string) => {
-    const path = join(root, file);
-    if (!lstatSync(path).isFile()) throw Error(`Invalid design input: ${file}`);
+  const references = new Set(scenes.flatMap(scene => scene.targets.map(target => target.reference)));
+  const hashes = Array.from(references, name => {
+    const path = join(root, name);
+    if (!lstatSync(path).isFile()) throw Error("Invalid design input: " + name);
     const data = readFileSync(path);
-    files.set(file, hash("sha256", data));
-    return data;
-  };
+    if (!isCaptureMedia(name, data)) throw Error("Invalid reference PNG: " + name);
+    return hash("sha256", data);
+  });
   const jobs: Job[] = scenes.map(scene => ({
     ...scene,
-    targets: scene.targets.map(({ reference, figma, version, ...target }) => {
-      if (!isCaptureMedia(reference, read(reference))) throw Error("Invalid reference PNG: " + reference);
-      const nodes = figma && JSON.parse(read(figma.nodes).toString());
-      if (figma && nodes.version !== version) throw Error(`Node version mismatch: ${target.id}`);
-      return {
-        ...target, state: scene.state, viewportWidth: scene.viewport.width, reference: join(root, reference),
-        figma: figma && { ...figma, version, nodes: nodes.nodes },
-      };
-    }),
+    targets: scene.targets.map(target => ({
+      ...target, state: scene.state, viewportWidth: scene.viewport.width, reference: join(root, target.reference),
+    })),
   }));
-  return { jobs, digest: fingerprint([scenes, [...files]]) };
+  return { jobs, digest: fingerprint([scenes, hashes]) };
 }
 
 export function startDesign(dir: string, output: string, scenes: Scene[]) {

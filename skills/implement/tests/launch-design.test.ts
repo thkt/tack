@@ -15,7 +15,7 @@ const { PNG } = createRequire(import.meta.url)("pngjs");
 const target = { id: "card", selector: "div", reference: "card.png", version: "v1", cssWidth: 100 };
 const scene = {
   state: "open", viewport: { width: 100, height: 100 }, actions: "Open card", origins: [], publish: true,
-  targets: [target, { ...target, id: "label", selector: "#card", figma: { url: "https://figma.com/design/example", nodeId: "1:2", nodes: "nodes.json" } }],
+  targets: [target, { ...target, id: "label", selector: "#card" }],
 };
 const body = (scenes: unknown) => ISSUE_REPLY.body + "\n\n## 必要媒体\n\n```design\n" + JSON.stringify(scenes) + "\n```";
 const live = { skip: !existsSync(chromium.executablePath()) };
@@ -45,7 +45,6 @@ function setup(source: string, scenes: Scene[] = [scene]) {
   planDesign(f, source);
   mkdirSync(assets(f));
   writeFileSync(join(assets(f), "card.png"), image(20));
-  writeFileSync(join(assets(f), "nodes.json"), JSON.stringify({ version: "v1", nodes: { "1:2": { x: 20, y: 20, width: 20, height: 20 } } }));
   const files = { "screen.html": "<div></div>", "package.json": JSON.stringify({ scripts: { "check:feedback": "echo checked" } }), "bun.lock": "{}" };
   fakeRounds(f, { implement: [{ ...IMPLEMENTED, files }], continue: [{ ...REPAIRED, files: { "fixed.txt": "done" } }, REPAIRED, REPAIRED], ...CLEAN_REVIEWS });
   return f;
@@ -57,6 +56,7 @@ test("only a design block in 必要媒体 opts in, and states and targets must b
   assert.deepEqual(designOf(body([scene])), [scene]);
   assert.throws(() => designOf(body([scene, scene])));
   assert.throws(() => designOf(body([{ ...scene, targets: [{ ...target, reference: "notes.txt" }] }])));
+  assert.throws(() => designOf(body([{ ...scene, targets: [{ ...target, externalSource: {} }] }])));
   assert.throws(() => designOf(body([{ ...scene, targets: [{ ...target, threshold: 2 }] }])));
   assert.throws(() => designOf(body([{ ...scene, targets: [{ ...target, exclude: [{}] }] }])));
   assert.throws(() => designOf(body([{ ...scene, targets: [target, target] }])));
@@ -77,11 +77,6 @@ test("review requires every result and publishes only approved implementation im
     assertStopped(review(), "not-captured");
   }
   writeFileSync(path, JSON.stringify(results));
-  const nodes = join(assets(f), "nodes.json");
-  const original = readFileSync(nodes);
-  writeFileSync(nodes, original + " ");
-  assertStopped(review(), "not-captured");
-  writeFileSync(nodes, original);
   writeFileSync(join(assets(f), "card.png"), image(23));
   assertStopped(review(), "not-captured");
   assertStopped(execute(f), "design-limit");
@@ -187,13 +182,12 @@ test("draft body uses only approved media and refuses changed evidence", () => {
   planDesign(f, script("20"));
   mkdirSync(assets(f));
   writeFileSync(join(assets(f), "card.png"), image(20));
-  writeFileSync(join(assets(f), "nodes.json"), JSON.stringify({ version: "v1", nodes: { "1:2": { x: 20, y: 20, width: 20, height: 20 } } }));
   fakeRounds(f, { implement: [{ ...IMPLEMENTED, files: { "screen.html": "<div></div>" } }], ...CLEAN_REVIEWS });
   adapter(f, "pass");
   assert.equal(assertSucceeded(runLaunch(f)).verdict, "accepted");
   const draft = bodyText(f);
   assert.match(draft, /open-100.png/);
-  assert.doesNotMatch(draft, /nodes.json|card.png|results.json|inputs.json/);
+  assert.doesNotMatch(draft, /card.png|results.json|inputs.json/);
   const path = join(last(f).output + "-design", "results.json");
   const original = readFileSync(path);
   writeFileSync(path, "[]");

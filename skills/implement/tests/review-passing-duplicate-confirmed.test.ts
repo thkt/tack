@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { finding, missing, optional } from "./_evidence.ts";
 import { answer } from "./_panel.ts";
 import { tokenFor } from "../scripts/evidence.ts";
-import { effective, project, decisionTarget, sealPanel } from "../scripts/decisions.ts";
+import { decisionHistory, tracked, confirmationsOf, effective, project, decisionTarget, sealPanel } from "../scripts/decisions.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import { recordProblem } from "../scripts/rounds.ts";
 test("a disagreement about duplication cannot make passing proofs repairable", () => {
@@ -25,4 +25,33 @@ test("a disagreement about duplication cannot make passing proofs repairable", (
   const done = { ...saved, decisions: [{ target, key, judgment, reason, seal: sha256(JSON.stringify([target, key, judgment, reason])) }] };
   assert.equal(recordProblem(".", { reviews: [done] }), null);
   assert.deepEqual(effective(done).repairable, []);
+  assert.deepEqual(
+    effective(done).unverified.map((item) => item.key),
+    [key],
+  );
+  assert.equal(tracked(done, "d", [done]).find((item) => item.key === key)?.origin, "required");
+  assert.deepEqual(
+    confirmationsOf([done], "d").map((ref) => ref.key),
+    [key],
+  );
+  const next = tracked(done, "d", [done]).map((t) => ({ ...t, check }));
+  const resolved = { ...missing.independent, previous: [{ key, state: "fixed", reason: "The implementation meets the confirmed expectation" }] };
+  const votes = next.map((c) =>
+    answer(
+      { ...c, token: tokenFor("next", "initial", c) },
+      "prior_candidates" in c && c.prior_candidates ? { ...optional, separation: "Different execution paths verified" } : optional,
+    ),
+  );
+  const verified = {
+    context: "next",
+    lines: [finding.quote],
+    scope: {},
+    monitored: [],
+    stages: [{ phase: "initial" as const, cases: next, votes: { self: votes, independent: votes } }],
+  };
+  const src = { round: 2, issue_digest: "d", tree: "next", self: resolved, independent: resolved };
+  const second = { ...src, panel: verified, ...project(verified, [done], src) };
+  const sealed = { ...second, panel_seal: sealPanel(".", {}, second) };
+  assert.equal(recordProblem(".", { reviews: [done, { ...sealed, ...decisionHistory([done], sealed) }] }), null);
+  assert.equal(second.verdict, "accepted");
 });

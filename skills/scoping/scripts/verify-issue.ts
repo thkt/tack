@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nonEmpty, objectOf, remoteProblem, repositoryInfoOf } from "../../_lib/repository.ts";
 import { check, packageInfo, trace } from "./investigate.ts";
-import { addsMissingPrefix, closingFenceOf, issueDraftOf, issueFormat, openDraftOf, requirementsOf, viewIssue } from "../../_lib/issue.ts";
+import { investigationMarker, investigationsOf, addsMissingPrefix, closingFenceOf, issueDraftOf, issueFormat, openDraftOf, requirementsOf, viewIssue } from "../../_lib/issue.ts";
 
 const args = process.argv.slice(2);
 const [operation, repo, parameter] = args;
@@ -22,6 +22,7 @@ const usage = new Map([
   ["--handoff", "OWNER/REPO NUMBER"],
   ["--target", "OWNER/REPO"],
   ["--create", "OWNER/REPO TARGET SEARCH TITLE BODY_FILE"],
+  ["--investigate", "OWNER/REPO NUMBER TARGET VIEW DETAILS_FILE"],
   ["--edit", "OWNER/REPO NUMBER TARGET VIEW TITLE BODY_FILE"],
 ]);
 const help = [
@@ -34,9 +35,10 @@ const help = [
   "--trace follows PATH to its introduction, lists co-added files, PRs and closing Issue references, and searches the checkout for literal TERM.",
   "For publication append --save to --search or --view. Review target and snapshot, then append TITLE BODY_FILE to args only after approval.",
   "Keep the returned temporary directory until verification finishes, then remove it.",
+  "After --view --save, use --investigate with the reviewed target and snapshot to append investigation details once.",
   issueFormat,
   "VIEW, SEARCH and TARGET are paths to unchanged JSON snapshots. Quote multiword arguments. Use raw Markdown in BODY_FILE.",
-  "Only --create and --edit write to GitHub. Confirm approval and Issue access first. Only add a missing title prefix on edit.",
+  "Only --create, --edit and --investigate write to GitHub. Confirm approval and Issue access first. Only add a missing title prefix on edit.",
   "--target also accepts ACTOR PERMISSION DEFAULT_BRANCH after OWNER/REPO to recheck access details.",
 ].join("\n");
 if (operation === "--help") {
@@ -112,7 +114,7 @@ function view() {
   const issue = viewIssue(number, repo, process.cwd(), "scoping");
   if (typeof issue === "string") throw new Error(issue);
   if (!Array.isArray(issue?.comments)) throw new Error("Missing Issue comments.");
-  return validateIssue(repo, issue);
+  return { ...validateIssue(repo, issue), comments: issue.comments };
 }
 
 function readback(repository: string, url: string, title: string, body: string, expectedState?: string) {
@@ -146,6 +148,26 @@ function publish(title: string, body: string) {
   } catch (error) {
     throw new Error(`Publication unverified for ${url || repo}. Inspect GitHub before retrying. ${error}`);
   }
+}
+
+if (operation === "--investigate") {
+  const [, , , target, snapshot, file] = args;
+  const detail = readFileSync(file, "utf8").replaceAll("\r\n", "\n").trim();
+  if (!detail) throw new Error("Supply investigation details.");
+  if (!isDeepStrictEqual(publicationTarget(), readJson(target))) throw new Error("Publication target changed.");
+  const issue = view();
+  const prior = readJson(snapshot);
+  const contains = (current: typeof issue) =>
+    current.title === prior.title && current.body === prior.body && current.url === prior.url &&
+    investigationsOf(current.title, current.body, current.comments).includes(detail);
+  if (!contains(issue)) {
+    if (!isDeepStrictEqual(issue, prior) || issue.state !== "OPEN") throw new Error("Review the latest open Issue.");
+    const input = investigationMarker(issue.title, issue.body) + "\n" + detail;
+    spawnSync("gh", ["issue", "comment", parameter, "--repo", repo, "--body-file", "-"], { input });
+    if (!contains(view())) throw new Error("Investigation unverified. Inspect GitHub before retrying.");
+  }
+  console.log(JSON.stringify({ url: issue.url, investigation: "confirmed" }));
+  process.exit(0);
 }
 
 if (operation === "--search" || operation === "--view" || operation === "--handoff") {

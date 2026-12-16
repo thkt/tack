@@ -58,3 +58,38 @@ review-period.test.ts では、解決、阻止、未実行、修正実行の4状
 更新した evaluationPrompt で自己レビュー担当と独立レビュー担当が別々に固定例を評価した。人が read(null) の期待値を 2 と確認し、実装が 1 を返す例では、両担当とも必須とし、期待値を聞き直さなかった。1 を返したのがモックだと判明する例では、両担当とも保留とし、実装を測定するための証明の訂正を求めた。これは提示した観測に対する判断で、担当者自身による測定ではない。
 
 review-repeat-confirmed-question.test.ts では模擬票を使い、回答済みの問いを維持する場合と、別の不足を new_question に記録して保留する場合を保存・再開の両方で検査する。
+
+## 第16巡の確認
+
+独立検証の基準版は 13c4bdf。ここに記す実装側の確認には途中版、保存した実記録、模擬入力を使い分けた。独立検証の予約ファイルは含めない。
+
+### 途中版での実測と保存済み証明
+
+d1f9e38 の evidenceOf に同一の失敗を渡し、impact だけを言い換えた場合と proof.path だけを変更した場合の両方で identity が変化した。toMatchObject で比較元の成功を与えた例は pending だった。a42c7e9 で保存済みの第14巡の5件、第16巡の5件が失敗した。修正後は保存したままの第8巡6件、第14巡5件、第16巡5件がすべて成功した。
+
+### 旧記録の再生
+
+第1巡から各巡までの履歴を recordProblem で照合し、各巡の effective の修正可能件数と、同じ合意が続くと仮定した tracked の watch 件数を数えた。全巡が整合した。依頼の列は repairs.review_round に対応する記録数で、修正可能な件数とは区別する。監視候補は証明を実行し直した件数ではない。
+
+| 巡 | 修正可能 | 監視候補 | 依頼 | 巡 | 修正可能 | 監視候補 | 依頼 |
+|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | 13 | 0 | 1 | 9 | 6 | 0 | 1 |
+| 2 | 13 | 10 | 1 | 10 | 6 | 5 | 1 |
+| 3 | 10 | 22 | 1 | 11 | 4 | 9 | 1 |
+| 4 | 8 | 33 | 0 | 12 | 3 | 12 | 1 |
+| 5 | 14 | 0 | 1 | 13 | 6 | 15 | 1 |
+| 6 | 6 | 11 | 1 | 14 | 5 | 21 | 0 |
+| 7 | 5 | 15 | 1 | 15 | 7 | 0 | 1 |
+| 8 | 6 | 20 | 0 | 16 | 5 | 6 | 0 |
+
+### 模擬入力と完了条件
+
+- review-watch-matrix.test.ts で B→A、C→A、C→B と A・B の保留の全32通りを確認した。修正前は15通りが失敗し、修正後は通常実行と JSON 再開の両方で32通りが成功した。review-transitive-watch-dependency.test.ts は B の成功が続く場合も検査する。
+- V1 は review-passing-duplicate-confirmed.test.ts で、成功した証明への require を未検証として保持し、修正を渡さず、次の評価で期待値を満たせば受理できることを検査する。
+- V2 は review-initial-fault-negative-control.test.ts、V3・V6・V7・V8 は review-period.test.ts、V4 は review-corrected-initial-observation.test.ts、V5 は review-proven-to-scoped-recheck.test.ts と review-waiver-scope-change.test.ts で検査する。
+- V9 は review-confirmed-question-paraphrase.test.ts で表現変更後の require の維持と、人が理由付きで waive した後の失効を検査する。V10 は review-watch-duplicate-identity.test.ts で統合中の自己依存の除外と分離後の直接依存の復元を検査する。
+- launch-decisions.test.ts で逆順と独立した3件、古い回答の拒否、見送りの継承と新しい実測、最終見送り後の無効化、初出巡への計上を検査する。review-split-eligible-round.test.ts で統合と分離の停止結果を比較する。launch-invariants.test.ts で保留時の停止を含む Lean の遷移と照合する。
+
+### 担当者による確認
+
+自己レビュー担当と独立レビュー担当が SKILL.md と評価指示を別々に確認した。両者とも、逆順を保留し owner・expiry・release の3件だけを先に修正すると回答した。影響の言い換えでは人の期待値を維持し、モックしか測っていなければ証明を訂正する。両者が指摘した「依存先を保留中のキーに限る」という古い指示を修正し、再度両者が確認した。B と C がともに成功した後で再失敗し B が保留なら、C の修正は渡さない。担当者には固定例を提示し、測定やファイル変更は依頼していない。

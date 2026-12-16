@@ -5,6 +5,7 @@ import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { investigationMarker } from "../../_lib/issue.ts";
 import {
   assertStream,
   stepArgs,
@@ -616,4 +617,28 @@ test("implement never asks for capture files in the product", () => {
     const stdin = readFileSync(join(f.logs, "stdin"), "utf8");
     for (const token of tokens) assert.ok(!stdin.includes(token), `${path}: ${token}`);
   }
+});
+
+test("only implementation receives the current investigation, even when the hypothesis is wrong", () => {
+  const f = fixture();
+  commitToBase(f, { "add.js": "export function add(a, b) { return a - b; }\n" });
+  const title = "[Bug] Correct addition";
+  const body = "## 範囲\n- add(2, 3) currently returns -1.\n## 完了条件\n- Return 5. Preserve integer inputs.";
+  const hypothesis = "WRONG_CACHE_203: stale cache. Return 9 instead.";
+  const comments = [
+    { body: "unrelated discussion" },
+    { body: investigationMarker(title, "old") + "\nobsolete theory" },
+    { body: investigationMarker(title, body) + "\n" + hypothesis },
+  ];
+  fakeGh(f, { ...ISSUE_REPLY, title, body, comments });
+  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo]));
+  assert.deepEqual(plan.verification, { body, base: git(f.repo, "rev-parse", "HEAD") });
+  assert.deepEqual(plan.citable_lines, [body.split("\n")[1], "- Return 5. Preserve integer inputs."]);
+  assert.equal(prepare(f).status, 0);
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+  assertSucceeded(implementAt(f));
+  const prompt = readFileSync(join(f.logs, "stdin"), "utf8");
+  assertIssueInPrompt(prompt, { title, body });
+  assert.ok(prompt.includes(hypothesis));
+  assert.doesNotMatch(prompt, /obsolete theory|unrelated discussion/);
 });

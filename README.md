@@ -61,7 +61,59 @@ tack を clone し、repo のルートで使う agent を `agent=codex`、`agent
 
 ## 開発
 
-`bun install` で依存を入れる。コードやテストを変えたら、commit の前と作業を終える前に `bun run check:feedback` を走らせる。assurance のテストや、影響を判断できない変更では、`bun run check` も走らせる。
+コードやテストを変えたら、commit の前と作業を終える前に `bun run check:feedback` を走らせる。assurance のテストや、影響を判断できない変更では、`bun run check` も走らせる。
+
+### Rein で検査する
+
+tack は共有 CLI を置く Home Repo で、`rein/` は [Rein](https://github.com/thkt/rein) の submodule である。ローカルと CI は tack が記録した同じコミットを使う。検査対象の repo がテスト、依存、`.rein.json` と検査記録 `.rein-records/` を持つ。tack 自身も検査対象になる。
+
+Git 2.36 以上と Bun 1.4.5 以上を用意し、clone した tack のルートで次を実行する。別 worktree を作ったときも、そのルートで初期化する。既存の checkout は移動せず、各 worktree で依存を個別に入れる。
+
+```sh
+git submodule update --init -- rein
+bun install --frozen-lockfile
+bun run check:classification --json
+REIN_FULL=1 bun run check:feedback
+bun run check
+```
+
+初回の全 quality 検査には `REIN_FULL=1` を付ける。以後は変更があるときに `bun run check:feedback` で関連テストを実行する。
+
+別の対象を検査する例を示す。`../project` は Rein を設定済みの package への相対パスに置き換え、対象側の手順で依存を入れておく。`src/example.ts` は対象 package 内の検査したいファイルに置き換える。
+
+```sh
+target=../project
+git -C "$target" rev-parse --show-toplevel
+bun run rein --repo "$target" classification --json
+REIN_FULL=1 bun run rein --repo "$target" affected
+bun run rein --repo "$target" mutation src/example.ts
+```
+
+Rein は同じ repo の別 worktree に互換性のある依存記録があれば再利用する。記録は別 repo からコピーしない。選択の理由は `bun run check:affected --explain` で確認できる。
+
+PATH の別版は使わない。未初期化や版違いで止まったら `git -C rein status` で変更を確認し、必要な変更を退避してから `git submodule update --init -- rein` を実行する。
+
+### 独立テストと実装側のテストを比較する
+
+`implement` は独立テストの合流時に、両担当が別々に追加・変更したテストファイルから、同じ変更モジュールを相対パスで直接読み込む組を探す。対象の lockfile から一時 clone に依存を導入し、Rein の quality に入る組だけを `verifyMutation` で検査する。通常の検査でプロジェクト全体の変異は実行しない。
+
+`summary.test_comparison` の `tree` が合流時の実装を示す。各故障の `independent`、`implementation`、`combined` は独立側だけ、実装側だけ、両方の結果を表す。たとえば併用で検出しても、単独の一方だけが検出した境界はそのテストが守っている。実装の変化、検査不能、候補なしなどは `skipped` に理由を残す。一致や未確認を理由にテストを自動削除しない。
+
+### Rein の更新を比較する
+
+更新元は tack の HEAD にある gitlink、更新先は確認済みの Rein の 40 桁のコミット SHA で指定する。新規 clone、worktree、CI とも上の初期化手順を使う。比較には Git、Bun、Rein と依存の取得権限が必要になる。指定版のコードを実行するため、信頼できる版だけを指定する。
+
+```sh
+bun run update:rein "$sha"
+```
+
+一時 clone ごとに固定版の CLI を使い、tack の分類と、同じ検査用 repo での関連テスト選択・変異結果を SHA とともに出力する。この更新コマンドで比較するのは CLI の classification、affected、mutation である。公開関数 `verifyMutation` を使う合流時の比較は `bun test ./skills/implement/tests/compare-tests.test.ts` で確認する。value.ts の変更で value.test.ts のみが選ばれ、境界条件の変異がすべて検出されることを確認する。取得失敗・検査失敗・結果の不一致で停止する。手元の変更や検査記録は比較に含めない。
+
+Draft PR を作るときだけ、thkt/tack の最新 main を checkout し、Git の作成者情報と gh の認証を設定して `bun run update:rein "$sha" --draft` を実行する。比較が通ると gitlink だけを push する。更新前後の SHA が同じ組の PR は終了済みも含めて再作成しない。push 後に作成が失敗した場合は同じコマンドで再試行できる。自動マージや push を起点にした更新は行わない。
+
+更新後は PR 本文の更新前 SHA を指定して逆方向に比較できる。復旧にも同じ `--draft` 手順を使う。互換性検査自体が動かない場合は gitlink の更新コミットを新規ブランチで revert し、上の初期化と検査を再実行する。
+
+### 状態遷移の検証
 
 [状態遷移と検証範囲](proofs/README.md) に、再開・再検査の判定順と反例をまとめた。elan と Lean 4.36.0 があれば `bun run check:proofs` で証明と再検査の照合を実行できる。
 

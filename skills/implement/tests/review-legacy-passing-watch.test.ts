@@ -36,6 +36,12 @@ test("a passing legacy proof remains monitored after migration", () => {
   const empty = { findings: [], treatments: [], previous: [] };
   const source = { round: 3, tree: "c", issue_digest: "d", self: empty, independent: empty };
   const panel = { context: "ctx", lines: [finding.quote], scope: {}, monitored, stages: [] };
+  const indexed = { ...panel, watch_results: true as const };
+  const projection = project(indexed, history, source);
+  assert.deepEqual(projection.rechecks, [{ key, state: "watch", current: pass }]);
+  const damaged = { ...source, panel: indexed, ...projection, rechecks: [] };
+  const tampered = { ...damaged, panel_seal: sealPanel(".", {}, damaged) };
+  assert.equal(recordProblem(".", { reviews: [...history, tampered] })?.reason, "review-inconsistent");
   const result = { ...source, panel, ...project(panel, history, source) };
   const saved = { ...result, panel_seal: sealPanel(".", {}, result) };
   const reviews = JSON.parse(JSON.stringify([...history, saved]));
@@ -48,7 +54,8 @@ test("a passing legacy proof remains monitored after migration", () => {
     assert.throws(() => project({ ...panel, monitored: [report] }, history, source));
     const vote = answer({ ...report, token: tokenFor("ctx", "initial", report) });
     const stages = [{ phase: "initial" as const, cases: [report], votes: { self: [vote], independent: [vote] } }];
-    const next = project({ ...panel, monitored: [], stages }, reviews, { ...source, round: 4, tree: "d" });
+    const next = project({ ...indexed, monitored: [], stages }, reviews, { ...source, round: 4, tree: "d" });
+    assert.deepEqual(next.rechecks, [{ key, state: "watch", current }]);
     assert.equal(next.verdict, "rejected");
     assert.deepEqual(
       effective(next).pending.map((entry) => entry.key),

@@ -7,7 +7,7 @@ const LIMIT = 150_000;
 const fileOf = (root: string) => join(root, "usage.jsonl");
 
 export interface Phase {
-  action: "implement" | "review" | "repair" | "continue" | "reread";
+  action: "verification" | "implement" | "review" | "repair" | "continue" | "reread";
   round: number;
   side?: Side;
 }

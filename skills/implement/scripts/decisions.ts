@@ -16,8 +16,16 @@ const carriedSeal = (recheck: unknown, { key, identity, facts }: Item) => digest
 
 const assessmentsOf = (record: Item) => [...items(record, "evidence"), ...items(record, "carried_evidence")];
 
+function monitoredOf(record: Item) {
+  return items(objectOf(record.panel) ?? {}, "monitored");
+}
+
 export function groupOf(record: Item) {
   const groups = new Map(assessmentsOf(record).map(item => [item.key, item.identity || item.key]));
+  for (const report of monitoredOf(record)) {
+    const leader = objectOf(report.prior_duplicate)?.key;
+    if (leader) groups.set(report.key, groups.get(leader) ?? leader);
+  }
   return (key: unknown) => groups.get(key) ?? key;
 }
 
@@ -57,14 +65,17 @@ export function effective(record: Item) {
     const votes = items(entry, "confirmed");
     return !entry.unverified && votes.length === SIDES.length && votes.every(vote => vote.valid === true && vote.current === "passes");
   }).map(entry => entry.key));
-  const open = required.filter(item => !waived.has(item.key) && !passed.has(item.key));
+  for (const item of required) if (objectOf(item.current)?.verdict === "passes") passed.add(item.key);
+  const selected = new Set(items(record, "decisions").filter(d => d.judgment === "require").map(d => d.key));
+  const open = required.filter(item => !waived.has(item.key) && (!passed.has(item.key) || selected.has(item.key)));
   const remaining = assessments.filter(entry => !waived.has(entry.key));
   const invalid = new Set(remaining.filter(entry => entry.unverified || items(entry, "confirmed").some(v => v.valid === false)).map(entry => group(entry.key)));
-  const unverified = open.filter(item => invalid.has(group(item.key)));
+  const unverified = open.filter(item => passed.has(item.key) || invalid.has(group(item.key)));
   for (const item of unverified) blocked.add(group(item.key));
+  const edges: Item[] = [...remaining, ...monitoredOf(record).map(report => ({ key: report.key, depends_on: report.prior_dependencies }))];
   for (let size = -1; size !== blocked.size;) {
     size = blocked.size;
-    for (const entry of remaining) if ([...listOf(entry, "depends_on"), ...listOf(entry, "possible_duplicates")].some(k => blocked.has(group(k)))) blocked.add(group(entry.key));
+    for (const entry of edges) if ([...listOf(entry, "depends_on"), ...listOf(entry, "possible_duplicates")].some(k => blocked.has(group(k)))) blocked.add(group(entry.key));
   }
   return {
     required: open,
@@ -164,8 +175,31 @@ function legacyCarriesMatch(prior: Item[], record: Item, settled: Map<unknown, R
   return isDeepStrictEqual(actual, carried) && (!carried.length || record.verdict === "rejected" || (!assessed && !Object.hasOwn(record, "verdict")));
 }
 
+function validPeriods(stored: Item, reviews: unknown[]) {
+  if (stored.agreement_changes === undefined) return true;
+  if (!Array.isArray(stored.agreement_changes)) return false;
+  let start = 0;
+  let reads = 0;
+  let current: unknown;
+  for (const change of items(stored, "agreement_changes")) {
+    const { after, issue_digest, rereads = 0 } = change;
+    if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 1 || after < start || after > reviews.length ||
+      typeof rereads !== "number" || !Number.isSafeInteger(rereads) || rereads < reads || rereads > listOf(stored, "rereads").length ||
+      !nonEmpty(issue_digest)) return false;
+    if (!start) current = objectOf(reviews[after - 1])?.issue_digest;
+    else if (reviews.slice(start, after).some(r => objectOf(r)?.issue_digest !== current)) return false;
+    if (!nonEmpty(current) || current === issue_digest) return false;
+    start = after;
+    reads = rereads;
+    current = issue_digest;
+  }
+  return !start || ((stored.issue_digest === undefined || current === stored.issue_digest) &&
+    reviews.slice(start).every(r => objectOf(r)?.issue_digest === current));
+}
+
 export function decisionProblem(worktree: string, stored: Item): Problem | null {
   const reviews = listOf(stored, "reviews");
+  if (!validPeriods(stored, reviews)) return { reason: "review-inconsistent", detail: "Invalid agreement change history" };
   for (const repair of items(stored, "repairs")) {
     if (!Object.hasOwn(repair, "targets")) continue;
     const review = objectOf(reviews[Number(repair.review_round) - 1]);
@@ -185,7 +219,10 @@ export function decisionProblem(worktree: string, stored: Item): Problem | null 
     const prior = last ? effective(last) : null;
     if (record.empty_seal !== undefined && (!validEmptySeal(worktree, stored, record) ||
       record.panel || record.verdict !== "accepted" || items(record, "required").length ||
-      SIDES.some(side => items(objectOf(record[side]) ?? {}, "findings").length))) return bad;
+      SIDES.some(side => {
+        const reply = objectOf(record[side]);
+        return !reply || !Array.isArray(reply.previous) || !previousMatches(items(reply, "previous"), []) || items(reply, "findings").length;
+      }))) return bad;
     if (last?.panel || record.panel || record.at || SIDES.some(side => objectOf(record[side])?.findings || objectOf(record[side])?.treatments)) {
       for (const side of SIDES) {
         const review = objectOf(record[side]);
@@ -337,6 +374,7 @@ export interface Panel {
   scope: unknown;
   stages: Stage[];
   monitored?: Report[];
+  watch_results?: true;
 }
 
 export function reviewHistory(stored: Item, count = listOf(stored, "reviews").length) {
@@ -400,19 +438,16 @@ export function tracked(last: Item | null, issue: string, history: unknown[] = [
   const reports = stage?.cases ?? [];
   const entries = [...previous.required, ...(same ? previous.pending : [])];
   const group = groupOf(last);
-  const dependencies = new Map<unknown, Set<unknown>>();
-  const monitored = (panel?.monitored ?? []).map(report => ({ key: report.key, depends_on: report.prior_dependencies }));
-  if (same) for (const entry of [...assessmentsOf(last), ...monitored]) {
-    if (previous.waived.has(entry.key)) continue;
-    const edges = dependencies.getOrInsertComputed(group(entry.key), () => new Set<unknown>());
-    for (const dependency of listOf(entry, "depends_on")) if (!previous.waived.has(dependency)) edges.add(group(dependency));
+  const dependencies = new Map<unknown, string[]>();
+  if (same) {
+    for (const report of panel?.monitored ?? []) dependencies.set(report.key, report.prior_dependencies ?? []);
+    for (const entry of assessmentsOf(last)) dependencies.set(entry.key, listOf(entry, "depends_on").map(String));
+    stage?.cases.forEach((report, i) => {
+      const direct = [...(report.prior_dependencies ?? []), ...SIDES.flatMap(side => stage.votes[side][i].depends_on)];
+      dependencies.set(report.key, [...new Set(direct)]);
+    });
   }
-  const dependenciesOf = (key: unknown) => {
-    const reachable = new Set(dependencies.get(group(key)));
-    for (const via of reachable) for (const target of dependencies.get(via) ?? []) reachable.add(target);
-    reachable.delete(group(key));
-    return entries.filter(target => reachable.has(group(target.key))).map(target => String(target.key));
-  };
+  const dependenciesOf = (key: unknown) => (dependencies.get(key) ?? []).filter(target => target !== key && !previous.waived.has(target));
   const votes = stage?.votes.self ?? [];
   const leaders = new Map<unknown, string>();
   const silentGroups = new Map((panel?.monitored ?? []).map(report => [report.key, report.prior_duplicate?.key ?? report.key]));
@@ -539,7 +574,9 @@ export function project(panel: Panel, history: unknown[], record: Item) {
   for (const side of SIDES) {
     if (!previousMatches(items(objectOf(record[side])!, "previous"), judged)) throw Error("Incomplete or unexpected previous judgments");
   }
-  if (!expected.length && !stages.length && silent.size) return { required: [], rechecks: [], verdict: "accepted" };
+  const watches = panel.watch_results ? [...(panel.monitored ?? []), ...(last?.cases ?? [])].flatMap(({ origin, key, check }) =>
+    origin === "watch" && check.current ? [{ key, state: "watch" as const, current: check.current }] : []) : [];
+  if (!expected.length && !stages.length && silent.size) return { required: [], rechecks: watches, verdict: "accepted" };
   if (first.phase !== "initial" || expected.length !== first.cases.length ||
     expected.some(({ key, side, finding, origin }, i) => {
       const report = first.cases[i];
@@ -615,8 +652,7 @@ export function project(panel: Panel, history: unknown[], record: Item) {
       const vote = last.votes[side][index];
       const previous = votes[i];
       return vote.priority === "pending" && vote.valid && !vote.new_question && previous?.valid === true &&
-        ["question", "expected", "quote", "observed", "occurrence", "impact", "missing", "current", "base"].every(field =>
-          isDeepStrictEqual(previous[field], vote[field as keyof Vote]));
+        previous.current === vote.current && previous.base === vote.base;
     })) answered.add(key);
   }
   const evidence = consensus(last, unresolved, invalid, unexecuted, answered);
@@ -651,7 +687,7 @@ export function project(panel: Panel, history: unknown[], record: Item) {
       required.push({ ...target, reopened: reopened.length ? reopened : [{ side, reason: assessment.confirmed[0].verification }] });
     } else required.push(target);
   }
-  const result = { evidence, required, pending, rechecks };
+  const result = { evidence, required, pending, rechecks: [...rechecks, ...watches] };
   const active = effective(result);
   return { ...result, verdict: active.required.length || active.pending.length ? "rejected" : "accepted" };
 }

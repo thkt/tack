@@ -111,8 +111,8 @@ export const sha256 = (data: string | Buffer) => hash("sha256", data);
 export const digestOf = ({ title, body, state }: Record<string, unknown>): string =>
   sha256(JSON.stringify([title, body, state]));
 
-export const agreedIssueOf = ({ issue, repository, issue_digest }: Launch, worktree: string): { found: ViewedIssue } | Problem => {
-  const found = viewIssue(issue, repository, worktree);
+export const agreedIssueOf = ({ issue, repository, issue_digest }: Launch, worktree: string, purpose?: "start"): { found: ViewedIssue } | Problem => {
+  const found = viewIssue(issue, repository, worktree, purpose);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   if (digestOf(found) === issue_digest) return { found };
   const detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;

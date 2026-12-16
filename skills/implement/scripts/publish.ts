@@ -80,7 +80,7 @@ interface PublishFacts {
   actor: string;
 }
 
-export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: string): Result => {
+export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: string, verification?: unknown): Result => {
   const stop = stopped.bind(null, "agree");
 
   const prepared = preparedAt(worktree);
@@ -95,6 +95,7 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
   const after = listOf(stored, "reviews").length;
   const boundaries = listOf(stored, "agreement_changes");
   const updated = { ...stored, ...restrictions, issue_digest: digest,
+    ...(changed && verification ? { verification } : {}),
     ...(changed && after ? { agreement_changes: [...boundaries, { after, issue_digest: digest, rereads: listOf(stored, "rereads").length }] } : {}) };
   if (!updated.no_publish) {
     const last = lastPublicationOf(prepared);

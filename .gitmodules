@@ -1,0 +1,3 @@
+[submodule "rein"]
+	path = rein
+	url = https://github.com/thkt/rein.git

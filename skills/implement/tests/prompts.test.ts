@@ -258,3 +258,14 @@ test("the explanation of basis separates a proven test proof from a proven ast-g
   assert.ok(paragraph.includes("whose `test` proof fails on the current tree and passes on the base commit"), paragraph);
   assert.ok(paragraph.includes("whose `ast-grep` proof has on the current tree a match that the base commit does not have"), paragraph);
 });
+
+test("both reviewers revisit pending inputs without inheriting a conclusion or a previous judgment task", () => {
+  const pending = [{ key: "1-self-2", condition: "end precedes start", location: "ranges.ts:5", action: "reverse everything", question: "private question" }];
+  const review = reviewPrompts(launch, TEXT, { pending });
+  assert.equal(review.keys, null);
+  for (const { prompt } of [review.self, review.independent]) {
+    assert.match(prompt, /end precedes start/);
+    assert.match(prompt, /ranges.ts:5/);
+    assert.doesNotMatch(prompt, /reverse everything|private question/);
+  }
+});

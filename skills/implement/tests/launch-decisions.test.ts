@@ -151,7 +151,11 @@ test("two repaired rounds still stop before a third repair when the person confi
     assertSucceeded(repair(f));
     fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", [next]) } });
     reviewOut(f);
-    assert.deepEqual((lastReview(f).rechecks as { state: string }[]).map(item => item.state), ["fixed"]);
+    const results = lastReview(f).rechecks as { key: string; state: string; current: { verdict: string } }[];
+    assert.deepEqual(results.map(item => [item.key, item.state, item.current.verdict]), [
+      [key, "fixed", "passes"],
+      ...(index ? [["1-self-1", "watch", "passes"]] : []),
+    ]);
   }
   assertStopped(runLaunch(f), "review-pending");
   assertSucceeded(decideFinding(f, "3-self-1", "require", "The existing guarantee includes reverse order"));

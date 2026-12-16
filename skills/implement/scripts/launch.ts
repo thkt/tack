@@ -144,7 +144,7 @@ const createWorktree = ({ repo, issue, restrictions, base: expected }: PrepareCa
   return prepareStop(issue, { reason: "worktree-failed", next: keepWorktree, detail: `git worktree add for ${branch} at ${worktree} ${exitOf(added)}.` });
 };
 
-export const prepare = (call: PrepareCall, expected?: { repository: string; issueDigest: string }): Result => {
+export const prepare = (call: PrepareCall, expected?: { repository: string; issueDigest: string; verification: unknown }): Result => {
   sweepTempDirs();
   const plan = planOf(call);
   if ("ok" in plan) return plan;
@@ -162,7 +162,7 @@ export const prepare = (call: PrepareCall, expected?: { repository: string; issu
   if (gate === null) return prepareStop(issue, { reason: "worktree-failed", next: keepWorktree, detail: `git could not locate the record directory of ${worktree}. ${kept}` });
   mkdirSync(gate.dir, { recursive: true });
   const launch: Launch = { ...call.restrictions, issue, repository, branch, base, base_branch: baseBranch, issue_digest: issueDigest };
-  writeLaunch(join(gate.dir, LAUNCH_FILE), launch);
+  writeLaunch(join(gate.dir, LAUNCH_FILE), { ...launch, verification: expected?.verification });
   return { action: "prepare", ok: true, issue, branch, worktree, base, ...(call.restrictions?.capture_required ? { capture_script: join(gate.dir, "capture.ts") } : {}) };
 };
 
@@ -246,14 +246,14 @@ const start = ([input, ...options]: string[]): Result | null => {
   const state = confirmation(existing?.stored);
   const id = confirmation(base, issue, issueDigest, comments, state, limits);
   const instruction = [
-    "題・本文・コメントと検証方法を照合する。子に渡るのは題と本文だけ。コメントだけの決定や未合意、矛盾、要求変更は根拠を示して /scoping へ戻す。",
+    "題・本文・コメントと検証方法を照合する。調査仮説は実装担当だけに渡り、期待値には使わない。検証担当の初回入力は合意確認後の verification だけ。コメントだけの決定や未合意、矛盾、要求変更は根拠を示して /scoping へ戻す。",
     "担当分を公開前・公開後・マージ後に分ける。必須のローカル検査が check: null で準備も合意外なら /scoping へ戻す。ローカル検査が必須なら --require-check を追加。CI だけで検証する条件は check: null でも戻さない。",
     "画面変更か必要媒体があれば --capture を追加。",
     existing?.launch.no_publish && !limits.length && "公開禁止の解除を明示的に依頼された場合だけ --allow-publish を追加。",
     !existing && !descriptionOf(title) && "--description に小文字の英単語 2〜4 語をハイフンで結んで渡す。",
   ].filter(Boolean).join("");
   return {
-    ...base, ...requirementsOf(String(body)), action: "start", confirmation: id, state_digest: state, worktree, issue, title, body, comments, url, issue_digest: issueDigest, existing: !!existing,
+    ...base, ...requirementsOf(String(body)), action: "start", verification: { body, base: existing?.launch.base ?? base.base }, confirmation: id, state_digest: state, worktree, issue, title, body, comments, url, issue_digest: issueDigest, existing: !!existing,
     no_publish: !!limits.length || !!existing?.launch.no_publish,
     ...(existing && { inspect: { local: ["resume", worktree, "--inspect", "local"], publication: ["resume", worktree, "--inspect", "publication"] } }),
     next: resumeWith(worktree, instruction, "--agree", id, ...limits),
@@ -348,7 +348,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
       const made = prepare({
         repo: String(plan.repo), issue: Number(issue), base: String(plan.base), description: flags["--description"],
         restrictions,
-      }, { repository: String(plan.repository), issueDigest: String(plan.issue_digest) });
+      }, { repository: String(plan.repository), issueDigest: String(plan.issue_digest), verification: plan.verification });
       if (!made.ok) return made;
     }
   }
@@ -384,7 +384,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     if (problem) return stopped("resume", problem);
     if (agreement) {
       if (agreement.state_digest !== confirmation(prepared.stored)) return mismatch();
-      const agreed = agree(call, String(agreement.issue_digest));
+      const agreed = agree(call, String(agreement.issue_digest), agreement.verification);
       if (!agreed.ok) return agreed;
     }
     const script = join(dir, "capture.ts");

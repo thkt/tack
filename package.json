@@ -5,21 +5,25 @@
   "packageManager": "bun@1.4.5",
   "scripts": {
     "typecheck": "bun check --no-script -p tsconfig.json",
-    "lint": "oxlint && bun run typecheck",
+    "lint": "oxlint bin hooks proofs skills && bun run typecheck",
     "test": "bun test --parallel=4 --timings=./test-timings.json ./skills ./hooks",
     "check:proofs": "bun proofs/verify-launch.ts",
-    "check:affected": "bun scripts/rein/runtime.mjs affected",
-    "check:classification": "bun scripts/rein/runtime.mjs classification",
+    "rein": "./bin/rein",
+    "update:rein": "bun bin/update-rein.ts",
+    "check:affected": "./bin/rein affected",
+    "check:classification": "./bin/rein classification",
     "check:feedback": "bun run lint && bun run check:affected",
     "check": "bun run lint && bun run check:classification && bun run test",
-    "mutation": "bun scripts/rein/runtime.mjs mutation"
+    "mutation": "./bin/rein mutation"
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.3",
     "@mizchi/mutator": "0.5.8",
     "@types/node": "24.19.4",
     "fast-check": "4.11.0",
-    "oxlint": "1.95.0"
+    "oxlint": "1.95.0",
+    "pixelmatch": "7.2.0",
+    "pngjs": "7.0.0"
   },
   "dependencies": {
     "playwright": "1.65.1"

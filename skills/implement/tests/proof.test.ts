@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -140,6 +141,66 @@ test("a passing test proof in a tree whose bun.lock installs nothing from a regi
   });
 });
 
+const dependencies = { "proof-local": "file:local" };
+const npmFiles = {
+  ".npmrc": "offline=true\nignore-scripts=false\n",
+  "package.json": JSON.stringify({ name: "fixture", dependencies, scripts: { postinstall: "exit 1" } }),
+  "local/package.json": JSON.stringify({ name: "proof-local", version: "1.0.0" }),
+  "local/index.js": "export const value = 42;",
+  "package-lock.json": JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      "": { name: "fixture", dependencies },
+      local: { name: "proof-local", version: "1.0.0" },
+      "node_modules/proof-local": { resolved: "local", link: true },
+    },
+  }),
+};
+
+for (const [expected, body] of [
+  ["passes", "expect(value).toBe(42)"],
+  ["fails", "expect(value).toBe(41)"],
+  ["timeout", "while (true) {}"],
+  ["no-testcase", ""],
+] as const) {
+  test(`npm ci ignores scripts and bun test reports ${expected} with a local dependency`, { timeout: 30_000 }, async () => {
+    await withRoot(async root => {
+      const { repo, commit } = repoWith(root, npmFiles);
+      writeFileSync(join(repo, "bun.lock"), "invalid");
+      const content = `import { value } from "proof-local";
+import { test, expect } from "bun:test";
+${body && `test("local", () => { ${body} });`}`;
+      const proof: Proof = { kind: "test", path: "x.test.ts", content };
+      const env = expected === "timeout" ? { LAUNCH_PROOF_TIMEOUT_MS: "1500" } : {};
+      const judged = await judgedLeavingNoTrace(root, repo, commit, proof, env);
+      if (expected === "passes" || expected === "fails") assert.equal(judged.verdict, expected, judged.output);
+      else assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", expected]);
+    });
+  });
+}
+
+for (const failure of ["missing executable", "invalid lock", "install timeout"]) {
+  test(`npm ci stops before bun test on ${failure}`, { timeout: 30_000 }, async () => {
+    await withRoot(async root => {
+      const files = { ...npmFiles };
+      const env: Record<string, string> = {};
+      if (failure === "invalid lock") files["package-lock.json"] = "{";
+      if (failure === "install timeout") env.LAUNCH_PROOF_INSTALL_TIMEOUT_MS = "1";
+      if (failure === "missing executable") {
+        symlinkSync(execFileSync("which", ["git"], { encoding: "utf8" }).trim(), join(root, "git"));
+        symlinkSync(process.execPath, join(root, "bun"));
+        env.PATH = root;
+      }
+      const { repo, commit } = repoWith(root, files);
+      const marker = join(root, "ran");
+      const content = `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "ran");\n${passingTest}`;
+      const judged = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content }, env);
+      assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "install"]);
+      assert.equal(existsSync(marker), false);
+    });
+  });
+}
+
 const bunFiles = { "package.json": BUN_MANIFEST };
 const missingImport = `import { missing } from "./missing.ts";\nimport { test } from "bun:test";\ntest("uses missing", () => missing());\n`;
 const skipped = `import { test } from "bun:test";\ntest.skip("skipped", () => {});\n`;
@@ -148,6 +209,8 @@ for (const [label, files, content, expected] of [
   ["missing import", bunFiles, missingImport, "no-testcase"],
   ["only skipped tests", bunFiles, skipped, "no-testcase"],
   ["no Bun package manager or lock", { "package.json": '{"name":"fixture"}' }, passingTest, "not-bun"],
+  ["npm without a lock", { "package.json": '{"packageManager":"npm@11.0.0"}' }, passingTest, "not-bun"],
+  ["broken Bun lock alongside a valid npm lock", { ...npmFiles, "bun.lock": "garbage{{\n" }, passingTest, "install"],
   ["broken lockfile", { ...bunFiles, "bun.lock": "garbage{{\n" }, passingTest, "install"],
 ] as const) {
   test(`test proof with ${label} gives ${expected}`, { timeout: 30_000 }, async () => {

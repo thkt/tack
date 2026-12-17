@@ -14,7 +14,7 @@ import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts"
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
-import { fetchSubmodules, installDependencies, type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
+import { appliedImplementation, fetchSubmodules, installDependencies, type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { approved, attempted, applyTrial, candidates, disagreement, trialRoute, sealedTrial, touchesTargets, type Trial } from "./improvements.ts";
 import { optionalRepairPrompt, trialPrompt, trialSchema, publicationSchema, publicationPrompt, evaluationPrompt, evaluationSchema, capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkRecordProblem, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
@@ -238,21 +238,22 @@ const comparisonOf = async ({ gate, stored, launch }: Prepared, tree: string | n
   return Array.isArray(paths) ? { test_comparison: await compareTests(gate.root, launch.base, tree, paths.filter(nonEmpty)) } : {};
 };
 
-const restoreImplementation = ({ gate: { root }, launch, stored }: Prepared, tree: string) => {
+const restorable = ({ gate: { root }, launch, stored }: Prepared, current: string) => {
+  const { tree, base } = appliedImplementation(stored);
+  const clean = git(["rev-parse", launch.base + "^{tree}"], root);
+  if (!tree || base === launch.base) return current === (tree ?? clean);
+  if (!nonEmpty(tree) || !nonEmpty(base)) return false;
+  if (current === clean) return true;
+  const changes = (from: string, to: string) =>
+    git(["diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", from, to, "--"], root);
+  const expected = changes(base, tree);
+  return expected !== null && changes(launch.base, current) === expected;
+};
+
+const restoreImplementation = (prepared: Prepared, tree: string) => {
+  const { root } = prepared.gate;
   const current = treeHash(root);
-  if (!current) return false;
-  if (current === tree) return true;
-  const partial = objectOf(stored.implement)?.partial;
-  const previous = partial ?? stored.previous_implementation;
-  const base = partial ? launch.base : stored.previous_implementation_base;
-  if (nonEmpty(previous) && nonEmpty(base) && base !== launch.base) {
-    if (current === git(["rev-parse", launch.base + "^{tree}"], root)) return applyImplementation(root, current, tree);
-    const changes = (from: string, to: string) =>
-      git(["diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", from, to, "--"], root);
-    const expected = changes(base, previous);
-    if (expected === null || changes(launch.base, current) !== expected) return false;
-  } else if (current !== (previous ?? git(["rev-parse", launch.base + "^{tree}"], root))) return false;
-  return applyImplementation(root, current, tree);
+  return current && (current === tree || (restorable(prepared, current) && applyImplementation(root, current, tree)));
 };
 
 const applyImplementation = (root: string, current: string, tree: string) => {
@@ -281,16 +282,18 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     return stop({ reason: "verification-failed", detail: "Confirm the agreement against the new base before starting." });
   if (parallel && fresh) {
     if (!currentHandoff(prepared)) return stop({ reason: "verification-failed", detail: "Stale implementation handoff." });
-    const prior = objectOf(stored.implement);
-    const applied = objectOf(stored.integration)?.tree ?? stored.delivered_implementation ?? prior?.partial;
+    const current = treeHash(gate.root);
+    if (!current || !restorable(prepared, current))
+      return stop({ reason: "verification-failed", detail: "Cannot restore implementation over external changes." });
+    const applied = appliedImplementation(stored);
     const { recorded_runs, publications, agreement_generation, verification, invalidated_verification_dirs,
       invalidated_work, thread_usage } = stored;
     writeLaunch(join(gate.dir, "before-fresh-" + randomUUID() + ".json"), stored);
     stored = prepared.stored = {
       ...launch, provider, recorded_runs, publications, agreement_generation, verification,
       invalidated_verification_dirs, invalidated_work, thread_usage,
-      previous_implementation: applied ?? stored.previous_implementation,
-      previous_implementation_base: applied ? prior?.base : stored.previous_implementation_base,
+      previous_implementation: applied.tree,
+      previous_implementation_base: applied.base,
     };
     writeLaunch(launchPath, stored);
   }

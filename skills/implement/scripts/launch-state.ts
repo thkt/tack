@@ -143,11 +143,28 @@ export const invalidatedVerificationDirs = (stored: Record<string, unknown>) => 
   return dirs;
 };
 
+export const matchingIntegration = (value: unknown, stored: Record<string, unknown>, session: unknown) => {
+  const receipt = objectOf(value);
+  const verification = objectOf(stored.verification);
+  return receipt && receipt.generation === stored.agreement_generation && receipt.seal === verification?.seal &&
+    receipt.base === verification?.base && receipt.session === session && nonEmpty(receipt.tree) && nonEmpty(receipt.base) &&
+    nonEmpty(receipt.dir) && JSON.stringify(readJson(join(receipt.dir, ".git", "integration.json"), null)) === JSON.stringify(receipt)
+    ? receipt : null;
+};
+
+export const appliedImplementation = (stored: Record<string, unknown>) => {
+  const work = objectOf(stored.implement);
+  const joined = matchingIntegration(stored.integration, stored, work?.session_id);
+  if (joined) return { tree: joined.tree, base: joined.base };
+  const tree = stored.delivered_implementation ?? work?.partial;
+  return tree ? { tree, base: work?.base ?? objectOf(stored.verification)?.base } :
+    { tree: stored.previous_implementation, base: stored.previous_implementation_base };
+};
+
 export const invalidateWork = (stored: Record<string, unknown>, reason: "agreement" | "base", verification: unknown) => {
   const prior = objectOf(stored.verification);
   const unfinished = implementStateOf(stored) !== "finished";
-  const work = objectOf(stored.implement);
-  const applied = stored.delivered_implementation ?? work?.partial;
+  const applied = appliedImplementation(stored);
   const history = {
     reason, base: prior?.base ?? stored.base, issue_digest: stored.issue_digest,
     agreement_generation: stored.agreement_generation, implement: stored.implement,
@@ -159,8 +176,8 @@ export const invalidateWork = (stored: Record<string, unknown>, reason: "agreeme
     agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
     ...(unfinished ? {
       implement: undefined, pending_implementation: undefined, delivered_implementation: undefined,
-      previous_implementation: applied ?? stored.previous_implementation,
-      previous_implementation_base: applied ? work?.base ?? prior?.base : stored.previous_implementation_base,
+      previous_implementation: applied.tree,
+      previous_implementation_base: applied.base,
     } : {}),
   };
 };

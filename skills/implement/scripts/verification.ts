@@ -7,7 +7,7 @@ import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { runnerOf } from "../../_lib/repository.ts";
 import { isProofPath, testcasesOf } from "./proof.ts";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
-import { fetchSubmodules, installDependencies, guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
+import { matchingIntegration, fetchSubmodules, installDependencies, guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 
 type Reply = { session_id: string; result: unknown };
 export type Ask = (cwd: string, prompt: string) => Promise<Reply | string>;
@@ -98,6 +98,14 @@ const comparisonCopy = (root: string, parent: string, base: string) => {
       git(["fetch", "--quiet", "--no-tags", "--depth=1", root, base], dir) === null ||
       git(["checkout", "--quiet", "--detach", base], dir) === null || git(["rev-parse", "HEAD"], dir) !== base) {
     return failed(dir, "Cannot prepare comparison commit.");
+  }
+  if (existsSync(join(dir, ".gitmodules"))) {
+    const relative = git(["config", "-z", "--file", ".gitmodules", "--name-only", "--get-regexp", "^submodule[.].*[.]url$", "^[.][.]?/"], dir);
+    for (const key of relative?.split("\0").filter(Boolean) ?? []) {
+      const resolved = git(["config", "--local", "--get", key], root);
+      if (resolved && git(["config", "--local", key, resolved], dir) === null)
+        return failed(dir, "Cannot configure relative submodule.");
+    }
   }
   const problem = fetchSubmodules(dir);
   return problem ? failed(dir, problem) : dir;
@@ -762,10 +770,8 @@ export const joinTests = (prepared: Prepared, session: unknown, inspect = false)
       JSON.stringify(draft.correctedCases) !== JSON.stringify(record.correctedCases)) return failed(gate.root, "Unreviewed verification patch.");
   if (!nonEmpty(session) || !currentHandoff(prepared)) return failed(gate.root, "Invalid verification handoff.");
   if (inspect) {
-    const receipt = objectOf(stored.integration);
-    if (!receipt || receipt.tree !== treeHash(gate.root) || receipt.session !== session || receipt.generation !== stored.agreement_generation ||
-        receipt.seal !== record.seal || !nonEmpty(receipt.evidence) || receipt.passed !== true || !nonEmpty(receipt.dir) ||
-        JSON.stringify(readJson(join(receipt.dir, ".git", "integration.json"), null)) !== JSON.stringify(receipt))
+    const receipt = matchingIntegration(stored.integration, stored, session);
+    if (!receipt || receipt.tree !== treeHash(gate.root) || !nonEmpty(receipt.evidence) || receipt.passed !== true)
       return { reason: "check-unverified", detail: "No successful joined execution for this tree and agreement." };
   }
   return null;

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { runnerOf } from "../../_lib/repository.ts";
 import { runInGroup } from "./capture.ts";
-import { nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
+import { matchingIntegration, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 import { isProofPath, testcasesOf } from "./proof.ts";
 import { caseKey, deferredInventory, checkout, currentHandoff, joinDecision, joinTests, snapshot, type Ask } from "./verification.ts";
 
@@ -95,9 +95,7 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   const candidate = objectOf(readJson(applied(source), null));
   const previous = candidate?.tree === source ? candidate : objectOf(stored.integration);
   const paths = verification.paths as string[];
-  const prior = previous && previous.seal === verification.seal && previous.generation === generation &&
-    previous.session === session && nonEmpty(previous.dir) && nonEmpty(previous.tree) &&
-    JSON.stringify(readJson(join(previous.dir, ".git", "integration.json"), null)) === JSON.stringify(previous) ? previous : null;
+  const prior = matchingIntegration(previous, stored, session);
   const delivered = stored.delivered_implementation;
   if (action === "implement" && nonEmpty(delivered)) {
     const conflict = objectOf(stored.test_conflict);
@@ -105,7 +103,7 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
       ? git(["diff", "--name-only", "--no-renames", "-z", delivered, source], gate.root)?.split("\0").filter(Boolean) : null;
     const manual = edits?.some(path => paths.includes(path)) && edits.every(isProofPath) &&
       apply(dir, patch, "--reverse", "--check", "--unidiff-zero");
-    const joined = prior?.tree === source && prior.source === delivered && prior.base === base;
+    const joined = prior?.tree === source && (prior.submitted ?? prior.source) === delivered && prior.base === base;
     if (delivered !== objectOf(stored.implement)?.tree ||
         (source !== delivered && !joined && !manual))
       return stop("Working tree no longer matches the submitted implementation.");
@@ -208,7 +206,7 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   if (stale) return stale;
   const outcome = joinedOutcome(!!fresh() && treeHash(dir) === joined.tree, targets.length > 0,
     executed, files.every(f => f.code === 0));
-  const integration = { ...original, action, tree: joined.tree, comparison: reply.session_id, evidence: result.evidence, targets, files, outcome, passed: outcome === "review" };
+  const integration = { ...original, action, submitted: delivered, tree: joined.tree, comparison: reply.session_id, evidence: result.evidence, targets, files, outcome, passed: outcome === "review" };
   writeLaunch(join(archive, "integration.json"), integration);
   if (outcome !== "review" && outcome !== "repair") return stop(JSON.stringify(integration), "verification-technical");
   if (delta) writeLaunch(applied(joined.tree), integration);

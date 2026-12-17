@@ -1,9 +1,11 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PASSED_CHECK } from "../scripts/check.ts";
 import { designCriteria } from "../../_lib/design.ts";
 import {
   PUBLISHED_FIELDS,
+  publicationPrompt,
   captureFailedPrompt,
   checkFailedPrompt,
   commitMessageOf,
@@ -279,4 +281,14 @@ test("both assessors reserve separation for resolving a prior duplicate or candi
     assert.match(prompt, /Never set both duplicate and separation/);
     assert.match(prompt, /new cases without prior links, set separation to ""/);
   }
+});
+
+test("publication distinguishes confirmed and unconfirmed checks and leaves withdrawals to the response section", () => {
+  const unknown = publicationPrompt(BASE, TEXT, { check: "unconfirmed" });
+  const passed = publicationPrompt(BASE, TEXT, { check: PASSED_CHECK });
+  assert.match(unknown, /No confirmed check:feedback success/);
+  assert.doesNotMatch(unknown, /body states/i);
+  assert.match(passed, /PR body states this separately/);
+  assert.doesNotMatch(passed, /No confirmed check:feedback success/);
+  assert.match(unknown, /including withdrawals/);
 });

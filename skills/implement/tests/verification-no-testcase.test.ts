@@ -24,7 +24,7 @@ test("a skipped corrected test is not evidence of a rerun", () => {
     reply: { session_id: id, result: JSON.stringify({ reason: "checked boundary", findings }) },
   });
   const problem = {
-    kind: "test",
+    kind: "test", targets: [{path:"boundary.test.ts", name:"ten", source:"wrong"}],
     clause: "allow ten",
     example: "ten",
     reason: "wrong expectation",

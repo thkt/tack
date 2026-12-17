@@ -113,7 +113,7 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   if (decision === "stale") return stop("Implementation or agreement changed.", "verification-technical");
   const history = objectOf(verification.history)!;
   const sessions = [session, ...Object.values(history).map(item => objectOf(item)?.session_id)];
-  const data = { body: verification.body, base, paths, patch, implementation, correctedCases: verification.correctedCases, execution: history.execution };
+  const data = { body: verification.body, base, paths, patch, implementation, correctedCases: verification.correctedCases, baseline: history.baseline, execution: history.execution };
   const checkpoint = join(gate.dir, "resolution-" + sha256(JSON.stringify([base, generation, verification.seal, session, head, source])) + ".json");
   const saved = objectOf(readJson(checkpoint, null));
   if (decision === "conflict" && saved && nonEmpty(saved.session) && nonEmpty(saved.delta) && !sessions.includes(saved.session)) {
@@ -146,7 +146,10 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   const files = await measure(dir, joined.tree);
   if (typeof files === "string") return stop(files, "verification-technical");
   const runs = { independent, implementation: branch, joined: files };
-  if (!complete(files, [independent, branch, ...(prior && Array.isArray(prior.files) ? [prior.files] : [])]))
+  const measured = objectOf(history.execution)?.files;
+  const deferred = Array.isArray(history.baseline) && Array.isArray(measured) ?
+    history.baseline.filter(file => measured.some(run => run.path === file.path && run.unexecuted === "recheck")) : [];
+  if (!complete(files, [independent, branch, deferred, ...(prior && Array.isArray(prior.files) ? [prior.files] : [])]))
     return stop("Missing, duplicate or unexecuted original cases: " + JSON.stringify(runs), "verification-technical");
   if (decision === "conflict" && delta)
     writeLaunch(checkpoint, { session: sessions.at(-1), delta: delta + "\n", tree: joined.tree, dir });
@@ -157,7 +160,6 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   writeLaunch(join(archive, "mapping.json"), { session_id: reply.session_id, result });
   const targets = result?.targets;
   const corrected = objectOf(verification.correctedCases) ?? {};
-  const measured = objectOf(history.execution)?.files;
   const observed = Array.isArray(measured) ? measured.flatMap(file =>
     file.cases.filter((c: { skipped: boolean }) => !c.skipped).map((c: { name: string }) => ({ path: file.path, name: c.name }))) : [];
   if (result?.effective !== true || !nonEmpty(result.evidence) || !Array.isArray(result.findings) || result.findings.length || !Array.isArray(targets) || !targets.every(mapped) ||

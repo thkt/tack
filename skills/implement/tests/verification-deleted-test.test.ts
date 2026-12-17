@@ -28,7 +28,7 @@ test("a correction that deletes a test with an unsupported expectation reaches t
     }
     if (role === "correct") unlinkSync(join(dir, "extra.test.ts"));
     const findings = role !== "compare" ? [] : [{
-      kind: "test", clause: "require", example: "extra.test.ts expects an outcome the agreement does not state",
+      kind: "test", targets: [{path:"extra.test.ts", name:"measured", source:passing}], clause: "require", example: "extra.test.ts expects an outcome the agreement does not state",
       reason: "unsupported expectation", remaining: "remove it", paths: ["extra.test.ts"],
     }];
     const result = role === "draft" || role === "correct" ? { expected: "agreed outcome", findings } : { reason: "clause by clause", findings };

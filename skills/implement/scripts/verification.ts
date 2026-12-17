@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInGroup } from "./capture.ts";
+import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { runnerOf } from "../../_lib/repository.ts";
 import { isProofPath, testcasesOf } from "./proof.ts";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
@@ -10,7 +11,9 @@ import { guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha
 
 type Reply = { session_id: string; result: unknown };
 export type Ask = (cwd: string, prompt: string) => Promise<Reply | string>;
-type Finding = { kind: string; clause: string; example: string; reason: string; remaining: string; paths?: string[] };
+type Identity = { suite?: string; name: string };
+type Target = Identity & { path: string; source: string; replacement?: Identity | null };
+type Finding = { targets?: Target[]; kind: string; clause: string; example: string; reason: string; remaining: string; paths?: string[] };
 type RejectedReply = { dir: string; session_id: string; response: unknown; testPatch?: string; findings: Finding[]; patch?: string };
 type Failure = Problem & { rejected?: RejectedReply | Draft; executionFailure?: Finding };
 type Draft = { rejectedComparisons?: RejectedReply[]; rejectedDrafts?: RejectedReply[]; correctedCases?: Record<string, string[]>; tree: string; dir: string; session_id: string; expected: string; doubt?: string; findings: Finding[]; paths: string[]; patch: string };
@@ -18,12 +21,12 @@ type Review = { session_id: string; reason: string; findings: Finding[]; expecte
 type Compared = { original: Draft; comparison: Review };
 type Measurement = { unexecuted?: "retry" | "recheck"; stale: boolean; issue?: string; cases: ReturnType<typeof testcasesOf>; path: string; command: string[]; code: number; output: string; verified: boolean };
 type Execution = { files: Measurement[]; discarded: Measurement[]; code: number };
-type Corrected = Compared & { correction: Draft; changed: string[]; failures: Finding[]; execution?: Execution };
+type Corrected = Compared & { changes?: ReturnType<typeof caseInventory>["changes"]; baseline?: Measurement[]; correction: Draft; changed: string[]; failures: Finding[]; execution?: Execution };
 type History =
   | { phase: "draft"; original: Draft }
   | Compared & { phase: "compared"; isolated?: Draft }
   | Compared & { phase: "reconsidering"; dir: string }
-  | Compared & { phase: "correction-failed"; rejected?: Draft | RejectedReply; dir: string; failure: Problem }
+  | Compared & { phase: "correction-failed"; baseline?: Measurement[]; execution?: Execution; rejected?: Draft | RejectedReply; dir: string; failure: Problem }
   | Corrected & { phase: "corrected" }
   | Corrected & { phase: "rechecking" }
   | Corrected & { phase: "recheck-failed"; failure: Failure }
@@ -47,11 +50,13 @@ const evidence = (draft: Draft) => {
   return { expected, doubt, findings, paths, patch, rejectedFindings: rejected.length ? rejected : undefined };
 };
 
+const editRules = `Summary only: never edit tests. Coverage: name existing paths for appending independent cases or new test paths. Append after the original bytes on a new line, never insert into a case, rewrite imports or change shared setup. Only the initial comparator authorizes test edits. Include every confirmed test error, even if already described in the draft. For kind=test include targets:[{"path":"file.test.ts","suite":"JUnit classname or empty string","name":"exact existing case name","source":"unique exact erroneous expression from that case"}]. Cite the clause and concrete reason. Cover every listed path. Use one target per affected case for a shared constant, repeating its exact source. Never use duplicate or overlapping fragments. Omit replacement for an unchanged name, set replacement to null for removal or {"suite":"","name":"new name"} for renaming. Only these fragments can be replaced, preserve every unrelated check. For renaming or removing a case, source MUST include the entire test declaration including the old title, never only its assertion. For a shared constant use the unique constant declaration alone. For a malformed draft with no cases identify the broken source. Never group unrelated cases into a target. Omit correctedCases when all cases ran. For files with skips only, list all added or corrected cases as "correctedCases":{"file.test.ts":["exact name"]}. Tack measures only changed files before and after correction. Report only recorded measurements, distinguishing separate local runs. Unchanged files have no historical rerun requirement unless explicitly agreed. Qualify incidental summary claims in reason without blocking on them. Implementation-only measurements belong to joined execution or pre-publication, not findings here.`;
+
 const comparePrompt = (body: string, base: string, draft: Draft, prior?: Corrected) =>
-  `Compare independent tests directly with the full agreement. ${protocol}
-Do not edit. Read the actual tests including setup, inputs, assertions and expected results. Treat the summary as secondary. Check distinct effects separately, including persistence versus rejection even when subsequent actions coincide. Check each major completion condition, unsupported expectations and pre-test doubts even without a patch. Assess any unclassified doubt against the agreement and report each remaining cause separately. Explain the evidence for every resolution. ${prior ? "Recheck once after reconsideration. Check the correctedCases mapping against the actual edits and executed cases. Inspect the recorded execution for invalid tests and missing dependencies, distinguishing expected failures against the base. Account for every earlier finding and retain all unresolved ones. Do not force agreement." : "Identify every disagreement for one exchange of evidence."}
+  `Compare independent tests directly with the full agreement. ${protocol} ${editRules}
+Do not edit. Read the actual tests including setup, inputs, assertions and expected results. Treat the summary as secondary. Check distinct effects separately, including persistence versus rejection even when subsequent actions coincide. Check each major completion condition, unsupported expectations and pre-test doubts even without a patch. Assess any unclassified doubt against the agreement and report each remaining cause separately. Explain the evidence for every resolution. ${prior ? "Recheck once after reconsideration. Check each original finding and side effects. Compare baseline and execution, inputs reaching assertions, early returns, skipped cases, shared helpers and changed failure status. Passing names alone prove nothing. Check correctedCases only for files with skips. Raise new findings only with the violated agreement clause and concrete defect. Inspect the recorded execution for invalid tests and missing dependencies, distinguishing expected failures against the base. Account for every earlier finding and retain all unresolved ones. Do not force agreement." : "Identify every disagreement for one exchange of evidence."}
 Reply only with JSON {"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. Only for unexecuted files marked recheck, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
-${JSON.stringify({ body, base, ...evidence(draft), correctedCases: draft.correctedCases, prior: prior && { original: evidence(prior.original), comparison: prior.comparison, execution: prior.execution } })}`;
+${JSON.stringify({ body, base, ...evidence(draft), correctedCases: draft.correctedCases, prior: prior && { original: evidence(prior.original), comparison: prior.comparison, baseline: prior.baseline, changes: prior.changes, execution: prior.execution } })}`;
 
 const findingsOf = (value: unknown): Finding[] | null => {
   if (!Array.isArray(value)) return null;
@@ -59,6 +64,9 @@ const findingsOf = (value: unknown): Finding[] | null => {
     const f = objectOf(item);
     if (!f || ![f.kind, f.clause, f.example, f.reason, f.remaining].every(nonEmpty) ||
         !["summary","test","coverage","technical","question","change"].includes(String(f.kind))) return null;
+    if (f.targets !== undefined && (!Array.isArray(f.targets) || !f.targets.every(t =>
+      t && [t.path, t.name, t.source].every(nonEmpty) && (t.suite === undefined || typeof t.suite === "string") &&
+      (t.replacement == null || nonEmpty(t.replacement.name) && (t.replacement.suite === undefined || typeof t.replacement.suite === "string"))))) return null;
     if (f.kind === "test" || f.kind === "coverage") {
       if (!Array.isArray(f.paths) || !f.paths.length || !f.paths.every(path => nonEmpty(path) && isProofPath(path))) return null;
     }
@@ -82,11 +90,12 @@ const unresolved = (dir: string, findings: Finding[], remeasure: boolean): Probl
   return { reason, detail: `${dir}: ${JSON.stringify(findings)}`, next };
 };
 
-export const checkout = ({ gate, launch }: Prepared) => {
-  const dir = mkdtempSync(join(gate.dir, "verification-"));
-  const { base } = launch;
+export const checkout = ({ gate, launch }: Prepared) => comparisonCopy(gate.root, gate.dir, launch.base);
+
+const comparisonCopy = (root: string, parent: string, base: string) => {
+  const dir = mkdtempSync(join(parent, "verification-"));
   if (git(["init", "--quiet"], dir) === null ||
-      git(["fetch", "--quiet", "--no-tags", "--depth=1", gate.root, base], dir) === null ||
+      git(["fetch", "--quiet", "--no-tags", "--depth=1", root, base], dir) === null ||
       git(["checkout", "--quiet", "--detach", base], dir) === null || git(["rev-parse", "HEAD"], dir) !== base) {
     return failed(dir, "Cannot prepare comparison commit.");
   }
@@ -167,7 +176,7 @@ export const unexecutedDecision = (fresh: boolean, nonzero: boolean, empty: bool
 
 const readyForRecheck = (file: Measurement) => file.verified || file.unexecuted === "recheck";
 
-const rerun = async (state: Corrected, fresh: () => boolean, checkpoint: (execution: Execution) => Problem | null): Promise<Problem | Finding | null> => {
+const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">; changed: string[]; execution?: Execution }, fresh: () => boolean, checkpoint: (execution: Execution) => Problem | null): Promise<Problem | Finding | null> => {
   const { dir, correctedCases } = state.correction;
   const unavailable = (command: string[], reason: string): Finding => ({
     kind: "technical", clause: "Rerun corrected tests", example: JSON.stringify(command),
@@ -192,7 +201,7 @@ const rerun = async (state: Corrected, fresh: () => boolean, checkpoint: (execut
     if ("error" in ran || ran.timedOut || ran.code === null)
       return unavailable(args, "error" in ran ? ran.error : (ran.timedOut ? "Timed out. " : "Interrupted. ") + ran.output);
     const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
-    const cases = testcasesOf(report, path);
+    const cases = testcasesOf(report, path, true);
     const targets = correctedCases?.[path];
     const executed = targets ? targets.every(name => {
       const matches = cases.filter(item => item.name === name);
@@ -213,6 +222,194 @@ const rerun = async (state: Corrected, fresh: () => boolean, checkpoint: (execut
   return null;
 };
 
+type Plan = { base: string; before: string; paths: string[]; findings: Finding[] };
+
+const blobText = (dir: string, tree: string, path: string) => {
+  const result = spawnSync("git", ["cat-file", "blob", tree + ":" + path], { cwd: dir, encoding: "utf8" });
+  return result.status === 0 ? result.stdout : null;
+};
+
+const appended = (old: string, next: string) =>
+  next.length > old.length && next.startsWith(old) && (!old || old.endsWith("\n") || /^\r?\n/.test(next.slice(old.length)));
+
+const rangesOf = (old: string, targets: Target[]) =>
+  [...new Set(targets.map(t => t.source))].map(source => ({ start: old.indexOf(source), source })).sort((a,b) => a.start - b.start);
+
+const targeted = (old: string, next: string, targets: Target[], add: boolean) => {
+  const ranges = rangesOf(old, targets);
+  let offset = 0;
+  let cursor = 0;
+  for (const { start, source } of ranges) {
+    if (start < offset || start !== old.lastIndexOf(source)) return false;
+    const protectedText = old.slice(offset, start);
+    const at = next.indexOf(protectedText, cursor);
+    if (at < 0 || (!offset && at !== 0)) return false;
+    cursor = at + protectedText.length;
+    offset = start + source.length;
+  }
+  const tail = old.slice(offset);
+  const at = next.indexOf(tail, cursor);
+  return next.slice(cursor).endsWith(tail) || add && at >= 0 && appended(tail, next.slice(at));
+};
+
+const targetsOf = (findings: Finding[], path: string) =>
+  findings.filter(f => f.kind === "test" && f.paths?.includes(path)).flatMap(f => f.targets ?? []).filter(t => t.path === path);
+
+const invalidTargets = (dir: string, tree: string, findings: Finding[]) => {
+  const errors = findings.filter(f => f.kind === "test");
+  for (const { paths, targets } of errors) {
+    if (!targets?.length || targets.some(t => !paths?.includes(t.path)) || paths?.some(path => !targets.some(t => t.path === path)))
+      return "Missing or mismatched targets: " + JSON.stringify(paths);
+  }
+  for (const path of new Set(errors.flatMap(f => f.paths ?? []))) {
+    const targets = targetsOf(errors, path);
+    const old = blobText(dir, tree, path);
+    if (old === null || targets.some(t => t.replacement !== undefined && t.replacement?.name !== t.name &&
+        old.includes(t.name) && !t.source.includes(t.name)) || new Set(targets.map(t => JSON.stringify([caseKey(path,t),t.source]))).size !== targets.length ||
+        !targeted(old, old, targets, false))
+      return "Invalid targets (duplicate, overlapping or non-unique source): " + path;
+  }
+};
+
+const scopeOf = (dir: string, { before, paths, findings }: Plan, tree: string) => {
+  const changed = git(["diff", "--no-renames", "--name-only", "-z", before, tree], dir)?.split("\0").filter(Boolean);
+  if (!changed) return "Cannot inspect correction.";
+  const kept: string[] = [];
+  const violations: string[] = [];
+  for (const path of changed) {
+    const targets = targetsOf(findings, path);
+    const entry = (revision: string) => git(["--literal-pathspecs", "ls-tree", revision, "--", path], dir);
+    const prior = entry(before);
+    const current = entry(tree);
+    const old = prior === "" ? "" : blobText(dir, before, path);
+    const next = current === "" ? "" : blobText(dir, tree, path);
+    const add = findings.some(f => f.kind === "coverage" && f.paths?.includes(path)) ||
+      (!paths.length || findings.some(f => f.kind === "question" || f.kind === "technical")) && (prior === "" || paths.includes(path));
+    const regular = [prior, current].every(entry => entry === "" || entry?.startsWith("100"));
+    if (regular && isProofPath(path) && old !== null && next !== null &&
+        (add && appended(old, next) || targets.length && targeted(old, next, targets, add))) {
+      if (current) kept.push(path);
+      continue;
+    }
+    const rule = add ? "append independent cases only, preserving original bytes" :
+      findings.some(f => f.kind === "test" && f.paths?.includes(path)) ? "replace only unique source fragments in identified targets" : "no edits allowed";
+    violations.push(path + ": " + rule + "\n" + git(["--literal-pathspecs","diff","--no-renames",before,tree,"--",path], dir));
+  }
+  return violations.length ? "Invalid correction scope: " + violations.join("\n") : { kept };
+};
+
+const baselineOf = async (dir: string, base: string, patch: string, changed: string[], parent = join(dir, ".git")) => {
+  if (!changed.length) return [];
+  const copy = comparisonCopy(dir, parent, base);
+  if (typeof copy !== "string") return copy.detail;
+  if (patch && git(["apply", "-"], copy, process.env, patch) === null) return "Cannot restore baseline.";
+  const paths = changed.filter(path => existsSync(join(copy, path)));
+  if (!paths.length) return [];
+  const tree = treeHash(copy);
+  let files: Measurement[] = [];
+  const error = await rerun({ correction: { dir: copy }, changed: paths }, () => !!tree && treeHash(copy) === tree,
+    execution => { files = execution.files; return null; });
+  if (error) return "detail" in error ? error.detail : error.reason;
+  return files;
+};
+
+type Run = Pick<Measurement, "path" | "cases">;
+
+export const caseKey = (path: string, item: Identity) => JSON.stringify([path, item.suite ?? "", item.name]);
+
+export const correctionDecision = (stale: boolean, violation: boolean) =>
+  stale ? "retry" : violation ? "correction-failed" : "rechecking";
+
+const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joined = false) => {
+  const changes = [];
+  for (const file of files) {
+    const path = file.path;
+    const prior = baseline.find(f => f.path === path)?.cases ?? [];
+    const targets = targetsOf(findings, path);
+    const same = (a: Identity, b: Identity) => caseKey(path, a) === caseKey(path, b);
+    const expected: Identity[] = [];
+    for (const original of prior) {
+      const target = targets.find(t => same(t, original));
+      const destination = target?.replacement === undefined ? original : target.replacement;
+      const action = !target ? "keep" : destination ? "replace" : "delete";
+      const matches = destination ? file.cases.filter(n => same(n, destination)) : [];
+      const observed = matches[0];
+      changes.push({ path, action, original, destination, matches });
+      if (!destination) continue;
+      if (expected.some(item => same(item, destination)))
+        return { changes, issue: "Duplicate correction destination: " + JSON.stringify({ path, destination }) };
+      expected.push(destination);
+      if (!file.cases.length && !joined) continue;
+      if (matches.length !== 1 || (target ? observed.skipped || observed.error :
+          observed.skipped !== original.skipped || observed.error !== original.error ||
+          !joined && (observed.failed !== original.failed || observed.assertions !== original.assertions)))
+        return { changes, issue: (target ? "Missing replacement: " : "Changed unrelated case: ") + JSON.stringify(changes.at(-1)) };
+    }
+    const additions = file.cases.filter(n => !expected.some(item => same(item,n)));
+    for (const item of additions) {
+      changes.push({ path, action: "add", destination: item, matches: [item] });
+      if (joined && (item.skipped || item.error))
+        return { changes, issue: "Unexecuted addition: " + JSON.stringify(changes.at(-1)) };
+    }
+    if ((joined || file.cases.length) && (prior.length && !targets.length || findings.some(f => f.kind === "coverage" && f.paths?.includes(path))) &&
+        !additions.some(n => !n.skipped && !n.error))
+      return { changes, issue: "No new independent case: " + path };
+  }
+  return { changes };
+};
+
+export const deferredInventory = (history: unknown, runs: Run[]) => {
+  const state = history as History;
+  if (state.phase !== "rechecked") return { changes: [] };
+  return caseInventory(state.baseline ?? [], runs, correctionFindings(state.original, state.comparison), true);
+};
+
+const inspectCorrection = async (dir: string, plan: Plan, scratch: string) => {
+  process.env.GIT_OBJECT_DIRECTORY = mkdtempSync(join(scratch, "objects-"));
+  process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES = join(dir, ".git", "objects");
+  const tests = snapshot(dir, plan.base);
+  if (!tests) return "Cannot inspect correction.";
+  const scope = scopeOf(dir, plan, tests.tree);
+  if (typeof scope === "string") return scope;
+  const patch = git(["diff", "--binary", "--no-renames", plan.base, plan.before], dir);
+  if (patch === null) return "Cannot inspect original.";
+  delete process.env.GIT_OBJECT_DIRECTORY;
+  delete process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+  if (!scope.kept.length) return;
+  const baseline = await baselineOf(dir, plan.base, patch && patch + "\n", scope.kept, scratch);
+  if (typeof baseline === "string") return baseline;
+  const copy = comparisonCopy(dir, scratch, plan.base);
+  if (typeof copy !== "string") return copy.detail;
+  if ((tests.patch && git(["apply", "-"], copy, process.env, tests.patch) === null) || treeHash(copy) !== tests.tree)
+    return "Cannot reproduce correction.";
+  const correctedCases = process.argv[2] ? JSON.parse(process.argv[2]) : undefined;
+  let execution: Execution | undefined;
+  const error = await rerun({ correction: { dir: copy, correctedCases }, changed: scope.kept }, () => treeHash(copy) === tests.tree,
+    progress => { execution = progress; return null; });
+  const inventory = caseInventory(baseline, execution?.files ?? [], plan.findings);
+  console.log(JSON.stringify({ baseline, execution, patch: tests.patch, ...inventory }));
+  if (error) return error.reason;
+  const invalid = execution?.files.find(file => !file.verified && !file.unexecuted);
+  if (invalid || inventory.issue) return invalid?.issue ?? inventory.issue;
+  if (execution?.files.some(file => file.unexecuted)) {
+    console.log("Unexecuted on base. Verify the missing API against the agreement. Only an agreed missing API can defer execution to the join.");
+    process.exitCode = 2;
+  }
+};
+
+if (import.meta.main) {
+  const scratch = createTempDir("tack-correction-");
+  try {
+    const error = await inspectCorrection(process.cwd(), readJson(".git/correction.json") as Plan, scratch);
+    if (error) {
+      console.log(error);
+      process.exitCode = 1;
+    }
+  } finally {
+    removeTempDir(scratch);
+  }
+}
+
 const executionFindings = (execution?: Execution, findings: Finding[] = [], expected?: Record<string, string>): Finding[] => {
   const pending: Finding[] = [];
   for (const file of execution?.files ?? []) {
@@ -232,6 +429,9 @@ const executionFindings = (execution?: Execution, findings: Finding[] = [], expe
   }
   return pending;
 };
+
+const correctionFindings = (draft: Draft, comparison: Review) =>
+  [...assessmentFindings(draft).map(f => ({ ...f, targets: undefined })), ...comparison.findings];
 
 const assessmentFindings = (draft: Draft, comparison?: Review) => {
   const pending = [...draft.findings, ...comparison?.findings ?? [], ...rejectedFindings(draft)];
@@ -270,6 +470,8 @@ const compare = async (prepared: Prepared, body: string, draft: Draft, ask: Ask,
   const observed = snapshot(dir, base);
   if (!nonEmpty(result?.reason) || !findings || observed?.patch !== draft.patch)
     return rejectReply(dir, reply, result, "Invalid comparison or edited tests.", observed?.patch);
+  const invalid = !prior && invalidTargets(dir, observed.tree, findings);
+  if (invalid) return rejectReply(dir, reply, result, invalid, observed.patch);
   const failedFiles = prior?.execution?.files.filter(file => file.code !== 0) ?? [];
   const expectedFailures: Record<string, string> = {};
   for (const file of failedFiles) {
@@ -399,25 +601,18 @@ const advanceVerification = async (prepared: Prepared, body: string, ask: Ask): 
     if (!before) return failed(dir, "Cannot inspect tests.");
     const pending = save({ phase: "reconsidering", original, comparison, dir });
     if (pending) return pending;
-    const correction = await draftOf(dir, base, ask, `Reconsider once using both sides' evidence. ${protocol}
-Preserve correct tests byte for byte. Correct explanations only for summary errors. Fix only identified wrong tests and add missing checks. For resolved doubts add checks without deleting or replacing existing tests. If no test patch exists, supply the missing independent tests now in a new test file. The launcher will rerun changed tests. For changed files containing skipped cases include "correctedCases":{"file.test.ts":["exact corrected testcase name"]} listing all corrected or added cases, excluding unrelated cases. Explain each resolution or retain the finding. Do not force agreement. ${draftFormat}
-${JSON.stringify({ body, base, original: evidence(isolated), comparison })}`);
+    const plan = { base, before, findings: correctionFindings(original, comparison), paths: isolated.paths };
+    writeLaunch(join(dir, ".git", "correction.json"), plan);
+    const check = import.meta.filename;
+    const correction = await draftOf(dir, base, ask, `Reconsider once using both sides' evidence. ${protocol} ${editRules}
+Run bun ${JSON.stringify(check)} now to inspect the starting diff and again before submission. It compares the checkout to the restored original, reports scope violations and runs changed tests on the base. Fix violations here and repeat within this session. Use git show ${before}:PATH for original bytes. A regression failure on base can be expected. Exit 2 indicates unexecuted tests: verify the exact missing import against the agreement and report evidence in expected. Do not report an agreed missing API as a defect. For skips pass the correctedCases map as a JSON argument and include it in your reply. Describe resolved findings and pending joined execution ONLY in expected. Return findings:[] when edits resolve the issues and only joined execution awaits an agreed new API. Never repeat resolved test, coverage or summary findings. Retain unresolved defects. ${draftFormat}
+${JSON.stringify({ body, base, original: evidence(isolated), comparison, check })}`);
     if ("reason" in correction) return correction;
-    const findings = assessmentFindings(original, comparison);
-    const identified = (kind: string, path: string) => findings.some(f => f.kind === kind && f.paths?.includes(path));
-    const changed = git(["diff", "--no-renames", "--name-only", "-z", before, correction.tree], dir)?.split("\0").filter(Boolean);
-    const doubt = findings.some(f => f.kind === "question" || f.kind === "technical");
-    const permitted = (path: string) => {
-      if (identified("test", path)) return true;
-      if (identified("coverage", path)) return addsTests(dir, before, correction.tree, path);
-      if (!doubt && isolated.patch) return false;
-      if (!isolated.paths.includes(path) && git(["--literal-pathspecs", "ls-tree", before, "--", path], dir) !== "") return false;
-      return addsTests(dir, before, correction.tree, path);
-    };
-    if (!changed || !changed.every(permitted) ||
-        [original.session_id, comparison.session_id].includes(correction.session_id)) return { ...failed(dir, "Invalid correction scope or session."), rejected: correction };
-    const kept = changed.filter(path => git(["--literal-pathspecs", "ls-tree", correction.tree, "--", path], dir) !== "");
-    state = { phase: "corrected", original, comparison, correction, changed: kept, failures: [] };
+    if ([original.session_id, comparison.session_id].includes(correction.session_id))
+      return { ...failed(dir, "Invalid correction session: reused session."), rejected: correction };
+    const scope = scopeOf(dir, plan, correction.tree);
+    if (typeof scope === "string") return { ...failed(dir, scope), rejected: correction };
+    state = { phase: "corrected", original, comparison, correction, changed: scope.kept, failures: [] };
     const problem = save(state);
     if (problem) return problem;
   }
@@ -442,6 +637,16 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison })}`);
     if (state.execution?.files.some(file => !readyForRecheck(file)))
       return failed(correction.dir, "Unverified tests.");
     if (state.execution && !fresh()) return failed(correction.dir, "Tests changed before recheck.");
+    const baseline = await baselineOf(correction.dir, base, isolated.patch, state.changed);
+    if (typeof baseline === "string") return failed(correction.dir, baseline);
+    const inventory = caseInventory(baseline, state.execution?.files ?? [], correctionFindings(original, comparison));
+    const action = correctionDecision(baseline.some(file => file.stale) || !fresh(), !!inventory.issue);
+    if (action === "retry") return failed(correction.dir, "Stale comparison measurement.");
+    if (action === "correction-failed") {
+      const failure = failed(correction.dir, inventory.issue + "\n" + correction.patch);
+      return save({ phase: action, original, comparison, dir: correction.dir, rejected: correction, baseline, execution: state.execution, failure }) ?? failure;
+    }
+    state = { ...state, baseline, changes: inventory.changes };
     const attempt = { ...state, phase: "rechecking" as const };
     const recheck = await compare(prepared, body, correction, async (cwd, prompt) => {
       const pending = save(attempt);

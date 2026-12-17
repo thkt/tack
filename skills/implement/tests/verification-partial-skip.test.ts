@@ -26,7 +26,7 @@ test("a passing unrelated case cannot establish execution of a skipped correctio
     reply: { session_id: id, result: JSON.stringify({ reason: "checked boundary", findings }) },
   });
   const problem = {
-    kind: "test",
+    kind: "test", targets: [{path:"boundary.test.ts", name:"ten", source:"10===10,false"}],
     clause: "allow ten",
     example: "ten",
     reason: "wrong expectation",

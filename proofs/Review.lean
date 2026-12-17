@@ -27,6 +27,34 @@ theorem multiplicity (left : K → Nat) (xs : List K) (x : K) :
     split <;> by_cases h : x = k
     all_goals simp_all [Ne.symm] <;> omega
 
+def byPrefix (base : K → Nat) (prior : List K) : List K → List K
+  | [] => []
+  | k :: ks =>
+    let rest := byPrefix base (prior ++ [k]) ks
+    if base k ≤ prior.count k then k :: rest else rest
+
+private theorem introduced_suffix (base left : K → Nat) (prior xs : List K)
+    (remaining : ∀ x, left x = base x - prior.count x) :
+    introduced left xs = byPrefix base prior xs := by
+  induction xs generalizing left prior with
+  | nil => rfl
+  | cons k ks ih =>
+    have exhausted : left k = 0 ↔ base k ≤ prior.count k := by
+      rw [remaining, Nat.sub_eq_zero_iff_le]
+    simp only [introduced, byPrefix, exhausted]
+    split
+    · congr 1
+      apply ih
+      intro x
+      by_cases h : x = k <;> simp [remaining, h, Ne.symm] <;> omega
+    · apply ih
+      intro x
+      by_cases h : x = k <;> simp [remaining, h, Ne.symm] <;> omega
+
+theorem introduced_eq_byPrefix (base : K → Nat) (xs : List K) :
+    introduced base xs = byPrefix base [] xs :=
+  introduced_suffix base base [] xs (by simp)
+
 inductive State where
   | fixed | openIssue | unrunnable
   deriving DecidableEq, Repr

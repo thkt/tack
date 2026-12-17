@@ -194,7 +194,7 @@ Git の接頭辞は固定し、リネーム検出を無効にしている。引�
 
 | 実装と前提 | Lean で成立する性質 | 実装の確認方法 |
 | --- | --- | --- |
-| [proof.ts](../skills/implement/scripts/proof.ts) の file と text の組を一つのキーとする | ordered と multiplicity。任意の列で順序を保ち、各キーの件数が現在と比較元の差の正の部分に等しい | 長さ 3 以下の 1,600 組と fast-check 2,000 組で、先に現れた一致から消えることも確認 |
+| [proof.ts](../skills/implement/scripts/proof.ts) の file と text の組を一つのキーとする | [introduced_eq_byPrefix](Review.lean) は任意長のキー列で、各位置より前の同じキーの出現数が比較元の件数以上のときだけその位置を残した列と introduced の出力が一致することを示す。ordered は順序の保存、multiplicity はキーごとの件数差（下限 0）を示す | [TypeScript のテスト](../skills/implement/tests/launch-invariants.test.ts) は同じ条件で期待値を計算し、3 種類の指摘から作る長さ 3 以下の全 1,600 組と fast-check 2,000 組で返り値全体を照合する。Lean のキー列に含まれない行番号も、比較元が A 1 件のとき、A₁ B₂ A₅ なら 2・5 行目、A₁ A₅ なら 5 行目が残ることを確認する |
 | 再検査で現在の証明が失敗 | fixed_iff と fallback_iff。解消と判定不能の必要十分条件 | 7 ビットの順は test、範囲付き、範囲取得失敗、範囲内あり、以前の超過、現在の超過、現在の一致あり。全 128 行を生成し、具体例から到達する 64 行を照合。通過・実行不能を含む総数は 57,600 件 |
 | 新規指摘の証明、引用、変更範囲 | quoted_iff、proof_iff、scope_iff。必須にする各根拠の必要十分条件。範囲取得失敗は範囲内の証拠なしとする | launch-treatments と launch-scope |
 | 再検査で判定済みのキーが確定 | partition と disjoint。自動判定と両レビューへの委託の間でキーに漏れも重複もない | launch-rechecks |

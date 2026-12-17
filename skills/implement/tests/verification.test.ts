@@ -1103,3 +1103,22 @@ for (const legacy of [true, false]) {
       [legacy ? before.dir : before.rejectedDrafts[0]!.dir]);
   });
 }
+
+test("direct agreement after scoping preserves the original and corrected verification directories", () => {
+  const change = finding("change", "change the limit");
+  const { f, start, worktree } = setup({
+    verify: [
+      { reply: draft("v", "", [change]) },
+      { reply: draft("v2", "", [change]) },
+      { files: { "known.test.ts": passing }, reply: draft("new", "known") },
+    ],
+    compare: [comparison("c", change), comparison("c2"), comparison("fresh")],
+  });
+  assertStopped(start(), "verification-conflict", "scoping");
+  const before = launchRecord(worktree).verification as HistoricalVerification;
+  fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " revised" });
+  const revised = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  assertSucceeded(run(f, (revised.next as { args: string[] }).args));
+  assert.deepEqual(launchRecord(worktree).invalidated_verification_dirs, [before.history.original.dir, before.history.correction!.dir]);
+  assertHistory(before.history.original.dir, before);
+});

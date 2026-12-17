@@ -117,6 +117,13 @@ const verificationDirs = (record: Record<string, unknown>): string[] => {
   return [record.dir, ...listOf(record, "rejectedDrafts").map(reply => objectOf(reply)?.dir)].filter(nonEmpty);
 };
 
+export const invalidatedVerificationDirs = (stored: Record<string, unknown>) => {
+  const record = objectOf(stored.verification);
+  const dirs = listOf(stored, "invalidated_verification_dirs").filter(nonEmpty);
+  if (record) dirs.push(...verificationDirs(record));
+  return dirs;
+};
+
 export const agreedIssueOf = ({ issue, repository, issue_digest, base }: Launch, worktree: string, purpose?: "start" | "inspect"): { found: ViewedIssue } | Problem => {
   const found = viewIssue(issue, repository, worktree, purpose === "start" ? purpose : undefined);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
@@ -127,9 +134,8 @@ export const agreedIssueOf = ({ issue, repository, issue_digest, base }: Launch,
     if (prepared && prepared.launch.base === base && prepared.launch.issue_digest === issue_digest) {
       const { stored, launchPath } = prepared;
       const record = objectOf(stored.verification);
-      dirs = listOf(stored, "invalidated_verification_dirs").filter(nonEmpty);
+      dirs = invalidatedVerificationDirs(stored);
       if (record?.history || record?.patch || record?.rejectedDrafts) {
-        dirs.push(...verificationDirs(record));
         writeLaunch(launchPath, {
           ...stored, agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
           invalidated_verification_dirs: dirs,

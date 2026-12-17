@@ -16,7 +16,7 @@ type Failure = Problem & { rejected?: RejectedReply | Draft; executionFailure?: 
 type Draft = { rejectedComparisons?: RejectedReply[]; rejectedDrafts?: RejectedReply[]; correctedCases?: Record<string, string[]>; tree: string; dir: string; session_id: string; expected: string; doubt?: string; findings: Finding[]; paths: string[]; patch: string };
 type Review = { session_id: string; reason: string; findings: Finding[]; expectedFailures?: Record<string, string> };
 type Compared = { original: Draft; comparison: Review };
-type Measurement = { stale: boolean; issue?: string; cases: ReturnType<typeof testcasesOf>; path: string; command: string[]; code: number; output: string; verified: boolean };
+type Measurement = { unexecuted?: "retry" | "recheck"; stale: boolean; issue?: string; cases: ReturnType<typeof testcasesOf>; path: string; command: string[]; code: number; output: string; verified: boolean };
 type Execution = { files: Measurement[]; discarded: Measurement[]; code: number };
 type Corrected = Compared & { correction: Draft; changed: string[]; failures: Finding[]; execution?: Execution };
 type History =
@@ -50,7 +50,7 @@ const evidence = (draft: Draft) => {
 const comparePrompt = (body: string, base: string, draft: Draft, prior?: Corrected) =>
   `Compare independent tests directly with the full agreement. ${protocol}
 Do not edit. Read the actual tests including setup, inputs, assertions and expected results. Treat the summary as secondary. Check distinct effects separately, including persistence versus rejection even when subsequent actions coincide. Check each major completion condition, unsupported expectations and pre-test doubts even without a patch. Assess any unclassified doubt against the agreement and report each remaining cause separately. Explain the evidence for every resolution. ${prior ? "Recheck once after reconsideration. Check the correctedCases mapping against the actual edits and executed cases. Inspect the recorded execution for invalid tests and missing dependencies, distinguishing expected failures against the base. Account for every earlier finding and retain all unresolved ones. Do not force agreement." : "Identify every disagreement for one exchange of evidence."}
-Reply only with JSON {"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
+Reply only with JSON {"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. Only for unexecuted files marked recheck, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
 ${JSON.stringify({ body, base, ...evidence(draft), correctedCases: draft.correctedCases, prior: prior && { original: evidence(prior.original), comparison: prior.comparison, execution: prior.execution } })}`;
 
 const findingsOf = (value: unknown): Finding[] | null => {
@@ -71,10 +71,11 @@ const failed = (dir: string, detail: string): Problem => ({ reason: "verificatio
 export const verificationDecision = (doubts: boolean, objections: boolean, reconsidered: boolean, tests: boolean) =>
   doubts || objections ? reconsidered ? "stop" : "reconsider" : tests ? "accept" : reconsidered ? "missing" : "reconsider";
 
-const unresolved = (dir: string, findings: Finding[]): Problem => {
+const unresolved = (dir: string, findings: Finding[], remeasure: boolean): Problem => {
   const has = (kind: string) => findings.some(f => f.kind === kind);
   const next = has("change") ? guide("scoping", "合意の変更が必要な項目だけ /scoping に戻す。") :
     has("question") ? guide("ask", "未決の期待結果だけ人に確認する。資料・実行環境の不足は別に示す。") :
+    remeasure ? guide("report", "runner を確認してから resume で該当ファイルを再計測する。再び非ゼロ終了でケースが0件なら、唯一の再照合を使う。その後に復旧しても再照合はできない。") :
     guide("report", "再試行せず、検証の残作業と技術的な復旧に必要なものを分けて示す。");
   const reason = has("change") || has("question") ? "verification-conflict" :
     has("technical") ? "verification-technical" : "verification-unresolved";
@@ -161,6 +162,11 @@ const draftOf = async (dir: string, base: string, ask: Ask, prompt: string, init
   return { dir, session_id: reply.session_id, expected, doubt, findings, ...tests, correctedCases: (correctedCases ?? undefined) as Draft["correctedCases"] };
 };
 
+export const unexecutedDecision = (fresh: boolean, nonzero: boolean, empty: boolean, repeated: boolean) =>
+  fresh && nonzero && empty ? repeated ? "recheck" : "retry" : undefined;
+
+const readyForRecheck = (file: Measurement) => file.verified || file.unexecuted === "recheck";
+
 const rerun = async (state: Corrected, fresh: () => boolean, checkpoint: (execution: Execution) => Problem | null): Promise<Problem | Finding | null> => {
   const { dir, correctedCases } = state.correction;
   const unavailable = (command: string[], reason: string): Finding => ({
@@ -179,7 +185,7 @@ const rerun = async (state: Corrected, fresh: () => boolean, checkpoint: (execut
   const discarded = [...state.execution?.discarded ?? []];
   for (const path of state.changed) {
     const index = files.findIndex(file => file.path === path);
-    if (files[index]?.verified) continue;
+    if (index >= 0 && readyForRecheck(files[index])) continue;
     const xml = join(mkdtempSync(join(dir, ".git", "execution-")), "results.xml");
     const args = [...command, "./" + path, "--reporter=junit", "--reporter-outfile=" + xml];
     const ran = await runInGroup(args, dir, proofTimeoutMs(), { tail: 6000 });
@@ -197,7 +203,8 @@ const rerun = async (state: Corrected, fresh: () => boolean, checkpoint: (execut
       cases.some(item => item.error) ? "JUnit error during testcase execution." :
       !executed ? "No confirmed testcase." :
       cases.some(item => item.failed) !== (ran.code !== 0) ? "JUnit failure status disagrees with runner exit " + ran.code + "." : undefined;
-    const measurement = { path, command: args, code: ran.code, output: ran.output, verified: !issue, issue, cases, stale };
+    const unexecuted = unexecutedDecision(!stale, ran.code !== 0, cases.length === 0, files[index]?.unexecuted === "retry");
+    const measurement: Measurement = { unexecuted, path, command: args, code: ran.code, output: ran.output, verified: !issue, issue, cases, stale };
     if (index < 0) files.push(measurement);
     else discarded.push(...files.splice(index, 1, measurement));
     const problem = checkpoint({ files: [...files], discarded: [...discarded], code: files.find(file => file.code !== 0)?.code ?? 0 });
@@ -211,12 +218,16 @@ const executionFindings = (execution?: Execution, findings: Finding[] = [], expe
   for (const file of execution?.files ?? []) {
     const explained = expected?.[file.path] || findings.some(f =>
       (f.kind === "technical" || f.kind === "test") && Array.isArray(f.paths) && f.paths.includes(file.path));
+    if (file.unexecuted === "recheck" && expected?.[file.path]) continue;
     if (file.verified && (!file.code || explained)) continue;
     pending.push({
       kind: "technical", clause: "Corrected tests on the comparison commit",
       example: JSON.stringify(file.command), paths: [file.path],
       reason: (file.issue ?? (file.verified ? `Unexplained exit ${file.code}.` : "No confirmed testcase.")) + " " + file.output,
-      remaining: file.verified ? "Explain the failure of " + file.path : "Restore the checkout and runner, then resume to remeasure " + file.path,
+      remaining: file.unexecuted === "retry" ? "Check the runner before resume to remeasure " + file.path + ". Another nonzero exit without testcases uses the only recheck. Recovery afterwards cannot reopen it." :
+        file.unexecuted === "recheck" && expected ? "No testcase ran. The only recheck is exhausted. Restoring the runner and resuming cannot repeat it." :
+        file.unexecuted === "recheck" ? "Await the single recheck for " + file.path :
+        file.verified ? "Explain the failure of " + file.path : "Restore the checkout and runner, then resume to remeasure " + file.path,
     });
   }
   return pending;
@@ -412,7 +423,7 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison })}`);
   if (state.phase === "corrected") {
     const { correction } = state;
     const fresh = () => treeHash(correction.dir) === correction.tree && git(["rev-parse", "HEAD"], correction.dir) === base;
-    if (state.changed.length > (state.execution?.files.filter(file => file.verified).length ?? 0)) {
+    if (state.changed.length > (state.execution?.files.filter(readyForRecheck).length ?? 0)) {
       if (!correction.paths.length || !correction.paths.every(isProofPath) || !fresh())
         return failed(correction.dir, "Cannot rerun changed tests.");
       const current = state;
@@ -427,7 +438,7 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison })}`);
         return { ...failed(correction.dir, error.reason), executionFailure: error };
       }
     }
-    if (state.execution?.files.some(file => !file.verified))
+    if (state.execution?.files.some(file => !readyForRecheck(file)))
       return failed(correction.dir, "Unverified tests.");
     if (state.execution && !fresh()) return failed(correction.dir, "Tests changed before recheck.");
     const attempt = { ...state, phase: "rechecking" as const };
@@ -484,7 +495,8 @@ export const verify = async (prepared: Prepared, body: string, ask: Ask): Promis
   const detail = JSON.stringify({ technical, problem: technical ? undefined : failure.detail, earlier, pending, execution, failures: corrected?.failures });
   const classify = failure.reason !== "verification-non-test" && pending.length &&
     (corrected?.phase === "rechecked" || pending.some(f => ["question", "change", "technical"].includes(f.kind)));
-  const { reason, next } = classify ? unresolved(original?.dir ?? gate.root, pending) : failure;
+  const remeasure = corrected?.phase === "corrected" && execution?.files.some(file => file.unexecuted === "retry");
+  const { reason, next } = classify ? unresolved(original?.dir ?? gate.root, pending, !!remeasure) : failure;
   const stop = { reason, next, detail };
   const verification = history ? { ...record, history, seal: historySeal(base, issue_digest, body, history), stop }
     : { ...record, rejectedDrafts, seal: historySeal(base, issue_digest, body, rejectedDrafts), stop };

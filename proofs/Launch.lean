@@ -612,6 +612,15 @@ end CI
 
 namespace Verification
 
+def unexecuted (fresh nonzero empty repeated : Bool) : String :=
+  if fresh && nonzero && empty then
+    if repeated then "recheck" else "retry"
+  else "ordinary"
+
+theorem recheck_iff (f n e r : Bool) :
+    unexecuted f n e r = "recheck" ↔ f ∧ n ∧ e ∧ r := by
+  cases f <;> cases n <;> cases e <;> cases r <;> decide
+
 def resolve (doubts objections reconsidered tests : Bool) : String :=
   if doubts || objections then
     if reconsidered then "stop" else "reconsider"
@@ -645,6 +654,9 @@ def main (models : List String) : IO Unit := do
     IO.println "[verification]"
     for mask in [:16] do
       IO.println (Verification.joinTests (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
+    IO.println "[unexecuted]"
+    for mask in [:16] do
+      IO.println (Verification.unexecuted (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
     IO.println "[resolution]"
     for mask in [:16] do
       IO.println (Verification.resolve (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))

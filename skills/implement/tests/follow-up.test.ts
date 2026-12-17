@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { prepareFollowUp } from "../scripts/follow-up.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import { fixture, git, launchEnv, REPO_REPLY, useLaunchFixture } from "./_launch-fixture.ts";
@@ -163,7 +163,22 @@ test("normal mutation evidence identifies a missed key and the exact final test 
   assert.throws(preview);
 });
 
-function recurrence(existing = false, reverted = false) {
+test("a stale unrelated worktree leaves standalone publication available", () => {
+  const { f, run, plan } = setup();
+  const stale = join(f.root, "stale");
+  git(f.repo, "worktree", "add", "--detach", stale);
+  renameSync(stale, stale + "-moved");
+  assert.equal(run(plan).status, "draft");
+});
+
+test("a linked checkout of a bare repository can prepare an investigation", () => {
+  const { f } = setup();
+  const path = join(f.root, "linked");
+  git(f.origin, "worktree", "add", "--detach", path);
+  assert.equal(prepareFollowUp(path, investigation).permission, "issue");
+});
+
+function recurrence(existing = false, reverted = false, violation = "throw failure") {
   const setupResult = setup();
   const { f } = setupResult;
   const commit = (path: string, value: string) => {
@@ -175,7 +190,7 @@ function recurrence(existing = false, reverted = false) {
   const cause = "cleanup masks primary failure";
   const incidents = [11, 12].map(pr => {
     const path = pr + ".ts";
-    const before = { path, revision: commit(path, "try { run" + pr + "() } finally { throw failure }\n") };
+    const before = { path, revision: commit(path, "try { run" + pr + "() } finally { " + violation + " }\n") };
     const after = { path, revision: commit(path, "try { run" + pr + "() } finally { close() }\n") };
     return { pr, issue: pr + 10, before, after, confirmed: true, cause, correction: "removed throw" };
   });
@@ -230,8 +245,36 @@ function recurrence(existing = false, reverted = false) {
     return result.stderr;
   };
   const restore = () => git(f.repo, "restore", "--source=HEAD", "--staged", "--worktree", file);
-  return { ...setupResult, plan, lint, verify, invoke, grant, config, change, restore, history, saveHistory };
+  return { ...setupResult, plan, lint, verify, invoke, gate, grant, config, change, restore, history, saveHistory };
 }
+
+for (const [rule, violation, accepted] of [
+  ["typescript/no-explicit-any", "use(value as any)", true],
+  ["unicorn/no-null", "use(null)", true],
+  ["typescript/no-unused-vars", "const unused = 1", false],
+] as const) {
+  test("Oxlint keeps the plugin identity for " + rule, () => {
+    const { lint, verify, change } = recurrence(false, false, violation);
+    const tree = change(lint.file, JSON.stringify({ rules: { "no-debugger": "error", [rule]: "error" } }));
+    const report = verify({ ...lint, tree, items: { ...lint.items, rule } }, accepted);
+    assert.match(report, accepted ? /提案/ : /見逃し/);
+  });
+}
+
+test("an inaccessible parent launch still blocks standalone publication", () => {
+  const { f, entries, gate, grant, run } = recurrence();
+  grant(true);
+  const parent = join(f.root, "parent");
+  renameSync(parent, parent + "-moved");
+  assert.throws(() => run(investigation));
+  grant(false);
+  assert.throws(() => run(investigation), /Cannot check/);
+  assert.equal(entries().length, 1);
+  writeFileSync(join(gate, "launch.json"), "{");
+  assert.throws(() => run(investigation), /Unreadable/);
+  grant(true);
+  assert.equal(prepareFollowUp(f.repo, { ...investigation, source: 41 }).permission, "issue");
+});
 
 test("measure proposed Oxlint settings against both fixes, independent control and existing violations", () => {
   const { lint, verify, config, change, restore, entries } = recurrence(true);
@@ -295,14 +338,27 @@ test("reverted evidence is reported and excluded even when other edits remain", 
   assert.match(verify(lint, false), /Reverted PR/);
 });
 
-test("registered ast-grep rule executes on real TypeScript examples", () => {
-  const { lint, restore, verify, change } = recurrence();
+function astGrepCandidate(existing: boolean) {
+  const { lint, restore, verify, change } = recurrence(existing);
   restore();
   const file = "rules/cleanup.yml";
   const content = "id: cleanup\nlanguage: TypeScript\nseverity: error\nmessage: unsafe\nrule:\n  kind: throw_statement\n";
-  const candidate = { ...lint, file, method: "ast-grep" as const, items: { ...lint.items, rule: "cleanup" }, tree: change(file, content) };
-  assert.match(verify(candidate, true), /提案/);
-  verify({ ...candidate, tree: change(file, content.replace("throw_statement", "call_expression")) }, false);
+  const candidate = { ...lint, file, method: "ast-grep" as const, items: { ...lint.items, rule: "cleanup" } };
+  return { verify, withRule: (rule: string) => ({ ...candidate, tree: change(file, rule) }), content };
+}
+
+test("ast-grep cannot exclude controls or existing violations", () => {
+  const { verify, withRule, content } = astGrepCandidate(true);
+  assert.match(verify(withRule(content), false), /既存 1件/);
+  for (const filter of ['ignores: ["ok.ts", "old.ts"]', 'files: ["11.ts", "12.ts"]']) {
+    assert.match(verify(withRule(content + filter + "\n"), false), /Rule must cover/);
+  }
+});
+
+test("registered ast-grep rule executes on real TypeScript examples", () => {
+  const { verify, withRule, content } = astGrepCandidate(false);
+  assert.match(verify(withRule(content), true), /提案/);
+  verify(withRule(content.replace("throw_statement", "call_expression")), false);
 });
 
 test("handwritten sessions cannot replace a comparison using the target's AGENTS.md", () => {

@@ -10,7 +10,7 @@
 
 rein #513 対応版の `rein improve count history.json --items findings.json --local` に履歴と確認済みの全指摘 `[{issue: 原因名, pr: 番号}]` を渡す。最新出力をそのまま count に使う。items の issue は原因名、rule は規則 ID、prs は各 {pr,before,after}、valid は独立した正しい許容例の配列。診断前に各例の revision と相対 path、構文全体の start と end（1始まりの line と UTF-16 column、終端除外）を固定する。許容例に自作コード全文 code とその SHA-256 を revision として指定する。各 PR の修正前にそれぞれ1件以上、全修正後と全許容例にそれぞれ0件のときだけ提案する。合計が足りても1件の見逃しや誤検出があれば見送る。
 
-対象は .ts。method が lint ならルートの .oxlintrc.json で他の設定を残して単一の規則を有効化または強化する。ast-grep なら sgconfig.yml の ruleDirs に単独の TypeScript 規則を新設する。既存違反ありは severity を warning（Oxlint 設定は warn）、なしは error。既存規則を弱めない。検証時に提案設定で各例と既存コードを検査し、固定版 rein の diagnose で判定する。
+対象は .ts。method が lint ならルートの .oxlintrc.json で他の設定を残して単一の規則を有効化または強化する。ast-grep なら sgconfig.yml の ruleDirs に単独の TypeScript 規則を新設する。許容例と既存コードを検査から外さないよう、files と ignores は指定しない。既存違反ありは severity を warning（Oxlint 設定は warn）、なしは error。既存規則を弱めない。検証時に提案設定で各例と既存コードを検査し、固定版 rein の diagnose で判定する。
 
 ## 行動規則
 

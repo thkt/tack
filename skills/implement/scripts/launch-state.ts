@@ -224,7 +224,7 @@ export const publishTargetOf = (repository: string, repo: string): { defaultBran
   return { reason: "repo-unreadable", next: fixAccess, detail: `gh returned no default branch name for the repository ${repository}: ${info.output}` };
 };
 
-const launchOf = (value: unknown): Launch | null => {
+export const launchOf = (value: unknown): Launch | null => {
   const fields = objectOf(value);
   if (!fields) return null;
   const { issue, repository, branch, base, base_branch, issue_digest } = fields;

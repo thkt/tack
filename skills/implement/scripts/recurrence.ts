@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
-import { gateLocation, git, LAUNCH_FILE, treeHash } from "../../_lib/gate_record.ts";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, resolve, join, posix } from "node:path";
+import { gateLocation, git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { codexReplyOf, runCodexOnce } from "./codex-child.ts";
 import { remoteHeadOf } from "./publish.ts";
-import { isPositiveSafeInteger, nonEmpty, preparedAt, publishTargetOf, REMOTE, remoteProblem, sha256 } from "./launch-state.ts";
+import { isPositiveSafeInteger, launchOf, nonEmpty, objectOf, publishTargetOf, REMOTE, remoteProblem, sha256 } from "./launch-state.ts";
 
 declare const Bun: { YAML: { parse(input: string): unknown } };
 type Example = { revision: string; path: string };
@@ -45,26 +45,29 @@ export const publicationLine = (s: unknown) => nonEmpty(s) && !/[\r\n]|<!--|file
 const pathOK = (s: string) => publicationLine(s) && /^[\w.-]+(?:\/[\w.-]+)*$/.test(s) && posix.normalize(s) === s && !s.startsWith("../") && !s.split("/").includes(".git");
 
 export function publicationOrigin(root: string, plan: { repository: string; source: number; kind: string }) {
-  const list = git(["worktree", "list", "--porcelain", "-z"], root);
-  assert(list);
+  const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root);
   const here = gateLocation(root);
-  assert(here);
+  assert(common && here);
+  const linked = join(common, "worktrees");
+  const dirs = lstatSync(linked, { throwIfNoEntry: false }) ? readdirSync(linked).map(name => join(linked, name)) : [];
   const parents = [];
-  for (const entry of list.split("\0").filter(s => s.startsWith("worktree "))) {
-    const path = entry.slice(9);
-    const gate = gateLocation(path);
-    assert(gate, "Cannot check launch permissions");
-    if (!existsSync(join(gate.dir, LAUNCH_FILE))) continue;
-    const prepared = preparedAt(path);
-    assert(prepared, "Unreadable launch permissions");
-    const { launch, stored } = prepared;
+  for (const dir of [common, ...dirs]) {
+    const gate = join(dir, basename(here.dir));
+    const file = join(gate, LAUNCH_FILE);
+    if (!lstatSync(file, { throwIfNoEntry: false })) continue;
+    const stored = objectOf(readJson(file));
+    const launch = launchOf(stored);
+    assert(stored && launch, "Unreadable launch permissions");
     if (launch.repository !== plan.repository || launch.issue !== plan.source) {
-      assert(gate.dir !== here.dir);
+      assert(gate !== here.dir);
       continue;
     }
     assert(!launch.no_publish, "Parent forbids publication");
+    const path: string | undefined = dir === common ? git(["worktree", "list", "--porcelain", "-z"], root)?.split("\0")[0].slice(9)
+      : dirname(resolve(dir, readFileSync(join(dir, "gitdir"), "utf8").replace(/\n$/, "")));
+    assert(path && gateLocation(path)?.dir === gate, "Cannot check launch permissions");
     if (plan.kind === "rule") assert.equal(git(["branch", "--show-current"], path), launch.branch);
-    parents.push([gate.dir, launch, stored.agreement_generation, stored.implement]);
+    parents.push([gate, launch, stored.agreement_generation, stored.implement]);
   }
   if (plan.kind === "rule") assert.equal(parents.length, 1, "Need a unique parent launch");
   return sha256(JSON.stringify(parents));
@@ -197,6 +200,7 @@ function configuration(root: string, plan: Plan & Static) {
     assert(nonEmpty(prior.id) && prior.id !== rule);
   }
   const next = Bun.YAML.parse(content) as { id: string; severity: string; language: string };
+  assert(!("files" in next || "ignores" in next), "Rule must cover every example and existing file");
   assert(next.id === rule && next.severity === severity && next.language === "TypeScript");
 }
 
@@ -210,6 +214,7 @@ function diagnose(root: string, plan: Plan & Static) {
   assert.deepEqual(new Set(matches[0].prs), new Set(incidents.map(i => i.pr)));
   const dir = createTempDir("rule-diagnose-");
   const lint = method === "lint";
+  const diagnosticId = rule.includes("/") ? rule.replace(/^([^/]+)\/([^/]+)$/, "$1($2)") : "eslint(" + rule + ")";
   const tool = lint ? "oxlint" : "ast-grep";
   const exe = join(import.meta.dirname, "../../../node_modules/.bin", tool);
   const args = lint ? ["-c", join(root, file), "-f", "json"] : ["scan", "-r", join(root, file), "--json=compact"];
@@ -223,7 +228,7 @@ function diagnose(root: string, plan: Plan & Static) {
     return diagnostics.flatMap(d => {
       const id = lint ? d.code : d.ruleId;
       assert(nonEmpty(id));
-      if (id !== rule && !(lint && id === "eslint(" + rule + ")")) return [];
+      if (id !== rule && !(lint && id === diagnosticId)) return [];
       assert.equal(d.severity, severity);
       const offset = lint ? d.labels[0].span.offset : d.range.byteOffset.start;
       assert(Number.isSafeInteger(offset) && offset >= 0);

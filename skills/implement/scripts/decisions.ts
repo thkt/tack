@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { candidates, sealedTrial, trialProblem, type Trial } from "./improvements.ts";
 import { STATES } from "./prompts.ts";
 import { isDeepStrictEqual } from "node:util";
 import { basisOf, type Finding, type Treated } from "./treatments.ts";
@@ -133,7 +134,7 @@ const scopeOf = (worktree: string, stored: Item, record: Item) =>
   [worktree, stored.repository, stored.issue, record.issue_digest, record.round, record.tree];
 
 export function decisionTarget(worktree: string, stored: Item, record: Item) {
-  return digest(scopeOf(worktree, stored, record), record);
+  return digest(scopeOf(worktree, stored, record), record, ...(stored.trial ? [stored.trial_seal] : []));
 }
 
 export function targetOf(key: string, side: Side, finding: Finding, check: Treated, assessment: Item) {
@@ -236,10 +237,15 @@ function validPeriods(stored: Item, reviews: unknown[]) {
 export function decisionProblem(worktree: string, stored: Item): Problem | null {
   const reviews = listOf(stored, "reviews");
   if (!validPeriods(stored, reviews)) return { reason: "review-inconsistent", detail: "Invalid agreement change history" };
-  for (const repair of items(stored, "repairs")) {
+  const invalidTrial = trialProblem(stored);
+  if (invalidTrial) return invalidTrial;
+  const repairs = items(stored, "repairs");
+  for (const [index, repair] of repairs.entries()) {
     if (!Object.hasOwn(repair, "targets")) continue;
     const review = objectOf(reviews[Number(repair.review_round) - 1]);
-    const targets = review && effective(review).repairable.map(entry => entry.key);
+    const trial = objectOf(repair.trial);
+    const prior = trial && { issue_digest: trial.issue_digest, agreement_generation: trial.generation, repairs: repairs.slice(0, index) };
+    const targets = review && prior ? candidates(prior, review).map(entry => entry.key) : review && effective(review).repairable.map(entry => entry.key);
     if (!review || review.round !== repair.review_round || !targets?.length || !isDeepStrictEqual(targets, repair.targets))
       return { reason: "review-inconsistent", detail: "Invalid repair targets for review round " + repair.review_round };
   }
@@ -387,11 +393,16 @@ export function decide({ gate, launch, launchPath, stored }: Prepared, target: s
     lastOf(stored, "repairs")?.review_round === record.round || !nonEmpty(record.tree) || treeHash(gate.root) !== record.tree)
     return fail({ reason: "review-stale", detail: "The worktree, Issue, agreement, round or reviewed tree changed. Inspect the current review." });
   const decision = { target, key, judgment, reason, seal: digest(target, key, judgment, reason) };
-  if (!validDecision(record, decision)) return fail({ reason: "invalid-decision", detail: "Choose one active key, require for pending or waive for a non-violation, and a nonblank reason." });
+  const trial = stored.trial as Trial | undefined;
+  if (trial ? (!trial.pending || trial.pending.key !== key || !["require", "waive"].includes(judgment) || !nonEmpty(reason)) : !validDecision(record, decision)) return fail({ reason: "invalid-decision", detail: "Choose one active key, require for pending or waive for a non-violation, and a nonblank reason." });
   const agreed = agreedIssueOf(launch, gate.root);
   if ("reason" in agreed) return fail(agreed);
   if (digest(readJson(launchPath)) !== digest(stored) || treeHash(gate.root) !== record.tree)
     return fail({ reason: "review-stale", detail: "The review or worktree changed while checking the Issue." });
+  if (trial) {
+    writeLaunch(launchPath, { ...stored, ...sealedTrial({ ...trial, pending: undefined, answer: { ...decision, finding: trial.pending } }) });
+    return { action: "decide", ok: true, next: resumeWith(gate.root, "判断を記録した。両者の確認が揃わなかった案を見送り、元の状態を再検査する。") };
+  }
   const updated = { ...record, decisions: [...items(record, "decisions"), decision] };
   const reviews = [...listOf(stored, "reviews").slice(0, -1), updated];
   writeLaunch(launchPath, { ...stored, reviews });
@@ -401,8 +412,8 @@ export function decide({ gate, launch, launchPath, stored }: Prepared, target: s
   return { action: "decide", ok: true, next: resumeWith(gate.root, "判断を記録した。修正対象と停止条件を再計算して再開する。") };
 }
 
-export const reviewRoute = (rejected: boolean, pending: boolean, required: boolean, changed: boolean) =>
-  pending && changed ? "refresh" : required ? "repair" : pending ? "stop" : rejected ? "review" : "accept";
+export const reviewRoute = (rejected: boolean, pending: boolean, required: boolean, changed: boolean, improvement = false) =>
+  pending && changed ? "refresh" : required ? "repair" : pending ? "stop" : rejected ? "review" : improvement ? "repair" : "accept";
 
 export interface Panel {
   context: string;

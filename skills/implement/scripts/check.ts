@@ -49,11 +49,11 @@ const runCheck = async (command: string[], worktree: string, tree: string | null
   return { n, tree, outcome, exit_code: exitCode, log_tail: logTailOf(`${ran.output}${ended}`), at };
 };
 
-export const checkTurn = async (worktree: string, root: string, stored: Record<string, unknown>): Promise<CheckRecord | null> => {
+export const checkTurn = async (worktree: string, root: string, stored: Record<string, unknown>, force = false): Promise<CheckRecord | null> => {
   const command = checkCommandOf(worktree);
   if (command === null) return null;
   const tree = treeHash(root);
-  if (passedCheckFor(lastOf(stored, "checks"), tree)) return null;
+  if (!force && passedCheckFor(lastOf(stored, "checks"), tree)) return null;
   return runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
 };
 

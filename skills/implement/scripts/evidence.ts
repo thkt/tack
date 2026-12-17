@@ -32,6 +32,7 @@ export interface Vote {
   base: string;
   quote: string;
   priority: Priority;
+  improvement?: { kind: "none" | "design" | "performance"; basis: string; preserve: string };
   support: "agreement" | "regression" | "none";
   comparison?: { method: "none" | "measurement" | "execution-path"; base: string; current: string };
   valid: boolean;

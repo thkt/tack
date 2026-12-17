@@ -209,16 +209,25 @@ theorem confirmation_needs_verification (d other p : Bool) :
 theorem duplicate_dependency_blocks (c v d p : Bool) :
     repairable c v d true p = false := by decide +revert
 
-def route (rejected pending mandatory changed : Bool) : String :=
-  if pending && changed then "refresh" else if mandatory then "repair" else if pending then "stop" else if rejected then "review" else "accept"
+def route (rejected pending mandatory changed improvement : Bool) : String :=
+  if pending && changed then "refresh" else if mandatory then "repair" else if pending then "stop" else if rejected then "review" else if improvement then "repair" else "accept"
 
-theorem last_waived : route true false false false = "review" := by rfl
+theorem last_waived : route true false false false false = "review" := by rfl
 
-theorem pending_stops (r : Bool) : route r true false false = "stop" := by rfl
+theorem pending_stops (r i : Bool) : route r true false false i = "stop" := by rfl
 
-theorem independent_first (r : Bool) : route r true true false = "repair" := by rfl
+theorem independent_first (r i : Bool) : route r true true false i = "repair" := by rfl
 
-theorem stale_pending_refreshes (r m : Bool) : route r true m true = "refresh" := by rfl
+theorem stale_pending_refreshes (r m i : Bool) : route r true m true i = "refresh" := by rfl
+
+def trialRoute (disputed reconsidered first second : Bool) : String :=
+  if disputed then (if reconsidered then "stop" else "exchange")
+  else if first && second then "keep" else "skip"
+
+theorem unresolved_stops (a b : Bool) : trialRoute true true a b = "stop" := by rfl
+
+theorem keep_needs_both (d r a b : Bool) :
+    trialRoute d r a b = "keep" → a = true ∧ b = true := by decide +revert
 
 end Review
 
@@ -234,9 +243,9 @@ def main : IO Unit := do
       for c in [false, true] do
         let p := Review.priority a b c
         IO.println (match p with | .mandatory => "required" | .pending => "pending" | .optional => "optional")
-  for mask in [:16] do
+  for mask in [:32] do
     let b := Nat.testBit mask
-    IO.println (Review.route (b 0) (b 1) (b 2) (b 3))
+    IO.println (Review.route (b 0) (b 1) (b 2) (b 3) (b 4))
   for mask in [:8] do
     let p := Review.confirmedPriority (mask.testBit 0) (mask.testBit 1) (mask.testBit 2)
     IO.println (match p with | .mandatory => "required" | .pending => "pending" | .optional => "optional")
@@ -244,3 +253,6 @@ def main : IO Unit := do
   for mask in [:32] do
     let b := Nat.testBit mask
     IO.println (Review.repairable (b 0) (b 1) (b 2) (b 3) (b 4))
+  for mask in [:16] do
+    let b := Nat.testBit mask
+    IO.println (Review.trialRoute (b 0) (b 1) (b 2) (b 3))

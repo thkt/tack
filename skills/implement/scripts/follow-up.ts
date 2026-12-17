@@ -8,7 +8,7 @@ import { decisionProblem } from "./decisions.ts";
 import { nextOf } from "./rounds.ts";
 import { quoteReferences } from "./quote.ts";
 import { approved, touchesTargets, type Trial } from "./improvements.ts";
-import { isPositiveSafeInteger, listOf, nonEmpty, objectOf, preparedAt, publishTargetOf, REMOTE, remoteProblem, runQuiet, sha256 } from "./launch-state.ts";
+import { digestOf, lastOf, type Prepared, isPositiveSafeInteger, listOf, nonEmpty, objectOf, preparedAt, publishTargetOf, REMOTE, remoteProblem, runQuiet, sha256 } from "./launch-state.ts";
 import { createDraft, pushCommit, remoteHeadOf, sendBody } from "./publish.ts";
 
 type Inspection = {
@@ -159,15 +159,69 @@ export function prepareFollowUp(root: string, plan: Plan) {
 const normalize = (s: string) => s.normalize("NFKC").trim().replace(/^[-*+]\s+/, "").replaceAll("**", "").toLowerCase().replace(/\s+/g, " ");
 type Entry = { number: number; body: string | null; title: string; state: string; pull_request?: unknown };
 
+const parentQuery = `query($owner:String!, $name:String!, $number:Int!) {
+  repository(owner:$owner, name:$name) {
+    defaultBranchRef { name }
+    issue(number:$number) {
+      url title body state
+      timelineItems(last:1, itemTypes:[CLOSED_EVENT, REOPENED_EVENT]) {
+        nodes {
+          __typename
+          ... on ClosedEvent {
+            closer {
+              __typename
+              ... on PullRequest { number url merged headRefName headRefOid baseRefName mergeCommit { oid } }
+            }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+function closedByMerge(root: string, { launch, stored }: Prepared, branch: string, base: string) {
+  const publication = lastOf(stored, "publications");
+  if (!publication || !isPositiveSafeInteger(publication.number) || publication.base_branch !== branch || launch.base_branch !== branch ||
+      publication.url !== `https://github.com/${launch.repository}/pull/${publication.number}` ||
+      publication.commit !== git(["rev-parse", "HEAD"], root) || publication.tree !== git(["rev-parse", base + "^{tree}"], root)) return false;
+  const [owner, name] = launch.repository.split("/");
+  const response = runQuiet("gh", ["api", "graphql", "-f", "query=" + parentQuery, "-f", "owner=" + owner,
+    "-f", "name=" + name, "-F", "number=" + launch.issue], root);
+  if (response.status !== 0) return false;
+  const result = JSON.parse(response.stdout);
+  const issue = result.data?.repository?.issue;
+  const events = issue?.timelineItems?.nodes;
+  const event = Array.isArray(events) && events.length === 1 ? events[0] : null;
+  const pr = event?.closer;
+  const merge = pr?.mergeCommit?.oid;
+  return !result.errors && result.data?.repository?.defaultBranchRef?.name === branch &&
+    issue?.url === `https://github.com/${launch.repository}/issues/${launch.issue}` &&
+    issue.state === "CLOSED" && digestOf({ ...issue, state: "OPEN" }) === launch.issue_digest &&
+    event?.__typename === "ClosedEvent" &&
+    pr?.__typename === "PullRequest" && pr.url === publication.url && pr.number === publication.number &&
+    pr.merged === true && pr.baseRefName === branch && pr.headRefName === launch.branch && pr.headRefOid === publication.commit &&
+    nonEmpty(merge) && oid.test(merge) && git(["merge-base", "--is-ancestor", merge, base], root) === "";
+}
+
 export function deliverFollowUp(root: string, plan: Plan, permission: string, digest: string) {
   const preview = prepareFollowUp(root, plan);
   assert(permission === preview.permission && digest === preview.digest, "Review the exact publication and grant its scope");
   const { repository, title, body, branch, facts, key } = preview;
   assert(!remoteProblem(root, repository));
-  if (plan.kind === "design") assert.equal(nextOf(root, preparedAt(root)).kind, "done");
   const target = publishTargetOf(repository, root);
   assert("defaultBranch" in target);
   const base = target.defaultBranch;
+  const verifyTarget = (sent = false) => {
+    if (plan.kind === "design") {
+      const prepared = preparedAt(root);
+      assert(prepared && !prepared.launch.no_publish && prepared.launch.repository === repository && prepared.launch.issue === plan.source);
+      const next = nextOf(root, prepared, false, { closedByMerge: () => closedByMerge(root, prepared, base, plan.base) });
+      assert.equal(next.kind, "done", JSON.stringify(next));
+    }
+    if (sent || plan.kind === "investigation") return;
+    const upstream = remoteHeadOf(root, REMOTE, base);
+    assert("sha" in upstream && upstream.sha === plan.base, "Reverify against the remote base");
+  };
   const api = (path: string) => {
     const response = spawnSync("gh", ["api", "--paginate", "--slurp", "repos/" + repository + "/" + path],
       { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -191,15 +245,14 @@ export function deliverFollowUp(root: string, plan: Plan, permission: string, di
   const draftPath = join(dir, key + ".draft");
   let matches = search();
   if (!existsSync(issuePath) && matches.length) return { status: "duplicate", numbers: matches.map(e => e.number) };
-  if (plan.kind !== "investigation" && !existsSync(draftPath + ".sent")) {
-    const upstream = remoteHeadOf(root, REMOTE, base);
-    assert("sha" in upstream && upstream.sha === plan.base, "Reverify against the remote base");
-  }
+  const sent = draftPath + ".sent";
+  verifyTarget(existsSync(sent));
   if (!existsSync(issuePath)) {
     writeFileSync(issuePath, digest, { flag: "wx" });
     const result = sendBody(root, ["issue", "create", "--repo", repository, "--title", title], body);
     assert.equal(result.status, 0, "Issue delivery uncertain. Resume to reconcile.");
     matches = search();
+    if (plan.kind === "design") verifyTarget();
   }
   assert.equal(readFileSync(issuePath, "utf8"), digest);
   const issues = matches.filter(e => !e.pull_request);
@@ -218,11 +271,11 @@ export function deliverFollowUp(root: string, plan: Plan, permission: string, di
   }
   const commit = readFileSync(draftPath, "utf8");
   assert(oid.test(commit) && git(["show", "-s", "--format=%T %P", commit], root) === plan.tree + " " + plan.base);
-  const sent = draftPath + ".sent";
   if (existsSync(sent)) assert(head.sha === commit && pulls.length <= 1);
   else {
     assert(!pulls.length && (!head.sha || head.sha === commit));
     if (!head.sha) assert.equal(pushCommit(root, REMOTE, commit, branch), null);
+    if (plan.kind === "design") verifyTarget();
     writeFileSync(sent, String(issue.number), { flag: "wx" });
     const created = createDraft(root, repository, base, branch, title, text);
     assert("number" in created, "Draft delivery uncertain. Resume to reconcile.");

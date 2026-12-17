@@ -124,12 +124,16 @@ export const invalidatedVerificationDirs = (stored: Record<string, unknown>) => 
   return dirs;
 };
 
-export const agreedIssueOf = ({ issue, repository, issue_digest, base }: Launch, worktree: string, purpose?: "start" | "inspect"): { found: ViewedIssue } | Problem => {
+export type DesignInspection = { closedByMerge: () => boolean };
+
+export const agreedIssueOf = ({ issue, repository, issue_digest, base }: Launch, worktree: string, purpose?: "start" | "inspect" | DesignInspection): { found: ViewedIssue } | Problem => {
   const found = viewIssue(issue, repository, worktree, purpose === "start" ? purpose : undefined);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   if (digestOf(found) === issue_digest) return { found };
+  if (typeof purpose === "object" && found.state === "CLOSED" &&
+      digestOf({ ...found, state: "OPEN" }) === issue_digest && purpose.closedByMerge()) return { found };
   let dirs: string[] = [];
-  if (purpose !== "inspect") {
+  if (purpose !== "inspect" && typeof purpose !== "object") {
     const prepared = preparedAt(worktree);
     if (prepared && prepared.launch.base === base && prepared.launch.issue_digest === issue_digest) {
       const { stored, launchPath } = prepared;

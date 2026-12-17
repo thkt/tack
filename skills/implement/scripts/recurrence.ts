@@ -49,7 +49,9 @@ export function publicationOrigin(root: string, plan: { repository: string; sour
   const here = gateLocation(root);
   assert(common && here);
   const linked = join(common, "worktrees");
-  const dirs = lstatSync(linked, { throwIfNoEntry: false }) ? readdirSync(linked).map(name => join(linked, name)) : [];
+  const dirs = lstatSync(linked, { throwIfNoEntry: false })
+    ? readdirSync(linked, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => join(linked, entry.name))
+    : [];
   const parents = [];
   for (const dir of [common, ...dirs]) {
     const gate = join(dir, basename(here.dir));
@@ -175,6 +177,8 @@ async function compare(root: string, plan: Plan & { method: "codex" }) {
   }
 }
 
+const oxlintId = (rule: string) => rule.includes("/") ? rule : "eslint/" + rule;
+
 function configuration(root: string, plan: Plan & Static) {
   const { base, tree, file, items: { rule }, severity } = plan;
   assert(publicationLine(rule) && ["warning", "error"].includes(severity));
@@ -185,9 +189,13 @@ function configuration(root: string, plan: Plan & Static) {
     const old = existing ? JSON.parse(blob(root, base, file)) : {};
     const next = JSON.parse(content);
     const level = severity === "warning" ? "warn" : "error";
-    assert([undefined, "off", "warn"].includes(old.rules?.[rule]) && old.rules?.[rule] !== level);
-    assert.deepEqual(next, { ...old, rules: { ...old.rules, [rule]: level } });
-    assert(!next.extends && !next.jsPlugins && !next.overrides?.some((v: { rules?: Record<string, unknown> }) => v.rules?.[rule] !== undefined));
+    const matches = (key: string) => oxlintId(key) === oxlintId(rule);
+    const keys = Object.keys(next.rules).filter(matches);
+    assert.equal(keys.length, 1);
+    const [key] = keys;
+    assert([undefined, "off", "warn"].includes(old.rules?.[key]) && old.rules?.[key] !== level);
+    assert.deepEqual(next, { ...old, rules: { ...old.rules, [key]: level } });
+    assert(!next.extends && !next.jsPlugins && !next.overrides?.some((v: { rules?: Record<string, unknown> }) => Object.keys(v.rules ?? {}).some(matches)));
     return;
   }
   assert(plan.method === "ast-grep" && !existing && /\.ya?ml$/.test(file));
@@ -214,7 +222,7 @@ function diagnose(root: string, plan: Plan & Static) {
   assert.deepEqual(new Set(matches[0].prs), new Set(incidents.map(i => i.pr)));
   const dir = createTempDir("rule-diagnose-");
   const lint = method === "lint";
-  const diagnosticId = rule.includes("/") ? rule.replace(/^([^/]+)\/([^/]+)$/, "$1($2)") : "eslint(" + rule + ")";
+  const diagnosticId = lint ? oxlintId(rule) : rule;
   const tool = lint ? "oxlint" : "ast-grep";
   const exe = join(import.meta.dirname, "../../../node_modules/.bin", tool);
   const args = lint ? ["-c", join(root, file), "-f", "json"] : ["scan", "-r", join(root, file), "--json=compact"];
@@ -228,7 +236,8 @@ function diagnose(root: string, plan: Plan & Static) {
     return diagnostics.flatMap(d => {
       const id = lint ? d.code : d.ruleId;
       assert(nonEmpty(id));
-      if (id !== rule && !(lint && id === diagnosticId)) return [];
+      const reported = lint ? oxlintId(id.replace(/^([^()]+)\(([^()]+)\)$/, "$1/$2")) : id;
+      if (reported !== diagnosticId) return [];
       assert.equal(d.severity, severity);
       const offset = lint ? d.labels[0].span.offset : d.range.byteOffset.start;
       assert(Number.isSafeInteger(offset) && offset >= 0);

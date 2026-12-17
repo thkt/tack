@@ -102,8 +102,8 @@ test("recover issue and draft after lost replies, with only final additional det
 });
 
 test("compare trigger, impact and scope across all pages, regardless of title", () => {
-  const { plan, entries, save, run } = setup();
-  const { facts } = prepareFollowUp(".", investigation);
+  const { f, plan, entries, save, run } = setup();
+  const { facts } = prepareFollowUp(f.repo, investigation);
   const title = "Improve parse";
   const other = facts.map((_, i) => ({ number: i + 1, title, body: facts.map((v, j) => i === j ? v + " changed" : v).join("\n") }));
   save([...entries(), ...other, { number: 4, title: "another title", body: facts.map(f => "- " + f).join("\n") }]);
@@ -178,7 +178,8 @@ test("a linked checkout of a bare repository can prepare an investigation", () =
   assert.equal(prepareFollowUp(path, investigation).permission, "issue");
 });
 
-function recurrence(existing = false, reverted = false, violation = "throw failure") {
+function recurrence(existing = false, reverted = false, violation = "throw failure",
+  settings: { rules: Record<string, string>; overrides?: { files: string[]; rules: Record<string, string> }[] } = { rules: { "no-debugger": "error" } }) {
   const setupResult = setup();
   const { f } = setupResult;
   const commit = (path: string, value: string) => {
@@ -207,7 +208,7 @@ function recurrence(existing = false, reverted = false, violation = "throw failu
   if (existing) commit("old.ts", "try { run() } finally { throw failure }\n");
   const file = ".oxlintrc.json";
   if (reverted) git(f.repo, "commit", "--allow-empty", "-qm", "Revert cleanup\n\nThis reverts commit " + incidents[0].after.revision + ".");
-  const base = commit(file, '{"rules":{"no-debugger":"error"}}');
+  const base = commit(file, JSON.stringify(settings));
   git(f.repo, "push", "origin", "HEAD:main");
   const parent = join(f.root, "parent");
   git(f.repo, "worktree", "add", "-qb", "parent", parent);
@@ -226,7 +227,7 @@ function recurrence(existing = false, reverted = false, violation = "throw failu
     return git(f.repo, "write-tree");
   };
   const rule = "no-unsafe-finally";
-  const config = (level: string) => change(file, JSON.stringify({ rules: { "no-debugger": "error", [rule]: level } }));
+  const config = (level: string, key = rule) => change(file, JSON.stringify({ ...settings, rules: { ...settings.rules, [key]: level } }));
   const range = { start: { line: 1, column: 1 }, end: { line: 2, column: 1 } };
   const prs = incidents.map(i => ({ pr: i.pr, before: { ...i.before, ...range }, after: { ...i.after, ...range } }));
   const code = "try { run() } finally { clearTimeout(timer) }\n";
@@ -274,6 +275,43 @@ test("an inaccessible parent launch still blocks standalone publication", () => 
   assert.throws(() => run(investigation), /Unreadable/);
   grant(true);
   assert.equal(prepareFollowUp(f.repo, { ...investigation, source: 41 }).permission, "issue");
+});
+
+test("non-directory metadata cannot block a valid parent or bypass publication checks", () => {
+  const { f, grant, entries, run } = recurrence();
+  writeFileSync(join(f.repo, ".git", "worktrees", ".DS_Store"), "metadata");
+  assert.equal(prepareFollowUp(f.repo, investigation).permission, "issue");
+  grant(true);
+  assert.throws(() => run(investigation), /forbids/);
+  assert.equal(entries().length, 1);
+});
+
+for (const [original, alias] of [
+  ["no-unsafe-finally", "eslint/no-unsafe-finally"],
+  ["eslint/no-unsafe-finally", "no-unsafe-finally"],
+]) {
+  test("reject weakening " + original + " through its alias", () => {
+    const { lint, verify, config } = recurrence(true, false, undefined, { rules: { [original]: "error" } });
+    verify({ ...lint, items: { ...lint.items, rule: alias }, tree: config("warn", alias), severity: "warning" }, false);
+  });
+
+  test("respect overrides for " + original + " through its alias", () => {
+    const overrides = [{ files: ["other.ts"], rules: { [original]: "off" } }];
+    const { lint, verify, config } = recurrence(false, false, undefined, { rules: {}, overrides });
+    verify({ ...lint, items: { ...lint.items, rule: alias }, tree: config("error", alias) }, false);
+  });
+
+  test("strengthen " + original + " in place with the equivalent plan ID", () => {
+    const { lint, verify, config } = recurrence(false, false, undefined, { rules: { [original]: "warn" } });
+    assert.match(verify({ ...lint, items: { ...lint.items, rule: alias }, tree: config("error", original) }, true), /提案/);
+  });
+}
+
+test("same rule name in a different plugin override is independent", () => {
+  const overrides = [{ files: ["other.ts"], rules: { "typescript/no-unused-vars": "off" } }];
+  const { lint, verify, config } = recurrence(false, false, "const unused = 1", { rules: {}, overrides });
+  const rule = "no-unused-vars";
+  assert.match(verify({ ...lint, items: { ...lint.items, rule }, tree: config("error", rule) }, true), /提案/);
 });
 
 test("measure proposed Oxlint settings against both fixes, independent control and existing violations", () => {

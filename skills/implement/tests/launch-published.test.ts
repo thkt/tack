@@ -36,7 +36,7 @@ import {
   expectedBody,
   headOf,
   bodyText,
-  rewriteLastIndependent,
+  publicationReply,
   sha256,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
@@ -278,21 +278,23 @@ test("published rejects a rewritten PR body after recording the reviewed body", 
 test("published stops with the reason and detail body gives when it cannot build the body, even when another field differs, and keeps launch.json", () => {
   const f = committed();
   withPulls(f, [matchingPull(f, { draft: false })]);
-  rewriteLastIndependent(f, ({ assessments: _, ...rest }) => rest);
+  publicationReply(f, ({ assessments: _, ...rest }) => rest);
   const out = assertPublishedStops(f, "no-assessments");
-  assert.equal(out.detail, assertStopped(writeBody(f), "no-assessments").detail);
+  assert.match(String(out.detail), /publication/);
+  assertStopped(writeBody(f), "no-assessments");
 });
 
 test("published on a stacked commit stops with not-pushed before it builds the body", () => {
   const { f, published: first } = stacked();
   withPulls(f, [pullWithHead(f, first)]);
-  rewriteLastIndependent(f, ({ assessments: _, ...rest }) => rest);
+  publicationReply(f, ({ assessments: _, ...rest }) => rest);
   assert.equal(assertPublishedStops(f, "not-pushed").detail, notPushedDetail(first, headOf(f)));
 });
 
 test("published on a pushed stacked commit compares the pull request body with the body built from the new commit, and records a body_digest that differs from the first", () => {
   const { f } = stacked();
   const text = expectedBody({ commit: headOf(f) });
+  assert.equal(bodyText(f), text);
   withPulls(f, [matchingPull(f, { body: text })]);
   const result = published(f);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);

@@ -50,7 +50,7 @@ import {
   remotesOf,
   replaceAfterPreparation,
   review,
-  rewriteLastIndependent,
+  publicationReply,
   rewriteLaunch,
   sha256,
   stacked,
@@ -450,7 +450,7 @@ test("publish stops with the reason published gives when the pull request read b
 
 test("publish records the digest and quotes references and NUL escapes in the PR body", () => {
   const f = committed();
-  rewriteLastIndependent(f, independent => ({
+  publicationReply(f, independent => ({
     ...independent,
     assessments: { ...ASSESSMENTS, code: "keeps \\u0000list as is" },
     handoff: ["see someone#7 and a/#7 for @someone@other"],
@@ -473,7 +473,9 @@ test("publish requires renewed review of changed text before pushing, creating, 
     const before = originBranchOf(f);
     const count = publicationCount(f);
     const digest = String(outputOf(writeBody(f)).body_digest);
-    rewriteLastIndependent(f, (review) => ({ ...review, assessments: { ...ASSESSMENTS, tests: "Unverified on Windows" } }));
+    publicationReply(f, (review) => ({ ...review, assessments: { ...ASSESSMENTS, tests: "Unverified on Windows" } }));
+    assertStopped(publish(f, {}, digest), "no-assessments");
+    assert.equal(writeBody(f).status, 0);
     const stopped = assertStopped(publish(f, {}, digest), "body-changed", "resume");
     assert.match(String(stopped.detail), /launch.ts resume/);
     assert.equal(headOf(f), head);
@@ -495,7 +497,8 @@ test("a stale digest stops even when the same commit was already published", () 
   const f = publishedOnce();
   fakePublishGh(f);
   const digest = String(outputOf(writeBody(f)).body_digest);
-  rewriteLastIndependent(f, (review) => ({ ...review, handoff: ["Review the updated constraint"] }));
+  publicationReply(f, (review) => ({ ...review, handoff: ["Review the updated constraint"] }));
+  assert.equal(writeBody(f).status, 0);
   assertStopped(publish(f, {}, digest), "body-changed");
   assert.equal(publicationCount(f), 1);
   assertStopped(publish(f), "already-published");
@@ -518,7 +521,8 @@ test("publish confirms the sent body and attachments even if a later media diff 
 
 test("body accepts and renders the same review even when launch.json changes during the action", () => {
   const f = committed();
-  rewriteLastIndependent(f, (review) => ({ ...review, assessments: { ...ASSESSMENTS, code: "First accepted review" } }));
+  publicationReply(f, (review) => ({ ...review, assessments: { ...ASSESSMENTS, code: "First accepted review" } }));
+  assert.equal(writeBody(f).status, 0);
   const replacement = { ...launchRecord(worktreeOf(f)), reviews: [] };
   const result = replaceAfterPreparation(f, "body", replacement);
   assert.equal(result.status, 0, result.stdout + result.stderr);

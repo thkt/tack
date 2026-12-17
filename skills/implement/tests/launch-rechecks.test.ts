@@ -212,7 +212,7 @@ test("a quoted finding without a proof and a quoted finding whose proof could no
   assert.deepEqual(out.rechecks, []);
   assert.deepEqual(out.required, []);
   assert.deepEqual(schemaOf(f, "self"), JUDGING_SCHEMA);
-  assert.deepEqual(schemaOf(f, "independent").required, ["findings", "verified", "previous", "assessments", "documents", "handoff"]);
+  assert.deepEqual(schemaOf(f, "independent").required, ["findings", "verified", "previous"]);
 });
 
 test("a rerun proof that cannot run within LAUNCH_PROOF_TIMEOUT_MS goes to the reviews as an earlier finding and is settled by their judgment", () => {

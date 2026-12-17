@@ -50,7 +50,7 @@ import {
   WRITE_PNG,
   publicationsOf,
   rewriteLaunch,
-  rewriteLastIndependent,
+  publicationReply,
   sha256,
   twoMedia,
   videoAttached,
@@ -132,13 +132,15 @@ test("a manual media confirmation does not carry over to a new shot with the sam
   planCapture(f, "export default async () => {}");
   writeFileSync(join(f.logs, "shot.png"), Buffer.concat([PNG, Buffer.from("new")]));
   capturedAndReviewed(f);
+  assertStopped(ready(String(stopped.confirmation)), "no-assessments");
+  bodyText(f);
   assertStopped(ready(String(stopped.confirmation)), "media-confirmation-mismatch");
   assert.deepEqual(ghCallsOf(f, "ready"), []);
 });
 
 test("a Media heading in a handoff does not require a browser", () => {
   const f = committed();
-  rewriteLastIndependent(f, review => ({ ...review, handoff: ["Check these headings\n## Media\nwhen writing docs"] }));
+  publicationReply(f, review => ({ ...review, handoff: ["Check these headings\n## Media\nwhen writing docs"] }));
   const body = bodyText(f);
   assert.ok(body.includes("\n## Media\n"));
   withPulls(f, [matchingPull(f, { body })]);

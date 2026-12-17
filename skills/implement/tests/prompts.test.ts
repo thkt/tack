@@ -1,8 +1,11 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PASSED_CHECK } from "../scripts/check.ts";
 import { designCriteria } from "../../_lib/design.ts";
 import {
+  PUBLISHED_FIELDS,
+  publicationPrompt,
   captureFailedPrompt,
   checkFailedPrompt,
   commitMessageOf,
@@ -179,7 +182,7 @@ test("capture setup belongs to the coordinating agent", () => {
 test("the published fields tell the review which document paths are accepted", () => {
   const sentence =
     "`path` is relative to the repository root, written as `git ls-files` prints it, and must be a regular file of this repository in this worktree. A directory, a symlink, a file reached through a symlinked directory, a file git ignores, and a file outside this repository are rejected. List each path once. Name a rejected file you consulted in `assessments.documentation` instead.";
-  assert.ok(independent.prompt.includes(sentence));
+  assert.ok(PUBLISHED_FIELDS.includes(sentence));
   assert.ok(!independent.prompt.includes("must be a regular file in this worktree"));
 });
 
@@ -225,9 +228,9 @@ test("the review prompt gives the --timeout of a test proof and says a proof pas
 });
 
 test("public explanations keep required results and verification limits separate from private findings", () => {
-  assert.match(independent.prompt, /required findings/);
-  assert.match(independent.prompt, /optional findings or out-of-scope matches/);
-  assert.match(independent.prompt, /limits of that verification/);
+  assert.match(PUBLISHED_FIELDS, /required findings/);
+  assert.match(PUBLISHED_FIELDS, /optional findings or out-of-scope matches/);
+  assert.match(PUBLISHED_FIELDS, /limits of that verification/);
   assert.doesNotMatch(independent.prompt, /of each finding/);
 });
 
@@ -278,4 +281,14 @@ test("both assessors reserve separation for resolving a prior duplicate or candi
     assert.match(prompt, /Never set both duplicate and separation/);
     assert.match(prompt, /new cases without prior links, set separation to ""/);
   }
+});
+
+test("publication distinguishes confirmed and unconfirmed checks and leaves withdrawals to the response section", () => {
+  const unknown = publicationPrompt(BASE, TEXT, { check: "unconfirmed" });
+  const passed = publicationPrompt(BASE, TEXT, { check: PASSED_CHECK });
+  assert.match(unknown, /No confirmed check:feedback success/);
+  assert.doesNotMatch(unknown, /body states/i);
+  assert.match(passed, /PR body states this separately/);
+  assert.doesNotMatch(passed, /No confirmed check:feedback success/);
+  assert.match(unknown, /including withdrawals/);
 });

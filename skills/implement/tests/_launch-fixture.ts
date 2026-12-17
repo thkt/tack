@@ -423,7 +423,7 @@ export const PUBLISHED = { assessments: ASSESSMENTS, documents: [], handoff: [] 
 
 export const shaped = (session: string, findings: Record<string, unknown>[] = [], cost = 1): Record<string, unknown> => ({
   session_id: session,
-  structured_output: { findings, verified: `${session} checked`, ...PUBLISHED },
+  structured_output: { findings, verified: `${session} checked` },
   total_cost_usd: cost,
   duration_ms: 10,
 });
@@ -472,7 +472,14 @@ if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
 }
 `;
 
-const scriptedClaude = (f: Fixture, script: string) => bunCommand(f, "claude", `const stdin = fs.readFileSync(0, "utf8");\n${assessmentScript("stdin", "claude")}${script}`);
+const scriptedClaude = (f: Fixture, script: string) => bunCommand(f, "claude", `const stdin = fs.readFileSync(0, "utf8");\nif (stdin.startsWith("Prepare publication")) {
+  fs.appendFileSync(logs + "/body-inputs", JSON.stringify(stdin) + "\\n");
+  const file = logs + "/body-reply";
+  const structured_output = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : ${JSON.stringify(PUBLISHED)};
+  process.stdout.write(JSON.stringify({ type: "result", session_id: "publication", structured_output }));
+  process.exit(0);
+}
+${assessmentScript("stdin", "claude")}${script}`);
 
 export function fakeReviewer(f: Fixture, plan: Record<string, Step>): void {
   writeFileSync(join(f.logs, "plan.json"), JSON.stringify(plan));
@@ -599,7 +606,6 @@ export const judging = (
     findings,
     verified: `${session} checked`,
     previous: Object.entries(states).map(([key, state]) => ({ key, state, reason: `${session} saw ${key} ${state}` })),
-    ...PUBLISHED,
   },
   total_cost_usd: 1,
   duration_ms: 10,
@@ -1043,7 +1049,11 @@ export const acceptedWithChanges = reused("acceptedWithChanges", (config: Record
   return f;
 });
 
-export const committed = acceptedWithChanges;
+export const committed = reused("committed", (...args: Parameters<typeof acceptedWithChanges>) => {
+  const f = acceptedWithChanges(...args);
+  bodyText(f);
+  return f;
+});
 
 export const PR_URL = "https://github.com/owner/repo/pull/9";
 
@@ -1212,13 +1222,9 @@ export function rewriteReview(f: Fixture, index: number, change: (review: Record
   });
 }
 
-export function rewriteLastIndependent(f: Fixture, change: (independent: Record<string, unknown>) => Record<string, unknown>): void {
-  rewriteLaunch(f, stored => {
-    const reviews = stored.reviews as Record<string, unknown>[];
-    const last = reviews.at(-1)!;
-    const updated = { ...last, independent: change(last.independent as Record<string, unknown>) };
-    return { ...stored, reviews: reviews.with(-1, last.empty_seal ? { ...updated, empty_seal: panelContext(worktreeOf(f), stored, updated) } : updated) };
-  });
+export function publicationReply(f: Fixture, change: (fields: Record<string, unknown>) => Record<string, unknown>): void {
+  writeFileSync(join(f.logs, "body-reply"), JSON.stringify(change(PUBLISHED)));
+  rewriteLaunch(f, ({ publication_body: _, ...stored }) => stored);
 }
 
 export const FAKE = "fake-capture";
@@ -1311,6 +1317,7 @@ export const withMedia = reused("withMedia", (body?: string): Fixture => {
   const f = capturing(body);
   writeFileSync(join(f.logs, "clip.mp4"), MP4);
   capturedAndReviewed(f);
+  if (!body || body === WRITE_PNG_AND_MP4) bodyText(f);
   return f;
 });
 
@@ -1542,7 +1549,7 @@ export const callCount = (f: Fixture, name: "claude" | "codex" | "capture" | "co
 
 
 export const findingsOf = (findings: Record<string, unknown>[], extra: Record<string, unknown> = {}) => ({
-  findings, verified: "checked", ...PUBLISHED, ...extra,
+  findings, verified: "checked", ...extra,
 });
 
 export function fakeProvider(f: Fixture, provider: "agy" | "codex", plan: object, identify: string, respond: string): void {

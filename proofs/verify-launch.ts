@@ -48,12 +48,14 @@ const table = (name: string, size: number) => {
 };
 
 if (enabled("verification")) {
-  const { joinDecision, verificationDecision } = await import("../skills/implement/scripts/verification.ts");
+  const { joinDecision, unexecutedDecision, verificationDecision } = await import("../skills/implement/scripts/verification.ts");
   const decisions = Array.from({ length: 16 }, (_, mask) => joinDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
   assert.deepEqual(decisions, table("verification", 16));
   const resolution = Array.from({ length: 16 }, (_, mask) => verificationDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
   assert.deepEqual(resolution, table("resolution", 16));
-  console.log("verification: 16 resolution and 16 join decisions agree with Lean");
+  const unexecuted = Array.from({ length: 16 }, (_, mask) => unexecutedDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)) ?? "ordinary");
+  assert.deepEqual(unexecuted, table("unexecuted", 16));
+  console.log("verification: 16 unexecuted, 16 resolution and 16 join decisions agree with Lean");
 }
 
 const launch = { issue: 1, branch: "b", base: "base", base_branch: "main", repository: "a/b", issue_digest: "d" };

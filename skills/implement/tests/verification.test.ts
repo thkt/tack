@@ -11,10 +11,10 @@ import { assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fa
 
 useLaunchFixture();
 
-const setup = (script: Script, check = false) => {
+const setup = (script: Script, check = false, body = ISSUE_REPLY.body) => {
   const f = fixture();
-  const { title, body } = ISSUE_REPLY;
-  fakeGh(f, { ...ISSUE_REPLY, comments: [{ body: investigationMarker(title, body) + "\nwrong hypothesis" }] });
+  const { title } = ISSUE_REPLY;
+  fakeGh(f, { ...ISSUE_REPLY, body, comments: [{ body: investigationMarker(title, body) + "\nwrong hypothesis" }] });
   if (check) writeFileSync(join(f.bin, "bun"), `#!/bin/sh
 [ "$1" = install ] && exit 0
 exec '${process.execPath}' "$@"
@@ -289,6 +289,29 @@ test("a changed agreement during reconsideration invalidates both judgments", ()
   assert.ok(!roles().includes("implement"));
 });
 
+test("a missing agreed export can be explained only after remeasurement", () => {
+  const path = "limit.test.ts";
+  const { start, resume, roles, worktree } = setup({
+    verify: [
+      { files: { [path]: "wrong" }, reply: draft("v", "limit") },
+      { files: { [path]: 'import {test,expect} from "bun:test"; import {limit} from "./value"; test("limit",()=>expect(limit).toBe(10));' }, reply: draft("v2", "limit is ten") },
+    ],
+    compare: [comparison("c", finding("test", "limit", [path])), { reply: { session_id: "c2", result: JSON.stringify({
+      reason: "new API", expectedFailures: { [path]: "value.ts lacks the agreed limit export" }, findings: [],
+    }) } }],
+    implement: [{ exit: 1 }],
+  }, true, "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.");
+  const first = assertStopped(start(), "verification-technical", "report");
+  assert.deepEqual(roles(), ["verify", "compare", "verify"]);
+  assert.match((first.next as { instruction: string }).instruction, /resume/);
+  assertStopped(resume(), "child-failed");
+  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare", "implement"]);
+  const { history, patch } = launchRecord(worktree).verification as { history: { execution: { files: { verified: boolean; cases: unknown[] }[] } }; patch: string };
+  assert.match(patch, /import .*limit/);
+  assert.equal(history.execution.files[0].verified, false);
+  assert.deepEqual(history.execution.files[0].cases, []);
+});
+
 test("an unexplained failed rerun cannot be waived by a clean comparison", () => {
   const { start, resume, roles } = setup({
     verify: [
@@ -299,8 +322,19 @@ test("an unexplained failed rerun cannot be waived by a clean comparison", () =>
   });
   const stopped = assertStopped(start(), "verification-technical", "report");
   assert.match(String(stopped.detail), /missing fixture/);
-  assert.match(String(assertStopped(resume(), "verification-technical", "report").detail), /missing fixture/);
-  assert.deepEqual(roles(), ["verify", "compare", "verify"]);
+  for (const result of [resume(), resume()]) {
+    const stop = assertStopped(result, "verification-technical", "report");
+    assert.match(String(stop.detail), /recheck is exhausted/);
+    const { execution } = JSON.parse(String(stop.detail));
+    assert.equal(execution.discarded.length, 1);
+    assert.notDeepEqual(execution.files[0].command, execution.discarded[0].command);
+    for (const attempt of [execution.files[0], execution.discarded[0]]) {
+      assert.ok(attempt.command.includes("./gap.test.ts"));
+      assert.equal(attempt.code, 1);
+      assert.match(attempt.output, /missing fixture/);
+    }
+  }
+  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);
 });
 
 test("a pre-test conflict still requires reconsideration when the first comparison finds no objection", () => {
@@ -379,13 +413,14 @@ test("an npm script ignoring the corrected file cannot provide evidence", () => 
       {files:{"check.test.ts":"wrong"},reply:draft("v","known")},
       {files:{"check.test.ts":"corrected"},reply:draft("v2","known")},
     ],
-    compare:[comparison("c",finding("test","boundary",["check.test.ts"])),comparison("c2")],
+    compare:[comparison("c",finding("test","boundary",["check.test.ts"])),{reply:{session_id:"c2",result:JSON.stringify({reason:"base",expectedFailure:"expected",findings:[]})}}],
   });
   writeFileSync(join(f.bin, "npm"), "#!/bin/sh\nexit 0\n",{mode:0o755});
   commitToBase(f,{"package-lock.json":"{}", "package.json":JSON.stringify({scripts:{test:"true"}})});
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
   assertStopped(run(f,(plan.next as {args:string[]}).args),"verification-technical","report");
-  assert.ok(!roles().includes("implement"));
+  assertStopped(run(f, ["resume", worktreeOf(f)]), "verification-technical", "report");
+  assert.deepEqual(roles(), ["verify", "compare", "verify"]);
 });
 
 test("a measured assertion failure on the base can be explained on recheck", () => {

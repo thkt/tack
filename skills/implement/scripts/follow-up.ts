@@ -1,3 +1,4 @@
+import { publicationLine as line, ruleEvidence, type Rule } from "./recurrence.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,12 +42,11 @@ type Plan = {
   evidence: string;
 } & ({ kind: "investigation"; category: "existing" | "dependency" | "large" | "uncertain"; options: string }
   | ({ base: string; tree: string } & (
-    { kind: "design"; round: number; benefit: string } |
+    Rule | { kind: "design"; round: number; benefit: string } |
     { kind: "tests"; verified: Evidence[]; feedback: string; retained: boolean }
   )));
 
 const oid = /^[0-9a-f]{40}$/;
-const line = (value: unknown) => nonEmpty(value) && !/[\r\n]|<!--|file:\/\/|\/Users\/|\/private\/|\/home\//i.test(value);
 
 function inspect(root: string, cli: string, definition: string) {
   const tree = treeHash(root);
@@ -104,6 +104,7 @@ function improvement(root: string, plan: Exclude<Plan, { kind: "investigation" }
   assert(oid.test(plan.base) && oid.test(plan.tree));
   const before = git(["rev-parse", plan.base + "^{tree}"], root);
   assert(before && before !== plan.tree && git(["cat-file", "-t", plan.base], root) === "commit");
+  if (plan.kind === "rule") return ruleEvidence(root, plan);
   if (plan.kind === "design") {
     const prepared = preparedAt(root);
     assert(prepared && !decisionProblem(root, prepared.stored) && line(plan.benefit));

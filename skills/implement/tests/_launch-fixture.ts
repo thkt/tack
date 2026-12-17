@@ -715,12 +715,18 @@ export function fakeRounds(f: Fixture, script: Script): void {
   scriptedClaude(f, `
 if (stdin.startsWith("Map joined checks")) {
   const data = JSON.parse(stdin.split("\\n").at(-1));
+  fs.writeFileSync(logs+"/mapping-input",JSON.stringify(data));
+  if (fs.existsSync(logs+"/interrupt-mapping") && fs.existsSync(logs+"/"+fs.readFileSync(logs+"/interrupt-mapping","utf8")+"-0-stdin") && !fs.existsSync(logs+"/interrupted-once")) {
+    fs.writeFileSync(logs+"/interrupted-once","yes");
+    process.exit(1);
+  }
+  const effective = !data.implementation.includes("export const check = () => {};");
   const targets = data.required.flatMap(path => {
     const source = fs.readFileSync(path, "utf8");
     const names = data.correctedCases?.[path] ?? Array.from(source.matchAll(/(?:test|check)\\(["']([^"']+)/g), m => m[1]);
     return names.map(name => ({path, name, input:"fixture", expected:"fixture", clause:data.body}));
   });
-  process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({targets, findings:[]})}));
+  process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({targets, effective, evidence:"fixture", findings:[]})}));
   process.exit(0);
 }
 if (stdin.startsWith("Resolve test conflict")) {

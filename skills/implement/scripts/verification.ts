@@ -308,6 +308,7 @@ export const currentHandoff = ({ launchPath, launch, stored }: Prepared) => {
   const current = objectOf(readJson(launchPath));
   return current && current.base === launch.base && current.issue_digest === launch.issue_digest &&
     current.agreement_generation === stored.agreement_generation &&
+    JSON.stringify(current.pending_turn) === JSON.stringify(stored.pending_turn) &&
     JSON.stringify(current.pending_reread) === JSON.stringify(stored.pending_reread) &&
     JSON.stringify(current.verification) === JSON.stringify(stored.verification) ? current : null;
 };
@@ -543,7 +544,7 @@ export const joinTests = (prepared: Prepared, session: unknown, inspect = false)
   if (inspect) {
     const receipt = objectOf(stored.integration);
     if (!receipt || receipt.tree !== treeHash(gate.root) || receipt.session !== session || receipt.generation !== stored.agreement_generation ||
-        receipt.seal !== record.seal || receipt.passed !== true || !nonEmpty(receipt.dir) ||
+        receipt.seal !== record.seal || !nonEmpty(receipt.evidence) || receipt.passed !== true || !nonEmpty(receipt.dir) ||
         JSON.stringify(readJson(join(receipt.dir, ".git", "integration.json"), null)) !== JSON.stringify(receipt))
       return { reason: "check-unverified", detail: "No successful joined execution for this tree and agreement." };
   }

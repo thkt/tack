@@ -7,11 +7,11 @@ import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify, joinTests } from "../scripts/verification.ts";
 import { investigationMarker } from "../../_lib/issue.ts";
-import { sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, SCOPE_LINE, type Script, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import { REJECTED, REPAIRED, judging, allStates, type Turn, sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, SCOPE_LINE, type Script, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
-const setup = (script: Script, check = false, body = ISSUE_REPLY.body) => {
+const setup = (script: Script, check = false, body = ISSUE_REPLY.body, baseFiles?: Record<string,string>) => {
   const f = fixture();
   const { title } = ISSUE_REPLY;
   fakeGh(f, { ...ISSUE_REPLY, body, comments: [{ body: investigationMarker(title, body) + "\nwrong hypothesis" }] });
@@ -25,6 +25,7 @@ exec '${process.execPath}' "$@"
     "value.ts": "export const allowed = (n:number) => n < 10;",
     "implementation.test.ts": 'import {test,expect} from "bun:test"; import {allowed} from "./value"; test("below",()=>expect(allowed(9)).toBe(true));',
   });
+  if (baseFiles) commitToBase(f, baseFiles);
   fakeRounds(f, { ...CLEAN_REVIEWS, implement: [IMPLEMENTED], ...script });
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
   const worktree = worktreeOf(f);
@@ -107,7 +108,7 @@ test("verification catches a missed boundary before either review, then checks t
   writeFileSync(join(worktree, "value.ts"), "export const allowed = (n:number) => n <= 10;");
   fakeRounds(f, { continue: [{}, IMPLEMENTED], ...CLEAN_REVIEWS });
   assertSucceeded(run(f, ["resume", worktree]));
-  assert.deepEqual((launchRecord(worktree).checks as { outcome: string }[]).map(row => row.outcome), ["failed", "passed"]);
+  assert.deepEqual((launchRecord(worktree).checks as { outcome: string }[]).map(row => row.outcome), ["passed"]);
   assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
   writeFileSync(join(worktree, "package.json"), "{}");
   git(worktree, "commit", "-am", "remove check", "--amend");
@@ -1252,5 +1253,157 @@ test("a joined assertion returns to implementation even without a project check 
   assert.equal(read("limit.test.ts"), boundary);
   assert.deepEqual(roles().slice(0, 4), ["verify", "compare", "implement", "continue"]);
   assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
-  assert.deepEqual((launchRecord(worktree).checks as { outcome:string }[]).map(c => c.outcome), ["failed", "passed"]);
+  assert.equal(launchRecord(worktree).checks, undefined);
+});
+
+test("original branch cannot disappear from a resolution accepted by the mapper", () => {
+  const { start, roles } = setup({
+    implement: [{ ...IMPLEMENTED, files: { "result.test.ts": sampleTest("branch") } }],
+    resolve: [{ files: { "result.test.ts": sampleTest("verify 0") } }],
+  });
+  assertStopped(start(), "verification-technical");
+  assert.ok(!roles().includes("self"));
+});
+
+for (const mode of ["skip", "missing", "duplicate", "unchanged"]) {
+  test("original existing case in another file with the same name: " + mode, () => {
+    const { start, roles } = setup({
+      implement: [{ ...IMPLEMENTED, files: { "helper.ts": 'export const mode = "' + mode + '";' } }],
+    }, false, ISSUE_REPLY.body, {
+      "helper.ts": 'export const mode = "base";',
+      "existing & other_test.ts": `import {test} from "bun:test"; import {mode} from "./helper";
+        test("always",()=>{});
+        if(mode!=="missing") (mode==="skip"?test.skip:test)("verify 0",()=>{});
+        if(mode==="duplicate") test("verify 0",()=>{});`,
+    });
+    if (mode === "unchanged") assertSucceeded(start());
+    else {
+      assertStopped(start(), "verification-technical");
+      assert.ok(!roles().includes("independent"));
+    }
+  });
+}
+
+for (const disabled of [true, false]) {
+  test("mapper must assess helper behavior from both original runs, disabled=" + disabled, () => {
+    const { start, roles, f } = setup({
+      verify: [{ files: { "limit.test.ts": 'import {test} from "bun:test";import {check} from "./helper";import {limit} from "./value";test("limit",()=>check(limit));' }, reply: verified }],
+      implement: [{ ...IMPLEMENTED, files: disabled ? { "helper.ts": "export const check = () => {};" } : { "value.ts": "export const limit = 10;" } }],
+    }, false, "limit must be 10", {
+      "helper.ts": 'import {expect} from "bun:test";export const check = n => expect(n).toBe(10);',
+      "value.ts": "export const limit = 9;",
+    });
+    if (disabled) {
+      assertStopped(start(), "verification-conflict");
+      assert.ok(!roles().includes("self"));
+    } else assertSucceeded(start());
+    const data = JSON.parse(readFileSync(join(f.logs, "mapping-input"), "utf8"));
+    assert.equal(data.runs.independent[0].cases[0].failed, true);
+    assert.equal(data.runs.joined[0].cases[0].failed, false);
+    assert.match(data.implementation, disabled ? /helper.ts/ : /value.ts/);
+  });
+}
+
+test("continue resumes integration without repeating work or resolving the same conflict", () => {
+  const path = "result.test.ts";
+  const original = sampleTest("branch");
+  const independent = boundary;
+  const { start, resume, f, roles, worktree } = setup({
+    verify: [{files:{[path]:independent}, reply:verified}],
+    implement: [{...IMPLEMENTED,files:{[path]:original,"value.ts":"export const limit = 9;"}}],
+    resolve: [{files:{[path]:independent + '\ntest("branch",()=>{});'}}],
+    continue: [{...IMPLEMENTED,files:{"value.ts":limitSource}}],
+  });
+  writeFileSync(join(f.logs, "interrupt-mapping"), "continue");
+  assertStopped(start(), "verification-failed");
+  assert.ok(launchRecord(worktree).pending_turn);
+  fakeRounds(f, CLEAN_REVIEWS);
+  assertSucceeded(resume());
+  assert.equal(roles().filter(r=>r==="continue").length, 1);
+  assert.equal(launchRecord(worktree).pending_turn, undefined);
+});
+
+test("repair resumes its pending integration before the next review", () => {
+  const { start, resume, f, roles, worktree } = setup({
+    self: [REJECTED.self as Turn, {reply:judging("self-2",allStates("fixed"))}],
+    independent: [REJECTED.independent as Turn, {reply:judging("ind-2",allStates("fixed"))}],
+    repair: [REPAIRED],
+  });
+  writeFileSync(join(f.logs, "interrupt-mapping"), "repair");
+  assertStopped(start(), "verification-failed");
+  assert.ok(launchRecord(worktree).pending_turn);
+  assertSucceeded(resume());
+  assert.equal(roles().filter(r=>r==="repair").length, 1);
+  assert.equal((launchRecord(worktree).repairs as unknown[]).length, 1);
+  assert.equal(launchRecord(worktree).pending_turn, undefined);
+});
+
+test("a resolved copy survives interruption before mapping without requesting another solution", () => {
+  const path = "result.test.ts";
+  const original = sampleTest("branch");
+  const merged = original + 'test("verify 0",()=>{});';
+  const { start, resume, f, read } = setup({
+    implement: [{...IMPLEMENTED,files:{[path]:original}}],
+    resolve: [{files:{[path]:merged}}],
+  });
+  writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
+  assertStopped(start(), "verification-failed");
+  assert.equal(read(path), original);
+  fakeRounds(f, CLEAN_REVIEWS);
+  assertSucceeded(resume());
+  assert.equal(read(path), merged);
+});
+
+test("removing the required project command during repair cannot turn a join into check evidence", () => {
+  const { start, roles, worktree } = setup({
+    verify: [{acceptance:true,reply:verified}],
+    continue: [{...IMPLEMENTED,files:{"value.ts":limitSource,"package.json":"{}"}}],
+  }, true);
+  assertStopped(start(), "check-unverified");
+  assert.equal(launchRecord(worktree).checks, undefined);
+  assert.ok(!roles().includes("independent"));
+});
+
+test("a replaced commit gets a standalone integration without rerunning implementation", () => {
+  const { start, resume, worktree, roles } = setup({
+    self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
+    independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
+  });
+  assertSucceeded(start());
+  const previous = launchRecord(worktree).integration;
+  writeFileSync(join(worktree, "CHANGE.md"), "replacement\n");
+  git(worktree, "commit", "--amend", "-am", "replacement");
+  const result = assertSucceeded(resume());
+  assert.equal((result.steps as {action:string}[])[0].action, "integrate");
+  assert.notDeepEqual(launchRecord(worktree).integration, previous);
+  assert.equal(roles().filter(r => r === "implement").length, 1);
+});
+
+test("JUnit file, suite and escaped case name distinguish otherwise identical observations", () => {
+  const { start, worktree } = setup({}, false, ISSUE_REPLY.body, {
+    "existing & other_test.ts": 'import {describe,test} from "bun:test";for(const suite of ["left","right"])describe(suite,()=>test("a & b\\nline",()=>{}));',
+  });
+  assertSucceeded(start());
+  const record = launchRecord(worktree).integration as {files:{path:string;cases:{suite:string;name:string}[]}[]};
+  const cases = record.files.find(f=>f.path==="existing & other_test.ts")!.cases;
+  assert.deepEqual(cases.map(c=>[c.suite,c.name]), [["left","a & b\nline"],["right","a & b\nline"]]);
+});
+
+test("interruption just after applying the resolution does not apply it twice", () => {
+  const path = "result.test.ts";
+  const original = sampleTest("branch");
+  const merged = original + 'test("verify 0",()=>{});';
+  const { start, resume, f, worktree, read } = setup({
+    implement: [{ ...IMPLEMENTED, files: { [path]: original } }],
+    resolve: [{ files: { [path]: merged } }],
+  });
+  const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+  interceptGit(f, `if [ "$1" = apply ] && [ "$3" = - ] && [ "$PWD" = '${worktree}' ]; then '${real}' "$@" && exit 1; fi`);
+  assertStopped(start(), "verification-failed");
+  assert.equal(read(path), merged);
+  assert.equal(launchRecord(worktree).integration, undefined);
+  interceptGit(f, "");
+  fakeRounds(f, CLEAN_REVIEWS);
+  assertSucceeded(resume());
+  assert.equal(read(path), merged);
 });

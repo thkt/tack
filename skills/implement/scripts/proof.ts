@@ -97,13 +97,15 @@ const isWritableAt = (root: string, path: string): boolean => {
 
 const TESTCASE = /<testcase((?:\s+[\w:-]+="[^"]*")*)\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g;
 
-const xmlText = (value: string) => value.replaceAll("&quot;", '"').replaceAll("&apos;", "'")
+const xmlText = (value: string) => value.replaceAll("&#10;", "\n").replaceAll("&#13;", "\r").replaceAll("&#9;", "\t")
+  .replaceAll("&quot;", '"').replaceAll("&apos;", "'")
   .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
-export const testcasesOf = (xml: string, path?: string) =>
+export const testcasesOf = (xml: string, path?: string, details = false) =>
   Array.from(xml.matchAll(TESTCASE))
     .filter(found => !path || xmlText(/ file="([^"]*)"/.exec(found[1])?.[1] ?? "") === path)
     .map(found => ({
+      ...(details && { suite: xmlText(/ classname="([^"]*)"/.exec(found[1])?.[1] ?? ""), assertions: / assertions="([0-9]+)"/.exec(found[1])?.[1] }),
       name: xmlText(/ name="([^"]*)"/.exec(found[1])?.[1] ?? ""),
       ...(/<error[\s/>]/.test(found[2] ?? "") && { error: true }),
       skipped: /<skipped[\s/>]/.test(found[2] ?? ""),

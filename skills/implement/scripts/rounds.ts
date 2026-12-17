@@ -62,8 +62,12 @@ interface Settled {
 }
 
 const settleTurn = async (
-  worktree: string, { gate, stored, launch }: Prepared, title: string, action: "implement" | ResumedRound["action"],
+  worktree: string, { gate, stored, launch }: Prepared, title: string, action: "implement" | "integrate" | ResumedRound["action"],
 ): Promise<Settled> => {
+  const joined = failedCheckOf(stored);
+  if (joined?.joined) {
+    return { checks: {}, problem: { reason: "check-failed", detail: joined.log_tail, next: resumeWith(worktree) } };
+  }
   const check = await checkTurn(worktree, gate.root, stored);
   if (check?.outcome === "failed") check.action = action;
   const checks = check === null ? {} : { checks: [...listOf(stored, "checks"), check] };
@@ -224,9 +228,9 @@ const verifyBeforeWork = async (prepared: Prepared, call: ChildCall, body: strin
   return issueChange(prepared.launch, prepared.gate.root) ?? problem;
 };
 
-const integrate = (prepared: Prepared, session: unknown, call: ChildCall) =>
+const integrate = (prepared: Prepared, session: unknown, call: ChildCall, action = "implement") =>
   integrateCopy(prepared, session, verificationTurn(prepared, call),
-    () => issueChange(prepared.launch, prepared.gate.root));
+    () => issueChange(prepared.launch, prepared.gate.root), action);
 
 const comparisonOf = async ({ gate, stored, launch }: Prepared, tree: string | null) => {
   const paths = objectOf(stored.verification)?.paths;
@@ -700,7 +704,7 @@ const resumeRound = async (
   const baseline = baselineOf(stored, implemented);
   const key = `${action}s`;
   const earlier = listOf(stored, key);
-  const pending = action === "reread" ? objectOf(stored.pending_reread) : null;
+  const pending = objectOf(action === "reread" ? stored.pending_reread : stored.pending_turn);
   const saved = pending && pending.base === launch.base && pending.issue_digest === launch.issue_digest &&
     pending.agreement_generation === stored.agreement_generation && pending.implemented === implemented
     ? objectOf(pending.reply) : null;
@@ -712,17 +716,18 @@ const resumeRound = async (
     const replied = sessionReplyOf(await resumeImplementing(call, prompt, implemented, launchPath, { action, round: earlier.length + 1 }));
     if (typeof replied === "string") return stopped(action, { reason: "child-failed", detail: replied });
     reply = sinceBaseline(call.provider, replied, baseline);
-    if (action === "reread" && stored.verification) {
+    if (stored.verification) {
       const current = currentHandoff(prepared);
-      if (!current) return stopped(action, { reason: "verification-failed", detail: "Verification handoff changed during reread." });
-      const pending_reread = { base: launch.base, issue_digest: launch.issue_digest, agreement_generation: stored.agreement_generation, implemented, before, reply };
-      writeLaunch(launchPath, { ...current, pending_reread });
-      Object.assign(stored, current, { pending_reread });
+      if (!current) return stopped(action, { reason: "verification-failed", detail: "Verification handoff changed during work." });
+      const pendingKey = action === "reread" ? "pending_reread" : "pending_turn";
+      const turn = { round, base: launch.base, issue_digest: launch.issue_digest, agreement_generation: stored.agreement_generation, implemented, before, reply };
+      writeLaunch(launchPath, { ...current, [pendingKey]: turn });
+      Object.assign(stored, current, { [pendingKey]: turn });
     }
   }
 
   if (stored.verification) {
-    const conflict = await integrate(prepared, reply.session_id, call);
+    const conflict = await integrate(prepared, reply.session_id, call, action);
     if (conflict) return stopped(action, conflict);
   }
   const { checks, problem } = await settleTurn(call.worktree, prepared, title, action);
@@ -745,9 +750,23 @@ const resumeRound = async (
     at: new Date().toISOString(),
   };
   const recorded = action !== "reread" || problem === null || problem.reason === "check-failed";
-  writeLaunch(launchPath, { ...stored, ...(action === "reread" && recorded ? { ...await comparisonOf(prepared, tree), pending_reread: undefined } : {}), ...checks, ...latestThreadUsage(launchPath), ...(recorded ? { [key]: [...earlier, entry] } : {}) });
+  writeLaunch(launchPath, { ...stored, pending_turn: undefined, ...(action === "reread" && recorded ? { ...await comparisonOf(prepared, tree), pending_reread: undefined } : {}), ...checks, ...latestThreadUsage(launchPath), ...(recorded ? { [key]: [...earlier, entry] } : {}) });
   const shown = { ...record, ...shownOf(call.provider, reply) };
   return problem ? stopped(action, problem, shown) : { action, ok: true, ...shown };
+};
+
+const pendingRound = ({ stored, launch }: Prepared) => {
+  const pending = objectOf(stored.pending_turn);
+  const round = objectOf(pending?.round);
+  if (!pending || !round || !stored.verification || pending.base !== launch.base || pending.issue_digest !== launch.issue_digest ||
+      pending.agreement_generation !== stored.agreement_generation || pending.implemented !== objectOf(stored.implement)?.session_id ||
+      !nonEmpty(objectOf(pending.reply)?.session_id)) return null;
+  return round.action === "repair" || round.action === "continue" ? round as ResumedRound : null;
+};
+
+const finishPending = (prepared: Implemented, round: ResumedRound) => {
+  const issue = agreedTextOf(prepared.launch, prepared.gate.root);
+  return "reason" in issue ? stopped(round.action, issue) : resumeRound(prepared, "", null, issue.title, round);
 };
 
 export const repair = async (call: WorktreeCall): Promise<Result> => {
@@ -756,6 +775,8 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
 
   const prepared = childAt(call);
   if ("reason" in prepared) return stop(prepared);
+  const pending = pendingRound(prepared);
+  if (pending) return finishPending(prepared, pending);
   const { gate, stored, launch } = prepared;
   if (listOf(stored, "reviews").length === 0) return stop({ reason: "not-reviewed", next: resumeWith(worktree), detail: `launch.json of ${worktree} has no review record.` });
   const last = currentReviewOf(stored);
@@ -823,6 +844,8 @@ export const continueWork = async (call: WorktreeCall, source: "direct" | "run" 
 
   const prepared = childAt(call);
   if ("reason" in prepared) return stop(prepared);
+  const pending = pendingRound(prepared);
+  if (pending) return finishPending(prepared, pending);
   const { gate, stored, launch } = prepared;
   const state = restack(worktree, stored, launch);
   if ("reason" in state) return stop(state);
@@ -859,8 +882,24 @@ export const continueWork = async (call: WorktreeCall, source: "direct" | "run" 
   return resumeRound(prepared, prompt, before, issueText.title, { action: "continue", failed: unrepaired ?? undefined });
 };
 
+const rejoin = async (call: WorktreeCall): Promise<Result> => {
+  const prepared = childAt(call);
+  if ("reason" in prepared) return stopped("integrate", prepared);
+  const { gate, launch, launchPath, implemented, child } = prepared;
+  const issue = agreedTextOf(launch, gate.root);
+  if ("reason" in issue) return stopped("integrate", issue);
+  const failure = await integrate(prepared, implemented, child, "integrate");
+  if (failure) return stopped("integrate", failure);
+  const { checks, problem } = await settleTurn(gate.root, prepared, issue.title, "integrate");
+  const current = currentHandoff(prepared);
+  if (!current) return stopped("integrate", { reason: "verification-failed", detail: "Handoff changed during checks." });
+  writeLaunch(launchPath, { ...current, ...checks });
+  return problem ? stopped("integrate", problem) : { action: "integrate", ok: true };
+};
+
 const resumedFields = ["round", "changed", "cost_usd", "usage", "duration_ms"];
 const stepsByAction = {
+  integrate: { run: rejoin, fields: [], advanceOn: ["check-failed"] },
   implement: { run: implement, fields: ["cost_usd", "usage", "duration_ms", "resumed"], advanceOn: ["check-failed"] },
   reread: { run: reread, fields: resumedFields, advanceOn: ["check-failed"] },
   repair: { run: repair, fields: resumedFields, advanceOn: ["check-failed"] },
@@ -1051,6 +1090,8 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
   if (problem) return { kind: "stop", ...problem };
   if (implementStateOf(stored) !== "finished") return { kind: "call", action: "implement" };
   if (readDigestOf(stored) !== launch.issue_digest) return { kind: "call", action: "reread" };
+  const turn = pendingRound(prepared);
+  if (turn) return { kind: "call", action: turn.action };
   const current = currentReviewOf(stored);
   const repairing = !!repairAnswering(stored, current?.round);
   const failed = failedCheckOf(stored);
@@ -1059,6 +1100,11 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
       return { kind: "stop", ...checkFailure(worktree, failed) };
     }
     return { kind: "call", action: "continue" };
+  }
+  if (stored.verification && worktreeStateOf(worktree, stored, launch).done) {
+    const receipt = objectOf(stored.integration);
+    if (!receipt?.evidence || receipt.tree !== treeHash(gate.root) || receipt.generation !== stored.agreement_generation ||
+        receipt.seal !== objectOf(stored.verification)?.seal) return { kind: "call", action: "integrate" };
   }
   const pending = current?.issue_digest === launch.issue_digest ? pendingProblem(current.pending) : null;
   const pendingTree = pending ? treeHash(gate.root) : null;

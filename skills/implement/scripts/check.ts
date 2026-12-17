@@ -2,7 +2,7 @@
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
 import { treeHash } from "../../_lib/gate_record.ts";
 import { logTailOf, runInGroup } from "./capture.ts";
-import { recoverWith, resumeWith, lastOf, listOf, nonEmpty, type Problem } from "./launch-state.ts";
+import { recoverWith, resumeWith, objectOf, lastOf, listOf, nonEmpty, type Problem } from "./launch-state.ts";
 
 const CHECK_TIMEOUT_MS = 600_000;
 
@@ -45,8 +45,16 @@ const runCheck = async (command: string[], worktree: string, tree: string | null
 };
 
 export const checkTurn = async (worktree: string, root: string, stored: Record<string, unknown>): Promise<CheckRecord | null> => {
+  const integration = objectOf(stored.integration);
+  if (stored.verification && integration?.outcome === "repair" && integration.tree === treeHash(root))
+    return { joined: true, tree: integration.tree, n: listOf(stored, "checks").length + 1, outcome: "failed", exit_code: 1,
+      log_tail: "Fix the implementation. Preserve verified expectations. " + JSON.stringify(integration.files) };
   const command = checkCommandOf(worktree);
-  if (command === null) return null;
+  if (command === null) {
+    if (stored.verification && failedCheckOf(stored)?.joined && integration?.passed && integration.tree === treeHash(root))
+      return { joined: true, tree: integration.tree, n: listOf(stored, "checks").length + 1, outcome: "passed", exit_code: 0, log_tail: "" };
+    return null;
+  }
   const tree = treeHash(root);
   if (passedCheckFor(lastOf(stored, "checks"), tree)) return null;
   return runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);

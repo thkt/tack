@@ -4,6 +4,7 @@ import { prepareEvaluation } from "./evaluation.ts";
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { checkDetailsOf } from "../../_lib/repository.ts";
+import { integrateCopy } from "./integration.ts";
 import { compareTests } from "./compare-tests.ts";
 import { currentHandoff, joinTests, pendingVerification, reservedTests, verify } from "./verification.ts";
 import { randomUUID } from "node:crypto";
@@ -212,17 +213,20 @@ const implementingRun = ({ worktree, model, effort }: WorktreeCall) =>
 const resumeImplementing = (call: ChildCall, prompt: string, resume: string, launchPath: string, phase: Phase): Promise<Outcome> =>
   runChild(call.provider, { ...implementingRun(call), prompt, resume }, launchPath, phase);
 
+const verificationTurn = (prepared: Prepared, call: ChildCall) => async (cwd: string, prompt: string) => {
+  const reply = sessionReplyOf(await runChild(call.provider, { ...implementingRun(call), cwd, prompt }, prepared.launchPath, { action: "verification", round: 1 }));
+  return typeof reply === "string" ? reply : { session_id: reply.session_id, result: reply.result };
+};
+
 const verifyBeforeWork = async (prepared: Prepared, call: ChildCall, body: string) => {
   if (prepared.stored.verification === undefined) return null;
-  const problem = await verify(prepared, body, async (cwd, prompt) => {
-    const reply = sessionReplyOf(await runChild(call.provider, { ...implementingRun(call), cwd, prompt }, prepared.launchPath, { action: "verification", round: 1 }));
-    return typeof reply === "string" ? reply : { session_id: reply.session_id, result: reply.result };
-  });
+  const problem = await verify(prepared, body, verificationTurn(prepared, call));
   return issueChange(prepared.launch, prepared.gate.root) ?? problem;
 };
 
-const integrate = (prepared: Prepared, session: unknown) => prepared.stored.verification === undefined ? null :
-  issueChange(prepared.launch, prepared.gate.root) ?? joinTests(prepared, session);
+const integrate = (prepared: Prepared, session: unknown, call: ChildCall) =>
+  integrateCopy(prepared, session, verificationTurn(prepared, call),
+    () => issueChange(prepared.launch, prepared.gate.root));
 
 const comparisonOf = async ({ gate, stored, launch }: Prepared, tree: string | null) => {
   const paths = objectOf(stored.verification)?.paths;
@@ -286,9 +290,10 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   const child = await complete();
   if (typeof child === "string") return stop({ reason: "child-failed", detail: child });
   const { reply } = child;
-  const conflict = integrate(prepared, reply.session_id);
+  const conflict = await integrate(prepared, reply.session_id, call);
   if (conflict) return stop(conflict);
 
+  if (stored.integration) Object.assign(child.base, { integration: stored.integration });
   const { checks, problem: unsettled } = await settleTurn(worktree, { ...prepared, stored: child.base }, issueText.title, "implement");
   const tree = treeHash(gate.root);
   const finished = {
@@ -542,6 +547,10 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const { keys, self: selfReview, independent: independentReview } = reviewPrompts(launch, issueText, { checkPassed, captured, pending: pendingBefore, judged, rechecked, reply });
   const common = { model, effort, cwd: worktree, timeoutMs: CHILD_TIMEOUT_MS, tools: REVIEW_TOOLS };
   const { body } = issueText;
+  if (stored.verification) {
+    const stale = issueChange(launch, worktree) ?? headMoved() ?? treeChanged("verification") ?? joinTests(prepared, implemented, true);
+    if (stale) return stop(stale);
+  }
   const [self, independent] = await Promise.all([
     runReview(
       provider,
@@ -712,8 +721,8 @@ const resumeRound = async (
     }
   }
 
-  if (action === "reread") {
-    const conflict = integrate(prepared, reply.session_id);
+  if (stored.verification) {
+    const conflict = await integrate(prepared, reply.session_id, call);
     if (conflict) return stopped(action, conflict);
   }
   const { checks, problem } = await settleTurn(call.worktree, prepared, title, action);
@@ -834,10 +843,10 @@ export const continueWork = async (call: WorktreeCall, source: "direct" | "run" 
   const before = treeHash(gate.root);
   if (typeof prompt !== "string") {
     const command = checkCommandOf(worktree);
-    if (source === "run" && command === null) return stop(checkFailure(worktree, prompt));
+    if (source === "run" && command === null && !prompt.joined) return stop(checkFailure(worktree, prompt));
     prompt = checkFailedPrompt({
       ...launch,
-      command: command?.join(" ") ?? "check:feedback",
+      command: prompt.joined ? "joined test cases" : command?.join(" ") ?? "check:feedback",
       exitCode: prompt.exit_code,
       logTail: prompt.log_tail,
     });
@@ -1046,7 +1055,7 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
   const repairing = !!repairAnswering(stored, current?.round);
   const failed = failedCheckOf(stored);
   if (failed !== null) {
-    if (running && (failed.action === "continue" || checkCommandOf(worktree) === null)) {
+    if (running && (failed.action === "continue" || (!failed.joined && checkCommandOf(worktree) === null))) {
       return { kind: "stop", ...checkFailure(worktree, failed) };
     }
     return { kind: "call", action: "continue" };

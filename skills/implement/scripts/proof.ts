@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { runnerOf } from "../../_lib/repository.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync } from "node:fs";
@@ -73,8 +74,7 @@ export const isProofPath = (path: string): boolean => {
   );
 };
 
-const usesBun = (root: string): boolean => {
-  if (existsSync(join(root, "bun.lock"))) return true;
+const declaresBun = (root: string): boolean => {
   try {
     const manifest: unknown = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     const manager = (manifest as { packageManager?: unknown } | null)?.packageManager;
@@ -128,10 +128,11 @@ const assertionFailures = (cases: string[], path: string): AssertionFailure[] =>
 });
 
 const judgeTest = async (work: string, root: string, path: string, content: string): Promise<Judgment> => {
-  if (!usesBun(root)) return unrunnable("not-bun", "");
+  const runner = runnerOf(root);
+  if (!runner && !declaresBun(root)) return unrunnable("not-bun", "");
   let output = "";
-  if (existsSync(join(root, "bun.lock"))) {
-    const installed = await runGroup(["bun", "install", "--frozen-lockfile", "--ignore-scripts"], root, msFromEnv("LAUNCH_PROOF_INSTALL_TIMEOUT_MS", DEFAULT_INSTALL_TIMEOUT_MS));
+  if (runner) {
+    const installed = await runGroup([runner.file, ...runner.install], root, msFromEnv("LAUNCH_PROOF_INSTALL_TIMEOUT_MS", DEFAULT_INSTALL_TIMEOUT_MS));
     if ("error" in installed) return unrunnable("install", tailOf(installed.error));
     if (installed.timedOut || installed.code !== 0) return unrunnable("install", installed.output);
     output = installed.output;

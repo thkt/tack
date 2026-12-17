@@ -17,6 +17,7 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 | 道具 | 使う skill |
 | --- | --- |
 | `bun` | `scoping`、`implement`、`sweep`、`use-cli-scout` の script |
+| `npm` | `implement` で対象の tree のルートに `package-lock.json` があり `bun.lock` がないとき。レビュー指摘の再現テストは `npm ci --ignore-scripts` で依存を入れ、`bun test` で実行する。Node.js での動作との一致は保証しない |
 | `git` | `scoping`、`implement`、`sweep` |
 | 認証を済ませた `gh` | `scoping`、`implement` |
 | `claude`（Claude Code の CLI） | `implement` を Claude Code から呼ぶとき。`launch.ts` が、実装とレビューの session を `claude` で起動する |

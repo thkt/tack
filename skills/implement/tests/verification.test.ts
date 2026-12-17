@@ -1287,7 +1287,7 @@ for (const mode of ["skip", "missing", "duplicate", "unchanged"]) {
 for (const disabled of [true, false]) {
   test("mapper must assess helper behavior from both original runs, disabled=" + disabled, () => {
     const { start, roles, f } = setup({
-      verify: [{ files: { "limit.test.ts": 'import {test} from "bun:test";import {check} from "./helper";import {limit} from "./value";test("limit",()=>check(limit));' }, reply: verified }],
+      verify: [{ files: { "limit.test.ts": 'import {test,expect} from "bun:test";import {check} from "./helper";import {limit} from "./value";test("limit",()=>{expect(typeof limit).toBe("number");check(limit);});' }, reply: verified }],
       implement: [{ ...IMPLEMENTED, files: disabled ? { "helper.ts": "export const check = () => {};" } : { "value.ts": "export const limit = 10;" } }],
     }, false, "limit must be 10", {
       "helper.ts": 'import {expect} from "bun:test";export const check = n => expect(n).toBe(10);',
@@ -1510,7 +1510,7 @@ test("joined execution preserves original cases when a new import blocked the en
   assert.ok(!roles().includes("self"));
 });
 
-for (const mode of ["delete", "rename", "skip", "drop", "swap", "noop", "merge", "alias", "lost suite", "keep"]) {
+for (const mode of ["delete", "rename", "skip", "drop", "swap", "noop", "failing noop", "merge", "alias", "lost suite", "keep"]) {
   test("deferred correction inventory " + mode, () => {
     const path = "combined.test.ts";
     const keep = 'import {test,describe,expect} from "bun:test"; test("keep",()=>expect(1).toBe(1));\n';
@@ -1522,14 +1522,15 @@ for (const mode of ["delete", "rename", "skip", "drop", "swap", "noop", "merge",
     const rename = mode === "rename" ? old.replace("unsupported","supported") : "";
     const after = keep + suite + rename + "\n" + (mode === "skip" ? extra.replace('test("limit"', 'test.skip("limit"') : extra);
     const target = {path, name:"unsupported", suite:"", source:old, replacement: mode === "alias" ? {name:"keep", suite:""} : rename ? {name:"supported", suite:""} : null};
-    const conflict = ["drop","swap","noop","merge"].includes(mode);
+    const noop = mode === "noop" || mode === "failing noop";
+    const conflict = noop || ["drop","swap","merge"].includes(mode);
     const branch = 'test("branch",()=>expect(3).toBe(3));';
     const { start, resume, roles, f } = setup({
       verify: [{files:{[path]:before},reply:verified},{files:{[path]:after},reply:draft("v2","limit")}],
       compare: [comparison("c", finding("coverage","limit",[path]), ...(remove ? [{...finding("test","unsupported",[path]),targets:[target]}] : [])),
         {reply:{session_id:"c2",result:JSON.stringify({reason:"new API",expectedFailures:{[path]:"limit missing"},findings:[]})}}],
-      implement:[{...IMPLEMENTED,files:{"value.ts":limitSource,...(conflict ? {[path]:keep + branch} : {})}}],
-      resolve:[{files:{[path]:keep + branch + (mode === "merge" ? extra : mode === "swap" ? 'test("unrelated",()=>{});' : mode === "noop" ? 'test("limit",()=>{});' : "")}}],
+      implement:[{...IMPLEMENTED,files:{"value.ts":mode === "failing noop" ? limitSource.replace("10","9") : limitSource,...(conflict ? {[path]:keep + branch} : {})}}],
+      resolve:[{files:{[path]:keep + branch + (mode === "merge" ? extra : mode === "swap" ? 'test("unrelated",()=>{});' : noop ? 'test("limit",()=>{});' : "")}}],
     },true,"Add a named export limit to value.ts with numeric value 10.");
     assertStopped(start(),"verification-technical");
     if (suite) {

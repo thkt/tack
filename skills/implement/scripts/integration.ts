@@ -64,7 +64,7 @@ const complete = (files: Run[], originals: Run[][]) => {
     (file.code !== 0) === file.cases.some(c => c.failed)) &&
     originals.every(side => [...inventory(side)].every(([key, original]) => {
       const result = joined.get(key);
-      return original && result && (original.failed || result.failed || !Number(original.assertions) || result.assertions !== "0");
+      return original && result && (result.failed || !Number(original.assertions) || result.assertions !== "0");
     }));
 };
 

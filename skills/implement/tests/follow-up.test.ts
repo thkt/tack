@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { prepareFollowUp } from "../scripts/follow-up.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import { fixture, git, launchEnv, REPO_REPLY, useLaunchFixture } from "./_launch-fixture.ts";
@@ -29,6 +29,10 @@ const mode = process.env.MODE;
 const show = value => console.log(JSON.stringify(value));
 const [kind, action] = args;
 if (kind === "repo") show({... ${JSON.stringify(REPO_REPLY)}, ...(mode === "read" && {viewerPermission:"READ"})});
+else if (kind === "pr" && action === "view" && /^\\d+$/.test(args[2])) {
+  const data = JSON.parse(readFileSync(process.env.LOGS + "/history"));
+  show(data[args[2]]);
+} else if (kind === "pr" && action === "list") show([]);
 else if (kind === "api") {
   if (mode === "offline") process.exit(1);
   show([entries.slice(0,1),entries.slice(1)]);
@@ -159,116 +163,168 @@ test("normal mutation evidence identifies a missed key and the exact final test 
   assert.throws(preview);
 });
 
-function recurrence() {
-  const { f, run, entries } = setup();
-  const file = "AGENTS.md";
+function recurrence(existing = false, reverted = false) {
+  const setupResult = setup();
+  const { f } = setupResult;
   const commit = (path: string, value: string) => {
     writeFileSync(join(f.repo, path), value);
     git(f.repo, "add", path);
-    git(f.repo, "commit", "-qm", value);
+    git(f.repo, "commit", "-qm", "change " + path);
     return git(f.repo, "rev-parse", "HEAD");
   };
   const cause = "cleanup masks primary failure";
   const incidents = [11, 12].map(pr => {
     const path = pr + ".ts";
-    const before = { path, revision: commit(path, "try { run() } finally { throw failure }") };
-    const after = { path, revision: commit(path, "try { run() } finally { close() }") };
+    const before = { path, revision: commit(path, "try { run" + pr + "() } finally { throw failure }\n") };
+    const after = { path, revision: commit(path, "try { run" + pr + "() } finally { close() }\n") };
     return { pr, issue: pr + 10, before, after, confirmed: true, cause, correction: "removed throw" };
   });
-  const base = commit(file, "Review");
-  writeFileSync(join(f.repo, file), "Review cleanup");
-  git(f.repo, "add", file);
-  const tree = git(f.repo, "write-tree");
-  const plan = { ...common, kind: "rule" as const, cause, incidents, base, file, tree, feedback: tree,
+  const history = Object.fromEntries(incidents.map(i => [i.pr, {
+    number: i.pr, title: "PR " + i.pr, url: "https://github.com/owner/repo/pull/" + i.pr, mergedAt: "today", baseRefName: "main",
+    closingIssuesReferences: [{ url: "https://github.com/owner/repo/issues/" + i.issue }],
+    mergeCommit: { oid: i.after.revision }, commits: [i.before, i.after].map(v => ({ oid: v.revision })),
+  }]));
+  const saveHistory = () => writeFileSync(join(f.logs, "history"), JSON.stringify(history));
+  saveHistory();
+  commit("package.json", JSON.stringify({ scripts: { "check:feedback": "test -z \"$FAIL_FEEDBACK\"" } }));
+  commit("AGENTS.md", "Allow cleanup by default.");
+  commit("sgconfig.yml", "ruleDirs: [rules]\n");
+  if (existing) commit("old.ts", "try { run() } finally { throw failure }\n");
+  const file = ".oxlintrc.json";
+  if (reverted) git(f.repo, "commit", "--allow-empty", "-qm", "Revert cleanup\n\nThis reverts commit " + incidents[0].after.revision + ".");
+  const base = commit(file, '{"rules":{"no-debugger":"error"}}');
+  git(f.repo, "push", "origin", "HEAD:main");
+  const parent = join(f.root, "parent");
+  git(f.repo, "worktree", "add", "-qb", "parent", parent);
+  const gate = git(parent, "rev-parse", "--git-path", "agent-gate");
+  mkdirSync(gate);
+  const grant = (no_publish: boolean) => writeFileSync(join(gate, "launch.json"), JSON.stringify({
+    repository: common.repository, issue: common.source, branch: "parent", base, base_branch: "main", issue_digest: sha256("issue"), no_publish,
+  }));
+  grant(false);
+  const plan = { ...common, kind: "rule" as const, cause, incidents, base,
     alternative: "adjust existing check", sideEffects: "unusual cleanup", cost: "one scan", unknowns: "runtime errors" };
+  const change = (path: string, content: string) => {
+    mkdirSync(join(f.repo, path, ".."), { recursive: true });
+    writeFileSync(join(f.repo, path), content);
+    git(f.repo, "add", path);
+    return git(f.repo, "write-tree");
+  };
   const rule = "no-unsafe-finally";
-  const example = (source: string, ref: { path: string; revision: string }, hits: number) => ({
-    ...ref, source, rule, command: "oxlint", status: "ok", start: { line: 1, column: 1 }, end: { line: 2, column: 1 },
-    diagnostics: Array.from({ length: hits }, () => ({ rule, path: ref.path, line: 1, column: 25 })),
-  });
-  const prs = incidents.map(i => ({ pr: i.pr, before: example("#" + i.pr, i.before, 1), after: example("#" + i.pr, i.after, 0) }));
-  const valid = [example("自作", { path: "ok.ts", revision: sha256("clearTimeout(timer)") }, 0)];
+  const config = (level: string) => change(file, JSON.stringify({ rules: { "no-debugger": "error", [rule]: level } }));
+  const range = { start: { line: 1, column: 1 }, end: { line: 2, column: 1 } };
+  const prs = incidents.map(i => ({ pr: i.pr, before: { ...i.before, ...range }, after: { ...i.after, ...range } }));
+  const code = "try { run() } finally { clearTimeout(timer) }\n";
+  const valid = [{ path: "ok.ts", code, revision: sha256(code), ...range }];
   const count = { rules: [{ issue: cause, prs: [11, 12] }], candidates: [] };
-  git(f.repo, "restore", "--source=HEAD", "--staged", "--worktree", file);
-  const config = ".oxlintrc.json";
-  writeFileSync(join(f.repo, config), JSON.stringify({ rules: { [rule]: "error" } }));
-  git(f.repo, "add", config);
-  const measured = git(f.repo, "write-tree");
-  const lint = { ...plan, file: config, tree: measured, feedback: measured, method: "lint" as const, severity: "error" as const, count, items: { issue: cause, rule, existing: 0, prs, valid } };
-  return { f, run, entries, plan, lint };
+  const lint = { ...plan, file, tree: config("error"), method: "lint" as const, severity: "error" as const, count, items: { issue: cause, rule, prs, valid } };
+  const invoke = (args: string[], extra = {}) => spawnSync(process.execPath, [join(import.meta.dirname, "../scripts/recurrence.ts"), ...args],
+    { cwd: f.repo, encoding: "utf8", env: launchEnv(f, extra) });
+  const verify = (candidate: Plan, ok: boolean, extra = {}) => {
+    const path = join(f.logs, "candidate");
+    writeFileSync(path, JSON.stringify(candidate));
+    const result = invoke(["verify", path], extra);
+    assert.equal(result.status === 0, ok, result.stderr + result.stdout);
+    if (ok) return prepareFollowUp(f.repo, candidate).body;
+    assert.throws(() => prepareFollowUp(f.repo, candidate));
+    return result.stderr;
+  };
+  const restore = () => git(f.repo, "restore", "--source=HEAD", "--staged", "--worktree", file);
+  return { ...setupResult, plan, lint, verify, invoke, grant, config, change, restore, history, saveHistory };
 }
 
-test("repeated accepted cause requires independent passing evidence per PR and feedback on the proposed tree", () => {
-  const { f, lint } = recurrence();
-  const preview = () => prepareFollowUp(f.repo, lint).body;
-  assert.match(preview(), /既存 0件/);
-  assert.match(prepareFollowUp(f.repo, { ...lint, method: "ast-grep" }).body, /提案/);
-  const { prs, valid } = lint.items;
-  const hit = prs[1].before.diagnostics.pop()!;
-  prs[0].before.diagnostics.push({ ...hit, path: prs[0].before.path, column: 26 });
-  assert.throws(preview, /#12 修正前.*見逃し/);
-  prs[0].before.diagnostics.pop();
-  prs[1].before.diagnostics.push(hit);
-  for (const example of [valid[0], prs[0].after]) {
-    example.diagnostics.push({ ...hit, path: example.path });
-    assert.throws(preview);
-    example.diagnostics.pop();
-  }
-  lint.items.existing = 1;
-  assert.throws(preview);
-  writeFileSync(join(f.repo, lint.file), JSON.stringify({ rules: { [lint.items.rule]: "warn" } }));
-  git(f.repo, "add", lint.file);
-  const tree = git(f.repo, "write-tree");
-  const warning = { ...lint, tree, feedback: tree, severity: "warning" as const };
-  assert.match(prepareFollowUp(f.repo, warning).body, /既存 1件/);
-  const [first, second] = lint.incidents;
-  for (const incidents of [[first], [first, first], [first, { ...second, confirmed: false }], [first, { ...second, cause: "cleanup skipped" }]]) {
-    assert.throws(() => prepareFollowUp(f.repo, { ...warning, incidents }));
-  }
-  assert.throws(() => prepareFollowUp(f.repo, { ...warning, feedback: lint.base }));
-  valid.pop();
-  assert.throws(() => prepareFollowUp(f.repo, warning));
+test("measure proposed Oxlint settings against both fixes, independent control and existing violations", () => {
+  const { lint, verify, config, change, restore, entries } = recurrence(true);
+  assert.match(verify(lint, false), /既存 1件/);
+  verify({ ...lint, tree: change(lint.file, '{"rules":{"no-unsafe-finally":"error"}}') }, false);
+  verify({ ...lint, tree: config("off") }, false);
+  verify({ ...lint, tree: change(lint.file, '{"rules":{"no-debugger":"error","no-alert":"error"}}') }, false);
+  restore();
+  verify({ ...lint, file: "auth.ts", tree: change("auth.ts", "export const auth = false") }, false);
+  assert.equal(entries().length, 1);
 });
 
-test("only a measured improvement with a passing control reaches an isolated Draft", () => {
-  const { f, run, entries, plan } = recurrence();
-  const expected = ["hold", "hold", "allow"];
-  const trial = { model: "codex", prompt: "review three cases", path: plan.file, expected };
-  const before = { session: "a", duration: 100, tokens: 12, decisions: ["allow", "allow", "allow"] };
-  const make = (initial: string[], final: string[]) => {
-    const runs: [typeof before, typeof before] = [{ ...before, decisions: initial }, { ...before, session: "b", decisions: final }];
-    return { ...plan, method: "codex" as const, trial, runs, experiment: sha256(JSON.stringify([plan.base, plan.tree, trial, runs])) };
-  };
-  for (const candidate of [make(expected, expected), make(before.decisions, ["hold", "hold", "hold"]), { ...make(before.decisions, expected), experiment: "" }]) {
-    assert.throws(() => prepareFollowUp(f.repo, candidate));
-  }
-  git(f.repo, "push", "origin", "HEAD:main");
-  assert.deepEqual(run(make(before.decisions, expected)), { status: "draft", issue: 51, pull: 52 });
-  assert.match(entries()[2].body, /cleanup masks primary failure/);
-});
-
-test("collect older merged evidence once and withhold feedback when the check fails or changes the tree", () => {
-  const f = fixture();
-  const run = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "../scripts/recurrence.ts"), ...args],
+test("only a verified warning can publish after checking the original launch in another worktree", () => {
+  const { f, lint, verify, grant, config, run, entries } = recurrence(true);
+  const warning = { ...lint, severity: "warning" as const, tree: config("warn") };
+  verify(warning, false, { FAIL_FEEDBACK: "1" });
+  assert.match(verify(warning, true), /既存 1件/);
+  const { permission, digest } = prepareFollowUp(f.repo, warning);
+  grant(true);
+  const blocked = spawnSync(process.execPath, [join(import.meta.dirname, "../scripts/follow-up.ts"), join(f.logs, "candidate"), permission, digest],
     { cwd: f.repo, encoding: "utf8", env: launchEnv(f) });
-  writeFileSync(join(f.bin, "gh"), `#!${process.execPath}
-const [, , , action, value] = process.argv;
-console.log(JSON.stringify(action === "list" ? [{number: 42}] : {number: Number(value), mergedAt: value === "41" ? "today" : null}));
-`);
-  const history = run("history", "owner/repo", "41", "41", "42");
-  assert.equal(history.status, 0, history.stderr);
-  assert.deepEqual(JSON.parse(history.stdout).pullRequests.map((p: { number: number }) => p.number), [42, 41]);
-  assert.notEqual(run("history", "owner/repo", "40").status, 0);
-  for (const command of ["exit 1", "echo changed > base.txt", "true"]) {
-    writeFileSync(join(f.repo, "package.json"), JSON.stringify({ scripts: { "check:feedback": command } }));
-    const result = run("feedback");
-    if (command === "true") {
-      git(f.repo, "add", "-A");
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(JSON.parse(result.stdout).feedback, git(f.repo, "write-tree"));
-    } else {
-      assert.notEqual(result.status, 0);
-      assert.equal(result.stdout, "");
-    }
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /forbids/);
+  assert.throws(() => prepareFollowUp(f.repo, warning), /forbids/);
+  assert.equal(entries().length, 1);
+  grant(false);
+  assert.deepEqual(run(warning), { status: "draft", issue: 51, pull: 52 });
+  assert.deepEqual(run(warning), { status: "draft", issue: 51, pull: 52 });
+});
+
+test("reject false positives, a missed PR, duplicate corrections, unmerged history and stale settings", () => {
+  const { f, verify, lint, config, history, saveHistory, invoke } = recurrence();
+  const { prs, valid } = lint.items;
+  const good = verify(lint, true);
+  assert.match(good, /既存 0件/);
+  assert.equal(JSON.parse(invoke(["history", "owner/repo", "11", "11", "12"]).stdout).pullRequests.length, 2);
+  const code = "try { clean() } finally { throw error }\n";
+  assert.match(verify({ ...lint, items: { ...lint.items, valid: [{ ...valid[0], code, revision: sha256(code) }] } }, false), /許容例/);
+  assert.match(verify({ ...lint, items: { ...lint.items, prs: [prs[0], { ...prs[1], before: { ...prs[1].before, end: { line: 1, column: 8 } } }] } }, false), /見逃し/);
+  const [first, second] = lint.incidents;
+  for (const incidents of [[first], [first, first], [first, { ...second, confirmed: false }], [first, { ...second, cause: "other" }]]) {
+    verify({ ...lint, incidents }, false);
   }
+  history[12].mergeCommit = { oid: git(f.repo, "commit-tree", lint.tree, "-p", lint.base, "-m", "not merged") };
+  saveHistory();
+  verify({ ...lint, alternative: "not on main" }, false);
+  history[12].commits = history[11].commits;
+  history[12].mergeCommit = history[11].mergeCommit;
+  saveHistory();
+  assert.match(verify({ ...lint, incidents: [first, { ...second, before: first.before, after: first.after }] }, false), /Duplicate correction/);
+  history[12].mergedAt = "";
+  saveHistory();
+  verify({ ...lint, alternative: "new comparison" }, false);
+  assert.throws(() => prepareFollowUp(f.repo, { ...lint, tree: config("off") }));
+});
+
+test("reverted evidence is reported and excluded even when other edits remain", () => {
+  const { invoke, verify, lint } = recurrence(false, true);
+  const history = JSON.parse(invoke(["history", "owner/repo", "11", "12"]).stdout);
+  assert.deepEqual(history.reverts.map((r: { pullRequests: number[] }) => r.pullRequests), [[11]]);
+  assert.match(verify(lint, false), /Reverted PR/);
+});
+
+test("registered ast-grep rule executes on real TypeScript examples", () => {
+  const { lint, restore, verify, change } = recurrence();
+  restore();
+  const file = "rules/cleanup.yml";
+  const content = "id: cleanup\nlanguage: TypeScript\nseverity: error\nmessage: unsafe\nrule:\n  kind: throw_statement\n";
+  const candidate = { ...lint, file, method: "ast-grep" as const, items: { ...lint.items, rule: "cleanup" }, tree: change(file, content) };
+  assert.match(verify(candidate, true), /提案/);
+  verify({ ...candidate, tree: change(file, content.replace("throw_statement", "call_expression")) }, false);
+});
+
+test("handwritten sessions cannot replace a comparison using the target's AGENTS.md", () => {
+  const { f, plan, restore, verify, change } = recurrence();
+  restore();
+  const file = "AGENTS.md";
+  const tree = change(file, "Hold throwing cleanup.");
+  const trial = { model: "codex", prompt: "review three cases", path: file, expected: ["hold", "hold", "allow"] };
+  const candidate = { ...plan, file, tree, method: "codex" as const, trial };
+  const runs = [{ session: "a", duration: 10, tokens: 12, decisions: ["allow", "allow", "allow"] },
+    { session: "b", duration: 10, tokens: 12, decisions: trial.expected }];
+  const forged = { ...candidate, runs, experiment: sha256(JSON.stringify([plan.base, tree, trial, runs])) };
+  assert.throws(() => prepareFollowUp(f.repo, forged));
+  writeFileSync(join(f.bin, "codex"), `#!${process.execPath}
+const {readFileSync} = require("node:fs");
+if (readFileSync(0,"utf8").trim() !== "review three cases") process.exit(1);
+const after = readFileSync("AGENTS.md","utf8").startsWith("Hold");
+const run = ${JSON.stringify(runs)}[Number(after)];
+for (const event of [{type:"thread.started",thread_id:run.session},{type:"item.completed",item:{type:"agent_message",text:JSON.stringify({decisions:run.decisions})}},{type:"turn.completed",usage:{output_tokens:12}}]) console.log(JSON.stringify(event));
+`, { mode: 0o755 });
+  assert.match(verify(candidate, true), /output tokens/);
+  assert.throws(() => prepareFollowUp(f.repo, { ...candidate, trial: { ...trial, prompt: "other" } }));
+  assert.throws(() => prepareFollowUp(f.repo, forged));
+  verify(candidate, false, { FAIL_FEEDBACK: "1" });
 });

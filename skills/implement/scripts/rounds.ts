@@ -14,7 +14,7 @@ import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts"
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
-import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
+import { type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { approved, attempted, applyTrial, candidates, disagreement, trialRoute, sealedTrial, touchesTargets, type Trial } from "./improvements.ts";
 import { optionalRepairPrompt, trialPrompt, trialSchema, publicationSchema, publicationPrompt, evaluationPrompt, evaluationSchema, capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkRecordProblem, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
@@ -29,7 +29,7 @@ import { reviewHistory, agreementPeriod, previousMatches, tracked, groupOf, conf
 
 const CHILD_TIMEOUT_MS = 3_600_000;
 
-const agreedTextOf = (launch: Launch, worktree: string, purpose?: "start" | "inspect"): IssueText | Problem => {
+const agreedTextOf = (launch: Launch, worktree: string, purpose?: "start" | "inspect" | DesignInspection): IssueText | Problem => {
   const agreed = agreedIssueOf(launch, worktree, purpose);
   if (!("found" in agreed)) return agreed;
   const { title, body, comments } = agreed.found;
@@ -83,7 +83,7 @@ const settleTurn = async (
   return { checks, problem: "reason" in state ? state : notDoneOf(worktree, state, action !== "continue") };
 };
 
-const issueChange = (launch: Launch, worktree: string, purpose?: "inspect"): Problem | null => {
+const issueChange = (launch: Launch, worktree: string, purpose?: "inspect" | DesignInspection): Problem | null => {
   const agreed = agreedTextOf(launch, worktree, purpose);
   return "reason" in agreed ? agreed : null;
 };
@@ -837,7 +837,7 @@ const improve = async (prepared: Implemented, issue: IssueText, trial: Trial, fr
         const compare = async () => {
           const reviews = await assess();
           const finding = disagreement(reviews) ?? (trial.initial && reviews.some(v => typeof v === "string") ? disagreement(trial.initial) : undefined);
-          const route = trialRoute(!!finding, !!trial.initial, approved(reviews[0], performance), approved(reviews[1], performance));
+          const route = trialRoute(!!finding, !!trial.initial, approved(reviews[0], performance), approved(reviews[1], performance), trial.separate);
           return { reviews, finding, route };
         };
         let comparison = await compare();
@@ -850,11 +850,11 @@ const improve = async (prepared: Implemented, issue: IssueText, trial: Trial, fr
         const { route, finding } = comparison;
         if (route === "stop" && finding) trial.pending = { key: "trial-" + String(trial.review_round), problem: finding.problem,
           condition: finding.condition, question: "Does the agreed behavior permit this change for " + finding.condition + "?" };
-        if (route !== "keep" || treeHash(dir) !== after)
+        if ((route !== "keep" && route !== "separate") || treeHash(dir) !== after)
           trial.reason = "The two reviews did not confirm the same improvement and preserved behavior.";
       }
     }
-    trial.decision = trial.reason ? "skip" : "keep";
+    trial.decision = trial.reason ? "skip" : trial.separate ? "separate" : "keep";
     if (!save()) return stop("Review history changed during repair.");
     if (!trial.reply) return stopped("repair", { reason: "child-failed", detail: String(trial.reason), next: resumeWith(gate.root) });
   }
@@ -904,6 +904,7 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
   if ("reason" in issueText) return stop(issueText);
 
   if (!required.length && before) return improve(prepared, issueText, {
+    separate: process.env.TACK_SEPARATE === targets.map(t => t.key).join(","),
     before, targets, issue_digest: launch.issue_digest, generation: stored.agreement_generation, review_round: last.round,
     dir: mkdtempSync(join(gate.dir, "improvement-")),
   }, true);
@@ -1193,7 +1194,7 @@ export const recordProblem = (worktree: string, stored: Record<string, unknown>)
   return checkRecordProblem(stored);
 };
 
-export const nextOf = (worktree: string, prepared: Prepared | null, running = false, inspect = !running): Next => {
+export const nextOf = (worktree: string, prepared: Prepared | null, running = false, inspect: boolean | DesignInspection = !running): Next => {
   if (prepared === null) return { kind: "stop", ...notPrepared(worktree) };
   const { gate, stored, launch } = prepared;
   const problem = recordProblem(gate.root, stored);
@@ -1238,7 +1239,7 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
   const capture = captureStateOf(prepared, tree);
   if (!running && capture.decision === "execute" && capture.invalid) return { kind: "stop", reason: "invalid-capture", next: resumeWith(worktree, "媒体を確認し、原因解消後に撮り直して再レビューする。"), detail: capture.invalid };
   if (capture.decision === "execute" || (capture.decision === "reused" && capture.passed.n !== current.capture)) return reviewOrContinue(worktree, prepared, tree, capture);
-  const changed = issueChange(launch, worktree, inspect ? "inspect" : undefined);
+  const changed = issueChange(launch, worktree, typeof inspect === "object" ? inspect : inspect ? "inspect" : undefined);
   if (changed) return { kind: "stop", ...changed };
   if (launch.check_required && !checkEvidenceOf(stored).review_check) {
     return { kind: "stop", reason: "check-unverified", detail: "No passing local check for the reviewed tree." };

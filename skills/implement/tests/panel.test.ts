@@ -2,7 +2,7 @@ import { recordProblem } from "../scripts/rounds.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { effective, reviewRoute, type Panel } from "../scripts/decisions.ts";
 import {
   assertStopped,
@@ -67,6 +67,21 @@ for (const invalid of [
     assert.equal(launchFile(f), before);
   });
 }
+
+test("a missing self index stops the round without losing history or publishing the temporary path", () => {
+  const f = scenario({ initial: { self: "missing-index" } });
+  const before = launchFile(f);
+  const { detail } = assertStopped(review(f), "review-failed");
+  assert.match(String(detail), /self .*initial index: missing or altered evidence/);
+  const path = String(detail).split("altered evidence ")[1];
+  assert.equal(existsSync(join(path, "..")), false);
+  assert.equal(launchFile(f), before);
+  writeFileSync(join(f.logs, "assessment.json"), "{}");
+  reviewOut(f);
+  const saved = launchFile(f);
+  assert.doesNotMatch(saved, /launch-evaluation-/);
+  assert.equal(recordProblem(worktreeOf(f), JSON.parse(saved)), null);
+});
 
 for (const remains of [true, false])
   test("exchange evidence once, unresolved=" + remains, () => {

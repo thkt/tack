@@ -1,0 +1,72 @@
+import { lstatSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { objectOf, sha256, type Side } from "./launch-state.ts";
+import type { Vote } from "./evidence.ts";
+
+interface Input {
+  phase: string;
+  original?: { key: string }[];
+  cases: { key: string; measurement: unknown; token: string }[];
+  [field: string]: unknown;
+}
+
+function wrapped(value: unknown) {
+  return JSON.stringify(value)
+    .match(/[\s\S]{1,1024}/gu)!
+    .join("\n");
+}
+
+export function prepareEvaluation(dir: string, side: Side, context: string, round: number, stage: number, input: Input) {
+  const { phase, original, cases, ...shared } = input;
+  const label = [side, round, stage, phase].join(" ");
+  if (phase !== "reconsider" && (shared.exchange !== undefined || shared.initial_reasons !== undefined)) throw Error(label + ": unexpected exchange");
+  const files = new Map<string, string>();
+  const existing = new Set(readdirSync(dir));
+  function save(text: string, target: string) {
+    const name = sha256(text);
+    if (!files.has(name) && !existing.has(name)) writeFileSync(join(dir, name), text, { flag: "wx", mode: 0o400 });
+    files.set(name, target);
+    return name;
+  }
+  function verify() {
+    for (const [name, target] of files) {
+      const path = join(dir, name);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!stat?.isFile() || stat.mode & 0o222 || sha256(readFileSync(path)) !== name)
+        throw Error(`${label} ${target}: missing or altered evidence ${path}`);
+    }
+  }
+  const common = Object.fromEntries(
+    Object.entries(shared)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => [key, save(wrapped(value), key)]),
+  );
+  const binding = sha256(JSON.stringify({ context, side, round, stage, phase, common, tokens: cases.map((item) => item.token) }));
+  if (original && original.length !== cases.length) throw Error(label + ": incomplete originals");
+  const rows = cases.map(({ measurement, token, ...report }, index) => {
+    const { key } = report;
+    if (original && original[index].key !== key) throw Error(label + ": wrong original for " + key);
+    const evidence = save(wrapped(report), key);
+    const before = original && save(wrapped(original[index]), key + " original");
+    const notes = save(wrapped(measurement), key + " measurement");
+    return { index, key, token: sha256(JSON.stringify([binding, index, token, evidence, before, notes])), evidence, before, notes };
+  });
+  const index = save(rows.map((row) => JSON.stringify(row)).join("\n"), "index");
+  for (const name of existing) if (!files.has(name)) unlinkSync(join(dir, name));
+  verify();
+  const reference = { dir, side, round, stage, phase, common, index, count: rows.length };
+  function answers(output: unknown) {
+    verify();
+    const reply = objectOf(output);
+    if (reply?.read_error !== "") throw Error(label + ": " + (reply?.read_error || "missing read_error"));
+    const votes = reply?.votes;
+    if (!Array.isArray(votes) || votes.length !== rows.length)
+      throw Error(`${label}: expected ${rows.length} votes, received ${Array.isArray(votes) ? votes.length : 0}`);
+    return rows.map(({ key, token }, i) => {
+      const vote = votes[i];
+      if (vote?.key !== key || vote.token !== token) throw Error(label + ": stale evidence at " + i + " " + key);
+      return { ...vote, token: cases[i].token } as Vote;
+    });
+  }
+  return { reference, answers };
+}

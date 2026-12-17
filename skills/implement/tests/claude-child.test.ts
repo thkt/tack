@@ -42,6 +42,12 @@ test("runClaudeOnce uses tools as the --allowedTools value when it is passed", a
   assert.equal(argv[argv.indexOf("--allowedTools") + 1], "Read,Glob,Grep,LS");
 });
 
+test("Claude can read the assigned evaluation directory", async () => {
+  const argv = await argvOfOnce({ schema: {}, evidenceDir: "/evidence for self" });
+  assert.equal(argv[argv.indexOf("--add-dir") + 1], "/evidence for self");
+  assert.ok(!(await argvOfOnce({ schema: {} })).includes("--add-dir"));
+});
+
 test("runClaudeOnce with everyTurn true passes --output-format stream-json --verbose where json was, and keeps every other argument in its order", async () => {
   const plain = await argvOfOnce({ resume: "s-7", sessionId: "s-8" });
   const every = await argvOfOnce({ resume: "s-7", sessionId: "s-8", everyTurn: true });

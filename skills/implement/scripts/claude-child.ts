@@ -19,6 +19,7 @@ export interface ChildRun {
   resume?: string;
   fork?: boolean;
   tools?: string;
+  evidenceDir?: string;
   sessionId?: string;
   everyTurn?: boolean;
   onStart?: (pid: number) => void;
@@ -113,12 +114,13 @@ const sandboxedSettingsOf = (given: Record<string, unknown>): Record<string, unk
   };
 };
 
-const claudeArgv = ({ model, effort, schema, resume, fork, tools, sessionId, everyTurn, cwd }: ChildRun): string[] | string => {
+const claudeArgv = ({ model, effort, schema, resume, fork, tools, evidenceDir, sessionId, everyTurn, cwd }: ChildRun): string[] | string => {
   const given = givenSettingsOf(cwd);
   if (typeof given === "string") return given;
   const format = everyTurn ? ["stream-json", "--verbose"] : ["json"];
   const argv = ["-p", "--model", model ?? "opus", "--output-format", ...format, "--allowedTools", tools ?? CHILD_TOOLS];
   argv.push("--disallowedTools", CHILD_DENIED);
+  if (evidenceDir) argv.push("--add-dir", evidenceDir);
   if (effort) argv.push("--effort", effort);
   if (resume) argv.push("--resume", resume);
   if (resume && fork) argv.push("--fork-session");

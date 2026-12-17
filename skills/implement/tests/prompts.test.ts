@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { designCriteria } from "../../_lib/design.ts";
 import {
+  PUBLISHED_FIELDS,
   captureFailedPrompt,
   checkFailedPrompt,
   commitMessageOf,
@@ -179,7 +180,7 @@ test("capture setup belongs to the coordinating agent", () => {
 test("the published fields tell the review which document paths are accepted", () => {
   const sentence =
     "`path` is relative to the repository root, written as `git ls-files` prints it, and must be a regular file of this repository in this worktree. A directory, a symlink, a file reached through a symlinked directory, a file git ignores, and a file outside this repository are rejected. List each path once. Name a rejected file you consulted in `assessments.documentation` instead.";
-  assert.ok(independent.prompt.includes(sentence));
+  assert.ok(PUBLISHED_FIELDS.includes(sentence));
   assert.ok(!independent.prompt.includes("must be a regular file in this worktree"));
 });
 
@@ -225,9 +226,9 @@ test("the review prompt gives the --timeout of a test proof and says a proof pas
 });
 
 test("public explanations keep required results and verification limits separate from private findings", () => {
-  assert.match(independent.prompt, /required findings/);
-  assert.match(independent.prompt, /optional findings or out-of-scope matches/);
-  assert.match(independent.prompt, /limits of that verification/);
+  assert.match(PUBLISHED_FIELDS, /required findings/);
+  assert.match(PUBLISHED_FIELDS, /optional findings or out-of-scope matches/);
+  assert.match(PUBLISHED_FIELDS, /limits of that verification/);
   assert.doesNotMatch(independent.prompt, /of each finding/);
 });
 

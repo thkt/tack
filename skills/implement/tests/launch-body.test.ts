@@ -4,6 +4,9 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
+  CLEAN,
+  CHANGED_BODY,
+  fakeClaude,
   ISSUE,
   git,
   type Fixture,
@@ -42,6 +45,9 @@ import {
   BRANCH,
   acceptedWithChanges,
   launchRecord,
+  logLines,
+  PUBLISHED,
+  reviewedEdit,
   committed,
   publishedOnce,
   stacked,
@@ -49,7 +55,7 @@ import {
   expectedBody,
   headOf,
   bodyText,
-  rewriteLastIndependent,
+  publicationReply,
   reused,
   useLaunchFixture,
   sha256,
@@ -59,7 +65,7 @@ useLaunchFixture();
 
 const homeOf = (f: Fixture): string => mkdtempSync(join(f.root, "home-"));
 
-test("body on an accepted and committed worktree returns the exact body and its digest without writing a file, starts no claude, and keeps launch.json and HEAD", () => {
+test("body on an accepted and committed worktree returns the cached body and its digest without writing a file, starts no claude, and keeps launch.json and HEAD", () => {
   const f = committed();
   fakeRounds(f, {});
   const before = launchFile(f);
@@ -95,8 +101,10 @@ test("body names no local check or CI check name, whatever check and ciChecks th
 });
 
 test("body lists each document with a link whose path segments are URI-encoded, and each handoff step, in record order", () => {
-  const f = committed();
-  rewriteLastIndependent(f, (independent) => ({
+  const f = implemented("mkdir docs && echo text > 'docs/a b.md'\n");
+  fakeReviewer(f, CLEAN);
+  assert.equal(reviewOut(f).verdict, "accepted");
+  publicationReply(f, (independent) => ({
     ...independent,
     documents: [
       { path: "docs/a b.md", role: "proposal", reason: "first reason" },
@@ -169,6 +177,47 @@ const acceptedAfterRepair = reused("acceptedAfterRepair", (roundOne: Record<stri
   return f;
 });
 
+test("an agreement change during publication discards the reply and keeps both reviews", () => {
+  const f = acceptedWithChanges();
+  const before = launchRecord(worktreeOf(f));
+  const reply = { type: "result", session_id: "body", structured_output: PUBLISHED };
+  fakeClaude(f, `echo '${JSON.stringify(CHANGED_BODY)}' > "$LOGS/gh-reply.json"\necho '${JSON.stringify(reply)}'\n`);
+  assertStopped(writeBody(f), "requirements-changed");
+  assert.deepEqual(launchRecord(worktreeOf(f)), before);
+});
+
+test("resume retries only publication after repair, reuses the result and invalidates it on another tree", () => {
+  const f = acceptedAfterRepair();
+  const worktree = worktreeOf(f);
+  const before = launchRecord(worktree).reviews as Record<string, unknown>[];
+  assert.deepEqual(before.map(record => record.verdict), ["rejected", "accepted"]);
+  assert.deepEqual(before.map(record => (record.independent as Record<string, unknown>).verified), ["ind-1 checked", "ind-2 checked"]);
+  assert.deepEqual(logLines(f, "body-inputs"), []);
+  publicationReply(f, () => ({}));
+  const resume = () => run(f, ["resume", worktree]);
+  assertStopped(resume(), "no-assessments");
+  assert.deepEqual(launchRecord(worktree).reviews, before);
+  publicationReply(f, () => PUBLISHED);
+  const first = outputOf(resume());
+  assert.equal(first.ok, true, String(first.detail));
+  const usage = (first.summary as { usage_history: { action: string }[] }).usage_history;
+  assert.equal(usage.filter(row => row.action === "body").length, 2);
+  assert.equal(outputOf(resume()).body, first.body);
+  assert.deepEqual(launchRecord(worktree).reviews, before);
+  const calls = logLines(f, "body-inputs");
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /ind-2 checked/);
+  assert.match(calls[1], /self-2 checked/);
+  assert.doesNotMatch(calls[1], /ind-1 checked/);
+  reviewedEdit(f, "another tree\n");
+  assert.notEqual(bodyText(f), first.body);
+  assert.equal(logLines(f, "body-inputs").length, 3);
+});
+
+function rewriteLastIndependent(f: Fixture, change: (review: Record<string, unknown>) => Record<string, unknown>) {
+  rewriteReview(f, -1, record => ({ ...record, independent: change(record.independent as Record<string, unknown>) }));
+}
+
 function legacyAfterRepair() {
   const f = acceptedAfterRepair();
   rewriteReview(f, 0, legacyReview);
@@ -186,6 +235,14 @@ const repairedFindings = (basis = "quoted") => [
   `- reported by self / ${basis} / fixed: ind-2 saw 1-self-1 fixed`,
   `- reported by independent / ${basis} / withdrawn: ind-2 saw 1-independent-1 withdrawn`,
 ];
+
+test("a pre-split accepted review can recover its original body without generation", () => {
+  const f = acceptedWithChanges();
+  rewriteReview(f, -1, legacyReview);
+  rewriteLastIndependent(f, review => ({ ...review, ...PUBLISHED }));
+  assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
+  assert.deepEqual(logLines(f, "body-inputs"), []);
+});
 
 test("body lists the required findings in the order their keys first appear, with the original side and refuses a contradictory open judgment", () => {
   const f = legacyAfterRepair();
@@ -348,7 +405,7 @@ for (const [label, paths] of pathCases) {
     const f = committed();
     const home = homeOf(f);
     const [code, expected = code, HOME = home] = paths(f.repo, worktreeOf(f), home);
-    rewriteLastIndependent(f, independent => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
+    publicationReply(f, independent => ({ ...independent, assessments: { ...ASSESSMENTS, code } }));
     assert.equal(bodyText(f, { HOME }), expectedBody({ commit: headOf(f), code: expected }));
   });
 }
@@ -358,7 +415,7 @@ test("body quotes a mention, an Issue number, and a reference to an Issue of ano
   rewriteReview(f, -1, legacyReview);
   const said = (label: string) => `${label} pings @someone about #7 and thkt/tack#83, see https://www.npmjs.com/package/@types/node and user@example.com.`;
   const quoted = (label: string) => `${label} pings \`@someone\` about \`#7\` and \`thkt/tack#83\`, see https://www.npmjs.com/package/@types/node and user@example.com.`;
-  rewriteLastIndependent(f, (independent) => ({
+  publicationReply(f, (independent) => ({
     ...independent,
     assessments: { code: said("code"), requirements: said("requirements"), tests: said("tests"), documentation: said("documentation") },
     documents: [{ path: "README.md", role: "proposal", reason: said("reason") }],
@@ -378,7 +435,7 @@ test("body quotes a mention, an Issue number, and a reference to an Issue of ano
 
 test("body writes the NUL escape of a review text as the caret notation GitHub stores, and leaves no NUL escape", () => {
   const f = committed();
-  rewriteLastIndependent(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code: "keeps \\u0000list as is" } }));
+  publicationReply(f, (independent) => ({ ...independent, assessments: { ...ASSESSMENTS, code: "keeps \\u0000list as is" } }));
   const text = bodyText(f);
   assert.ok(text.includes("keeps \\^@list as is"), text);
   assert.ok(!text.includes("\\u0000"), text);
@@ -401,22 +458,17 @@ test("body stops with the reason and detail publishable gives when the worktree 
   }
 });
 
-test("body stops with no-assessments and returns no body when the last independent review lacks assessments or its handoff is a string", () => {
+test("body stops with no-assessments and returns no body when generation lacks assessments or its handoff is a string", () => {
   const changes: [string, (independent: Record<string, unknown>) => Record<string, unknown>][] = [
     ["no assessments", ({ assessments: _, ...rest }) => rest],
     ["string handoff", (independent) => ({ ...independent, handoff: "a step" })],
   ];
   for (const [label, change] of changes) {
     const f = committed();
-    rewriteLastIndependent(f, change);
+    publicationReply(f, change);
     const out = assertStopped(writeBody(f), "no-assessments");
-    assert.deepEqual((out.next as { args: string[] }).args, ["resume", worktreeOf(f), "--recover", "review"]);
+    assert.deepEqual((out.next as { args: string[] }).args, ["resume", worktreeOf(f)]);
     assert.equal(out.action, "body", label);
-    assert.equal(
-      out.detail,
-      `The last review round of ${worktreeOf(f)} has no assessments, documents, and handoff from the independent review.`,
-      label,
-    );
     assert.ok(!("body" in out), label);
   }
 });
@@ -426,7 +478,7 @@ test("body called twice returns the current review without overwriting an existi
   const draft = join(dirname(launchPathOf(f)), "pr-body.md");
   writeFileSync(draft, "local draft");
   assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
-  rewriteLastIndependent(f, (independent) => ({ ...independent, handoff: ["a later step"] }));
+  publicationReply(f, (independent) => ({ ...independent, handoff: ["a later step"] }));
   assert.equal(bodyText(f), expectedBody({ commit: headOf(f), handoff: ["- a later step"] }));
   assert.equal(readFileSync(draft, "utf8"), "local draft");
 });

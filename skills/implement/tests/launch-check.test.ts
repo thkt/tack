@@ -11,6 +11,7 @@ import {
   assertStopped,
   baseOf,
   ASSESSMENTS,
+  publicationReply,
   bodyText,
   callOf,
   CLEAN,
@@ -339,11 +340,17 @@ test("review evidence separates a successful local check from unverified work in
   rewriteLaunch(f, stored => ({ ...stored, checks: [{ ...check, command: "private-check", log_tail: "/private-check/log" }] }));
   const gap = "Individual test, fault injection, experiment and CI unverified.";
   const followUp = "Run the individual test and fault injection experiment.";
-  const structured_output = { findings: [], verified: "read-only review", assessments: { ...ASSESSMENTS, tests: gap }, documents: [], handoff: [followUp] };
+  const structured_output = { findings: [], verified: gap };
+  const publication = { assessments: { ...ASSESSMENTS, tests: gap }, documents: [], handoff: [followUp] };
   fakeReviewer(f, { self: CLEAN.self, independent: { reply: { ...CLEAN.independent.reply, structured_output } } });
   assert.equal(review(f).status, 0);
   assertReviewEvidence(f, true);
+  publicationReply(f, () => publication);
   const text = bodyText(f);
+  const [prompt] = logLines(f, "body-inputs");
+  assert.ok(prompt.includes(success));
+  assert.ok(prompt.includes(gap));
+  assert.doesNotMatch(prompt, /private-check/);
   const [before, remaining] = text.split("## Remaining work and owners");
   const verified = before.split("## Verification and unverified items")[1].split("## Documents and sources")[0];
   assert.ok(verified.includes(success));

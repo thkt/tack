@@ -14,7 +14,7 @@ import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
 import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
-import { evaluationPrompt, evaluationSchema, capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
+import { publicationSchema, publicationPrompt, evaluationPrompt, evaluationSchema, capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkRecordProblem, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
 import { capture, captureStateOf } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
@@ -316,9 +316,6 @@ interface Review {
   cost_usd?: unknown;
   usage?: unknown;
   duration_ms: unknown;
-  assessments?: unknown;
-  documents?: unknown;
-  handoff?: unknown;
 }
 
 type TreatedReview = Review & { treatments: Treated[] };
@@ -366,7 +363,7 @@ const assessmentsUnaccepted = (value: unknown): string | null => {
   return blank.length === 0 ? null : `\`assessments\` must have a non-blank string in ${quoted(blank)}.`;
 };
 
-const regularFileIn = (root: string, tree: string, path: string): boolean => {
+export const regularFileIn = (root: string, tree: string, path: string): boolean => {
   const listed = git(["ls-tree", "-z", tree, "--", path], root);
   const [entry, end, extra] = (listed ?? "").split("\0");
   return end === "" && extra === undefined && /^100(?:644|755) /.test(entry) && entry.slice(entry.indexOf("\t") + 1) === path;
@@ -396,7 +393,7 @@ export const publishedUnaccepted = ({ assessments, documents, handoff }: Record<
   assessmentsUnaccepted(assessments) ?? documentsUnaccepted(documents, holds) ?? handoffUnaccepted(handoff);
 
 const reviewOf = (
-  provider: Provider, reply: Record<string, unknown>, keys: readonly string[] | null, published: HoldsDocument | null, body: string,
+  provider: Provider, reply: Record<string, unknown>, keys: readonly string[] | null, body: string,
 ): Review | Unaccepted => {
   const output = objectOf(reply.structured_output);
   if (!output) return { unaccepted: null };
@@ -404,9 +401,6 @@ const reviewOf = (
   if ("unaccepted" in findings) return findings;
   const previous = keys === null ? [] : previousOf(output.previous, keys);
   if (typeof previous === "string") return { unaccepted: previous };
-  const unaccepted = published === null ? null : publishedUnaccepted(output, published);
-  if (unaccepted !== null) return { unaccepted };
-  const publishedFields = published === null ? {} : { assessments: output.assessments, documents: output.documents, handoff: output.handoff };
   return {
     findings,
     previous,
@@ -414,46 +408,50 @@ const reviewOf = (
     session_id: reply.session_id,
     ...spentOf(provider, reply),
     duration_ms: reply.duration_ms,
-    ...publishedFields,
   };
 };
 
 const FINDINGS_SHAPE =
   "its structured_output is not an object whose findings array has, in every element, a quote that is empty or a line the Issue lets the review cite, and a proof whose kind is none, test, or ast-grep with the path, content, and rule that kind asks for";
 
-const unshapedOf = (keys: readonly string[] | null, published: HoldsDocument | null): string => {
-  const shape =
-    keys === null ? FINDINGS_SHAPE : `${FINDINGS_SHAPE}, and whose previous array judges each earlier key exactly once as fixed, open, or withdrawn`;
-  return published === null ? shape : `${shape} and whose assessments, documents, and handoff are as the prompt asks`;
-};
-
 interface ReviewCall {
   phase: Phase;
   keys: readonly string[] | null;
-  published: HoldsDocument | null;
   body: string;
   launchPath: string;
   baseline: Usage;
 }
 
-const runReview = async (provider: Provider, run: ChildRun, { keys, published, body, launchPath, baseline, phase }: ReviewCall): Promise<Review | string> => {
-  const unshaped = unshapedOf(keys, published);
+const runReview = async (provider: Provider, run: ChildRun, { keys, body, launchPath, baseline, phase }: ReviewCall): Promise<Review | string> => {
+  const unshaped = keys === null ? FINDINGS_SHAPE : `${FINDINGS_SHAPE}, and whose previous array judges each earlier key exactly once as fixed, open, or withdrawn`;
   const firstReply = replyOf(await runChild(provider, run, launchPath, phase));
   if (typeof firstReply === "string") return firstReply;
   const first = sinceBaseline(provider, firstReply, baseline);
-  const review = reviewOf(provider, first, keys, published, body);
+  const review = reviewOf(provider, first, keys, body);
   if (!("unaccepted" in review)) return review;
   if (!nonEmpty(first.session_id)) return `${unshaped}, and the JSON has no session_id to ask again in.`;
   const prompt = review.unaccepted === null ? GIVE_REPLY : notAcceptedPrompt(review.unaccepted);
   const again = replyOf(await runChild(provider, { ...run, prompt, resume: first.session_id, fork: undefined }, launchPath, phase));
   if (typeof again === "string") return `${unshaped}; asked once more, ${again}`;
-  const answered = reviewOf(provider, sinceBaseline(provider, again, baseline), keys, published, body);
+  const answered = reviewOf(provider, sinceBaseline(provider, again, baseline), keys, body);
   if ("unaccepted" in answered) return `${unshaped}, also after asking once more.${answered.unaccepted === null ? "" : ` ${answered.unaccepted}`}`;
   return answered;
 };
 
-const recordOf = ({ session_id, findings, treatments, previous, verified, assessments, documents, handoff, usage }: TreatedReview) =>
-  ({ session_id, findings, treatments, previous, verified, assessments, documents, handoff, usage });
+export const generatePublication = async (call: WorktreeCall, evidence: Record<string, unknown>, captured?: string) => {
+  const prepared = childAt(call);
+  if ("reason" in prepared) return prepared;
+  const { launch, launchPath, child: { provider } } = prepared;
+  const issue = agreedTextOf(launch, call.worktree);
+  if ("reason" in issue) return issue;
+  const prompt = publicationPrompt(launch.base, issue, evidence, captured);
+  const run = { model: call.model, effort: call.effort, cwd: call.worktree, timeoutMs: CHILD_TIMEOUT_MS, tools: REVIEW_TOOLS, schema: publicationSchema, prompt };
+  const reply = replyOf(await runChild(provider, run, launchPath, { action: "body", round: Number(evidence.round) }));
+  return typeof reply === "string" ? { error: reply } : { output: objectOf(reply.structured_output) };
+};
+
+const recordOf = ({ session_id, findings, treatments, previous, verified, usage }: TreatedReview) =>
+  ({ session_id, findings, treatments, previous, verified, usage });
 
 const repairAnswering = (stored: Record<string, unknown>, reviewRound: unknown): Record<string, unknown> | null => {
   const last = lastOf(stored, "repairs");
@@ -546,12 +544,12 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     runReview(
       provider,
       { ...common, ...selfReview, resume: implemented, fork: true },
-      { phase: { action: "review", round, side: "self" }, keys, published: null, body, launchPath, baseline: baselineOf(stored, implemented) },
+      { phase: { action: "review", round, side: "self" }, keys, body, launchPath, baseline: baselineOf(stored, implemented) },
     ),
     runReview(
       provider,
       { ...common, ...independentReview },
-      { phase: { action: "review", round, side: "independent" }, keys, published: path => regularFileIn(gate.root, tree, path), body, launchPath, baseline: NO_USAGE },
+      { phase: { action: "review", round, side: "independent" }, keys, body, launchPath, baseline: NO_USAGE },
     ),
   ]);
   const results = Object.entries({ self, independent });

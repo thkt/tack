@@ -1,5 +1,6 @@
 /// <reference types="node" />
-import { effective } from "./decisions.ts";
+import { capturedParagraph } from "./prompts.ts";
+import { effective, reviewHistory, agreementPeriod } from "./decisions.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -11,7 +12,7 @@ import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { PASSED_CHECK, passedCheckFor } from "./check.ts";
 import { captureStateOf } from "./capture.ts";
-import { currentReviewOf, nextOf, publishedUnaccepted } from "./rounds.ts";
+import { currentReviewOf, nextOf, generatePublication, publishedUnaccepted, regularFileIn } from "./rounds.ts";
 
 const parseArray = (text: string): unknown[] | null => {
   try {
@@ -552,22 +553,12 @@ interface BodyFields {
   handoff: string[];
 }
 
-const bodyFieldsOf = (worktree: string, stored: Record<string, unknown>): BodyFields | Problem => {
-  const independent = objectOf(currentReviewOf(stored)?.independent);
-  if (independent && publishedUnaccepted(independent, path => path !== "") === null) {
-    const { assessments, documents, handoff } = independent;
-    return { assessments, documents, handoff } as BodyFields;
-  }
-  const detail = `The last review round of ${worktree} has no assessments, documents, and handoff from the independent review.`;
-  return { reason: "no-assessments", next: recoverWith(worktree, "review", "再レビューして新しい巡を記録する。", "resume"), detail };
-};
-
 const textOf = (value: unknown): string => (typeof value === "string" ? value : "");
 
 const requiredLines = (stored: Record<string, unknown>, publicText: (value: string) => string): string[] => {
   const firsts = new Map<string, Record<string, unknown>>();
   const judgments = new Map<string, Record<string, unknown>>();
-  for (const review of listOf(stored, "reviews")) {
+  for (const review of agreementPeriod(reviewHistory(stored), stored.issue_digest)) {
     const record = objectOf(review) ?? {};
     const { required, waived } = effective(record);
     for (const key of waived.keys()) firsts.delete(String(key));
@@ -609,11 +600,8 @@ const NUL_ESCAPE = "\\u0000";
 
 const GITHUB_NUL = "\\^@";
 
-const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem => {
+const publicationInput = (worktree: string, facts: PublishFacts) => {
   const { stored, launch } = facts.prepared;
-  const { issue, repository } = launch;
-  const fields = bodyFieldsOf(worktree, stored);
-  if ("reason" in fields) return fields;
   const review = currentReviewOf(stored);
   const capture = captureStateOf(facts.prepared, facts.tree);
   const captured = capture.decision === "reused" ? capture.passed.n : undefined;
@@ -630,6 +618,37 @@ const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem 
   const hidden = publicTextOf([worktree, ...repoRootOf(worktree)]);
   const publicText = (value: string): string => quoteReferences(hidden(value));
   const findingLines = requiredLines(stored, publicText);
+  const passed = review?.review_check === "passed" && passedCheckFor(lastOf(stored, "checks"), facts.tree);
+  const evidence = {
+    round: review?.round, tree: facts.tree, check: passed ? PASSED_CHECK : "unconfirmed",
+    self: objectOf(review?.self)?.verified, independent: objectOf(review?.independent)?.verified,
+    required: findingLines,
+  };
+  const key = sha256(JSON.stringify([launch.base, launch.issue_digest, stored.agreement_generation, evidence,
+    capture.decision === "reused" ? capture.passed.files : null, captured]));
+  const capturedText = capture.decision === "reused"
+    ? capturedParagraph(capture.media.output, capture.media.names, join(facts.prepared.gate.dir, "capture.ts")) : undefined;
+  return { key, evidence, capturedText, passed, publicText, findingLines, media, attachments };
+};
+
+const missingBody = (worktree: string, detail = "No validated publication for the accepted change."): Problem =>
+  ({ reason: "no-assessments", next: resumeWith(worktree, "生成結果を確認し、本文生成から再開する。"), detail });
+
+const publicationFields = (facts: PublishFacts, key: string): BodyFields | null => {
+  const { stored } = facts.prepared;
+  const saved = objectOf(stored.publication_body);
+  const output = saved?.key === key ? objectOf(saved.fields)
+    : stored.publication_body === undefined ? objectOf(currentReviewOf(stored)?.independent) : null;
+  if (!output || publishedUnaccepted(output, path => regularFileIn(facts.prepared.gate.root, facts.tree, path))) return null;
+  return output as unknown as BodyFields;
+};
+
+const bodyTextOf = (worktree: string, facts: PublishFacts, input = publicationInput(worktree, facts)): BuiltBody | Problem => {
+  if (input.reason !== undefined) return input;
+  const { passed, publicText, findingLines, media, attachments } = input;
+  const { issue, repository } = facts.prepared.launch;
+  const fields = publicationFields(facts, input.key);
+  if (!fields) return missingBody(worktree);
   const { head: commit } = facts;
   const text = `${[
     `Closes #${issue}`,
@@ -640,7 +659,7 @@ const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem 
     "## Verification and unverified items",
     `Target commit: ${commit}`,
     `launch.ts: the target commit holds the tree that the last review round accepted. Self review: accepted. Independent review: accepted.`,
-    ...(review?.review_check === "passed" && passedCheckFor(lastOf(stored, "checks"), facts.tree) ? [PASSED_CHECK] : []),
+    ...(passed ? [PASSED_CHECK] : []),
     publicText(fields.assessments.tests),
     ...(findingLines.length > 0 ? ["## Findings and responses", ...findingLines] : []),
     "## Documents and sources",
@@ -657,14 +676,36 @@ const bodyTextOf = (worktree: string, facts: PublishFacts): BuiltBody | Problem 
   return { text: text.replaceAll(NUL_ESCAPE, GITHUB_NUL), attachments };
 };
 
-export const body = ({ worktree }: WorktreeCall, inspect = true): Result => {
+export const body = async (call: WorktreeCall, inspect = true, generate = true): Promise<Result> => {
+  const { worktree } = call;
   const stop = stopped.bind(null, "body");
 
-  const facts = publishFactsOf(worktree, inspect);
+  let facts = publishFactsOf(worktree, inspect);
   if ("reason" in facts) return stop(facts);
-  const { launchPath, launch } = facts.prepared;
-  const built = bodyTextOf(worktree, facts);
+  const input = publicationInput(worktree, facts);
+  if (input.reason !== undefined) return stop(input);
+  let built = bodyTextOf(worktree, facts, input);
+  if ("reason" in built && generate) {
+    const result = await generatePublication(call, input.evidence, input.capturedText);
+    if ("reason" in result) return stop(result);
+    if (!result.output) return stop(missingBody(worktree, result.error ?? "Missing publication fields."));
+    const invalid = publishedUnaccepted(result.output, path => regularFileIn(worktree, input.evidence.tree, path));
+    if (invalid) return stop(missingBody(worktree, invalid));
+    const current = publishFactsOf(worktree, inspect);
+    if ("reason" in current) return stop(current);
+    const after = publicationInput(worktree, current);
+    if (after.reason !== undefined) return stop(after);
+    if (after.key !== input.key || current.head !== facts.head) return stop(missingBody(worktree, "Publication inputs changed during generation."));
+    const { launchPath, stored } = current.prepared;
+    const { assessments, documents, handoff } = result.output;
+    const publication_body = { key: input.key, fields: { assessments, documents, handoff } };
+    current.prepared.stored = { ...stored, publication_body };
+    writeLaunch(launchPath, current.prepared.stored);
+    facts = current;
+    built = bodyTextOf(worktree, facts, after);
+  }
   if ("reason" in built) return stop(built);
+  const { launchPath, launch } = facts.prepared;
   const { text, attachments } = built;
   return {
     action: "body",

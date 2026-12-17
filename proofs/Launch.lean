@@ -612,6 +612,13 @@ end CI
 
 namespace Verification
 
+def correction (stale violation : Bool) : String :=
+  if stale then "retry" else if violation then "correction-failed" else "rechecking"
+
+theorem terminal_correction_iff (s v : Bool) :
+    correction s v = "correction-failed" ↔ ¬s ∧ v := by
+  cases s <;> cases v <;> decide
+
 def unexecuted (fresh nonzero empty repeated : Bool) : String :=
   if fresh && nonzero && empty then
     if repeated then "recheck" else "retry"
@@ -679,6 +686,9 @@ def main (models : List String) : IO Unit := do
     IO.println "[joined]"
     for mask in [:16] do
       IO.println (Verification.joinedOutcome (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
+    IO.println "[correction]"
+    for mask in [:4] do
+      IO.println (Verification.correction (mask.testBit 0) (mask.testBit 1))
     IO.println "[unexecuted]"
     for mask in [:16] do
       IO.println (Verification.unexecuted (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))

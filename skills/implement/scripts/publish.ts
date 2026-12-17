@@ -420,7 +420,7 @@ const commandFailure = (worktree: string, reason: string, command: string, run: 
   detail: `${command} exited ${run.status ?? run.signal}: ${stderrOf(run)}`,
 });
 
-const remoteHeadOf = (worktree: string, remote: string, branch: string): { sha: string | null } | Problem => {
+export const remoteHeadOf = (worktree: string, remote: string, branch: string): { sha: string | null } | Problem => {
   const ref = `refs/heads/${branch}`;
   const listed = runQuiet("git", ["ls-remote", remote, ref], worktree);
   if (listed.status !== 0) return commandFailure(worktree, "remote-unreadable", `git ls-remote ${remote} ${ref}`, listed);
@@ -428,12 +428,12 @@ const remoteHeadOf = (worktree: string, remote: string, branch: string): { sha: 
   return { sha: line === undefined ? null : line.slice(0, line.indexOf("\t")) };
 };
 
-const pushCommit = (worktree: string, remote: string, commit: string, branch: string): Problem | null => {
+export const pushCommit = (worktree: string, remote: string, commit: string, branch: string): Problem | null => {
   const pushed = runQuiet("git", ["push", "--no-follow-tags", remote, `${commit}:refs/heads/${branch}`], worktree);
   return pushed.status === 0 ? null : commandFailure(worktree, "push-failed", `git push of ${commit} to refs/heads/${branch} of ${remote}`, pushed);
 };
 
-const sendBody = (worktree: string, args: string[], text: string): SpawnSyncReturns<string> =>
+export const sendBody = (worktree: string, args: string[], text: string): SpawnSyncReturns<string> =>
   spawnSync("gh", [...args, "--body-file", "-"], { cwd: worktree, input: text, encoding: "utf8" });
 
 const editPull = (worktree: string, number: unknown, facts: PublishFacts, { text, attachments }: BuiltBody): Problem | null => {
@@ -460,19 +460,26 @@ interface Sharing {
   pushed: boolean;
 }
 
+export const createDraft = (worktree: string, repository: string, base: string, branch: string, title: string, text: string): { number: number } | Problem => {
+  const args = ["pr", "create", "--draft", "--repo", repository, "--base", base, "--head", branch, "--title", title];
+  const created = sendBody(worktree, args, text);
+  if (created.status !== 0) return commandFailure(worktree, "pr-create-failed", "gh pr create", created);
+  const url = created.stdout.trim().split("\n").at(-1)?.trim() ?? "";
+  const number = Number(url.split("/").at(-1));
+  if (!isPositiveSafeInteger(number) || url !== pullUrl(repository, number)) {
+    const detail = `Expected a PR URL for ${repository} with a positive safe integer from gh pr create: ${oneLine(created.stdout).slice(0, STDERR_LIMIT)}`;
+    return { reason: "pr-create-failed", next: verifyDelivery(worktree), detail };
+  }
+  return { number };
+};
+
 const sharePull = (worktree: string, facts: PublishFacts, { title, built, pull, pushed }: Sharing): { created?: number; attached: boolean } | Problem => {
   const { repository, branch } = facts.prepared.launch;
   const { text, attachments } = built;
   if (pull === null) {
-    const args = ["pr", "create", "--draft", "--repo", repository, "--base", facts.prepared.launch.base_branch, "--head", branch, "--title", title];
-    const created = sendBody(worktree, args, text);
-    if (created.status !== 0) return commandFailure(worktree, "pr-create-failed", "gh pr create", created);
-    const url = created.stdout.trim().split("\n").at(-1)?.trim() ?? "";
-    const number = Number(url.split("/").at(-1));
-    if (!isPositiveSafeInteger(number) || url !== pullUrl(repository, number)) {
-      const detail = `Expected a PR URL for ${repository} with a positive safe integer from gh pr create: ${oneLine(created.stdout).slice(0, STDERR_LIMIT)}`;
-      return { reason: "pr-create-failed", next: verifyDelivery(worktree), detail };
-    }
+    const result = createDraft(worktree, repository, facts.prepared.launch.base_branch, branch, title, text);
+    if ("reason" in result) return result;
+    const { number } = result;
     if (attachments.size === 0) return { created: number, attached: false };
     const live = publishedPullOf(worktree, facts, { built, phase: "attach", created: number });
     if ("reason" in live) return { ...live, next: verifyDelivery(worktree) };

@@ -837,7 +837,7 @@ const improve = async (prepared: Implemented, issue: IssueText, trial: Trial, fr
         const compare = async () => {
           const reviews = await assess();
           const finding = disagreement(reviews) ?? (trial.initial && reviews.some(v => typeof v === "string") ? disagreement(trial.initial) : undefined);
-          const route = trialRoute(!!finding, !!trial.initial, approved(reviews[0], performance), approved(reviews[1], performance));
+          const route = trialRoute(!!finding, !!trial.initial, approved(reviews[0], performance), approved(reviews[1], performance), trial.separate);
           return { reviews, finding, route };
         };
         let comparison = await compare();
@@ -850,11 +850,11 @@ const improve = async (prepared: Implemented, issue: IssueText, trial: Trial, fr
         const { route, finding } = comparison;
         if (route === "stop" && finding) trial.pending = { key: "trial-" + String(trial.review_round), problem: finding.problem,
           condition: finding.condition, question: "Does the agreed behavior permit this change for " + finding.condition + "?" };
-        if (route !== "keep" || treeHash(dir) !== after)
+        if ((route !== "keep" && route !== "separate") || treeHash(dir) !== after)
           trial.reason = "The two reviews did not confirm the same improvement and preserved behavior.";
       }
     }
-    trial.decision = trial.reason ? "skip" : "keep";
+    trial.decision = trial.reason ? "skip" : trial.separate ? "separate" : "keep";
     if (!save()) return stop("Review history changed during repair.");
     if (!trial.reply) return stopped("repair", { reason: "child-failed", detail: String(trial.reason), next: resumeWith(gate.root) });
   }
@@ -904,6 +904,7 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
   if ("reason" in issueText) return stop(issueText);
 
   if (!required.length && before) return improve(prepared, issueText, {
+    separate: process.env.TACK_SEPARATE === targets.map(t => t.key).join(","),
     before, targets, issue_digest: launch.issue_digest, generation: stored.agreement_generation, review_round: last.round,
     dir: mkdtempSync(join(gate.dir, "improvement-")),
   }, true);

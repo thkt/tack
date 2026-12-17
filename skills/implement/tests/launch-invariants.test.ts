@@ -149,7 +149,7 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
         const result = effective({ pending, evidence, decisions });
         assert.equal(result.required.some(entry => entry.key === "a") ? "required" : "pending", lean[index + 32 + mask]);
       }
-      if (mask < 16) assert.equal(trialRoute(bit(0), bit(1), bit(2), bit(3)), lean[index + 72 + mask]);
+      assert.equal(trialRoute(bit(0), bit(1), bit(2), bit(3), bit(4)), lean[index + 72 + mask]);
       assert.equal(reviewRoute(bit(0), bit(1), bit(2), bit(3), bit(4)), lean[index + mask]);
     }
     for (let mask = 0; mask < 32; mask++) {

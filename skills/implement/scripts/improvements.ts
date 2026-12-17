@@ -93,12 +93,13 @@ export interface Trial {
   initial?: unknown[];
   pending?: Item;
   answer?: Item;
-  decision?: "keep" | "skip";
+  separate?: boolean;
+  decision?: "separate" | "keep" | "skip";
   reason?: string;
 }
 
-export const trialRoute = (disputed: boolean, reconsidered: boolean, self: boolean, independent: boolean) =>
-  disputed ? (reconsidered ? "stop" : "exchange") : self && independent ? "keep" : "skip";
+export const trialRoute = (disputed: boolean, reconsidered: boolean, self: boolean, independent: boolean, separate = false) =>
+  disputed ? (reconsidered ? "stop" : "exchange") : !self || !independent ? "skip" : separate ? "separate" : "keep";
 
 export function disagreement(reviews: unknown[]) {
   const votes = reviews.map(objectOf);
@@ -120,7 +121,7 @@ export function trialProblem(stored: Item) {
 
 export function applyTrial(root: string, trial: Trial) {
   const current = treeHash(root);
-  if (trial.decision === "skip") {
+  if (trial.decision === "skip" || trial.decision === "separate") {
     if (current === trial.before) return true;
     return current !== null && git(["rev-parse", "HEAD^{tree}"], root) === current &&
       git(["--literal-pathspecs", "diff", "--name-only", trial.before, current, "--", ...trial.targets.map(t => t.file)], root) === "";

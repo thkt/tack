@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approved, candidates, trialProblem } from "../scripts/improvements.ts";
+import { prepareFollowUp } from "../scripts/follow-up.ts";
 import { nextOf } from "../scripts/rounds.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { assertStopped, decideFinding, NEGATIVE_INPUT, QUOTED, rewriteLaunch, assertSucceeded, CLEAN, fakeClaude, fakeReviewer, FINDING, git, launchFile, proofImplemented, repair, reviewOut, runLaunch, SESSION_REPLY, shaped, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
@@ -23,7 +24,7 @@ function scenario(others: Record<string, unknown>[] = []) {
   return f;
 }
 
-for (const keep of [false, true]) test("isolated amended repair, both votes required, no repeat: " + keep, () => {
+for (const separate of [false, true]) for (const keep of [false, true]) test("isolated amended repair, both votes required, no repeat: " + keep + "/" + separate, () => {
   const f = scenario();
   const root = worktreeOf(f);
   const next = () => nextOf(root, preparedAt(root));
@@ -38,16 +39,25 @@ for (const keep of [false, true]) test("isolated amended repair, both votes requ
        git commit -qam trial --amend
        ${SESSION_REPLY} ;;
   esac`);
-  assertSucceeded(repair(f));
+  const reviewed = JSON.parse(launchFile(f));
+  const keys = candidates(reviewed, reviewed.reviews[0]).map(t => t.key).join(",");
+  assertSucceeded(repair(f, {}, separate ? { TACK_SEPARATE: keys } : {}));
   const stored = JSON.parse(launchFile(f));
   const entry = stored.repairs[0];
   assert.equal(entry.trial.before, before);
-  assert.equal(entry.trial.decision, keep ? "keep" : "skip", JSON.stringify(entry.trial));
-  assert.equal(readFileSync(join(root, "calc.ts"), "utf8"), keep ? improved : original);
+  assert.equal(entry.trial.decision, keep ? separate ? "separate" : "keep" : "skip", JSON.stringify(entry.trial));
+  assert.equal(readFileSync(join(root, "calc.ts"), "utf8"), keep && !separate ? improved : original);
   assert.deepEqual(next(), { kind: "call", action: "review" });
   fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", [finding]) } });
   reviewOut(f);
   assert.deepEqual(assertSucceeded(runLaunch(f)).steps, []);
+  const prepare = () => prepareFollowUp(root, {
+    kind: "design", repository: stored.repository, source: stored.issue, trigger: "numeric input", impact: "redundant annotation",
+    scope: "calc.ts", evidence: "same result", benefit: "independent rollback", round: entry.review_round,
+    base: git(root, "rev-parse", "HEAD"), tree: entry.trial.after,
+  });
+  if (separate && keep) assert.equal(prepare().permission, "issue+draft");
+  else assert.throws(prepare);
   assert.equal(trialProblem(stored), null);
   entry.trial.decision = "tampered";
   assert.equal(trialProblem(stored)?.reason, "review-inconsistent");

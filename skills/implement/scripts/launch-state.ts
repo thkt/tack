@@ -146,6 +146,8 @@ export const invalidatedVerificationDirs = (stored: Record<string, unknown>) => 
 export const invalidateWork = (stored: Record<string, unknown>, reason: "agreement" | "base", verification: unknown) => {
   const prior = objectOf(stored.verification);
   const unfinished = implementStateOf(stored) !== "finished";
+  const work = objectOf(stored.implement);
+  const applied = stored.delivered_implementation ?? work?.partial;
   const history = {
     reason, base: prior?.base ?? stored.base, issue_digest: stored.issue_digest,
     agreement_generation: stored.agreement_generation, implement: stored.implement,
@@ -155,7 +157,11 @@ export const invalidateWork = (stored: Record<string, unknown>, reason: "agreeme
     verification, invalidated_verification_dirs: invalidatedVerificationDirs(stored),
     invalidated_work: [...listOf(stored, "invalidated_work"), history],
     agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
-    ...(unfinished ? { implement: undefined, pending_implementation: undefined, previous_implementation: stored.delivered_implementation ?? stored.previous_implementation, delivered_implementation: undefined } : {}),
+    ...(unfinished ? {
+      implement: undefined, pending_implementation: undefined, delivered_implementation: undefined,
+      previous_implementation: applied ?? stored.previous_implementation,
+      previous_implementation_base: applied ? work?.base ?? prior?.base : stored.previous_implementation_base,
+    } : {}),
   };
 };
 

@@ -238,6 +238,23 @@ const comparisonOf = async ({ gate, stored, launch }: Prepared, tree: string | n
   return Array.isArray(paths) ? { test_comparison: await compareTests(gate.root, launch.base, tree, paths.filter(nonEmpty)) } : {};
 };
 
+const restoreImplementation = ({ gate: { root }, launch, stored }: Prepared, tree: string) => {
+  const current = treeHash(root);
+  if (!current) return false;
+  if (current === tree) return true;
+  const partial = objectOf(stored.implement)?.partial;
+  const previous = partial ?? stored.previous_implementation;
+  const base = partial ? launch.base : stored.previous_implementation_base;
+  if (nonEmpty(previous) && nonEmpty(base) && base !== launch.base) {
+    const changes = (from: string, to: string) =>
+      git(["diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", from, to, "--"], root);
+    const expected = changes(base, previous);
+    if (expected === null || changes(launch.base, current) !== expected) return false;
+  } else if (current !== (previous ?? git(["rev-parse", launch.base + "^{tree}"], root))) return false;
+  const patch = git(["diff", "--binary", "--no-renames", current, tree], root);
+  return !!patch && git(["apply", "-"], root, process.env, patch + "\n") !== null && treeHash(root) === tree;
+};
+
 export const implement = async (given: WorktreeCall): Promise<Result> => {
   const { worktree, fresh } = given;
   const stop = stopped.bind(null, "implement");
@@ -324,11 +341,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   if (parallel && !currentHandoff(prepared)) return stop(verification ?? { reason: "verification-failed", detail: "Stale implementation handoff." });
   if (parallel && !stored.delivered_implementation) {
     const tree = treeHash(directory);
-    const previous = objectOf(stored.implement)?.partial ?? stored.previous_implementation;
-    const from = nonEmpty(previous) ? previous : git(["rev-parse", launch.base + "^{tree}"], worktree);
-    const patch = from && tree && git(["diff", "--binary", "--no-renames", from, tree], worktree);
-    if (!tree || patch === null || (treeHash(worktree) !== tree &&
-        (treeHash(worktree) !== from || (patch && git(["apply", "-"], worktree, process.env, patch + "\n") === null) || treeHash(worktree) !== tree)))
+    if (!tree || !restoreImplementation(prepared, tree))
       return stop({ reason: "verification-failed", detail: "Cannot restore implementation from " + directory });
     if (typeof child === "string") saveWork({ ...objectOf(stored.implement), partial: tree });
     else {
@@ -359,7 +372,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   };
   const comparison = await comparisonOf(prepared, tree);
   if (parallel && !currentHandoff(prepared)) return stop({ reason: "verification-failed", detail: "Handoff changed during implementation checks." });
-  writeLaunch(launchPath, { ...child.base, ...comparison, ...checks, ...latestThreadUsage(launchPath), implement: parallel && stored.pending_implementation ? stored.implement : finished, pending_implementation: undefined, delivered_implementation: undefined, previous_implementation: undefined });
+  writeLaunch(launchPath, { ...child.base, ...comparison, ...checks, ...latestThreadUsage(launchPath), implement: parallel && stored.pending_implementation ? stored.implement : finished, pending_implementation: undefined, delivered_implementation: undefined, previous_implementation: undefined, previous_implementation_base: undefined });
   const shown = { session_id: reply.session_id, tree, ...shownOf(provider, reply), ...(child.resumed ? { resumed: true } : {}) };
   if (unsettled !== null) return stop(unsettled, shown);
   return { action: "implement", ok: true, ...shown };

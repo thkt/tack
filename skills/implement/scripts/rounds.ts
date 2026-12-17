@@ -246,11 +246,16 @@ const restoreImplementation = ({ gate: { root }, launch, stored }: Prepared, tre
   const previous = partial ?? stored.previous_implementation;
   const base = partial ? launch.base : stored.previous_implementation_base;
   if (nonEmpty(previous) && nonEmpty(base) && base !== launch.base) {
+    if (current === git(["rev-parse", launch.base + "^{tree}"], root)) return applyImplementation(root, current, tree);
     const changes = (from: string, to: string) =>
       git(["diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", from, to, "--"], root);
     const expected = changes(base, previous);
     if (expected === null || changes(launch.base, current) !== expected) return false;
   } else if (current !== (previous ?? git(["rev-parse", launch.base + "^{tree}"], root))) return false;
+  return applyImplementation(root, current, tree);
+};
+
+const applyImplementation = (root: string, current: string, tree: string) => {
   const patch = git(["diff", "--binary", "--no-renames", current, tree], root);
   return !!patch && git(["apply", "-"], root, process.env, patch + "\n") !== null && treeHash(root) === tree;
 };
@@ -261,7 +266,8 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
 
   const prepared = preparedAt(worktree);
   if (prepared === null) return stop(notPrepared(worktree));
-  const { gate, launchPath, stored, launch } = prepared;
+  const { gate, launchPath, launch } = prepared;
+  let { stored } = prepared;
   const provider = fresh ? chosenProviderOf(given.provider) : providerOf(given, stored);
   if (typeof provider !== "string") return stop(provider);
   const call: ChildCall = { ...given, provider };
@@ -273,6 +279,21 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   const parallel = stored.verification !== undefined;
   if (parallel && objectOf(stored.verification)?.base !== launch.base)
     return stop({ reason: "verification-failed", detail: "Confirm the agreement against the new base before starting." });
+  if (parallel && fresh) {
+    if (!currentHandoff(prepared)) return stop({ reason: "verification-failed", detail: "Stale implementation handoff." });
+    const prior = objectOf(stored.implement);
+    const applied = objectOf(stored.integration)?.tree ?? stored.delivered_implementation ?? prior?.partial;
+    const { recorded_runs, publications, agreement_generation, verification, invalidated_verification_dirs,
+      invalidated_work, thread_usage } = stored;
+    writeLaunch(join(gate.dir, "before-fresh-" + randomUUID() + ".json"), stored);
+    stored = prepared.stored = {
+      ...launch, provider, recorded_runs, publications, agreement_generation, verification,
+      invalidated_verification_dirs, invalidated_work, thread_usage,
+      previous_implementation: applied ?? stored.previous_implementation,
+      previous_implementation_base: applied ? prior?.base : stored.previous_implementation_base,
+    };
+    writeLaunch(launchPath, stored);
+  }
   const earlierWork = objectOf(stored.implement);
   const directory = parallel ? !fresh && nonEmpty(earlierWork?.dir) ? earlierWork.dir : join(gate.dir, "implementation-" + randomUUID()) : worktree;
   if (parallel && !fresh && earlierWork?.dir &&
@@ -339,8 +360,11 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     complete(), verify(prepared, issueText.body, verificationTurn(prepared, call)),
   ]);
   if (parallel && !currentHandoff(prepared)) return stop(verification ?? { reason: "verification-failed", detail: "Stale implementation handoff." });
+  const submitted = parallel ? treeHash(directory) : null;
+  if (parallel && typeof child !== "string" && submitted !== objectOf(stored.implement)?.tree)
+    return stop({ reason: "verification-failed", detail: "Submitted implementation changed in " + directory });
   if (parallel && !stored.delivered_implementation) {
-    const tree = treeHash(directory);
+    const tree = submitted;
     if (!tree || !restoreImplementation(prepared, tree))
       return stop({ reason: "verification-failed", detail: "Cannot restore implementation from " + directory });
     if (typeof child === "string") saveWork({ ...objectOf(stored.implement), partial: tree });

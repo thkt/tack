@@ -7,7 +7,7 @@ import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { runnerOf } from "../../_lib/repository.ts";
 import { isProofPath, testcasesOf } from "./proof.ts";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
-import { guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
+import { fetchSubmodules, installDependencies, guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 
 type Reply = { session_id: string; result: unknown };
 export type Ask = (cwd: string, prompt: string) => Promise<Reply | string>;
@@ -99,6 +99,16 @@ const comparisonCopy = (root: string, parent: string, base: string) => {
       git(["checkout", "--quiet", "--detach", base], dir) === null || git(["rev-parse", "HEAD"], dir) !== base) {
     return failed(dir, "Cannot prepare comparison commit.");
   }
+  const problem = fetchSubmodules(dir);
+  return problem ? failed(dir, problem) : dir;
+};
+
+const workerCopy = (prepared: Prepared) => {
+  const dir = checkout(prepared);
+  if (typeof dir !== "string") return dir;
+  const problem = installDependencies(dir);
+  if (problem || treeHash(dir) !== git(["rev-parse", "HEAD^{tree}"], dir))
+    return failed(dir, problem ?? "Installation changed the comparison copy.");
   return dir;
 };
 
@@ -455,7 +465,7 @@ const addsTests = (dir: string, before: string, after: string, path: string) => 
 };
 
 const compare = async (prepared: Prepared, body: string, draft: Draft, ask: Ask, prior?: Corrected): Promise<Review | Failure> => {
-  const dir = checkout(prepared);
+  const dir = workerCopy(prepared);
   if (typeof dir !== "string") return dir;
   const { base } = prepared.launch;
   if (draft.patch && git(["apply", "-"], dir, process.env, draft.patch) === null) return failed(dir, "Cannot load tests.");
@@ -553,7 +563,7 @@ const advanceVerification = async (prepared: Prepared, body: string, ask: Ask): 
 
   let state = previous.history as History | undefined;
   if (!state) {
-    const dir = checkout(prepared);
+    const dir = workerCopy(prepared);
     if (typeof dir !== "string") return dir;
     const rejectedDrafts = previous.rejectedDrafts as RejectedReply[] | undefined;
     const patch = rejectedDrafts?.findLast(attempt => attempt.testPatch)?.testPatch;
@@ -599,7 +609,7 @@ const advanceVerification = async (prepared: Prepared, body: string, ask: Ask): 
           missingTests: !isolated.patch,
         })}`,
         next: resumeWith(gate.root, "テスト以外を隔離して同じ初稿から再考する。") };
-    const dir = checkout(prepared);
+    const dir = workerCopy(prepared);
     if (typeof dir !== "string") return dir;
     if (isolated.patch && git(["apply", "-"], dir, process.env, isolated.patch) === null) return failed(dir, "Cannot restore tests.");
     const before = treeHash(dir);

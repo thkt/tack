@@ -111,22 +111,35 @@ export const sha256 = (data: string | Buffer) => hash("sha256", data);
 export const digestOf = ({ title, body, state }: Record<string, unknown>): string =>
   sha256(JSON.stringify([title, body, state]));
 
+const verificationDirs = (record: Record<string, unknown>): string[] => {
+  const history = objectOf(record.history);
+  if (history) return [objectOf(history.original)?.dir, objectOf(history.correction)?.dir, history.dir, objectOf(history.isolated)?.dir].filter(nonEmpty);
+  return [record.dir, ...listOf(record, "rejectedDrafts").map(reply => objectOf(reply)?.dir)].filter(nonEmpty);
+};
+
 export const agreedIssueOf = ({ issue, repository, issue_digest, base }: Launch, worktree: string, purpose?: "start" | "inspect"): { found: ViewedIssue } | Problem => {
   const found = viewIssue(issue, repository, worktree, purpose === "start" ? purpose : undefined);
   if (typeof found === "string") return { reason: "issue-unreadable", next: retryRead, detail: found };
   if (digestOf(found) === issue_digest) return { found };
+  let dirs: string[] = [];
   if (purpose !== "inspect") {
     const prepared = preparedAt(worktree);
     if (prepared && prepared.launch.base === base && prepared.launch.issue_digest === issue_digest) {
       const { stored, launchPath } = prepared;
       const record = objectOf(stored.verification);
-      if (record?.history || record?.patch || record?.rejectedDrafts) writeLaunch(launchPath, {
-        ...stored, agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
-        verification: { base, invalidated_digest: issue_digest },
-      });
+      dirs = listOf(stored, "invalidated_verification_dirs").filter(nonEmpty);
+      if (record?.history || record?.patch || record?.rejectedDrafts) {
+        dirs.push(...verificationDirs(record));
+        writeLaunch(launchPath, {
+          ...stored, agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
+          invalidated_verification_dirs: dirs,
+          verification: { base, invalidated_digest: issue_digest },
+        });
+      }
     }
   }
-  const detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
+  let detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
+  if (dirs.length) detail += "\nInvalidated verification directories:\n" + dirs.join("\n");
   return { reason: "requirements-changed", next: guide("verify", "Issue が OPEN で変更に合意済みなら start から合意を確認して再開。他は /scoping に戻す。"), detail };
 };
 

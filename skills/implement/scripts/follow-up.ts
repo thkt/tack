@@ -1,8 +1,9 @@
+import { publicationLine as line, publicationOrigin, ruleEvidence, type Rule } from "./recurrence.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { gateLocation, LAUNCH_FILE, git, treeHash } from "../../_lib/gate_record.ts";
+import { git, treeHash } from "../../_lib/gate_record.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { decisionProblem } from "./decisions.ts";
 import { nextOf } from "./rounds.ts";
@@ -41,12 +42,11 @@ type Plan = {
   evidence: string;
 } & ({ kind: "investigation"; category: "existing" | "dependency" | "large" | "uncertain"; options: string }
   | ({ base: string; tree: string } & (
-    { kind: "design"; round: number; benefit: string } |
+    Rule | { kind: "design"; round: number; benefit: string } |
     { kind: "tests"; verified: Evidence[]; feedback: string; retained: boolean }
   )));
 
 const oid = /^[0-9a-f]{40}$/;
-const line = (value: unknown) => nonEmpty(value) && !/[\r\n]|<!--|file:\/\/|\/Users\/|\/private\/|\/home\//i.test(value);
 
 function inspect(root: string, cli: string, definition: string) {
   const tree = treeHash(root);
@@ -104,6 +104,7 @@ function improvement(root: string, plan: Exclude<Plan, { kind: "investigation" }
   assert(oid.test(plan.base) && oid.test(plan.tree));
   const before = git(["rev-parse", plan.base + "^{tree}"], root);
   assert(before && before !== plan.tree && git(["cat-file", "-t", plan.base], root) === "commit");
+  if (plan.kind === "rule") return ruleEvidence(root, plan);
   if (plan.kind === "design") {
     const prepared = preparedAt(root);
     assert(prepared && !decisionProblem(root, prepared.stored) && line(plan.benefit));
@@ -140,10 +141,7 @@ function improvement(root: string, plan: Exclude<Plan, { kind: "investigation" }
 export function prepareFollowUp(root: string, plan: Plan) {
   const { repository, source, trigger, impact, scope, evidence } = plan;
   assert(/^[\w.-]+\/[\w.-]+$/.test(repository) && isPositiveSafeInteger(source) && [trigger, impact, scope, evidence].every(line));
-  const prepared = preparedAt(root);
-  const gate = gateLocation(root);
-  assert(gate && (prepared || !existsSync(join(gate.dir, LAUNCH_FILE))));
-  if (prepared) assert(!prepared.launch.no_publish && prepared.launch.repository === repository && prepared.launch.issue === source);
+  publicationOrigin(root, plan);
   const investigation = plan.kind === "investigation";
   if (investigation) assert(["existing", "dependency", "large", "uncertain"].includes(plan.category) && line(plan.options));
   const details = investigation ? plan.category + " — " + plan.options + "\nAwaiting human decision." : improvement(root, plan);
@@ -212,6 +210,10 @@ export function deliverFollowUp(root: string, plan: Plan, permission: string, di
   assert("defaultBranch" in target);
   const base = target.defaultBranch;
   const verifyTarget = (sent = false) => {
+    if (plan.kind === "rule") {
+      ruleEvidence(root, plan, base);
+      assert.equal(prepareFollowUp(root, plan).digest, digest);
+    } else publicationOrigin(root, plan);
     if (plan.kind === "design") {
       const prepared = preparedAt(root);
       assert(prepared && !prepared.launch.no_publish && prepared.launch.repository === repository && prepared.launch.issue === plan.source);
@@ -274,8 +276,9 @@ export function deliverFollowUp(root: string, plan: Plan, permission: string, di
   if (existsSync(sent)) assert(head.sha === commit && pulls.length <= 1);
   else {
     assert(!pulls.length && (!head.sha || head.sha === commit));
+    if (plan.kind === "rule") verifyTarget();
     if (!head.sha) assert.equal(pushCommit(root, REMOTE, commit, branch), null);
-    if (plan.kind === "design") verifyTarget();
+    if (plan.kind === "design" || plan.kind === "rule") verifyTarget();
     writeFileSync(sent, String(issue.number), { flag: "wx" });
     const created = createDraft(root, repository, base, branch, title, text);
     assert("number" in created, "Draft delivery uncertain. Resume to reconcile.");

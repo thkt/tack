@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { candidates, trialProblem } from "./improvements.ts";
 import { STATES } from "./prompts.ts";
 import { isDeepStrictEqual } from "node:util";
 import { basisOf, type Finding, type Treated } from "./treatments.ts";
@@ -236,10 +237,15 @@ function validPeriods(stored: Item, reviews: unknown[]) {
 export function decisionProblem(worktree: string, stored: Item): Problem | null {
   const reviews = listOf(stored, "reviews");
   if (!validPeriods(stored, reviews)) return { reason: "review-inconsistent", detail: "Invalid agreement change history" };
-  for (const repair of items(stored, "repairs")) {
+  const invalidTrial = trialProblem(stored);
+  if (invalidTrial) return invalidTrial;
+  const repairs = items(stored, "repairs");
+  for (const [index, repair] of repairs.entries()) {
     if (!Object.hasOwn(repair, "targets")) continue;
     const review = objectOf(reviews[Number(repair.review_round) - 1]);
-    const targets = review && effective(review).repairable.map(entry => entry.key);
+    const trial = objectOf(repair.trial);
+    const prior = trial && { issue_digest: trial.issue_digest, agreement_generation: trial.generation, repairs: repairs.slice(0, index) };
+    const targets = review && prior ? candidates(prior, review).map(entry => entry.key) : review && effective(review).repairable.map(entry => entry.key);
     if (!review || review.round !== repair.review_round || !targets?.length || !isDeepStrictEqual(targets, repair.targets))
       return { reason: "review-inconsistent", detail: "Invalid repair targets for review round " + repair.review_round };
   }
@@ -401,8 +407,8 @@ export function decide({ gate, launch, launchPath, stored }: Prepared, target: s
   return { action: "decide", ok: true, next: resumeWith(gate.root, "判断を記録した。修正対象と停止条件を再計算して再開する。") };
 }
 
-export const reviewRoute = (rejected: boolean, pending: boolean, required: boolean, changed: boolean) =>
-  pending && changed ? "refresh" : required ? "repair" : pending ? "stop" : rejected ? "review" : "accept";
+export const reviewRoute = (rejected: boolean, pending: boolean, required: boolean, changed: boolean, improvement = false) =>
+  pending && changed ? "refresh" : required ? "repair" : pending ? "stop" : rejected ? "review" : improvement ? "repair" : "accept";
 
 export interface Panel {
   context: string;

@@ -44,7 +44,7 @@ export const pathOfHeader = (header: string): string => {
   );
 };
 
-const changedIn = (diff: string): Map<string, Changed> => {
+export const changedIn = (diff: string): Map<string, Changed> => {
   const changed = new Map<string, Changed>();
   for (const patch of diff.split(/\n(?=diff --git )/)) {
     if (!patch) continue;

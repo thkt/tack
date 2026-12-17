@@ -136,7 +136,7 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
     for (const a of choices) for (const b of choices) for (const conflict of [false, true]) {
       assert.equal(priorityOf(a, b, conflict), lean[index++]);
     }
-    for (let mask = 0; mask < 16; mask++) {
+    for (let mask = 0; mask < 32; mask++) {
       const bit = (n: number) => (mask & (1 << n)) !== 0;
       if (mask < 8) {
         const pending = [{ key: "a" }, { key: "b" }];
@@ -146,9 +146,9 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
         });
         const decisions = [{ key: bit(0) ? "a" : "b", judgment: "require" }];
         const result = effective({ pending, evidence, decisions });
-        assert.equal(result.required.some(entry => entry.key === "a") ? "required" : "pending", lean[index + 16 + mask]);
+        assert.equal(result.required.some(entry => entry.key === "a") ? "required" : "pending", lean[index + 32 + mask]);
       }
-      assert.equal(reviewRoute(bit(0), bit(1), bit(2), bit(3)), lean[index + mask]);
+      assert.equal(reviewRoute(bit(0), bit(1), bit(2), bit(3), bit(4)), lean[index + mask]);
     }
     for (let mask = 0; mask < 32; mask++) {
       const bit = (n: number) => (mask & (1 << n)) !== 0;
@@ -159,7 +159,7 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
       const pending = [{ key: "a" }, { key: "b" }, { key: "order" }];
       const decisions = bit(0) ? [{ key: "a", judgment: "require" }] : [];
       const active = effective({ evidence, pending, decisions });
-      assert.equal(String(active.repairable.some(item => item.key === "a")), lean[index + 24 + mask]);
+      assert.equal(String(active.repairable.some(item => item.key === "a")), lean[index + 40 + mask]);
     }
   }
   assert.equal(cases, 2 * SCOPE_RECORDS.length * JUDGMENTS.length * subsets.length * JUDGMENTS.length * FOUNDS.length);

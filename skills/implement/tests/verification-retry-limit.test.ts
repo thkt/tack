@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  fixture,
+  fixture, sampleTest,
   fakeGh,
   fakeRounds,
   ISSUE_REPLY,
@@ -31,7 +31,7 @@ test("a mixed patch cannot reset the reconsideration allowance", () => {
   const compare = (id: string, findings: unknown[]) => ({
     reply: { session_id: id, result: JSON.stringify({ reason: "boundary", findings }) },
   });
-  const files = { "boundary.test.ts": "valid", "product.ts": "unexpected" };
+  const files = { "boundary.test.ts": sampleTest("valid"), "product.ts": "unexpected" };
   fakeRounds(f, {
     verify: [
       { files, ...draft("v", "incomplete") },

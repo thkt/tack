@@ -9,7 +9,7 @@ import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 
 type Reply = { session_id: string; result: unknown };
-type Ask = (cwd: string, prompt: string) => Promise<Reply | string>;
+export type Ask = (cwd: string, prompt: string) => Promise<Reply | string>;
 type Finding = { kind: string; clause: string; example: string; reason: string; remaining: string; paths?: string[] };
 type RejectedReply = { dir: string; session_id: string; response: unknown; testPatch?: string; findings: Finding[]; patch?: string };
 type Failure = Problem & { rejected?: RejectedReply | Draft; executionFailure?: Finding };
@@ -82,7 +82,7 @@ const unresolved = (dir: string, findings: Finding[], remeasure: boolean): Probl
   return { reason, detail: `${dir}: ${JSON.stringify(findings)}`, next };
 };
 
-const checkout = ({ gate, launch }: Prepared) => {
+export const checkout = ({ gate, launch }: Prepared) => {
   const dir = mkdtempSync(join(gate.dir, "verification-"));
   const { base } = launch;
   if (git(["init", "--quiet"], dir) === null ||
@@ -93,7 +93,7 @@ const checkout = ({ gate, launch }: Prepared) => {
   return dir;
 };
 
-const snapshot = (dir: string, base: string) => {
+export const snapshot = (dir: string, base: string) => {
   const tree = treeHash(dir);
   if (!tree || git(["rev-parse", "HEAD"], dir) !== base) return null;
   const diff = git(["diff", "--binary", "--no-ext-diff", "--no-renames", base, tree], dir);
@@ -308,6 +308,7 @@ export const currentHandoff = ({ launchPath, launch, stored }: Prepared) => {
   const current = objectOf(readJson(launchPath));
   return current && current.base === launch.base && current.issue_digest === launch.issue_digest &&
     current.agreement_generation === stored.agreement_generation &&
+    JSON.stringify(current.pending_turn) === JSON.stringify(stored.pending_turn) &&
     JSON.stringify(current.pending_reread) === JSON.stringify(stored.pending_reread) &&
     JSON.stringify(current.verification) === JSON.stringify(stored.verification) ? current : null;
 };
@@ -524,11 +525,8 @@ export const joinTests = (prepared: Prepared, session: unknown, inspect = false)
   const paths = stats.split("\0").filter(Boolean).map(row => row.split("\t").slice(2).join("\t"));
   const rejected = paths.filter(path => !isProofPath(path));
   const testsOnly = paths.length > 0 && rejected.length === 0;
-  const apply = (...flags: string[]) => git(["apply", "--whitespace=nowarn", ...flags, "-"], gate.root, process.env, patch) !== null;
-  const decision = joinDecision(record.issue_digest === launch.issue_digest, testsOnly,
-    testsOnly && apply("--reverse", "--check", "--unidiff-zero"), testsOnly && !inspect && apply("--check"));
-  if (decision === "stale") return failed(gate.root, "Stale verification.");
-  if (decision === "reject") {
+  if (record.issue_digest !== launch.issue_digest) return failed(gate.root, "Stale verification.");
+  if (!testsOnly) {
     const detail = `Non-test paths: ${JSON.stringify(rejected)}. Kept verification in ${String(record.dir)} and implementation in ${gate.root}.`;
     return { reason: "verification-non-test", detail, next: guide("ask", "合流済みの変更を確認し、テスト以外の差分を人に示して復旧方法を決める。") };
   }
@@ -540,10 +538,17 @@ export const joinTests = (prepared: Prepared, session: unknown, inspect = false)
     return { reason: "verification-non-test", detail: `Non-test paths: ${JSON.stringify(original.paths.filter(path => !isProofPath(path)))}. Mixed draft retained in ${original.dir}`,
       next: resumeWith(gate.root, "同じ worktree で照合済みのテストだけを合流する。") };
   }
-  if (draft.patch !== patch) return failed(gate.root, "Unreviewed verification patch.");
-  if (decision === "joined") return null;
-  if (decision === "apply" && apply()) return null;
-  return { reason: "test-conflict", detail: `Preserve both changes. Reconcile ${String(record.dir)}/.git/tests.patch with ${gate.root} before resuming.` };
+  if (draft.patch !== patch || JSON.stringify(draft.paths) !== JSON.stringify(record.paths) ||
+      JSON.stringify(draft.correctedCases) !== JSON.stringify(record.correctedCases)) return failed(gate.root, "Unreviewed verification patch.");
+  if (!nonEmpty(session) || !currentHandoff(prepared)) return failed(gate.root, "Invalid verification handoff.");
+  if (inspect) {
+    const receipt = objectOf(stored.integration);
+    if (!receipt || receipt.tree !== treeHash(gate.root) || receipt.session !== session || receipt.generation !== stored.agreement_generation ||
+        receipt.seal !== record.seal || !nonEmpty(receipt.evidence) || receipt.passed !== true || !nonEmpty(receipt.dir) ||
+        JSON.stringify(readJson(join(receipt.dir, ".git", "integration.json"), null)) !== JSON.stringify(receipt))
+      return { reason: "check-unverified", detail: "No successful joined execution for this tree and agreement." };
+  }
+  return null;
 };
 
 export const reservedTests = (stored: Record<string, unknown>) => {

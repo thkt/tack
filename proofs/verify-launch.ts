@@ -48,6 +48,11 @@ const table = (name: string, size: number) => {
 };
 
 if (enabled("verification")) {
+  assert.deepEqual(Array.from({ length: 16 }, (_, mask) => String(checks.passedCheckFor({
+    joined: !!(mask & 1), outcome: mask & 2 ? "passed" : "failed", exit_code: mask & 4 ? 0 : 1, tree: mask & 8 ? "current" : "other",
+  }, "current"))), table("projectCheck", 16));
+  const { joinedOutcome } = await import("../skills/implement/scripts/integration.ts");
+  assert.deepEqual(Array.from({ length: 16 }, (_, mask) => joinedOutcome(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8))), table("joined", 16));
   const { joinDecision, unexecutedDecision, verificationDecision } = await import("../skills/implement/scripts/verification.ts");
   const decisions = Array.from({ length: 16 }, (_, mask) => joinDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
   assert.deepEqual(decisions, table("verification", 16));
@@ -55,7 +60,7 @@ if (enabled("verification")) {
   assert.deepEqual(resolution, table("resolution", 16));
   const unexecuted = Array.from({ length: 16 }, (_, mask) => unexecutedDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)) ?? "ordinary");
   assert.deepEqual(unexecuted, table("unexecuted", 16));
-  console.log("verification: 16 unexecuted, 16 resolution and 16 join decisions agree with Lean");
+  console.log("verification: 16 unexecuted, 16 resolution, 16 execution, 16 project check and 16 join decisions agree with Lean");
 }
 
 const launch = { issue: 1, branch: "b", base: "base", base_branch: "main", repository: "a/b", issue_digest: "d" };
@@ -202,6 +207,8 @@ try {
 }
 
 if (enabled("resume") || enabled("capture")) {
+  const verification = await import("../skills/implement/scripts/verification.ts");
+  mock.module("../skills/implement/scripts/verification.ts", () => ({ ...verification, pendingVerification: () => false }));
   const resume = enabled("resume") ? table("resume", primary) : [];
   const route = enabled("capture") ? table("route", plans.length * 256) : [];
   const mediaCase = () => mask >= primary;
@@ -220,6 +227,20 @@ if (enabled("resume") || enabled("capture")) {
     const result = next.kind === "call" ? next.action : mediaCase() && next.kind === "stop" ? next.reason : next.kind;
     assert.equal(result, mediaCase() ? route[mask - primary] : resume[mask], `mask=${mask}`);
   };
+  if (enabled("resume")) {
+    const expected = table("resumeJoin", 16);
+    for (mask = 0; mask < expected.length; mask++) {
+      const stored = {
+        implement: { session_id: "s", at: "now", issue_digest: bit(0) ? "d" : "old" },
+        verification: { seal: "v" },
+        pending_turn: { base: "base", issue_digest: bit(1) ? "d" : "old", implemented: "s",
+          reply: { session_id: "s" }, round: { action: bit(2) ? "repair" : "continue" } },
+        integration: bit(3) ? { outcome: "repair", seal: "v" } : undefined,
+      };
+      const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch, stored }, false);
+      assert.equal(next.kind === "call" && next.action, expected[mask], `resumeJoin mask=${mask}`);
+    }
+  }
   for (mask = 0; mask < resume.length; mask++) {
     const implement = { session_id: "s", at: bit(1) ? "now" : undefined, issue_digest: bit(2) ? "d" : "old" };
     const check = { outcome: bit(3) ? "failed" : "passed", action: bit(5) ? "continue" : "implement", tree: bit(13) ? "tree" : "old", exit_code: bit(3) ? 1 : 0 };

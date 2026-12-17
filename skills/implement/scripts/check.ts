@@ -2,7 +2,7 @@
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
 import { treeHash } from "../../_lib/gate_record.ts";
 import { logTailOf, runInGroup } from "./capture.ts";
-import { recoverWith, resumeWith, lastOf, listOf, nonEmpty, type Problem } from "./launch-state.ts";
+import { recoverWith, resumeWith, objectOf, lastOf, listOf, nonEmpty, type Problem } from "./launch-state.ts";
 
 const CHECK_TIMEOUT_MS = 600_000;
 
@@ -27,11 +27,16 @@ export const checkRecordProblem = (stored: Record<string, unknown>): Problem | n
 };
 
 export const passedCheckFor = (check: Record<string, unknown> | null, tree: unknown): boolean =>
-  nonEmpty(tree) && check?.tree === tree && passed(check);
+  nonEmpty(tree) && check?.tree === tree && !check.joined && passed(check);
 
 export const failedCheckOf = (stored: Record<string, unknown>): CheckRecord | null => {
   const last = lastOf(stored, "checks");
-  return last?.outcome === "failed" ? (last as CheckRecord) : null;
+  const integration = objectOf(stored.integration);
+  if (stored.verification && integration?.outcome === "repair" && integration.generation === stored.agreement_generation &&
+      integration.seal === objectOf(stored.verification)?.seal)
+    return { joined: true, tree: integration.tree, action: integration.action, n: 0, outcome: "failed", exit_code: 1,
+      log_tail: "Fix the implementation. Preserve verified expectations. " + JSON.stringify(integration.files) };
+  return last?.outcome === "failed" && !last.joined ? (last as CheckRecord) : null;
 };
 
 const runCheck = async (command: string[], worktree: string, tree: string | null, n: number): Promise<CheckRecord> => {
@@ -52,9 +57,9 @@ export const checkTurn = async (worktree: string, root: string, stored: Record<s
   return runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
 };
 
-export const checkFailure = (worktree: string, { n, exit_code }: CheckRecord, canResume = false): Problem => {
+export const checkFailure = (worktree: string, { n, exit_code, joined }: CheckRecord, canResume = false): Problem => {
   const how = exit_code === null ? "did not end with an exit code" : `exited ${exit_code}`;
-  const detail = `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit. See last_check.log_tail in the summary for check ${n}.`;
+  const detail = joined ? `Joined tests failed in ${worktree}. See integration.files in launch.json.` : `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit. See last_check.log_tail in the summary for check ${n}.`;
   const next = canResume ? resumeWith(worktree) : recoverWith(worktree, "continue", "summary の last_check.log_tail を人に示す。検査可能になり再試行に合意した場合だけ続行する。");
   return { reason: "check-failed", detail, next };
 };

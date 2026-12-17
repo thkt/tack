@@ -675,7 +675,7 @@ export interface Turn {
   issue?: Record<string, unknown>;
 }
 
-export type Script = Partial<Record<"verify" | "compare" | "implement" | "self" | "independent" | "repair" | "reread" | "continue", Turn[]>>;
+export type Script = Partial<Record<"resolve" | "verify" | "compare" | "implement" | "self" | "independent" | "repair" | "reread" | "continue", Turn[]>>;
 
 export const CLEAN_REVIEWS = { self: [CLEAN.self], independent: [CLEAN.independent] };
 
@@ -704,13 +704,38 @@ export const ranOk = (f: Fixture): RunOut => {
 
 export const actionsOf = (out: RunOut): unknown[] => out.steps.map((step) => step.action);
 
+export const sampleTest = (name: string) => `import test from "node:test"; test("${name}", () => {});\n`;
+
 export function fakeRounds(f: Fixture, script: Script): void {
   writeFileSync(join(f.logs, "script.json"), JSON.stringify({
-    verify: [{ files: { "result.test.ts": "verify 0\n" }, reply: { session_id: "verifier", result: JSON.stringify({ expected: "observable outcome", findings: [] }) } }],
+    verify: [{ files: { "result.test.ts": sampleTest("verify 0") }, reply: { session_id: "verifier", result: JSON.stringify({ expected: "observable outcome", findings: [] }) } }],
     compare: [{ reply: { session_id: "comparison", result: JSON.stringify({ reason: "Assertion covers the agreed outcome", findings: [] }) } }],
     ...script,
   }));
   scriptedClaude(f, `
+if (stdin.startsWith("Map joined checks")) {
+  const data = JSON.parse(stdin.split("\\n").at(-1));
+  fs.writeFileSync(logs+"/mapping-input",JSON.stringify(data));
+  if (fs.existsSync(logs+"/interrupt-mapping") && fs.existsSync(logs+"/"+fs.readFileSync(logs+"/interrupt-mapping","utf8")+"-0-stdin") && !fs.existsSync(logs+"/interrupted-once")) {
+    fs.writeFileSync(logs+"/interrupted-once","yes");
+    process.exit(1);
+  }
+  const effective = !data.implementation.includes("export const check = () => {};");
+  const targets = data.required.flatMap(path => {
+    const source = fs.readFileSync(path, "utf8");
+    const names = data.correctedCases?.[path] ?? Array.from(source.matchAll(/(?:test|check)\\(["']([^"']+)/g), m => m[1]);
+    return names.map(name => ({path, name, input:"fixture", expected:"fixture", clause:data.body}));
+  });
+  process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({targets, effective, evidence:"fixture", findings:[]})}));
+  process.exit(0);
+}
+if (stdin.startsWith("Resolve test conflict")) {
+  const solution = JSON.parse(fs.readFileSync(logs + "/script.json", "utf8")).resolve;
+  if (!solution) process.exit(1);
+
+  process.stdout.write(JSON.stringify({type:"result", session_id:"resolver", result:JSON.stringify({files:solution[0].files,findings:[]})}));
+  process.exit(0);
+}
 function roleOf() {
   if (stdin.startsWith("Independent acceptance verification") || stdin.startsWith("Reconsider once")) return "verify";
   if (stdin.startsWith("Compare independent tests")) return "compare";

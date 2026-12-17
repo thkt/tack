@@ -646,6 +646,25 @@ theorem reject_mixed (present applicable : Bool) :
 theorem stale (testsOnly present applicable : Bool) :
     joinTests false testsOnly present applicable = "stale" := rfl
 
+def joinedOutcome (fresh covered executed passed : Bool) : String :=
+  if !fresh then "stale" else if !covered then "verification" else if !executed then "unexecuted" else if !passed then "repair" else "review"
+
+theorem review_iff (fresh covered executed passed : Bool) :
+    joinedOutcome fresh covered executed passed = "review" ↔ fresh ∧ covered ∧ executed ∧ passed := by
+  cases fresh <;> cases covered <;> cases executed <;> cases passed <;> decide
+
+def projectCheck (joined passed zero same : Bool) : Bool :=
+  !joined && passed && zero && same
+
+theorem joined_is_not_project_check (passed zero same : Bool) :
+    projectCheck true passed zero same = false := rfl
+
+def resumeJoin (current pending repair failed : Bool) : String :=
+  if !current then "reread"
+  else if pending then (if repair then "repair" else "continue")
+  else if failed then "continue"
+  else "integrate"
+
 end Verification
 
 def main (models : List String) : IO Unit := do
@@ -654,6 +673,12 @@ def main (models : List String) : IO Unit := do
     IO.println "[verification]"
     for mask in [:16] do
       IO.println (Verification.joinTests (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
+    IO.println "[projectCheck]"
+    for mask in [:16] do
+      IO.println (Verification.projectCheck (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
+    IO.println "[joined]"
+    for mask in [:16] do
+      IO.println (Verification.joinedOutcome (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
     IO.println "[unexecuted]"
     for mask in [:16] do
       IO.println (Verification.unexecuted (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
@@ -708,6 +733,9 @@ def main (models : List String) : IO Unit := do
             IO.println s!"{Evidence.failed records} {Evidence.certified tree records} {Evidence.unverified records}"
 
   if enabled "resume" then
+    IO.println "[resumeJoin]"
+    for mask in [:16] do
+      IO.println (Verification.resumeJoin (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
     IO.println "[resume]"
     for mask in [:32768] do
       let b := Nat.testBit mask

@@ -1006,6 +1006,23 @@ test("a recovery cannot replace tests from a refused draft", () => {
   assertSucceeded(resume());
 });
 
+const archivedVerification = (worktree: string, detail: unknown, dirs: string[]) => {
+  const saved = launchRecord(worktree).invalidated_verification_dirs;
+  assert.deepEqual(saved, dirs);
+  for (const dir of saved) assert.ok(String(detail).includes(dir));
+};
+
+type HistoricalVerification = {
+  history: { original: { dir: string }; correction?: { dir: string } };
+  seal: string;
+};
+
+const assertHistory = (dir: string, before: HistoricalVerification) => {
+  const record = JSON.parse(readFileSync(join(dir, ".git", "verification.json"), "utf8"));
+  assert.deepEqual(record.history, before.history);
+  assert.equal(record.seal, before.seal);
+};
+
 for (const action of ["publish", "ready", "published"] as const) {
   test("read-only checks preserve bytes and only " + action + " invalidates the old agreement", () => {
     const { start, resume, worktree, f } = setup({
@@ -1024,13 +1041,84 @@ for (const action of ["publish", "ready", "published"] as const) {
     assert.deepEqual(readFileSync(path), bytes);
     assertStopped(run(f, ["resume", worktree, "--inspect", "publication"]), "requirements-changed");
     assert.deepEqual(readFileSync(path), bytes);
-    assertStopped(run(f, { action, worktree, bodyDigest: "unused" }), "requirements-changed");
+    const before = launchRecord(worktree).verification as HistoricalVerification;
+    const stop = assertStopped(run(f, { action, worktree, bodyDigest: "unused" }), "requirements-changed");
+    archivedVerification(worktree, stop.detail, [before.history.original.dir]);
+    assertHistory(before.history.original.dir, before);
     assert.equal(launchRecord(worktree).agreement_generation, 1);
     rewriteLaunch(f, stored => ({ ...stored, no_publish: true }));
     fakeGh(f, ISSUE_REPLY);
     assertSucceeded(resume());
     const record = launchRecord(worktree);
+    assert.deepEqual(record.invalidated_verification_dirs, [before.history.original.dir]);
     assert.equal((record.verification as {session_id: string}).session_id, "v1");
     assert.equal((record.reviews as {agreement_generation:number}[]).at(-1)?.agreement_generation, 1);
   });
 }
+
+test("drift preserves the rechecked conflict through implementation and a second invalidation", () => {
+  const question = finding("question", "accept or reject input 7");
+  const { f, start, resume, worktree } = setup({
+    verify: [
+      { reply: draft("v", "", [question]) },
+      { reply: draft("v2", "", [question]) },
+      { files: { "known.test.ts": passing }, reply: draft("new", "known") },
+    ],
+    compare: [comparison("c", question), comparison("c2"), comparison("fresh")],
+  });
+  assertStopped(start(), "verification-conflict");
+  const dirs: string[] = [];
+  const invalidate = () => {
+    const before = launchRecord(worktree).verification as HistoricalVerification;
+    dirs.push(before.history.original.dir);
+    if (before.history.correction) dirs.push(before.history.correction.dir);
+    fakeGh(f, { ...ISSUE_REPLY, title: "B" });
+    archivedVerification(worktree, assertStopped(resume(), "requirements-changed").detail, dirs);
+    return before;
+  };
+  const first = invalidate();
+  assert.equal(dirs.length, 2);
+  fakeGh(f, ISSUE_REPLY);
+  assertSucceeded(resume());
+  assert.equal((launchRecord(worktree).verification as { session_id: string }).session_id, "new");
+  assert.deepEqual(launchRecord(worktree).invalidated_verification_dirs, dirs);
+  const second = invalidate();
+  assert.notEqual(first.history.original.dir, second.history.original.dir);
+  assertHistory(dirs[0]!, first);
+  assertHistory(dirs[2]!, second);
+});
+
+for (const legacy of [true, false]) {
+  test("drift reports the directory of " + (legacy ? "legacy verification" : "a rejected draft"), () => {
+    const { f, worktree, start, resume } = setup(legacy ? {} : {
+      verify: [{ files: { "known.test.ts": passing }, reply: draft("invalid", "known", [{}]) }],
+    });
+    if (legacy) {
+      assertSucceeded(start());
+      legacyMatch(f);
+    } else assertStopped(start(), "verification-failed");
+    const before = launchRecord(worktree).verification as { dir: string; rejectedDrafts: { dir: string }[] };
+    fakeGh(f, { ...ISSUE_REPLY, title: "B" });
+    archivedVerification(worktree, assertStopped(resume(), "requirements-changed").detail,
+      [legacy ? before.dir : before.rejectedDrafts[0]!.dir]);
+  });
+}
+
+test("direct agreement after scoping preserves the original and corrected verification directories", () => {
+  const change = finding("change", "change the limit");
+  const { f, start, worktree } = setup({
+    verify: [
+      { reply: draft("v", "", [change]) },
+      { reply: draft("v2", "", [change]) },
+      { files: { "known.test.ts": passing }, reply: draft("new", "known") },
+    ],
+    compare: [comparison("c", change), comparison("c2"), comparison("fresh")],
+  });
+  assertStopped(start(), "verification-conflict", "scoping");
+  const before = launchRecord(worktree).verification as HistoricalVerification;
+  fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " revised" });
+  const revised = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  assertSucceeded(run(f, (revised.next as { args: string[] }).args));
+  assert.deepEqual(launchRecord(worktree).invalidated_verification_dirs, [before.history.original.dir, before.history.correction!.dir]);
+  assertHistory(before.history.original.dir, before);
+});

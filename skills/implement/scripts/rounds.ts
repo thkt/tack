@@ -246,9 +246,9 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   if (verification) return stop(verification);
 
   const startNew = async (): Promise<ImplementChild> => {
-    const { recorded_runs, publications } = stored;
+    const { recorded_runs, publications, invalidated_verification_dirs } = stored;
     const started = { issue_digest: launch.issue_digest, agreement_generation: stored.agreement_generation, started_at: new Date().toISOString() };
-    const recordOn = (session_id?: string) => ({ ...launch, agreement_generation: stored.agreement_generation, verification: stored.verification, recorded_runs, publications, provider, implement: { session_id, ...started } });
+    const recordOn = (session_id?: string) => ({ ...launch, agreement_generation: stored.agreement_generation, verification: stored.verification, invalidated_verification_dirs, recorded_runs, publications, provider, implement: { session_id, ...started } });
     const sessionId = provider === "claude" ? randomUUID() : undefined;
     const base = recordOn(sessionId);
     writeLaunch(launchPath, base);

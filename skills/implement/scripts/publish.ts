@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
-import { agreedIssueOf, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveSafeInteger, lastOf, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, sha256, writeLaunch } from "./launch-state.ts";
+import { agreedIssueOf, invalidatedVerificationDirs, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveSafeInteger, lastOf, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, sha256, writeLaunch } from "./launch-state.ts";
 import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { PASSED_CHECK, passedCheckFor } from "./check.ts";
@@ -95,7 +95,7 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
   const after = listOf(stored, "reviews").length;
   const boundaries = listOf(stored, "agreement_changes");
   const updated = { ...stored, ...restrictions, issue_digest: digest,
-    ...(changed && verification ? { verification, agreement_generation: Number(stored.agreement_generation ?? 0) + 1 } : {}),
+    ...(changed && verification ? { verification, invalidated_verification_dirs: invalidatedVerificationDirs(stored), agreement_generation: Number(stored.agreement_generation ?? 0) + 1 } : {}),
     ...(changed && after ? { agreement_changes: [...boundaries, { after, issue_digest: digest, rereads: listOf(stored, "rereads").length }] } : {}) };
   if (!updated.no_publish) {
     const last = lastPublicationOf(prepared);

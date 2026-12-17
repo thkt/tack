@@ -250,6 +250,7 @@ const shellClaude = (prefix: string) => (f: Fixture, body: string): void => {
 ${call}pwd -P > "$LOGS/${prefix}cwd"
 printf '%s\\n' "$@" > "$LOGS/${prefix}args"
 prompt_file="$LOGS/${prefix}stdin"
+if test -f "$LOGS/improvement-votes"; then case "$*" in *--json-schema*) prompt_file="$prompt_file-$$";; esac; fi
 cat > "$prompt_file"
 ${body}`);
 };
@@ -448,6 +449,13 @@ if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
   const { scriptedVotes } = require(${JSON.stringify(join(HERE, "_panel.ts"))});
   const votes = scriptedVotes(input);
   const side = ${prompt}.includes("You are the self reviewer.") ? "self" : "independent";
+  if (fs.existsSync(logs + "/improvement-votes")) {
+    const choices = JSON.parse(fs.readFileSync(logs + "/improvement-votes", "utf8"));
+    for (const [i, report] of input.cases.entries()) {
+      const choice = choices[report.finding.condition];
+      if (choice && votes[i].priority === "optional") Object.assign(votes[i], { missing: [], improvement: choice });
+    }
+  }
   const answers = logs + "/assessment.json";
   if (fs.existsSync(answers)) {
     const change = JSON.parse(fs.readFileSync(answers, "utf8"))[input.phase]?.[side];
@@ -743,6 +751,7 @@ if (stdin.startsWith("Resolve test conflict")) {
   process.exit(0);
 }
 function roleOf() {
+  if (stdin.startsWith("Repair only the listed optional")) return "repair";
   if (stdin.startsWith("Independent acceptance verification") || stdin.startsWith("Reconsider once")) return "verify";
   if (stdin.startsWith("Compare independent tests")) return "compare";
   const resumed = args.includes("--resume");

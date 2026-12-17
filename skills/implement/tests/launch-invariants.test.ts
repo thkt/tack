@@ -10,6 +10,7 @@ import { failedCheckOf, passedCheckFor } from "../scripts/check.ts";
 import { finishedSessionOf, implementStateOf, lastOf } from "../scripts/launch-state.ts";
 import { introducedMatches, type Judgment, type Match } from "../scripts/proof.ts";
 import { boundedNext, convergenceStop, reviewOrderProblem } from "../scripts/rounds.ts";
+import { trialRoute } from "../scripts/improvements.ts";
 import { priorityOf } from "../scripts/evidence.ts";
 import { effective, reviewRoute } from "../scripts/decisions.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
@@ -148,6 +149,7 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
         const result = effective({ pending, evidence, decisions });
         assert.equal(result.required.some(entry => entry.key === "a") ? "required" : "pending", lean[index + 32 + mask]);
       }
+      if (mask < 16) assert.equal(trialRoute(bit(0), bit(1), bit(2), bit(3)), lean[index + 72 + mask]);
       assert.equal(reviewRoute(bit(0), bit(1), bit(2), bit(3), bit(4)), lean[index + mask]);
     }
     for (let mask = 0; mask < 32; mask++) {

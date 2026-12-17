@@ -17,7 +17,10 @@ type Candidate = {
 export const attempted = (stored: Item) => listOf(stored, "repairs").flatMap(item => {
   const trial = objectOf(objectOf(item)?.trial);
   return trial && trial.issue_digest === stored.issue_digest && trial.generation === stored.agreement_generation
-    ? listOf(trial, "targets") as Candidate[] : [];
+    ? (listOf(trial, "targets") as Candidate[]).map(target => ({
+        ...target, before: trial.before, after: trial.after, decision: trial.decision, reason: trial.reason,
+        assessments: listOf(trial, "reviews").map(review => objectOf(review)?.assessment),
+      })) : [];
 });
 
 export function candidates(stored: Item, current: Item | null, reconsider = false): Candidate[] {
@@ -39,7 +42,9 @@ export function candidates(stored: Item, current: Item | null, reconsider = fals
     const [, file, line] = match;
     const ranges = listOf(objectOf(panel.scope) ?? {}, file) as Range[];
     const range = ranges.find(r => r.line <= Number(line) && r.end_line >= Number(line));
-    if (!range || prior.some(t => t.file === file && t.finding.problem === finding.problem && t.finding.condition === finding.condition)) continue;
+    if (!range || prior.some(t => t.file === file && t.finding.condition === finding.condition &&
+      (t.finding.problem === finding.problem || (t.finding.action === finding.action &&
+        t.reasons.some(reason => pair.some(v => v.improvement?.basis === objectOf(reason)?.basis)))))) continue;
     selected.set(evidence.identity, { key, file, range, finding: { ...finding }, reasons: pair.map(v => v.improvement),
       performance: pair.some(v => v.improvement?.kind === "performance") });
   }
@@ -85,8 +90,21 @@ export interface Trial {
   patch?: string;
   check?: unknown;
   reviews?: unknown[];
+  initial?: unknown[];
+  pending?: Item;
+  answer?: Item;
   decision?: "keep" | "skip";
   reason?: string;
+}
+
+export const trialRoute = (disputed: boolean, reconsidered: boolean, self: boolean, independent: boolean) =>
+  disputed ? (reconsidered ? "stop" : "exchange") : self && independent ? "keep" : "skip";
+
+export function disagreement(reviews: unknown[]) {
+  const votes = reviews.map(objectOf);
+  const finding = votes.flatMap(v => listOf(v ?? {}, "findings")).map(objectOf)
+    .find(item => nonEmpty(item?.problem) && nonEmpty(item?.condition));
+  return votes.some(v => approved(v, false)) ? finding : undefined;
 }
 
 export const sealedTrial = (trial: Trial) => ({ trial, trial_seal: sha256(JSON.stringify(trial)) });
@@ -102,7 +120,11 @@ export function trialProblem(stored: Item) {
 
 export function applyTrial(root: string, trial: Trial) {
   const current = treeHash(root);
-  if (trial.decision === "skip") return current === trial.before;
+  if (trial.decision === "skip") {
+    if (current === trial.before) return true;
+    return current !== null && git(["rev-parse", "HEAD^{tree}"], root) === current &&
+      git(["--literal-pathspecs", "diff", "--name-only", trial.before, current, "--", ...trial.targets.map(t => t.file)], root) === "";
+  }
   if (!trial.after || !trial.patch || trial.decision !== "keep") return false;
   if (current === trial.after) return true;
   return current === trial.before && git(["apply", "--whitespace=nowarn", "-"], root, process.env, trial.patch) !== null &&

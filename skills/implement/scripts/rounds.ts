@@ -15,7 +15,7 @@ import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
 import { agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
-import { approved, attempted, applyTrial, candidates, sealedTrial, touchesTargets, type Trial } from "./improvements.ts";
+import { approved, attempted, applyTrial, candidates, disagreement, trialRoute, sealedTrial, touchesTargets, type Trial } from "./improvements.ts";
 import { optionalRepairPrompt, trialPrompt, trialSchema, publicationSchema, publicationPrompt, evaluationPrompt, evaluationSchema, capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkRecordProblem, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
 import { capture, captureStateOf, runInGroup } from "./capture.ts";
@@ -69,7 +69,7 @@ const settleTurn = async (
   if (joined?.joined) {
     return { checks: {}, problem: { reason: "check-failed", detail: joined.log_tail, next: resumeWith(worktree) } };
   }
-  const check = await checkTurn(worktree, gate.root, stored);
+  const check = await checkTurn(worktree, gate.root, stored, !!stored.trial);
   if (check?.outcome === "failed") check.action = action;
   const checks = check === null ? {} : { checks: [...listOf(stored, "checks"), check] };
   const latest = check ?? failedCheckOf(stored);
@@ -793,7 +793,9 @@ const improve = async (prepared: Implemented, issue: IssueText, trial: Trial, fr
     return true;
   };
   if (fresh) {
-    if (git(["clone", "--quiet", "--no-local", gate.root, "."], dir) === null || treeHash(dir) !== before)
+    if (git(["clone", "--quiet", "--no-local", gate.root, "."], dir) === null ||
+        (existsSync(join(dir, ".gitmodules")) && git(["submodule", "update", "--init", "--recursive"], dir) === null) ||
+        treeHash(dir) !== before)
       return stop("Cannot isolate the reviewed tree in " + dir);
     const runner = runnerOf(dir);
     if (runner && checkCommandOf(dir)) {
@@ -808,6 +810,7 @@ const improve = async (prepared: Implemented, issue: IssueText, trial: Trial, fr
     else trial.reply = reply;
     trial.after = treeHash(dir) ?? undefined;
     if (!save()) return stop("Review history changed during repair.");
+    if (!trial.reply) return stopped("repair", { reason: "child-failed", detail: String(trial.reason), next: resumeWith(gate.root) });
   }
   if (!trial.decision) {
     const after = trial.after;
@@ -822,23 +825,42 @@ const improve = async (prepared: Implemented, issue: IssueText, trial: Trial, fr
       if (check?.outcome === "failed" || (launch.check_required && !check)) trial.reason = "Improvement check did not pass.";
       else {
         const prompts = reviewPrompts(launch, issue, { checkPassed: !!check });
-        trial.reviews = await Promise.all(SIDES.map(async side => {
-          const prompt = trialPrompt(prompts[side].prompt, before, after, { targets, reply: trial.reply?.result, check });
+        const assess = () => Promise.all(SIDES.map(async side => {
+          const prompt = trialPrompt(prompts[side].prompt, before, after, { targets, reply: trial.reply?.result, check, exchange: trial.initial });
           const result = replyOf(await runChild(child.provider, {
             ...implementingRun(child), everyTurn: false, cwd: dir, prompt, schema: trialSchema, tools: REVIEW_TOOLS,
             ...(side === "self" ? { resume: String(trial.reply?.session_id), fork: true } : {}),
           }, launchPath, { action: "review", round: Number(trial.review_round), side }));
           return typeof result === "string" ? result : result.structured_output;
         }));
-        if (!trial.reviews.every(v => approved(v, targets.some(t => t.performance))) || treeHash(dir) !== after)
+        const performance = targets.some(t => t.performance);
+        const compare = async () => {
+          const reviews = await assess();
+          const finding = disagreement(reviews) ?? (trial.initial && reviews.some(v => typeof v === "string") ? disagreement(trial.initial) : undefined);
+          const route = trialRoute(!!finding, !!trial.initial, approved(reviews[0], performance), approved(reviews[1], performance));
+          return { reviews, finding, route };
+        };
+        let comparison = await compare();
+        if (comparison.route === "exchange") {
+          trial.initial = comparison.reviews;
+          if (!save()) return stop("Review history changed before reconsideration.");
+          comparison = await compare();
+        }
+        trial.reviews = comparison.reviews;
+        const { route, finding } = comparison;
+        if (route === "stop" && finding) trial.pending = { key: "trial-" + String(trial.review_round), problem: finding.problem,
+          condition: finding.condition, question: "Does the agreed behavior permit this change for " + finding.condition + "?" };
+        if (route !== "keep" || treeHash(dir) !== after)
           trial.reason = "The two reviews did not confirm the same improvement and preserved behavior.";
       }
     }
     trial.decision = trial.reason ? "skip" : "keep";
     if (!save()) return stop("Review history changed during repair.");
+    if (!trial.reply) return stopped("repair", { reason: "child-failed", detail: String(trial.reason), next: resumeWith(gate.root) });
   }
   const stale = issueChange(launch, gate.root);
   if (stale) return stopped("repair", stale);
+  if (trial.pending) return stopped("repair", pendingProblem([trial.pending])!);
   if (!unchanged() || !applyTrial(gate.root, trial)) return stop("Cannot separate the reviewed improvement from other edits. Preserved " + dir);
   const round = { action: "repair" as const, reviewRound: trial.review_round, targets: targets.map(t => t.key) };
   return resumeRound(prepared, "", before, issue.title, round, trial);
@@ -1178,6 +1200,8 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
   if (problem) return { kind: "stop", ...problem };
   if (implementStateOf(stored) !== "finished") return { kind: "call", action: "implement" };
   if (readDigestOf(stored) !== launch.issue_digest) return { kind: "call", action: "reread" };
+  const disputed = objectOf(objectOf(stored.trial)?.pending);
+  if (disputed) return { kind: "stop", ...pendingProblem([disputed])! };
   if (stored.trial) return { kind: "call", action: "repair" };
   const turn = pendingRound(prepared);
   if (turn) return { kind: "call", action: turn.action };
@@ -1435,7 +1459,8 @@ const decisionFields = (worktree: string, stored: Record<string, unknown>) => {
   const last = lastOf(stored, "reviews");
   if (!last || currentReviewOf(stored)?.issue_digest !== stored.issue_digest) return {};
   if (repairAnswering(stored, last.round)) return {};
-  const { required, pending } = effective(last);
+  const disputed = objectOf(objectOf(stored.trial)?.pending);
+  const { required, pending } = disputed ? { required: [], pending: [disputed] } : effective(last);
   return required.length || pending.length ? { pending, decision_args: ["resume", worktree, "--decide", decisionTarget(worktree, stored, last)] } : {};
 };
 

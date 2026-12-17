@@ -220,6 +220,15 @@ theorem independent_first (r i : Bool) : route r true true false i = "repair" :=
 
 theorem stale_pending_refreshes (r m i : Bool) : route r true m true i = "refresh" := by rfl
 
+def trialRoute (disputed reconsidered first second : Bool) : String :=
+  if disputed then (if reconsidered then "stop" else "exchange")
+  else if first && second then "keep" else "skip"
+
+theorem unresolved_stops (a b : Bool) : trialRoute true true a b = "stop" := by rfl
+
+theorem keep_needs_both (d r a b : Bool) :
+    trialRoute d r a b = "keep" → a = true ∧ b = true := by decide +revert
+
 end Review
 
 def main : IO Unit := do
@@ -244,3 +253,6 @@ def main : IO Unit := do
   for mask in [:32] do
     let b := Nat.testBit mask
     IO.println (Review.repairable (b 0) (b 1) (b 2) (b 3) (b 4))
+  for mask in [:16] do
+    let b := Nat.testBit mask
+    IO.println (Review.trialRoute (b 0) (b 1) (b 2) (b 3))

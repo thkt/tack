@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
-import { agreedIssueOf, invalidatedVerificationDirs, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveSafeInteger, lastOf, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, sha256, writeLaunch } from "./launch-state.ts";
+import { agreedIssueOf, invalidateWork, digestOf, openIssueOf, ASSESSED, isDigest, isPositiveSafeInteger, lastOf, listOf, nonEmpty, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, publishTargetOf, REMOTE, remoteProblem, type Result, runQuiet, STDERR_LIMIT, stderrOf, guide, recoverWith, resumeWith, retryRead, stopped, type WorktreeCall, worktreeStateOf, sha256, writeLaunch } from "./launch-state.ts";
 import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { PASSED_CHECK, passedCheckFor } from "./check.ts";
@@ -93,10 +93,12 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
   const digest = digestOf(found);
   if (expected && digest !== expected) return stop({ reason: "requirements-changed", detail: "Issue changed during agreement." });
   const changed = digest !== launch.issue_digest;
+  const previous = objectOf(stored.verification);
+  const moved = previous && previous.base !== launch.base;
   const after = listOf(stored, "reviews").length;
   const boundaries = listOf(stored, "agreement_changes");
   const updated = { ...stored, ...restrictions, issue_digest: digest,
-    ...(changed && verification ? { verification, invalidated_verification_dirs: invalidatedVerificationDirs(stored), agreement_generation: Number(stored.agreement_generation ?? 0) + 1 } : {}),
+    ...(verification && (changed || moved) ? invalidateWork(stored, moved ? "base" : "agreement", verification) : {}),
     ...(changed && after ? { agreement_changes: [...boundaries, { after, issue_digest: digest, rereads: listOf(stored, "rereads").length }] } : {}) };
   if (!updated.no_publish) {
     const last = lastPublicationOf(prepared);
@@ -111,7 +113,7 @@ export const agree = ({ worktree, restrictions }: WorktreeCall, expected?: strin
       if (!pr.draft) return stop({ reason: "pr-ready", detail: last.url, next: guide("ask", "再公開する場合は人の確認後にこの PR を draft に戻し、start からやり直す。") });
     }
   }
-  if (changed || Object.keys(restrictions ?? {}).length) writeLaunch(launchPath, updated);
+  if (changed || moved || Object.keys(restrictions ?? {}).length) writeLaunch(launchPath, updated);
   return { action: "agree", ok: true, issue: launch.issue, issue_digest: digest, changed, title: found.title, body: found.body };
 };
 

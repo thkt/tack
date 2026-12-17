@@ -653,6 +653,13 @@ theorem reject_mixed (present applicable : Bool) :
 theorem stale (testsOnly present applicable : Bool) :
     joinTests false testsOnly present applicable = "stale" := rfl
 
+def matchingWork (base agreement generation verification : Bool) : Bool :=
+  base && agreement && generation && verification
+
+theorem late_work_rejected (base agreement verification : Bool) :
+    matchingWork base agreement false verification = false := by
+  simp [matchingWork]
+
 def joinedOutcome (fresh covered executed passed : Bool) : String :=
   if !fresh then "stale" else if !covered then "verification" else if !executed then "unexecuted" else if !passed then "repair" else "review"
 
@@ -677,6 +684,9 @@ end Verification
 def main (models : List String) : IO Unit := do
   let enabled := fun name => models.isEmpty || models.contains name
   if enabled "verification" then
+    IO.println "[matchingWork]"
+    for mask in [:16] do
+      IO.println (Verification.matchingWork (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
     IO.println "[verification]"
     for mask in [:16] do
       IO.println (Verification.joinTests (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))

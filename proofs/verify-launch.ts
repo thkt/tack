@@ -53,15 +53,16 @@ if (enabled("verification")) {
   }, "current"))), table("projectCheck", 16));
   const { joinedOutcome } = await import("../skills/implement/scripts/integration.ts");
   assert.deepEqual(Array.from({ length: 16 }, (_, mask) => joinedOutcome(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8))), table("joined", 16));
-  const { correctionDecision, joinDecision, unexecutedDecision, verificationDecision } = await import("../skills/implement/scripts/verification.ts");
+  const { matchingWork, correctionDecision, joinDecision, unexecutedDecision, verificationDecision } = await import("../skills/implement/scripts/verification.ts");
   assert.deepEqual(Array.from({ length: 4 }, (_, mask) => correctionDecision(!!(mask & 1), !!(mask & 2))), table("correction", 4));
+  assert.deepEqual(Array.from({ length: 16 }, (_, mask) => String(matchingWork(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)))), table("matchingWork", 16));
   const decisions = Array.from({ length: 16 }, (_, mask) => joinDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
   assert.deepEqual(decisions, table("verification", 16));
   const resolution = Array.from({ length: 16 }, (_, mask) => verificationDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
   assert.deepEqual(resolution, table("resolution", 16));
   const unexecuted = Array.from({ length: 16 }, (_, mask) => unexecutedDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)) ?? "ordinary");
   assert.deepEqual(unexecuted, table("unexecuted", 16));
-  console.log("verification: 4 correction, 16 unexecuted, 16 resolution, 16 execution, 16 project check and 16 join decisions agree with Lean");
+  console.log("verification: 16 handoff, 4 correction, 16 unexecuted, 16 resolution, 16 execution, 16 project check and 16 join decisions agree with Lean");
 }
 
 const launch = { issue: 1, branch: "b", base: "base", base_branch: "main", repository: "a/b", issue_digest: "d" };

@@ -35,8 +35,12 @@ test("a successful retry cannot silently discard unresolved evidence from the fi
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
   assert.notEqual(run(f, (plan.next as { args: string[] }).args).status, 0);
   run(f, ["resume", worktreeOf(f)]);
-  assert.equal(
-    roundCalls(f).some((x) => x.role === "implement"),
-    false,
-  );
+  const state = require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
+  const root = state.worktreeOf(f);
+  const verification = state.launchRecord(root).verification as { stop: { reason: string; detail: string }; patch?: string };
+  assert.equal(verification.stop.reason, "verification-conflict");
+  assert.match(verification.stop.detail, /save or reject require/);
+  assert.ok(!verification.patch);
+  assert.equal(roundCalls(f).filter(call => call.role === "compare").length, 2);
+  assert.ok(!roundCalls(f).some(call => ["self", "independent", "continue"].includes(call.role)));
 });

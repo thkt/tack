@@ -1,15 +1,14 @@
 #!/usr/bin/env bun
 /// <reference types="node" />
 import { warningOf } from "./usage.ts";
-import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
-import { objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
+import { runShown, exitOf, fetchSubmodules, installDependencies, objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
 import { capture, endCommands } from "./capture.ts";
-import { fetchBase, checkDetailsOf, remoteRepository, runnerOf } from "../../_lib/repository.ts";
+import { fetchBase, checkDetailsOf, remoteRepository } from "../../_lib/repository.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
 import { decide } from "./decisions.ts";
 import { recordProblem, continueWork, implement, inspect, repair, review, reviewOrderProblem, runFields, runRounds } from "./rounds.ts";
@@ -39,28 +38,9 @@ const readFlags = (argv: string[], allowed: readonly string[], switches: readonl
   return flags;
 };
 
-const runShown = (file: string, args: string[], cwd: string): SpawnSyncReturns<Buffer> =>
-  spawnSync(file, args, { cwd, stdio: ["ignore", 2, 2] });
-
-const exitOf = (run: SpawnSyncReturns<Buffer>): string =>
-  `exited ${run.status ?? run.error?.message ?? run.signal}; its output is on stderr`;
-
 const descriptionOf = (title: string): string | null => {
   const words = (title.replace(/^\[\w+\]/, "").toLowerCase().match(/[a-z0-9]+/g) ?? []).slice(0, 4);
   return words.length >= 2 ? words.join("-") : null;
-};
-
-const fetchSubmodules = (worktree: string): string | null => {
-  if (!existsSync(join(worktree, ".gitmodules"))) return null;
-  const run = runShown("git", ["submodule", "update", "--init", "--recursive"], worktree);
-  return run.status === 0 ? null : `git submodule update --init --recursive ${exitOf(run)}`;
-};
-
-const installDependencies = (worktree: string): string | null => {
-  const runner = runnerOf(worktree);
-  if (runner === null) return null;
-  const run = runShown(runner.file, runner.install, worktree);
-  return run.status === 0 ? null : `${[runner.file, ...runner.install].join(" ")} ${exitOf(run)}`;
 };
 
 const LIMITS = ["--no-publish", "--require-check"];

@@ -34,6 +34,16 @@ const checkDifference = (base: Match[], current: Match[]) => {
   assert.deepEqual(introducedMatches(base, current), expected);
 };
 
+test("review / a different key between matches leaves the later line", () => {
+  const current = [SAME_TEXT_FIRST, OTHER_TEXT, SAME_TEXT_SECOND];
+  assert.deepEqual(introducedMatches([SAME_TEXT_FIRST], current).map(m => m.line), [2, 5]);
+});
+
+test("review / consecutive matches leave the later line", () => {
+  const current = [SAME_TEXT_FIRST, SAME_TEXT_SECOND];
+  assert.deepEqual(introducedMatches([SAME_TEXT_FIRST], current).map(m => m.line), [5]);
+});
+
 test("review / each base occurrence consumes the earliest remaining match of the same file and text", () => {
   const lists = listsUpTo(3);
   for (const base of lists) for (const current of lists) checkDifference(base, current);

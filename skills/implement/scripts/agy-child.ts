@@ -17,6 +17,7 @@ const settingsOf = (reviewing: boolean): Record<string, unknown> => ({
 
 const agyArgv = (run: ChildRun): string[] => [
   "--input-format", "stream-json", "--output-format", "stream-json", "--sandbox", "--disable-slash-commands",
+  ...(run.evidenceDir ? ["--add-dir", run.evidenceDir] : []),
   ...(run.resume ? ["--conversation", run.resume] : []),
   ...(run.model === undefined ? [] : ["--model", run.model]),
   ...(run.effort === undefined ? [] : ["--effort", run.effort]),

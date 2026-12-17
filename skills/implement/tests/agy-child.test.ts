@@ -51,6 +51,11 @@ test("a new implementing session runs agy with the common flags and the implemen
   assert.equal(call.cwd, call.dir);
 });
 
+test("agy adds only the assigned evaluation directory to its read-only workspace", async () => {
+  const call = await invoke({ schema: SCHEMA, evidenceDir: "/evidence for self" });
+  assert.deepEqual(call.argv, [...COMMON, "--add-dir", "/evidence for self", "--json-schema", JSON.stringify(SCHEMA), ...settingsArgs(REVIEWING_SETTINGS)]);
+});
+
 test("a resumed implementing session adds --conversation <id> after the common flags and keeps the implementing settings", async () => {
   const call = await callOf({ resume: "c-impl" });
   assert.deepEqual(call.argv, [...COMMON, "--conversation", "c-impl", ...settingsArgs(IMPLEMENTING_SETTINGS)]);

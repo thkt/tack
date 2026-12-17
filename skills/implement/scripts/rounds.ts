@@ -1,4 +1,6 @@
 /// <reference types="node" />
+import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
+import { prepareEvaluation } from "./evaluation.ts";
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { checkDetailsOf } from "../../_lib/repository.ts";
@@ -20,7 +22,7 @@ import { citedTextOf, investigationsOf, requirementsOf } from "../../_lib/issue.
 import { type Finding, findingsOf, proofOf, proofUnaccepted, treat, type Treated } from "./treatments.ts";
 import { type Recheck, recheckAll, recheckOf, rerunByProof, suppressionOf } from "./rechecks.ts";
 import { runProof } from "./proof.ts";
-import { checkVotes, exchangeNeeded, needsProposalExchange, measurementNotes, revisionOf, tokenFor, type Report, type Stage, type Pair, type Vote } from "./evidence.ts";
+import { checkVotes, exchangeNeeded, needsProposalExchange, measurementNotes, revisionOf, tokenFor, type Report, type Stage, type Pair } from "./evidence.ts";
 import { reviewHistory, agreementPeriod, previousMatches, tracked, groupOf, confirmationsOf, waiversOf, panelContext, project, sealPanel, decisionHistory, needsReview, decisionProblem, decisionTarget, effective, findingKey, pendingProblem, reviewRoute } from "./decisions.ts";
 
 const CHILD_TIMEOUT_MS = 3_600_000;
@@ -594,6 +596,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const panel = { context, lines, stages, monitored, watch_results: true as const, scope: changed && "scope" in changed ? Object.fromEntries(changed.scope) : changed };
   const waivers = waiversOf(history, launch.issue_digest);
   const confirmations = confirmationsOf(history, launch.issue_digest).filter(ref => cases.some(report => report.key === ref.key));
+  const directories = new Map<string, string>();
   const assess = async (phase: Stage["phase"], reports: Report[], exchange?: Pair) => {
     const input = { phase, tree, base: launch.base, issue: issueText, lines, scope: panel.scope, waivers, exchange,
       verified: [mine.verified, other.verified],
@@ -601,19 +604,21 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       initial_reasons: exchange && stages.length > 1 ? stages[0].votes : undefined,
       confirmations, reconcile_proposals: phase === "reconsider" && stages.length === 1 && needsProposalExchange(stages[0]),
       cases: reports.map(report => ({ ...report, measurement: measurementNotes(report), token: tokenFor(context, phase, report) })) };
-    const results = await Promise.all(SIDES.map(async side => {
-      const prompt = evaluationPrompt(side, { ...input, previous: reviews[side].previous });
-      return replyOf(await runChild(provider, { ...common, prompt, schema: evaluationSchema }, launchPath, { action: "review", round, side }));
-    }));
     const votes = {} as Pair;
-    for (const [i, side] of SIDES.entries()) {
-      const result = results[i];
+    const results = await Promise.allSettled(SIDES.map(async side => {
+      const dir = directories.get(side) ?? createTempDir("launch-evaluation-");
+      directories.set(side, dir);
+      const prepared = prepareEvaluation(dir, side, context, round, stages.length, { ...input, previous: reviews[side].previous });
+      const prompt = evaluationPrompt(side, prepared.reference);
+      const result = replyOf(await runChild(provider, { ...common, prompt, schema: evaluationSchema, evidenceDir: dir }, launchPath, { action: "review", round, side }));
       if (typeof result === "string") throw Error(side + ": " + result);
       const review = reviews[side];
       if (countsTokens(provider)) review.usage = addUsage(addUsage(NO_USAGE, review.usage), result.usage);
       else review.cost_usd = countOf(review.cost_usd) + countOf(result.total_cost_usd);
-      votes[side] = objectOf(result.structured_output)?.votes as Vote[];
-    }
+      votes[side] = prepared.answers(result.structured_output);
+    }));
+    const failures = results.filter(result => result.status === "rejected");
+    if (failures.length) throw Error(failures.map(result => String(result.reason)).join("\n"));
     const stage = { phase, cases: reports, votes };
     checkVotes(stage, context, lines, waivers, confirmations, stages.length === 1 ? stages[0] : undefined);
     stages.push(stage);
@@ -656,6 +661,8 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       ...(cases.length ? { evidence: projection.evidence, pending: active.pending } : {}), rechecks: projection.rechecks, reviews };
   } catch (error) {
     return stop({ reason: "review-failed", detail: String(error) }, { reviews, stages });
+  } finally {
+    for (const dir of directories.values()) removeTempDir(dir);
   }
 };
 

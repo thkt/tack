@@ -442,7 +442,9 @@ ${script}`);
 
 const assessmentScript = (prompt: string, provider: string) => `
 if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
-  const input = JSON.parse(${prompt}.split("EVALUATION_INPUT\\n").at(-1).split("\\n")[0]);
+  const { readEvaluation } = require(${JSON.stringify(join(HERE, "_evaluation.ts"))});
+  const descriptor = JSON.parse(${prompt}.split("EVALUATION_INPUT\\n").at(-1).split("\\n")[0]);
+  const input = readEvaluation(descriptor);
   const { scriptedVotes } = require(${JSON.stringify(join(HERE, "_panel.ts"))});
   const votes = scriptedVotes(input);
   const side = ${prompt}.includes("You are the self reviewer.") ? "self" : "independent";
@@ -450,11 +452,12 @@ if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
   if (fs.existsSync(answers)) {
     const change = JSON.parse(fs.readFileSync(answers, "utf8"))[input.phase]?.[side];
     if (change === "failed") process.exit(3);
-    if (change === "missing") votes.pop();
+    if (change === "missing-index") fs.unlinkSync(descriptor.dir + "/" + descriptor.index);
+    else if (change === "missing") votes.pop();
     else if (change) Object.assign(votes[0], change);
     fs.writeFileSync(logs + "/" + input.phase + "-" + side, JSON.stringify(input));
   }
-  const structured_output = { votes };
+  const structured_output = { votes, read_error: "" };
   const emit = event => console.log(JSON.stringify(event));
   const usage = { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, total_tokens: 0 };
   if ("${provider}" === "codex") {

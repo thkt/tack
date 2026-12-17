@@ -446,7 +446,7 @@ export const generatePublication = async (call: WorktreeCall, evidence: Record<s
   if ("reason" in issue) return issue;
   const prompt = publicationPrompt(launch.base, issue, evidence, captured);
   const run = { model: call.model, effort: call.effort, cwd: call.worktree, timeoutMs: CHILD_TIMEOUT_MS, tools: REVIEW_TOOLS, schema: publicationSchema, prompt };
-  const reply = replyOf(await runChild(provider, run, launchPath, { action: "body", round: Number(evidence.round) }));
+  const reply = replyOf(await runChild(provider, run, launchPath, { action: "body", round: Number(lastOf(prepared.stored, "reviews")?.round) }));
   return typeof reply === "string" ? { error: reply } : { output: objectOf(reply.structured_output) };
 };
 

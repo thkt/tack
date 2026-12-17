@@ -620,7 +620,7 @@ const publicationInput = (worktree: string, facts: PublishFacts) => {
   const findingLines = requiredLines(stored, publicText);
   const passed = review?.review_check === "passed" && passedCheckFor(lastOf(stored, "checks"), facts.tree);
   const evidence = {
-    round: review?.round, tree: facts.tree, check: passed ? PASSED_CHECK : "unconfirmed",
+    tree: facts.tree, check: passed ? PASSED_CHECK : "unconfirmed",
     self: objectOf(review?.self)?.verified, independent: objectOf(review?.independent)?.verified,
     required: findingLines,
   };

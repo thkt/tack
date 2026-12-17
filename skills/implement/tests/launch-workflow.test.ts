@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import test from "node:test";
-import { shaped, committed, publishedReady, PR_URL, headOf, IMPLEMENTED, ISSUE_REPLY, assertStopped, fakeGh, fakePublishGh, fakeRounds, fixture, refusing, ghCallsOf, launchRecord, originBranchOf, outputOf, run, useLaunchFixture, worktreeOf, withMedia, type Fixture } from "./_launch-fixture.ts";
+import { assertSucceeded, fakeReviewer, logLines, rewriteLaunch, shaped, committed, publishedReady, PR_URL, headOf, IMPLEMENTED, ISSUE_REPLY, assertStopped, fakeGh, fakePublishGh, fakeRounds, fixture, refusing, ghCallsOf, launchRecord, originBranchOf, outputOf, run, useLaunchFixture, worktreeOf, withMedia, type Fixture } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -76,6 +76,47 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   assert.ok(String(done.local_report).includes(String(review.commit)));
   assert.ok(String(done.local_report).includes(PR_URL));
   assert.equal(ghCallsOf(f, "ready").length, 1);
+});
+
+test("recover review reuses the publication across rounds until either review changes its evidence", () => {
+  const f = committed();
+  const worktree = worktreeOf(f);
+  const first = assertSucceeded(run(f, ["resume", worktree]));
+  const revisit = (self: string, independent: string) => {
+    const answer = (session: string, verified: string) => ({ reply: { ...shaped(session), structured_output: { findings: [], verified } } });
+    fakeReviewer(f, { self: answer("self-1", self), independent: answer("ind-1", independent) });
+    assertSucceeded(run(f, ["resume", worktree, "--recover", "review"]));
+    const result = assertSucceeded(run(f, ["resume", worktree]));
+    assert.equal(result.tree, first.tree);
+    return result;
+  };
+  assert.equal(revisit("self-1 checked", "ind-1 checked").body, first.body);
+  assert.equal(logLines(f, "body-inputs").length, 1);
+  revisit("printing unverified", "ind-1 checked");
+  assert.equal(logLines(f, "body-inputs").length, 2);
+  const last = revisit("printing unverified", "CI unverified");
+  const inputs = logLines(f, "body-inputs");
+  assert.equal(inputs.length, 3);
+  assert.match(inputs[2], /printing unverified/);
+  assert.match(inputs[2], /CI unverified/);
+  const usage = (last.summary as { usage_history: { action: string; round: number }[] }).usage_history;
+  assert.deepEqual(usage.filter(row => row.action === "body").map(row => row.round), [1, 3, 4]);
+});
+
+test("--publish refuses a stale publication key without generating or sending", () => {
+  const f = committed();
+  const draft = assertSucceeded(run(f, ["resume", worktreeOf(f)]));
+  const before = logLines(f, "body-inputs");
+  rewriteLaunch(f, stored => ({
+    ...stored, publication_body: { ...stored.publication_body as object, key: "0".repeat(64) },
+  }));
+  fakePublishGh(f);
+  const result = run(f, args(draft));
+  assert.deepEqual(logLines(f, "body-inputs"), before);
+  assertStopped(result, "no-assessments");
+  assert.equal(originBranchOf(f), null);
+  assert.deepEqual(ghCallsOf(f, "create"), []);
+  assert.deepEqual(ghCallsOf(f, "edit"), []);
 });
 
 test("local-only stays local on existing work and capture pauses before implementation", () => {

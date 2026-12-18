@@ -680,11 +680,18 @@ def projectCheck (joined passed zero same : Bool) : Bool :=
 theorem joined_is_not_project_check (passed zero same : Bool) :
     projectCheck true passed zero same = false := rfl
 
-def resumeJoin (current pending repair failed : Bool) : String :=
-  if !current then "reread"
+def resumeJoin (current pending repair failed verified joined fresh submitted : Bool) : String :=
+  if submitted then "implement"
+  else if !current || !verified then "reread"
   else if pending then (if repair then "repair" else "continue")
-  else if failed then "continue"
-  else "integrate"
+  else if failed && fresh then "continue"
+  else if !joined || !fresh then "integrate"
+  else "review"
+
+theorem resume_review_iff (c p r f v j g s : Bool) :
+    resumeJoin c p r f v j g s = "review" ↔
+      !s && c && v && !p && !f && j && g := by
+  cases c <;> cases p <;> cases r <;> cases f <;> cases v <;> cases j <;> cases g <;> cases s <;> decide
 
 end Verification
 
@@ -764,8 +771,9 @@ def main (models : List String) : IO Unit := do
 
   if enabled "resume" then
     IO.println "[resumeJoin]"
-    for mask in [:16] do
-      IO.println (Verification.resumeJoin (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
+    for mask in [:256] do
+      let b := Nat.testBit mask
+      IO.println (Verification.resumeJoin (b 0) (b 1) (b 2) (b 3) (b 4) (b 5) (b 6) (b 7))
     IO.println "[resume]"
     for mask in [:32768] do
       let b := Nat.testBit mask

@@ -1,11 +1,12 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { assertionImports, caseKey, destinationsOf, rangesOf, sitesOf, type Identity, type Target } from "./correction-sites.ts";
 import { runInGroup } from "./capture.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { runnerOf } from "../../_lib/repository.ts";
-import { isProofPath, junitReport } from "./proof.ts";
+import { isProofPath, junitReport, proofEnv } from "./proof.ts";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { matchingIntegration, fetchSubmodules, installDependencies, guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 
@@ -13,15 +14,14 @@ type Reply = { session_id: string; result: unknown };
 type Absence = { reason: "launch" | "timeout" | "interrupt" | "missing-result" | "missing-session" } | { reason: "exit"; code: number };
 type Attempt = Absence & { stage: "correction" | "recheck"; count: number; dir: string };
 export type Ask = (cwd: string, prompt: string) => Promise<Reply | string | (Absence & { detail: string })>;
-type Identity = { suite?: string; name: string };
-type Target = Identity & { path: string; source: string; replacement?: Identity | null };
 type Finding = { targets?: Target[]; kind: string; clause: string; example: string; reason: string; remaining: string; paths?: string[] };
 type RejectedReply = { dir: string; session_id: string; response: unknown; testPatch?: string; findings: Finding[]; patch?: string };
 type Failure = Problem & { absence?: Absence; rejected?: RejectedReply | Draft; executionFailure?: Finding };
 type Draft = { rejectedComparisons?: RejectedReply[]; rejectedDrafts?: RejectedReply[]; correctedCases?: Record<string, string[]>; tree: string; dir: string; session_id: string; expected: string; doubt?: string; findings: Finding[]; paths: string[]; patch: string };
 type Review = { session_id: string; reason: string; findings: Finding[]; expectedFailures?: Record<string, string> };
 type Compared = { attempts?: Attempt[]; original: Draft; comparison: Review };
-type Measurement = { unexecuted?: "retry" | "recheck"; stale: boolean; issue?: string; cases: ReturnType<typeof junitReport>["cases"]; path: string; command: string[]; code: number; output: string; verified: boolean };
+export type MeasuredCase = ReturnType<typeof junitReport>["cases"][number] & { nodeAssertions?: number };
+type Measurement = { unexecuted?: "retry" | "recheck"; stale: boolean; issue?: string; cases: MeasuredCase[]; path: string; command: string[]; code: number; output: string; verified: boolean };
 type Execution = { files: Measurement[]; discarded: Measurement[]; code: number };
 type Corrected = Compared & { changes?: ReturnType<typeof caseInventory>["changes"]; baseline?: Measurement[]; correction: Draft; changed: string[]; failures: Finding[]; execution?: Execution };
 type History =
@@ -52,13 +52,13 @@ const evidence = (draft: Draft) => {
   return { expected, doubt, findings, paths, patch, rejectedFindings: rejected.length ? rejected : undefined };
 };
 
-const editRules = `Summary only: never edit tests. Coverage: name existing paths for appending independent cases or new test paths. Append after the original bytes on a new line, never insert into a case, rewrite imports or change shared setup. Only the initial comparator authorizes test edits. Include every confirmed test error, even if already described in the draft. For kind=test include targets:[{"path":"file.test.ts","suite":"JUnit classname or empty string","name":"exact existing case name","source":"unique exact erroneous expression from that case"}]. Cite the clause and concrete reason. Cover every listed path. Use one target per affected case for a shared constant, repeating its exact source. Never use duplicate or overlapping fragments. Omit replacement for an unchanged name, set replacement to null for removal or {"suite":"","name":"new name"} for renaming. Only these fragments can be replaced, preserve every unrelated check. For renaming or removing a case, source MUST include the entire test declaration including the old title, never only its assertion. For a shared constant use the unique constant declaration alone. For a malformed draft with no cases identify the broken source. Never group unrelated cases into a target. Omit correctedCases when all cases ran. For files with skips only, list all added or corrected cases as "correctedCases":{"file.test.ts":["exact name"]}. Tack measures only changed files before and after correction. Report only recorded measurements, distinguishing separate local runs. Unchanged files have no historical rerun requirement unless explicitly agreed. Qualify incidental summary claims in reason without blocking on them. Implementation-only measurements belong to joined execution or pre-publication, not findings here.`;
+const editRules = `Summary only: never edit tests. Coverage: name existing paths for appending independent cases or new test paths. Append after the original bytes on a new line, never insert into a case, rewrite imports or change shared setup. Only the initial comparator authorizes test edits. Include every confirmed test error, even if already described in the draft. For kind=test include targets:[{"path":"file.test.ts","suite":"JUnit classname or empty string","name":"exact existing case name","id":"site id"}]. Cite the clause and concrete error. Cover every listed path. Use one binding per affected case for shared sites, editing each id once. No duplicate bindings or overlapping sites. For replace omit replacement, for remove set replacement:null, for rename set replacement:{"suite":"","name":"new name"} and edit only the title. Only text is editable. Preserve before, after and unrelated checks. Dynamic names must match actual cases. Omit correctedCases when all cases ran. For files with skips only, list all added or corrected cases as "correctedCases":{"file.test.ts":["exact name"]}. Tack measures only changed files before and after correction. Report only recorded measurements, distinguishing separate local runs. Unchanged files have no historical rerun requirement unless explicitly agreed. Qualify incidental summary claims in reason without blocking on them. Implementation-only measurements belong to joined execution or pre-publication, not findings here.`;
 
 const comparePrompt = (body: string, base: string, draft: Draft, prior?: Corrected) =>
   `Compare independent tests directly with the full agreement. ${protocol} ${editRules}
-Do not edit. Read the actual tests including setup, inputs, assertions and expected results. Treat the summary as secondary. Check distinct effects separately, including persistence versus rejection even when subsequent actions coincide. Check each major completion condition, unsupported expectations and pre-test doubts even without a patch. Assess any unclassified doubt against the agreement and report each remaining cause separately. Explain the evidence for every resolution. ${prior ? "Recheck once after reconsideration. Check each original finding and side effects. Compare baseline and execution, inputs reaching assertions, early returns, skipped cases, shared helpers and changed failure status. Passing names alone prove nothing. Check correctedCases only for files with skips. Raise new findings only with the violated agreement clause and concrete defect. Inspect the recorded execution for invalid tests and missing dependencies, distinguishing expected failures against the base. Account for every earlier finding and retain all unresolved ones. Do not force agreement." : "Identify every disagreement for one exchange of evidence."}
-Reply only with JSON {"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. For files marked unexecuted=recheck, including partial runs with recorded cases, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. Explain every outside error separately from any failed assertions. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
-${JSON.stringify({ body, base, ...evidence(draft), correctedCases: draft.correctedCases, prior: prior && { original: evidence(prior.original), comparison: prior.comparison, baseline: prior.baseline, changes: prior.changes, execution: prior.execution } })}`;
+${prior ? "" : `Run bun ${JSON.stringify(import.meta.filename)} sites PATH to list original sites (UTF-8 offsets). Before submitting pipe your complete JSON to bun ${JSON.stringify(import.meta.filename)} compare and fix reported violations within this session.`} Do not edit. Read the actual tests including setup, inputs, assertions and expected results. Treat the summary as secondary. Check distinct effects separately, including persistence versus rejection even when subsequent actions coincide. Check each major completion condition, unsupported expectations and pre-test doubts even without a patch. Assess any unclassified doubt against the agreement and report each remaining cause separately. Explain the evidence for every resolution. ${prior ? "Recheck once after reconsideration. Check each original finding and side effects. Compare baseline and execution, inputs reaching assertions, early returns, skipped cases, shared helpers and changed failure status. Passing names alone prove nothing. Check correctedCases only for files with skips. Raise new findings only with the violated agreement clause and concrete defect. Inspect the recorded execution for invalid tests and missing dependencies, distinguishing expected failures against the base. Account for every earlier finding and retain all unresolved ones. Do not force agreement." : "Identify every disagreement for one exchange of evidence."}
+Reply only with JSON {"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. For each awaitingAssertion case explain why the base throws before the assertion and which check must run after integration. For files marked unexecuted=recheck, including partial runs with recorded cases, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. Explain every outside error separately from any failed assertions. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
+${JSON.stringify({ body, base, check: import.meta.filename, ...evidence(draft), correctedCases: draft.correctedCases, prior: prior && { original: evidence(prior.original), comparison: prior.comparison, baseline: prior.baseline, changes: prior.changes, execution: prior.execution } })}`;
 
 const findingsOf = (value: unknown): Finding[] | null => {
   if (!Array.isArray(value)) return null;
@@ -67,7 +67,7 @@ const findingsOf = (value: unknown): Finding[] | null => {
     if (!f || ![f.kind, f.clause, f.example, f.reason, f.remaining].every(nonEmpty) ||
         !["summary","test","coverage","technical","question","change"].includes(String(f.kind))) return null;
     if (f.targets !== undefined && (!Array.isArray(f.targets) || !f.targets.every(t =>
-      t && [t.path, t.name, t.source].every(nonEmpty) && (t.suite === undefined || typeof t.suite === "string") &&
+      t && [t.path, t.name].every(nonEmpty) && (t.id === undefined || nonEmpty(t.id)) && (t.suite === undefined || typeof t.suite === "string") &&
       (t.replacement == null || nonEmpty(t.replacement.name) && (t.replacement.suite === undefined || typeof t.replacement.suite === "string"))))) return null;
     if (f.kind === "test" || f.kind === "coverage") {
       if (!Array.isArray(f.paths) || !f.paths.length || !f.paths.every(path => nonEmpty(path) && isProofPath(path))) return null;
@@ -212,6 +212,71 @@ export const unexecutedDecision = (fresh: boolean, nonzero: boolean, incomplete:
 
 const readyForRecheck = (file: Measurement) => file.verified || file.unexecuted === "recheck";
 
+export const assertionTrace = (dir: string, path: string, xml: string, enabled: boolean) => {
+  if (!enabled) return;
+  const file = realpathSync(join(dir, path));
+  const original = readFileSync(file, "utf8");
+  if (!original.includes("assert")) return;
+  const imports = assertionImports(path, original);
+  if (typeof imports === "string") return imports;
+  if (!imports.length) return;
+  const preload = xml + ".preload.mjs";
+  const report = xml + ".assert";
+  let source = Buffer.from(original);
+  for (const { start, end, name } of imports) {
+    const binding = name.endsWith("/strict") ? "strictMode" : "normal";
+    const wrapper = xml + "." + binding + ".cjs";
+    writeFileSync(wrapper, "module.exports = require(" + JSON.stringify(preload) + ")." + binding + ";");
+    source = Buffer.concat([source.subarray(0, start), Buffer.from(JSON.stringify(wrapper)), source.subarray(end)]);
+  }
+  const loader = path.endsWith("tsx") ? "tsx" : path.endsWith("jsx") ? "jsx" : path.endsWith("ts") ? "ts" : "js";
+  writeFileSync(preload, `import { afterEach, beforeEach } from "bun:test";
+import { plugin } from "bun";
+import { appendFileSync } from "node:fs";
+import plain from "node:assert";
+import strict from "node:assert/strict";
+
+let loaded = false;
+plugin({ name: "test-assertions", setup(build) {
+  build.onLoad({ filter: new RegExp("^" + RegExp.escape(${JSON.stringify(file)}) + "$") }, () => {
+    loaded = true;
+    return { contents: ${JSON.stringify(source.toString())}, loader: "${loader}" };
+  });
+} });
+const record = value => appendFileSync(${JSON.stringify(report)}, value + "\\n");
+let count;
+beforeEach(() => {
+  if (!loaded || count !== undefined) record("unattributed");
+  count = 0;
+});
+afterEach(() => {
+  record(count);
+  count = undefined;
+});
+const counted = fn => function(...args) {
+  if (count !== undefined) count++;
+  return Reflect.apply(fn, this, args);
+};
+const instrument = base => Object.assign(counted(base), Object.fromEntries(Object.entries(base).map(([key, value]) =>
+  [key, key !== "fail" && typeof value === "function" && /^[a-z]/.test(key) ? counted(value) : value])));
+const normal = instrument(plain);
+const strictMode = instrument(strict);
+normal.strict = strictMode.strict = strictMode;
+export { normal, strictMode };
+`);
+  return {
+    preload,
+    env: proofEnv(),
+    collect(cases: MeasuredCase[]) {
+      const executed = cases.filter(item => !item.skipped);
+      const counts = existsSync(report) ? readFileSync(report, "utf8").trim().split("\n") : [];
+      if (counts.length !== executed.length || counts.some(value => !/^\d+$/.test(value)))
+        return "Cannot attribute node:assert calls: " + path;
+      executed.forEach((item, index) => { item.nodeAssertions = Number(counts[index]); });
+    },
+  };
+};
+
 const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">; changed: string[]; execution?: Execution }, fresh: () => boolean, checkpoint: (execution: Execution) => Problem | null): Promise<Problem | Finding | null> => {
   const { dir, correctedCases } = state.correction;
   const unavailable = (command: string[], reason: string): Finding => ({
@@ -232,12 +297,16 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
     const index = files.findIndex(file => file.path === path);
     if (index >= 0 && readyForRecheck(files[index])) continue;
     const xml = join(mkdtempSync(join(dir, ".git", "execution-")), "results.xml");
-    const args = [...command, "./" + path, "--reporter=junit", "--reporter-outfile=" + xml];
-    const ran = await runInGroup(args, dir, proofTimeoutMs(), { tail: 6000 });
+    const trace = assertionTrace(dir, path, xml, command[0] === "bun");
+    if (typeof trace === "string") return unavailable(command, trace);
+    const args = [...command, "./" + path, ...(trace ? ["--preload", trace.preload] : []), "--reporter=junit", "--reporter-outfile=" + xml];
+    const ran = await runInGroup(args, dir, proofTimeoutMs(), { env: trace?.env, tail: 6000 });
     if ("error" in ran || ran.timedOut || ran.code === null)
       return unavailable(args, "error" in ran ? ran.error : (ran.timedOut ? "Timed out. " : "Interrupted. ") + ran.output);
     const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
     const { cases, unhandled, possibleMissingApi } = junitReport(report, path);
+    const traceError = trace?.collect(cases);
+    if (traceError) return unavailable(args, traceError);
     const targets = correctedCases?.[path];
     const executed = targets ? targets.every(name => {
       const matches = cases.filter(item => item.name === name);
@@ -270,24 +339,33 @@ const blobText = (dir: string, tree: string, path: string) => {
 const appended = (old: string, next: string) =>
   next.length > old.length && next.startsWith(old) && (!old || old.endsWith("\n") || /^\r?\n/.test(next.slice(old.length)));
 
-const rangesOf = (old: string, targets: Target[]) =>
-  [...new Set(targets.map(t => t.source))].map(source => ({ start: old.indexOf(source), source })).sort((a,b) => a.start - b.start);
-
-const targeted = (old: string, next: string, targets: Target[], add: boolean) => {
-  const ranges = rangesOf(old, targets);
+const targeted = (path: string, old: string, next: string, targets: Target[], add: boolean) => {
+  const original = Buffer.from(old);
+  const updated = Buffer.from(next);
+  const ranges = rangesOf(path, old, targets, true);
+  if (typeof ranges === "string") return false;
+  const candidates = next ? sitesOf(path, next) : [];
+  if (typeof candidates === "string") return false;
   let offset = 0;
-  let cursor = 0;
-  for (const { start, source } of ranges) {
-    if (start < offset || start !== old.lastIndexOf(source)) return false;
-    const protectedText = old.slice(offset, start);
-    const at = next.indexOf(protectedText, cursor);
-    if (at < 0 || (!offset && at !== 0)) return false;
-    cursor = at + protectedText.length;
-    offset = start + source.length;
+  let cursors = new Set([0]);
+  for (const {start,end,operation,kind} of ranges) {
+    const protectedText = original.subarray(offset,start);
+    const ends = new Set<number>();
+    for (const cursor of cursors) {
+      const at = cursor + protectedText.length;
+      if (!updated.subarray(cursor,at).equals(protectedText)) continue;
+      if (operation === "remove") ends.add(at);
+      else if (start === 0 && end === original.length && kind === "expression_statement" && /^\w+$/.test(old)) ends.add(updated.length);
+      else for (const site of candidates) {
+        if (site.start === at && site.kind === kind && site.operation === operation) ends.add(site.end);
+      }
+    }
+    cursors = ends;
+    offset = end;
   }
-  const tail = old.slice(offset);
-  const at = next.indexOf(tail, cursor);
-  return next.slice(cursor).endsWith(tail) || add && at >= 0 && appended(tail, next.slice(at));
+  const tail = original.subarray(offset);
+  return [...cursors].some(cursor => updated.subarray(cursor).equals(tail) ||
+    add && updated.subarray(cursor,cursor+tail.length).equals(tail) && appended(tail.toString(),updated.subarray(cursor).toString()));
 };
 
 const targetsOf = (findings: Finding[], path: string) =>
@@ -302,10 +380,9 @@ const invalidTargets = (dir: string, tree: string, findings: Finding[]) => {
   for (const path of new Set(errors.flatMap(f => f.paths ?? []))) {
     const targets = targetsOf(errors, path);
     const old = blobText(dir, tree, path);
-    if (old === null || targets.some(t => t.replacement !== undefined && t.replacement?.name !== t.name &&
-        old.includes(t.name) && !t.source.includes(t.name)) || new Set(targets.map(t => JSON.stringify([caseKey(path,t),t.source]))).size !== targets.length ||
-        !targeted(old, old, targets, false))
-      return "Invalid targets (duplicate, overlapping or non-unique source): " + path;
+    if (old === null) return "Unknown target path: " + path;
+    const ranges = rangesOf(path,old,targets);
+    if (typeof ranges === "string") return ranges;
   }
 };
 
@@ -325,12 +402,12 @@ const scopeOf = (dir: string, { before, paths, findings }: Plan, tree: string) =
       (!paths.length || findings.some(f => f.kind === "question" || f.kind === "technical")) && (prior === "" || paths.includes(path));
     const regular = [prior, current].every(entry => entry === "" || entry?.startsWith("100"));
     if (regular && isProofPath(path) && old !== null && next !== null &&
-        (add && appended(old, next) || targets.length && targeted(old, next, targets, add))) {
+        (add && appended(old, next) || targets.length && targeted(path, old, next, targets, add))) {
       if (current) kept.push(path);
       continue;
     }
     const rule = add ? "append independent cases only, preserving original bytes" :
-      findings.some(f => f.kind === "test" && f.paths?.includes(path)) ? "replace only unique source fragments in identified targets" : "no edits allowed";
+      findings.some(f => f.kind === "test" && f.paths?.includes(path)) ? "replace only approved original sites" : "no edits allowed";
     violations.push(path + ": " + rule + "\n" + git(["--literal-pathspecs","diff","--no-renames",before,tree,"--",path], dir));
   }
   return violations.length ? "Invalid correction scope: " + violations.join("\n") : { kept };
@@ -353,10 +430,14 @@ const baselineOf = async (dir: string, base: string, patch: string, changed: str
 
 type Run = Pick<Measurement, "path" | "cases" | "unexecuted">;
 
-export const caseKey = (path: string, item: Identity) => JSON.stringify([path, item.suite ?? "", item.name]);
+export { caseKey };
 
 export const correctionDecision = (stale: boolean, violation: boolean) =>
   stale ? "retry" : violation ? "correction-failed" : "rechecking";
+
+const lostAssertions = (original: MeasuredCase, observed: MeasuredCase) =>
+  Number(observed.assertions ?? 0) < Number(original.assertions ?? 0) ||
+  (observed.nodeAssertions ?? 0) < (original.nodeAssertions ?? 0);
 
 const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joined = false) => {
   const changes = [];
@@ -365,21 +446,28 @@ const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joine
     const deferred = !joined && (!file.cases.length || !!file.unexecuted);
     const prior = baseline.find(f => f.path === path)?.cases ?? [];
     const targets = targetsOf(findings, path);
+    const destinations = destinationsOf(path, targets);
+    if (typeof destinations === "string") return { changes, issue: destinations };
     const same = (a: Identity, b: Identity) => caseKey(path, a) === caseKey(path, b);
     const expected: Identity[] = [];
     for (const original of prior) {
-      const target = targets.find(t => same(t, original));
-      const destination = target?.replacement === undefined ? original : target.replacement;
+      const key = caseKey(path, original);
+      const target = destinations.has(key);
+      const replacement = destinations.get(key);
+      const destination = replacement === undefined ? original : replacement;
       const action = !target ? "keep" : destination ? "replace" : "delete";
       const matches = destination ? file.cases.filter(n => same(n, destination)) : [];
       const observed = matches[0];
-      changes.push({ path, action, original, destination, matches });
+      const awaitingAssertion = target && !joined && observed?.failed && !observed.error && !observed.skipped &&
+        !Number(observed.assertions) && !observed.nodeAssertions && (Number(original.assertions) > 0 || !!original.nodeAssertions);
+      changes.push({ path, action, original, destination, matches, ...(awaitingAssertion && { awaitingAssertion }) });
       if (!destination) continue;
       if (expected.some(item => same(item, destination)))
         return { changes, issue: "Duplicate correction destination: " + JSON.stringify({ path, destination }) };
       expected.push(destination);
       if (deferred && !matches.length) continue;
-      if (matches.length !== 1 || (target ? observed.skipped || observed.error :
+      const failedBeforeCompletion = observed?.failed && (joined || Number(observed.assertions) > 0 || !!observed.nodeAssertions);
+      if (matches.length !== 1 || (lostAssertions(original, observed) && !failedBeforeCompletion && !awaitingAssertion) || (target ? observed.skipped || observed.error :
           observed.skipped !== original.skipped || observed.error !== original.error ||
           !joined && (observed.failed !== original.failed || observed.assertions !== original.assertions)))
         return { changes, issue: (target ? "Missing replacement: " : "Changed unrelated case: ") + JSON.stringify(changes.at(-1)) };
@@ -436,10 +524,32 @@ const inspectCorrection = async (dir: string, plan: Plan, scratch: string) => {
   }
 };
 
+const unexpectedComparisonFields = (result: Record<string, unknown>) =>
+  Object.keys(result).some(key => !["reason", "findings", "expectedFailure", "expectedFailures"].includes(key));
+
+const inspectComparison = () => {
+  const {tree} = readJson(".git/comparison.json") as Pick<Draft,"tree">;
+  const dir = process.cwd();
+  if (process.argv[2] === "sites") {
+    const path = process.argv[3];
+    const original = isProofPath(path) ? blobText(dir,tree,path) : null;
+    if (original === null) return "Unknown target path: " + path;
+    const sites = sitesOf(path,original);
+    if (typeof sites === "string") return sites;
+    console.log(JSON.stringify(sites));
+    return;
+  }
+  const result = parseObject(process.argv[3] ?? readFileSync(0,"utf8"));
+  const findings = findingsOf(result?.findings);
+  if (!findings || !nonEmpty(result?.reason) || unexpectedComparisonFields(result)) return "Invalid comparison or targets.";
+  if (treeHash(dir) !== tree) return "Invalid comparison or edited tests.";
+  return invalidTargets(dir,tree,findings);
+};
+
 if (import.meta.main) {
   const scratch = createTempDir("tack-correction-");
   try {
-    const error = await inspectCorrection(process.cwd(), readJson(".git/correction.json") as Plan, scratch);
+    const error = ["sites","compare"].includes(process.argv[2]) ? inspectComparison() : await inspectCorrection(process.cwd(), readJson(".git/correction.json") as Plan, scratch);
     if (error) {
       console.log(error);
       process.exitCode = 1;
@@ -498,18 +608,21 @@ const compare = async (prepared: Prepared, body: string, draft: Draft, ask: Ask,
   if (typeof dir !== "string") return dir;
   const { base } = prepared.launch;
   if (draft.patch && git(["apply", "-"], dir, process.env, draft.patch) === null) return failed(dir, "Cannot load tests.");
+  const tree = treeHash(dir);
+  if (!tree) return failed(dir, "Cannot inspect comparison.");
+  writeLaunch(join(dir, ".git", "comparison.json"), { tree });
   const reply = responseOf(dir, await ask(dir, comparePrompt(body, base, draft, prior)), !!prior);
   if ("detail" in reply) return reply;
   const result = nonEmpty(reply.result) ? parseObject(reply.result) : null;
   if (!nonEmpty(reply.session_id) || [draft.session_id, prior?.original.session_id, prior?.comparison?.session_id].includes(reply.session_id))
     return rejectReply(dir, reply, result, "Comparison reused a session.");
-  if (result && Object.keys(result).some(key => !["reason", "findings", "expectedFailure", "expectedFailures"].includes(key)))
+  if (result && unexpectedComparisonFields(result))
     return rejectReply(dir, reply, result, "Unexpected comparison fields: " + JSON.stringify(result));
   const findings = findingsOf(result?.findings);
   const observed = snapshot(dir, base);
-  if (!nonEmpty(result?.reason) || !findings || observed?.patch !== draft.patch)
+  if (!nonEmpty(result?.reason) || !findings || observed?.tree !== tree || observed.patch !== draft.patch)
     return rejectReply(dir, reply, result, "Invalid comparison or edited tests.", observed?.patch);
-  const invalid = !prior && invalidTargets(dir, observed.tree, findings);
+  const invalid = !prior && invalidTargets(dir, tree, findings);
   if (invalid) return rejectReply(dir, reply, result, invalid, observed.patch);
   const failedFiles = prior?.execution?.files.filter(file => file.code !== 0) ?? [];
   const expectedFailures: Record<string, string> = {};
@@ -661,9 +774,10 @@ const advanceVerification = async (prepared: Prepared, body: string, ask: Ask): 
     if (pending) return pending;
     const plan = { base, before, findings: correctionFindings(original, comparison), paths: isolated.paths };
     writeLaunch(join(dir, ".git", "correction.json"), plan);
+    writeLaunch(join(dir, ".git", "comparison.json"), { tree: before });
     const check = import.meta.filename;
     const correction = await draftOf(dir, base, ask, `Reconsider once using both sides' evidence. ${protocol} ${editRules}
-Run bun ${JSON.stringify(check)} now to inspect the starting diff and again before submission. It compares the checkout to the restored original, reports scope violations and runs changed tests on the base. Fix violations here and repeat within this session. Use git show ${before}:PATH for original bytes. A regression failure on base can be expected. Exit 2 indicates unexecuted tests: verify the exact missing API, including errors during suite registration, against the agreement and report evidence in expected. Do not report an agreed missing API as a defect. For skips pass the correctedCases map as a JSON argument and include it in your reply. Describe resolved findings and pending joined execution ONLY in expected. Return findings:[] when edits resolve the issues and only joined execution awaits an agreed new API. Never repeat resolved test, coverage or summary findings. Retain unresolved defects. ${draftFormat}
+Run bun ${JSON.stringify(check)} sites PATH to locate ids. Run bun ${JSON.stringify(check)} now to inspect the starting diff and again before submission. It compares the checkout to the restored original, reports scope violations and runs changed tests on the base. Fix violations here and repeat within this session. Use git show ${before}:PATH for original bytes. A regression failure on base can be expected. Exit 2 indicates unexecuted tests: verify the exact missing API, including errors during suite registration, against the agreement and report evidence in expected. Do not report an agreed missing API as a defect. For skips pass the correctedCases map as a JSON argument and include it in your reply. Describe resolved findings and pending joined execution ONLY in expected. Return findings:[] when edits resolve the issues and only joined execution awaits an agreed new API. Never repeat resolved test, coverage or summary findings. Retain unresolved defects. ${draftFormat}
 ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check })}`);
     if ("reason" in correction) return correction;
     if ([original.session_id, comparison.session_id].includes(correction.session_id))

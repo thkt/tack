@@ -1,0 +1,197 @@
+/// <reference types="node" />
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
+import { candidates } from "../scripts/compare-tests.ts";
+
+function fixture(run: (root: string, git: (...args: string[]) => string, write: (path: string, source: string) => void) => void) {
+  const root = createTempDir("compare-candidates-");
+  try {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const write = (path: string, source: string) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), source);
+    };
+    git("init", "-q");
+    git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base");
+    run(root, git, write);
+  } finally {
+    removeTempDir(root);
+  }
+}
+
+test("candidate modules and pair order come only from the requested tree, including unusual paths and shared blobs", () => {
+  fixture((root, git, write) => {
+    const independent = ["日本語/独立.test.ts", "a space.test.ts"];
+    const implementation = ["colon:case.test.ts", "line\nbreak.test.ts", "z.test.tsx"];
+    for (const path of ["value.ts", "日本語/value.ts", "other/index.ts", "explicit.js"]) write(path, "export const value = 1;\n");
+    write("empty.test.ts", "");
+    write(independent[0], 'import "../other"; import "./value"; import "../value.ts"; import "../explicit.js";');
+    write(independent[1], 'import "./value"; import "./other";');
+    const shared = 'import "./value"; import "./other";';
+    const nested = "日本語/copy.test.ts";
+    write(nested, shared);
+    for (const path of implementation.slice(0, 2)) write(path, shared);
+    write(implementation[2], 'import "./explicit.js"; import "./日本語/value"; import "./value";');
+    git("add", ".");
+    const tree = git("write-tree");
+    const expected = [
+      ...implementation.slice(0, 2).map(path => ({ module: "other/index.ts", independent: independent[0], implementation: path })),
+      { module: "日本語/value.ts", independent: independent[0], implementation: implementation[2] },
+      { module: "日本語/value.ts", independent: independent[0], implementation: nested },
+      ...implementation.map(path => ({ module: "value.ts", independent: independent[0], implementation: path })),
+      { module: "explicit.js", independent: independent[0], implementation: implementation[2] },
+      ...implementation.map(path => ({ module: "value.ts", independent: independent[1], implementation: path })),
+      ...implementation.slice(0, 2).map(path => ({ module: "other/index.ts", independent: independent[1], implementation: path })),
+    ];
+    assert.deepEqual(candidates(root, "HEAD", tree, independent), expected);
+    for (const path of [...independent, ...implementation, nested]) write(path, 'import "./not-in-tree";');
+    assert.deepEqual(candidates(root, "HEAD", tree, independent), expected);
+  });
+});
+
+test("invalid UTF-8 paths cannot collapse into one replacement character and hide a pair", () => {
+  fixture((root, git, write) => {
+    write("value.ts", "export const value = 1;");
+    write("a.test.ts", 'import "./value";');
+    git("add", ".");
+    const shared = git("rev-parse", ":a.test.ts");
+    const empty = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: "", encoding: "utf8" }).trim();
+    const entry = (oid: string, prefix: number) => Buffer.concat([
+      Buffer.from(`100644 ${oid}\t`), Buffer.from([prefix]), Buffer.from(".test.ts\0"),
+    ]);
+    execFileSync("git", ["update-index", "-z", "--index-info"], {
+      cwd: root,
+      input: Buffer.concat([entry(shared, 0xfe), entry(empty, 0xff)]),
+    });
+    const { result, calls } = intercepted(root, git("write-tree"), ["a.test.ts"], "ok", true);
+    assert.equal(result.comparisons, undefined);
+    assert.match(result.skipped, /utf-8/i);
+    assert.deepEqual(calls.map(args => args[0]), ["diff"]);
+  });
+});
+
+test("a valid UTF-8 replacement character in a test path retains its pair", () => {
+  fixture((root, git, write) => {
+    write("value.ts", "export const value = 1;");
+    for (const path of ["a.test.ts", "\uFFFD.test.ts"]) write(path, 'import "./value";');
+    git("add", ".");
+    assert.deepEqual(candidates(root, "HEAD", git("write-tree"), ["a.test.ts"]), [
+      { module: "value.ts", independent: "a.test.ts", implementation: "\uFFFD.test.ts" },
+    ]);
+  });
+});
+
+test("both three MiB tests retain their shared extensionless import at the end", () => {
+  fixture((root, git, write) => {
+    write("value.ts", "export const value = 1;");
+    const source = "/*" + "あ".repeat(1024 * 1024) + '*/\nimport "./value";\n';
+    for (const path of ["independent.test.ts", "implementation.test.ts"]) write(path, source);
+    git("add", ".");
+    assert.deepEqual(candidates(root, "HEAD", git("write-tree"), ["independent.test.ts"]), [
+      { module: "value.ts", independent: "independent.test.ts", implementation: "implementation.test.ts" },
+    ]);
+  });
+});
+
+test("separate changed tests without a shared changed module return no pairs after reading", () => {
+  fixture((root, git, write) => {
+    write("value.ts", "export const value = 1;");
+    write("other.ts", "export const value = 2;");
+    write("a.test.ts", 'import "./value";');
+    write("b.test.ts", 'import "./other";');
+    git("add", ".");
+    const { result } = intercepted(root, git("write-tree"), ["a.test.ts"], "ok", true);
+    assert.match(result.skipped, /^No separate changed tests/);
+    assert.equal(result.comparisons, undefined);
+  });
+});
+
+test("large raw diffs still exit normally without any changed tests", () => {
+  fixture((root, git) => {
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: "export {};", encoding: "utf8" }).trim();
+    const input = Array.from({ length: 12000 }, (_, i) => `100644 ${blob}\tfile${i}.ts\n`).join("");
+    execFileSync("git", ["update-index", "--index-info"], { cwd: root, input });
+    assert.deepEqual(candidates(root, "HEAD", git("write-tree"), ["absent.test.ts"]), []);
+  });
+});
+
+function intercepted(root: string, tree: string, paths: string[], mode: string, compare = false) {
+  const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const bin = join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  const log = join(root, "calls");
+  writeFileSync(log, "");
+  writeFileSync(join(bin, "git"), `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+if (args[0] !== "cat-file") {
+  process.stdout.write(execFileSync(${JSON.stringify(realGit)}, args, { maxBuffer: Infinity }));
+} else {
+  const input = await Bun.stdin.arrayBuffer();
+  const output = execFileSync(${JSON.stringify(realGit)}, args, { input: Buffer.from(input), maxBuffer: Infinity });
+  const mode = ${JSON.stringify(mode)};
+  if (mode === "failure") process.exit(1);
+  if (mode === "missing") process.stdout.write("absent missing\\n");
+  else if (mode === "identity") process.stdout.write(Buffer.concat([Buffer.from("0".repeat(output.indexOf(32))), output.subarray(output.indexOf(32))]));
+  else if (mode === "header") process.stdout.write(output.subarray(0, 10));
+  else if (mode === "body") process.stdout.write(output.subarray(0, output.length - 5));
+  else if (mode === "record") process.stdout.write(output.subarray(0, output.indexOf(10, output.indexOf(10) + 1) + 1));
+  else if (mode === "middle" || mode === "first") {
+    const first = output.indexOf(10, output.indexOf(10) + 1) + 1;
+    const second = output.indexOf(10, output.indexOf(10, first) + 1) + 1;
+    process.stdout.write(mode === "first" ? output.subarray(first) : Buffer.concat([output.subarray(0, first), output.subarray(second)]));
+  }
+  else if (mode === "terminator") process.stdout.write(output.subarray(0, output.length - 1));
+  else if (mode === "extra") process.stdout.write(Buffer.concat([output, Buffer.from("extra")]));
+  else process.stdout.write(output);
+}
+`, { mode: 0o755 });
+  const api = join(import.meta.dirname, "../scripts/compare-tests.ts");
+  const script = `import { candidates, compareTests } from ${JSON.stringify(api)};
+const result = ${compare ? "await compareTests" : "candidates"}(${JSON.stringify(root)}, "HEAD", ${JSON.stringify(tree)}, ${JSON.stringify(paths)});
+console.log(JSON.stringify(result));`;
+  const output = execFileSync(process.execPath, ["-e", script], { encoding: "utf8", env: { ...process.env, PATH: bin + ":" + process.env.PATH } });
+  return { result: JSON.parse(output), calls: readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]) };
+}
+
+test("candidate-free changes exit before reading blobs; many candidates use one batch", () => {
+  fixture((root, git, write) => {
+    write("value.ts", "export const value = 1;");
+    write("independent.test.ts", 'import "./value";');
+    git("add", ".");
+    for (const paths of [["independent.test.ts"], ["absent.test.ts"]]) {
+      const { result, calls } = intercepted(root, git("write-tree"), paths, "ok");
+      assert.deepEqual(result, []);
+      assert.deepEqual(calls.map(args => args[0]), ["diff"]);
+      const observed = intercepted(root, git("write-tree"), paths, "ok", true);
+      assert.match(observed.result.skipped, /^No separate changed tests/);
+    }
+    for (let i = 0; i < 40; i++) write(`f${i}.test.ts`, 'import "./value";');
+    git("add", "*.test.ts");
+    const { result, calls } = intercepted(root, git("write-tree"), ["independent.test.ts"], "ok");
+    assert.equal(result.length, 40);
+    assert.deepEqual(calls.map(args => args[0]), ["diff", "cat-file"]);
+  });
+});
+
+for (const mode of ["failure", "missing", "identity", "header", "body", "record", "first", "middle", "terminator", "extra"]) {
+  test(`batch ${mode} stays indeterminate rather than assigning another file or reporting no candidates`, () => {
+    fixture((root, git, write) => {
+      write("value.ts", "export const value = 1;");
+      write("a.test.ts", 'import "./value";');
+      write("b.test.ts", 'import "./unrelated";');
+      write("c.test.ts", 'import "./value";');
+      git("add", ".");
+      const { result, calls } = intercepted(root, git("write-tree"), ["a.test.ts"], mode, true);
+      assert.deepEqual(calls.map(args => args[0]), ["diff", "cat-file"]);
+      assert.equal(result.comparisons, undefined);
+      assert.match(result.skipped, /Cannot read joined tests|Invalid joined test batch/);
+    });
+  });
+}

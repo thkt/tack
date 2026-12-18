@@ -5,6 +5,7 @@ import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
+  editId,
   assertSucceeded, commitToBase, moveBaseToParent, CLEAN_REVIEWS, fakeGh, fakeRounds, fixture, git, IMPLEMENTED,
   ISSUE_REPLY, launchRecord, roundCalls, run, sampleTest, useLaunchFixture, worktreeOf,
   type Script,
@@ -167,7 +168,7 @@ test("gap", () => expect(stops(["fails","fails","passes","fails"])).toBe(${stop}
       kind: correct ? "summary" : "test", clause, example: "1,2,4 stop vs continue",
       reason: "round 3 is excluded", remaining: correct ? "clarify summary" : "expect true",
       paths: correct ? [] : [path],
-      targets: correct ? undefined : [{ path, name: "gap", source: source(false) }],
+      targets: correct ? undefined : [{ path, name: "gap", id: editId(path,source(false),'expect(stops(["fails","fails","passes","fails"])).toBe(false)') }],
     };
     const answer = (session_id: string, result: object) => ({ reply: { session_id, result: JSON.stringify(result) } });
     fakeRounds(f, {
@@ -323,7 +324,7 @@ for (const bothWrong of [false, true]) {
       kind: bothWrong ? "test" : "summary", clause: roundsBody, example: "1,2,4 stop vs continue",
       reason: "exclude the third round", remaining: bothWrong ? "assert true" : "clarify the summary",
       paths: bothWrong ? [path] : [],
-      targets: bothWrong ? [{ path, name: "gap", suite: "", source: "toBe(false)" }] : undefined,
+      targets: bothWrong ? [{ path, name: "gap", suite: "", id: editId(path,gap(false),"expect(stops([true,true,false,true])).toBe(false)") }] : undefined,
     };
     fakeRounds(f, {
       ...CLEAN_REVIEWS,

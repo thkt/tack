@@ -280,6 +280,15 @@ const localReport = (summary: Record<string, unknown>, runId?: string) => {
     const warning = warningOf(total);
     if (warning) lines.push(warning);
   }
+  const timing = objectOf(summary.stage_timing);
+  if (timing) {
+    const duration = (value: unknown) => typeof value === "number" ? `${value} ms` : "計測不能";
+    lines.push(`工程別の時間・回数 ${text(timing.status)}、実行区間 ${duration(timing.active_ms)}、試行間の空白 ${duration(timing.between_attempts_ms)}、うち起動をまたぐ空白 ${duration(timing.between_invocations_ms)}`);
+    if (Array.isArray(timing.stages)) for (const stage of timing.stages)
+      lines.push(`${stage.stage}: ${stage.count} 回、成功 ${stage.passed}、失敗 ${stage.failed}、未完了 ${stage.unfinished}、${stage.status}、${duration(stage.duration_ms)}`);
+    if (Array.isArray(timing.history)) for (const attempt of timing.history.filter(row => row.stage === "integration" || row.stage === "final-check"))
+      lines.push(`${attempt.stage} ${attempt.attempt}: ${attempt.status}、${duration(attempt.duration_ms)}`);
+  }
   if (runId) lines.push(`中断分（${runId}） ${interrupted ? JSON.stringify(interrupted) : "未確認"}`);
   if (summary.no_publish) lines.push("公開禁止。未実施の確認と CI は未確認");
   if (Array.isArray(review_gaps) && review_gaps.length) lines.push(`レビュー未確認 ${JSON.stringify(review_gaps)}`);
@@ -386,8 +395,9 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     const next = resumeWith(worktree, "公開依頼がある場合だけ進む。summary の最終巡の両レビューと実装の返答を読み、公開前の担当分を実行し、撮影時は last_capture.output を開く。body 全文で評価と根拠、修正と再検証、引き継ぎ、制約と検証不足を照合する。未採用の指摘・範囲外の一致・候補・起票結果の混入、不備や未確認があれば公開せず人に示す。", "--publish", confirmation("--publish", worktree, version, draft.body_digest));
     return { ...draft, next };
   };
-  return withLock("resume", call, dir, async () => {
-    const local = mode === "--run-id" || flags["--inspect"] === "local";
+  const localInspection = flags["--inspect"] === "local";
+  const report = async () => {
+    const local = mode === "--run-id" || localInspection;
     const result: Result = local ? { action: "inspect", ok: true } : await advance();
     const summary = objectOf(result.summary) ?? inspect({ ...call, runId: flags["--run-id"] });
     if (local && !summary.ok) return summary as Result;
@@ -396,7 +406,8 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
       result.next = resumeWith(worktree, "latest_reply を読み、中断分を完了分と分けて報告する。原因解消後だけ再開する。公開の成否が不明なら再送しない。");
     }
     return summary.ok ? { ...result, summary, local_report: localReport(summary, flags["--run-id"]) } : result;
-  });
+  };
+  return localInspection ? report() : withLock("resume", call, dir, report);
 };
 
 export const withLock = async (action: string, call: WorktreeCall, gateDir: string, execute: () => Result | Promise<Result>) => {

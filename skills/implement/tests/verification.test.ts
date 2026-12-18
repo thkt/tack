@@ -5,9 +5,11 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
-import { verify, joinTests } from "../scripts/verification.ts";
+import { junitReport } from "../scripts/proof.ts";
+import { rangesOf } from "../scripts/correction-sites.ts";
+import { deferredInventory, verify, joinTests } from "../scripts/verification.ts";
 import { investigationMarker } from "../../_lib/issue.ts";
-import { REJECTED, REPAIRED, judging, allStates, type Turn, sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, SCOPE_LINE, type Script, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import { editId, REJECTED, REPAIRED, judging, allStates, type Turn, sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, SCOPE_LINE, type Script, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -187,7 +189,7 @@ test("a newly agreed Issue still rejects a mixed reread without losing earlier w
 });
 
 const finding = (kind: string, example: string, paths?: string[]) =>
-  ({ kind, clause: "same agreement", example, reason: "distinguish outcomes", remaining: "review the input", paths, targets: kind === "test" ? paths?.map(path => ({ path, name: example, source: "wrong" })) : undefined });
+  ({ kind, clause: "same agreement", example, reason: "distinguish outcomes", remaining: "review the input", paths, targets: kind === "test" ? paths?.map(path => ({ path, name: example, id: editId(path,"wrong") })) : undefined });
 const draft = (session_id: string, expected: string, findings: unknown[] = []) =>
   ({ session_id, result: JSON.stringify({ expected, findings }) });
 const comparison = (session_id: string, ...findings: unknown[]) =>
@@ -579,7 +581,7 @@ for (const wrong of [false, true]) {
   test("legacy summary match requires direct comparison, wrong=" + wrong, () => {
     const { start, resume, roles, f, read } = setup({
       verify: [{files:{"ten.test.ts":sampleTest(String(!wrong))}, reply:verified}, {exit:1}],
-      compare: [comparison("c"), wrong ? comparison("fresh", {...finding("test","ten",["ten.test.ts"]),targets:[{path:"ten.test.ts",name:"false",source:sampleTest("false")}]}) : comparison("fresh")],
+      compare: [comparison("c"), wrong ? comparison("fresh", {...finding("test","ten",["ten.test.ts"]),targets:[{path:"ten.test.ts",name:"false",id:editId("ten.test.ts",sampleTest("false"),'test("false", () => {});'), replacement:null}]}) : comparison("fresh")],
       implement: [{exit:1}, IMPLEMENTED],
     });
     assertStopped(start(), "child-failed");
@@ -697,8 +699,8 @@ for (const conflict of [true, false]) {
   test("legacy acceptance waits for integration after reread, conflict=" + conflict, () => {
     const path = "ten.test.ts";
     const { f, start, resume, read } = setup({
-      verify: [{files:{[path]:sampleTest("old")},reply:verified},{files:{[path]:passing},reply:draft("v2","fixed")}],
-      compare: [comparison("c"), comparison("fresh",{ ...finding("test","ten",[path]), targets: [{path, name:"old", replacement:{name:"check"}, source:sampleTest("old")}] }), comparison("again")],
+      verify: [{files:{[path]:sampleTest("old")},reply:verified},{files:{[path]:sampleTest("check")},reply:draft("v2","fixed")}],
+      compare: [comparison("c"), comparison("fresh",{ ...finding("test","ten",[path]), targets: [{path, name:"old", replacement:{name:"check"}, id:editId(path,sampleTest("old"),'"old"')}] }), comparison("again")],
       reread: conflict ? [{...IMPLEMENTED, change:false}, {...IMPLEMENTED, change:false}] : [{exit:1},{exit:1}],
     });
     assertSucceeded(start());
@@ -1463,7 +1465,7 @@ test("two",()=>expect(2).toBe(1));
 `;
 const addedCase = 'test("three",()=>expect(3).toBe(3));\n';
 const numbersPath = "numbers.test.ts";
-const wrongTwo = { ...finding("test", "two must equal two", [numbersPath]), targets: [{ path: numbersPath, name: "two", source: "expect(2).toBe(1)" }] };
+const wrongTwo = { ...finding("test", "two must equal two", [numbersPath]), targets: [{ path: numbersPath, name: "two", id: editId(numbersPath,casesSource,"expect(2).toBe(1)") }] };
 const fixedTwo = casesSource.replace("expect(2).toBe(1)", "expect(2).toBe(2)");
 
 for (const mode of ["retry", "after", "omit", "expectation", "return"]) {
@@ -1599,9 +1601,9 @@ for (const mode of ["delete", "rename", "skip", "drop", "swap", "noop", "failing
     const remove = ["delete","rename","alias","lost suite"].includes(mode);
     const suite = mode === "lost suite" ? 'describe("other",()=>{if(!process.env.HIDE) test("unsupported",()=>expect(2).toBe(2));});\n' : "";
     const before = keep + suite + (remove ? old : "");
-    const rename = mode === "rename" ? old.replace("unsupported","supported") : "";
+    const rename = mode === "rename" ? old.replace("unsupported","supported") : mode === "alias" ? old.replace("unsupported","keep") : "";
     const after = keep + suite + rename + "\n" + (mode === "skip" ? extra.replace('test("limit"', 'test.skip("limit"') : extra);
-    const target = {path, name:"unsupported", suite:"", source:old, replacement: mode === "alias" ? {name:"keep", suite:""} : rename ? {name:"supported", suite:""} : null};
+    const target = {path, name:"unsupported", suite:"", id:remove ? editId(path,before,rename ? '"unsupported"' : old) : undefined, replacement: mode === "alias" ? {name:"keep", suite:""} : rename ? {name:"supported", suite:""} : null};
     const noop = mode === "noop" || mode === "failing noop";
     const conflict = noop || ["drop","swap","merge"].includes(mode);
     const branch = 'test("branch",()=>expect(3).toBe(3));';
@@ -1636,9 +1638,9 @@ for (const mode of ["absent","empty","path","ambiguous","duplicate","overlap","t
     assertStopped(start(),"verification-failed");
     const path = numbersPath;
     const original = 'import {test,expect} from "bun:test"; const n=1; test("a",()=>expect(n).toBe(2));test("b",()=>expect(n).toBe(2));';
-    const target = {path,name:"a",source:"const n=1"};
-    const targets = {absent:undefined,empty:[],path:[{...target,path:"other.test.ts"}],ambiguous:[{...target,source:"expect(n)"}],
-      title:[{...target,replacement:{name:"renamed"}}],duplicate:[target,target],overlap:[target,{...target,source:"n=1"}],shared:[target,{...target,name:"b"}]}[mode];
+    const target = {path,name:"a",id:editId(path,original,"const n=1;")};
+    const targets = {absent:undefined,empty:[],path:[{...target,path:"other.test.ts"}],ambiguous:[{...target,id:"unknown"}],
+      title:[{...target,replacement:{name:"renamed"}}],duplicate:[target,target],overlap:[target,{...target,id:editId(path,original,"n=1")}],shared:[target,{...target,name:"b"}]}[mode];
     let count = 0;
     const problem = await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async dir => {
       if (++count === 1) {writeFileSync(join(dir,path),original);return verified;}
@@ -1671,6 +1673,298 @@ test("terminal correction evidence survives resume beside an expected regression
   assert.deepEqual(copies(),previous);
   assert.deepEqual(roles().filter(role => role !== "implement"),["verify","compare","verify"]);
 });
+
+const dispatchLine = "const prompt = dispatch(f, simpler);";
+const rolesLine = 'assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);';
+const neighbor = "assert.ok(!prompt.includes(improvement.action));";
+
+for (const [line, count] of [[dispatchLine, 3], [rolesLine, 7]] as const) {
+  for (const mode of ["correct", "swap", "delete neighbor", "append", "stale", "wrong case"]) {
+    test("fixed correction sites " + count + " " + mode, async () => {
+      const { start, worktree } = setup({ verify: [{ exit: 1 }] });
+      assertStopped(start(), "verification-failed");
+      const path = "repeated.test.ts";
+      const header = `import {test} from "bun:test";
+import assert from "node:assert/strict";
+const f={}, simpler="wrong", improvement={action:"bad"}, dispatch=(_,x)=>x;
+const roles=()=>["verify","compare","verify","compare"];
+`;
+      const cases = Array.from({length:count}, (_,i) =>
+        `test("例 ${i}",()=>{ ${line === rolesLine ? 'const prompt="ok"; ' : ""}${line} ${neighbor} });\n`);
+      const index = mode === "swap" ? 0 : 1;
+      const original = header + cases.join("");
+      let turn = 0;
+      const problem = await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async (dir, prompt) => {
+        const write = () => writeFileSync(join(dir,path), header + cases.join(""));
+        if (++turn === 1) { write(); return verified; }
+        const {check} = JSON.parse(prompt.split("\n").at(-1)!);
+        if (turn === 2) {
+          const run = (...args:string[]) => spawnSync("bun",[check,...args],{cwd:dir,encoding:"utf8"});
+          const list = run("sites",path);
+          assert.equal(list.status,0,list.stderr);
+          const sites = JSON.parse(list.stdout).filter((s:{text:string})=>s.text===line);
+          assert.equal(sites.length,count);
+          const report = (id:string) => comparison("c",{...finding("test","example",[path]), targets:[{path,name:"例 1",id}]}).reply;
+          for (const id of ["unknown", sites[0].id]) {
+            const bad = run("compare",report(id).result);
+            assert.equal(bad.status,1);
+            assert.match(bad.stdout,/repeated.test.ts.*例 1.*(unknown|mismatch)/i);
+          }
+          const reply = report(sites[1].id);
+          assert.equal(run("compare",reply.result).status,0);
+          return mode === "stale" ? report(editId(path,original + "\n",line)) : mode === "wrong case" ? report(sites[0].id) : reply;
+        }
+        if (turn === 4) return comparison("again").reply;
+        cases[index] = cases[index].replace(line,line === rolesLine ? line.replace("roles()", "roles().slice()") : line.replace("simpler", '"ok"'));
+        if (mode === "delete neighbor") cases[1] = cases[1].replace(neighbor,"");
+        if (mode === "append") cases.push("void 0;\n");
+        write();
+        return draft("v2","fixed");
+      });
+      if (mode === "correct") { assert.equal(problem,null); assert.equal(turn,4); }
+      else if (mode === "stale" || mode === "wrong case") { assert.equal(turn,2); assert.match(String(problem?.detail),/target/i); }
+      else {
+        assert.equal(turn,3);
+        assert.match(String(problem?.detail),/Invalid correction scope/);
+        const history = (launchRecord(worktree).verification as {history:{original:{patch:string};rejected:{patch:string}}}).history;
+        assert.ok(history.original.patch.includes(original.split("\n")[3]));
+        assert.ok(history.rejected.patch.includes(cases[index].trim()));
+      }
+    });
+  }
+}
+
+for (const mode of ["shared", "disabled", "duplicate", "overlap"]) {
+  test("dynamic cases share one correction site: " + mode, async () => {
+    const { start, worktree } = setup({verify:[{exit:1}]});
+    assertStopped(start(),"verification-failed");
+    const path = "loop.test.ts";
+    const original = `import {test,expect} from "bun:test";
+const threshold = 1;
+for (const n of [1,2]) test("item " + n, () => {
+  if (threshold === 3 && n === 2) return;
+  expect(threshold).toBeGreaterThan(0);
+});
+`;
+    const first = {path, name:"item 1", id:editId(path,original,"const threshold = 1;")};
+    const second = {...first, name:"item 2"};
+    const targets = [first, mode === "duplicate" ? first : mode === "overlap" ?
+      {...second,id:editId(path,original,"threshold = 1")} : second];
+    let turn = 0;
+    const result = await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async (dir,prompt) => {
+      if (++turn === 1) {
+        writeFileSync(join(dir,path),original);
+        return verified;
+      }
+      const {check} = JSON.parse(prompt.split("\n").at(-1)!);
+      if (turn === 2) {
+        const reply = comparison("c",{...finding("test","both",[path]),targets}).reply;
+        const preflight = spawnSync("bun",[check,"compare"],{cwd:dir, input:reply.result, encoding:"utf8"});
+        if (mode === "duplicate" || mode === "overlap") {
+          assert.equal(preflight.status,1);
+          assert.ok(preflight.stdout.includes(mode));
+        } else assert.equal(preflight.status,0,preflight.stdout);
+        return reply;
+      }
+      if (turn === 4) return comparison("again").reply;
+      writeFileSync(join(dir,path),original.replace("= 1;",mode === "disabled" ? "= 3;" : "= 2;"));
+      if (mode === "disabled") {
+        const preflight = spawnSync("bun",[check],{cwd:dir,encoding:"utf8"});
+        assert.equal(preflight.status,1);
+        assert.match(preflight.stdout,/Missing replacement: .*item 2/);
+      }
+      return draft("v2","updated threshold");
+    });
+    if (mode === "shared") {
+      assert.equal(result,null);
+      assert.equal(turn,4);
+    } else {
+      assert.equal(turn,mode === "disabled" ? 3 : 2);
+      assert.ok(result?.detail.includes(mode === "disabled" ? "item 2" : mode),result?.detail);
+    }
+  });
+}
+
+const oneCase = 'test("one",()=>{expect(1).toBe(2);});';
+const renamedCase = 'test("two",()=>{expect(1).toBe(1);});';
+const one = { path: numbersPath, name: "one" };
+const renameOne = { ...one, id: editId(numbersPath, oneCase, '"one"'), replacement: { name: "two" } };
+const fixOne = { ...one, id: editId(numbersPath, oneCase, "expect(1).toBe(2)") };
+
+for (const mode of ["expression first", "title first", "conflict"]) {
+  test("combined correction " + mode, async () => {
+    const { start, worktree } = setup({ verify: [{ exit: 1 }] });
+    assertStopped(start(), "verification-failed");
+    const targets = mode === "conflict" ? [renameOne, { ...renameOne, replacement: { name: "three" } }] :
+      mode === "title first" ? [renameOne, fixOne] : [fixOne, renameOne];
+    const objection = { ...finding("test", "fix and rename", [numbersPath]), targets };
+    let turn = 0;
+    const result = await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async (dir, prompt) => {
+      if (++turn === 1) {
+        writeFileSync(join(dir, numbersPath), oneCase);
+        return verified;
+      }
+      if (turn === 2) {
+        const reply = comparison("c", objection).reply;
+        const { check } = JSON.parse(prompt.split("\n").at(-1)!);
+        const checkResult = spawnSync("bun", [check, "compare"], { cwd: dir, input: reply.result, encoding: "utf8" });
+        if (mode === "conflict") {
+          assert.equal(checkResult.status, 1);
+          assert.match(checkResult.stdout, /conflicting destinations/);
+        } else assert.equal(checkResult.status, 0, checkResult.stdout);
+        return reply;
+      }
+      if (turn === 4) return comparison("again").reply;
+      writeFileSync(join(dir, numbersPath), renamedCase);
+      return draft("v2", "renamed and fixed");
+    });
+    if (mode === "conflict") {
+      assert.equal(turn, 2);
+      assert.match(String(result?.detail), /conflicting destinations/);
+      return;
+    }
+    assert.equal(result, null);
+    assert.equal(turn, 4);
+    const { history } = launchRecord(worktree).verification as { history: unknown };
+    const renamed = { name: "two", failed: false, skipped: false };
+    assert.match(String(deferredInventory(history, [{ path: numbersPath, cases: [renamed] }]).issue), /Missing replacement/);
+    const inventory = deferredInventory(history, [{ path: numbersPath, cases: [{ ...renamed, assertions: "1" }] }]);
+    assert.equal(inventory.issue, undefined);
+    assert.deepEqual(inventory.changes.map(change => change.destination?.name), ["two"]);
+  });
+}
+
+test("escaped correction identities match Bun names and reject other cases", () => {
+  const suite = 'suite "quoted"';
+  const name = 'says "hi"';
+  const original = `import { describe, test, expect } from "bun:test";
+  describe(${JSON.stringify(suite)},()=>{
+    test(${JSON.stringify(name)},()=>expect(1).toBe(1));
+    test('it\\'s \\x41\\u{1F600} ' + 2,()=>expect(2).toBe(2));
+  });
+  describe(${JSON.stringify(suite)} + 3,()=>test("other",()=>expect(3).toBe(3)));`;
+  const { repo } = fixture();
+  writeFileSync(join(repo, numbersPath), original);
+  const run = spawnSync("bun", ["test", numbersPath, "--reporter=junit", "--reporter-outfile=cases.xml"], { cwd: repo, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  const cases = junitReport(readFileSync(join(repo, "cases.xml"), "utf8"), numbersPath).cases;
+  assert.deepEqual(cases.map(item => [item.suite, item.name]), [[suite, name], [suite, "it's A😀 2"], [suite + 3, "other"]]);
+  const targets = cases.map(({ suite, name }, index) => ({
+    path: numbersPath, suite, name, id: editId(numbersPath, original, `expect(${index + 1}).toBe(${index + 1})`),
+  }));
+  const [first, second, third] = targets;
+  const ranges = rangesOf(numbersPath, original, targets);
+  assert.ok(Array.isArray(ranges) && ranges.length === 3, JSON.stringify(ranges));
+  for (const target of [{ ...first, suite: "other" }, { ...first, name: second.name }, { ...second, name }, { ...third, suite: "other" }]) {
+    assert.match(JSON.stringify(rangesOf(numbersPath, original, [target])), /case or operation mismatch/);
+  }
+});
+
+for (const mode of ["first failure", "failing expect", "assert both", "assert one", "assert kept", "assert strict both", "assert strict one", "assert property", "assert require", "assert callable", "throw expect", "throw assert", "loop table", "each table"]) {
+  test("correction execution evidence " + mode, async () => {
+    const { start, worktree } = setup({ verify: [{ exit: 1 }] }, false, ISSUE_REPLY.body, {
+      "value.ts": 'export const allowed = (n:number) => n < 10; export const parse=(s:string)=>{if(!s)throw Error("empty");return Number(s)};',
+    });
+    assertStopped(start(), "verification-failed");
+    const header = 'import {test,expect} from "bun:test"; import {allowed} from "./value";\n';
+    const shared = mode.startsWith("assert") || mode === "failing expect";
+    const throwing = mode.startsWith("throw");
+    const before = mode === "throw assert" ? 'assert.throws(()=>parse(""))' : 'expect(parse("1")).toBe(2)';
+    const after = mode === "throw assert" ? 'assert.equal(parse(""),0)' : 'expect(parse("")).toBe(0)';
+    const imports = mode.startsWith("assert strict") ? 'import {strict as assert} from "node:assert";' :
+      mode === "assert property" ? 'import assert from "node:assert";' :
+      mode === "assert require" || mode === "assert callable" ? 'const assert=require("node:assert");' : 'import assert from "node:assert/strict";';
+    const checkBody = mode === "assert kept" ? `expect.assertions(1); expect(n).toBe(n); assert.ok(threshold > 0);
+  strict.ok(n); plain.strict.ok(n); require("node:assert").ok(n); require("node:assert")(n);
+  mkdirSync(".git/once-" + n);` : mode === "assert property" ? "assert.strict.ok(n);" : mode === "assert callable" ? "assert(n);" :
+      mode === "failing expect" ? "expect(threshold).toBeGreaterThan(1);" : "assert.ok(threshold > 0);";
+    const original = header + (throwing ? `${imports} import {parse} from "./value"; test("limit",()=>{${before};});` :
+      shared ? `${imports}
+${mode === "assert kept" ? 'import plain, {strict} from "node:assert"; import {mkdirSync} from "node:fs";' : ""}
+const threshold = 1;
+for (const n of [1,2]) test("item "+n,()=>{
+  if (threshold === 3 && n === 2) return;
+  ${checkBody}
+});` : mode === "each table" ? 'test.each([[9,true],[10,false]])("limit %i",(n,want)=>expect(allowed(n)).toBe(want));' :
+      mode === "loop table" ? 'for (const [n,want] of [[9,true],[10,false]] as const) test("limit "+n,()=>expect(allowed(n)).toBe(want));' :
+      'test("limit",()=>{expect(allowed(10)).toBe(false); expect(allowed(9)).toBe(true);});');
+    const fragment = throwing ? before : shared ? "const threshold = 1;" : mode === "loop table" ? "[10,false]" :
+      mode === "each table" ? "false" : "expect(allowed(10)).toBe(false)";
+    const corrected = throwing ? original.replace(before, after) : shared ? original.replace("= 1;", mode === "assert kept" ? "= 2;" : "= 3;") : original.replace("false", "true");
+    const names = shared ? mode.endsWith(" one") ? ["item 1"] : ["item 1", "item 2"] : [throwing || mode === "first failure" ? "limit" : "limit 10"];
+    const targets = names.map(name => ({ path: numbersPath, name, id: editId(numbersPath, original, fragment) }));
+    const blocked = shared && mode !== "assert kept";
+    let turn = 0;
+    const result = await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async (dir, prompt) => {
+      if (++turn === 1) {
+        writeFileSync(join(dir, numbersPath), original);
+        return verified;
+      }
+      if (turn === 2) return comparison("c", { ...finding("test", mode, [numbersPath]), targets }).reply;
+      if (turn === 4) return { session_id: "again", result: JSON.stringify({ reason: "checked", findings: [],
+        ...(!shared && { expectedFailures: { [numbersPath]: throwing ? "base throws on empty input before assertion" : "base excludes ten" } }) }) };
+      const check = JSON.parse(prompt.split("\n").at(-1)!).check;
+      const preflight = (text: string) => {
+        writeFileSync(join(dir, numbersPath), text);
+        return spawnSync("bun", [check], { cwd: dir, encoding: "utf8" });
+      };
+      if (mode.endsWith("table")) {
+        const neighbor = preflight(corrected.replace("[9,true]", "[9,false]"));
+        assert.match(neighbor.stdout, /Invalid correction scope/);
+      }
+      const checked = preflight(corrected);
+      assert.equal(checked.status, blocked ? 1 : 0, checked.stdout);
+      if (blocked) assert.match(checked.stdout, /item 2/);
+      if (mode === "assert kept") assert.match(checked.stdout, /"assertions":"1".*"nodeAssertions":5/);
+      return draft("v2", "corrected");
+    });
+    if (blocked) assert.match(String(result?.detail), /item 2/);
+    else assert.equal(result, null);
+    assert.equal(turn, blocked ? 3 : 4);
+    if (throwing) {
+      const { history } = launchRecord(worktree).verification as { history: unknown };
+      const joined = (count: number) => deferredInventory(history, [{ path: numbersPath, cases: [
+        { name: "limit", skipped: false, failed: false, assertions: mode === "throw expect" ? String(count) : "0", nodeAssertions: mode === "throw assert" ? count : 0 },
+      ] }]);
+      assert.match(String(joined(0).issue), /Missing replacement/);
+      assert.equal(joined(1).issue, undefined);
+    }
+  });
+}
+
+test("a dynamic suite ends at its own argument and template prefixes bind the correct case", () => {
+  const original = 'for (const s of ["x"]) describe("s" + s, () => { test("b", () => { expect(1).toBe(2); }); test(`a ${s}`, () => expect(2).toBe(2)); });';
+  const first = { path: numbersPath, suite: "sx", name: "b", id: editId(numbersPath, original, "expect(1).toBe(2)") };
+  const second = { ...first, name: "a x", id: editId(numbersPath, original, "expect(2).toBe(2)") };
+  assert.ok(Array.isArray(rangesOf(numbersPath, original, [first, second])));
+  assert.match(JSON.stringify(rangesOf(numbersPath, original, [{ ...second, name: "b x" }])), /case or operation mismatch/);
+});
+
+for (const mode of ["runs", "returns", "unexplained"]) {
+  test("argument exception requires evidence and a joined assertion " + mode, () => {
+    const path = "parse.test.ts";
+    const fragment = 'assert.throws(()=>parse(""))';
+    const original = `import {test} from "bun:test"; import assert from "node:assert/strict"; import {allowed} from "./value";
+const parse = (s:string) => { if (!s && !allowed(10)) throw Error("empty"); return Number(s); };
+test("empty",()=>{ if (allowed(11)) return; ${fragment}; });`;
+    const corrected = original.replace(fragment, 'assert.equal(parse(""),0)');
+    const target = { path, name: "empty", id: editId(path, original, fragment) };
+    const { start, roles } = setup({
+      verify: [{ files: { [path]: original }, reply: verified }, { files: { [path]: corrected }, reply: draft("v2", "empty") }],
+      compare: [comparison("c", { ...finding("test", "empty", [path]), targets: [target] }),
+        { reply: { session_id: "c2", result: JSON.stringify({ reason: "empty", findings: [],
+          ...(mode !== "unexplained" && { expectedFailures: { [path]: "base throws on empty input before equal" } }) }) } }],
+      implement: [{ ...IMPLEMENTED, files: { "value.ts": mode === "returns" ? limitSource.replace("10", "11") : limitSource } }],
+    }, true);
+    const result = start();
+    if (mode === "runs") assertSucceeded(result);
+    else {
+      const problem = assertStopped(result, "verification-technical");
+      assert.match(String(problem.detail), mode === "returns" ? /Missing replacement.*empty/s : /Unexplained exit/);
+      assert.ok(!roles().includes("self"));
+    }
+  });
+}
 
 const limitPath = "limit.test.ts";
 const ordinaryLimit = 'import {describe,test,expect} from "bun:test"; import * as value from "./value";\ntest("ordinary",()=>expect(value.allowed(9)).toBe(true));\n';
@@ -1742,3 +2036,139 @@ test("partial correction on the base: self-check defers missing API execution", 
   });
   assert.equal(turn, 3);
 });
+
+for (const style of ["expect", "strict", "require"]) {
+  const imports = style === "expect" ? "" : style === "strict" ? 'import {strict as assert} from "node:assert";' : 'const assert=require("node:assert");';
+  const equal = (input: string, wanted: string) => style === "expect" ? `expect(${input}).toBe(${wanted})` : `assert.equal(${input},${wanted})`;
+  for (const mode of ["target", "partial target", "partial kept", "partial conflict", "partial conflict returns", "repair returns", "base failure", "partial addition", "product throws", "product removed"]) {
+    if (style === "require" && !["base failure", "partial addition", "product throws"].includes(mode)) continue;
+    test("joined assertion reachability " + mode + " " + style, () => {
+      const path = "cross.test.ts";
+      const partial = mode.startsWith("partial") || mode === "product removed";
+      const repair = ["target", "partial target", "partial kept", "repair returns"].includes(mode);
+      const addition = mode === "partial addition" || mode === "partial kept";
+      const boundary = addition || mode === "base failure";
+      const conflict = mode.startsWith("partial conflict");
+      const branch = 'test("branch",()=>expect(1).toBe(1));';
+      const skipped = ["partial conflict returns", "base failure", "partial addition", "product throws", "repair returns"].includes(mode);
+      const base = 'import invariant from "node:assert"; export const allowed=(n:number)=>{' +
+        (mode === "product removed" ? "invariant(n);" : "") + 'return n<10;}; export const parse=(s:string)=>{' +
+        (mode === "product throws" ? 'invariant(s);' : 'if(!s)throw Error("empty");') + 'return Number(s)};';
+      const fixed = `export const allowed=(n:number)=>n<=${skipped ? 11 : 10}; export const limit=()=>10; export const parse=Number;`;
+      const broken = mode === "partial kept" ? fixed.replace("n<=10", 'n===9 ? (()=>{throw Error("bug")})() : n<=10') :
+        fixed.replace("n<=11", "n<=10").replace("parse=Number", 'parse=()=>{throw Error("empty")}');
+      const before = boundary ? equal("value.allowed(10)", "false") : equal('value.parse("1")', "2");
+      const after = boundary ? equal("value.allowed(10)", "true") : equal('value.parse("")', "0");
+      const header = `import {test,describe,expect} from "bun:test"; import * as value from "./value";${imports}
+test("ordinary",()=>${equal("value.allowed(9)", "true")});\n`;
+      const check = (expr: string) => `test("target",()=>{if(value.allowed(11))return;${expr};});\n`;
+      const original = header + (addition ? "" : check(before));
+      const corrected = header + check(after) + (partial ? `describe("new",()=>{const limit=value.limit();test("limit",()=>${equal("limit", "10")});});` : "");
+      const findings = [
+        ...addition ? [] : [{ ...finding("test", "target", [path]), targets: [{ path, name: "target", id: editId(path, original, before) }] }],
+        ...partial ? [finding("coverage", "limit", [path])] : [],
+      ];
+      const { start, resume, roles } = setup({
+        verify: [{ files: { [path]: original }, reply: verified }, { files: { [path]: corrected }, reply: draft("v2", "corrected") }],
+        compare: [comparison("c", ...findings), { reply: { session_id: "c2", result: JSON.stringify({
+          reason: "base", findings: [], expectedFailures: { [path]: "base lacks agreed behavior" },
+        }) } }],
+        implement: [{ ...IMPLEMENTED, files: { "value.ts": repair ? broken : fixed,
+          ...(conflict && { [path]: 'import {test,expect} from "bun:test";' + branch }) } }],
+        ...(conflict && { resolve: [{ files: { [path]: corrected + "\n" + branch } }] }),
+        continue: [{ ...IMPLEMENTED, files: { "value.ts": fixed } }],
+      }, true, ISSUE_REPLY.body, { "value.ts": base });
+      let result = start();
+      if (partial) {
+        assertStopped(result, "verification-technical");
+        result = resume();
+      }
+      if (skipped) {
+        assert.match(String(assertStopped(result, "verification-technical").detail), /Missing, duplicate or unexecuted/);
+        assert.ok(!roles().includes("self"));
+      } else {
+        assertSucceeded(result);
+        assert.ok(roles().includes("self"));
+      }
+      assert.equal(roles().filter(role => role === "continue").length, repair ? 1 : 0);
+    });
+  }
+}
+
+for (const kind of ["expect", "assert"]) for (const repair of [false, true]) for (const empty of [false, true]) {
+  test("joined loop counts " + kind + (repair ? " after repair" : " from base") + (empty ? " disappear" : " decrease"), () => {
+    const path = "list.test.ts";
+    const broken = "export const list=()=>[1,2,2];";
+    const fixed = "export const list=()=>[1,2];";
+    const check = kind === "assert" ? "assert.ok(x>0); assert.equal(value.list().length,2);" :
+      "expect(x>0).toBe(true); expect(value.list().length).toBe(2);";
+    const source = `import {test,expect} from "bun:test"; import assert from "node:assert"; import * as value from "./value";
+test("list",()=>{ ${empty ? "if(value.list().length===2)return;" : ""} for(const x of value.list()) ${check} });`;
+    const { start, roles, f } = setup({
+      verify: [{ files: { [path]: source }, reply: verified }],
+      implement: [{ ...IMPLEMENTED, files: { "value.ts": repair ? broken : fixed } }],
+      continue: [{ ...IMPLEMENTED, files: { "value.ts": fixed } }],
+    }, false, "list returns one and two once each", { "value.ts": repair ? fixed : broken });
+    const result = start();
+    if (empty) {
+      assertStopped(result, "verification-technical");
+      assert.ok(!roles().includes("self"));
+    } else {
+      assertSucceeded(result);
+      const data = JSON.parse(readFileSync(join(f.logs, "mapping-input"), "utf8"));
+      assert.ok(data.runs.reductions.some((r: Record<string, unknown>) => r.path === path && r.name === "list" &&
+        r.source === (repair ? "previous" : "independent") && r.kind === kind && r.before === 4 && r.after === 3));
+      const diff = repair ? data.repairDiff : data.implementation;
+      assert.ok(diff.includes("-" + broken) && diff.includes("+" + fixed));
+      assert.ok(roles().includes("self"));
+    }
+    assert.equal(roles().filter(role => role === "continue").length, repair ? 1 : 0);
+  });
+}
+
+for (const verdict of ["uncertain", "weakened", "missing evidence"]) {
+  test("joined loop reduction rejects " + verdict, () => {
+    const path = "loop.test.ts";
+    const source = 'import {test,expect} from "bun:test";import {stop} from "./value";test("guard",()=>{expect(1).toBe(1);if(stop)return;expect(2).toBe(2)});';
+    const { start, f, roles } = setup({
+      verify: [{ files: { [path]: source }, reply: verified }],
+      implement: [{ ...IMPLEMENTED, files: { "value.ts": "export const stop=true;" } }],
+    }, false, ISSUE_REPLY.body, { "value.ts": "export const stop=false;" });
+    writeFileSync(join(f.logs, "reduction-review"), verdict);
+    assertStopped(start(), "verification-conflict");
+    assert.ok(!roles().includes("self"));
+    const data = JSON.parse(readFileSync(join(f.logs, "mapping-input"), "utf8"));
+    assert.equal(data.runs.reductions[0].name, "guard");
+    assert.equal(data.runs.reductions[0].before, 2);
+    assert.equal(data.runs.reductions[0].after, 1);
+  });
+}
+
+for (const earlyReturn of [false, true]) {
+  test("assert.fail sentinel " + (earlyReturn ? "does not excuse a missing assert.ok" : "is unreachable on expected throw"), () => {
+    const source = `import {test,expect} from "bun:test"; import assert from "node:assert"; import {run} from "./value";
+test("negative",()=>{
+  try { run(-1); assert.fail("must throw"); }
+  catch (e) {
+    ${earlyReturn ? "expect(e).toBeInstanceOf(Error); if(e.message==='negative')return; assert.ok(e.message==='negative');" :
+      'expect(e.message).toBe("negative");'}
+  }
+});`;
+    const { start, roles, f } = setup({
+      verify: [{ files: { "negative.test.ts": source }, reply: verified }],
+      implement: [{ ...IMPLEMENTED, files: { "value.ts": 'export function run(n:number){if(n<0)throw Error("negative");return n;}' } }],
+    }, false, "run rejects negative numbers with Error('negative')", { "value.ts": "export const run=(n:number)=>n;" });
+    const result = start();
+    if (earlyReturn) {
+      assertStopped(result, "verification-technical");
+      assert.ok(!roles().includes("self"));
+    } else {
+      assertSucceeded(result);
+      const { runs } = JSON.parse(readFileSync(join(f.logs, "mapping-input"), "utf8"));
+      assert.equal(runs.independent[0].cases[0].failed, true);
+      assert.equal(runs.independent[0].cases[0].nodeAssertions, 0);
+      assert.equal(runs.joined[0].cases[0].assertions, "1");
+      assert.ok(roles().includes("self"));
+    }
+  });
+}

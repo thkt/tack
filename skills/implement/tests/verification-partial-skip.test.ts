@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  editId,
   fixture,
   fakeGh,
   fakeRounds,
@@ -26,7 +27,7 @@ test("a passing unrelated case cannot establish execution of a skipped correctio
     reply: { session_id: id, result: JSON.stringify({ reason: "checked boundary", findings }) },
   });
   const problem = {
-    kind: "test", targets: [{path:"boundary.test.ts", name:"ten", source:"10===10,false"}],
+    kind: "test", targets: [{path:"boundary.test.ts", name:"ten", id:editId("boundary.test.ts",draft("v",false).files["boundary.test.ts"],"assert.equal(10===10,false)")}],
     clause: "allow ten",
     example: "ten",
     reason: "wrong expectation",

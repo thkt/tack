@@ -730,6 +730,7 @@ export function fakeRounds(f: Fixture, script: Script): void {
 if (stdin.startsWith("Map joined checks")) {
   const data = JSON.parse(stdin.split("\\n").at(-1));
   fs.writeFileSync(logs+"/mapping-input",JSON.stringify(data));
+  while (fs.existsSync(logs+"/pause-mapping")) Bun.sleepSync(20);
   if (fs.existsSync(logs+"/interrupt-mapping") && fs.existsSync(logs+"/"+fs.readFileSync(logs+"/interrupt-mapping","utf8")+"-0-stdin") && !fs.existsSync(logs+"/interrupted-once")) {
     fs.writeFileSync(logs+"/interrupted-once","yes");
     process.exit(1);
@@ -740,7 +741,12 @@ if (stdin.startsWith("Map joined checks")) {
     const names = data.correctedCases?.[path] ?? Array.from(source.matchAll(/(?:test|check)\\(["']([^"']+)/g), m => m[1]);
     return names.map(name => ({path, name, input:"fixture", expected:"fixture", clause:data.body}));
   });
-  process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({targets, effective, evidence:"fixture", findings:[]})}));
+  const verdict = fs.existsSync(logs+"/reduction-review") ? fs.readFileSync(logs+"/reduction-review","utf8") : "preserved";
+  const reductionReviews = data.runs.reductions.map(({id}) => ({
+    id, verdict: verdict === "missing evidence" ? "preserved" : verdict, beforeInput:"[1,2,2]", afterInput:"[1,2]",
+    evidence: verdict === "missing evidence" ? "" : "Each element remains checked and length is still asserted"
+  }));
+  process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({targets, reductionReviews, effective, evidence:"fixture", findings:[]})}));
   process.exit(0);
 }
 if (stdin.startsWith("Resolve test conflict")) {
@@ -1675,3 +1681,10 @@ export function legacyReview({ evidence: _, panel: _panel, panel_seal: _seal, em
   }
   return review;
 }
+
+export const editId = (path: string, original: string, fragment = original) => {
+  const index = original.indexOf(fragment);
+  if (index < 0) throw new Error(fragment);
+  const start = Buffer.byteLength(original.slice(0,index));
+  return sha256(JSON.stringify([path, sha256(original), start, start + Buffer.byteLength(fragment)]));
+};

@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { preparedAt } from "../scripts/launch-state.ts";
+import { verify } from "../scripts/verification.ts";
+import {
+  assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeGh, fakeRounds, fixture, IMPLEMENTED,
+  ISSUE_REPLY, launchRecord, roundCalls, run, sampleTest, useLaunchFixture, worktreeOf, type Turn,
+} from "./_launch-fixture.ts";
+
+useLaunchFixture();
+
+const question = { kind: "question", clause: "V1", example: "save or reject seven", reason: "ambiguous", remaining: "resolve" };
+const gap = { ...question, kind: "coverage", paths: ["extra.test.ts"] };
+const original = { "known.test.ts": sampleTest("known") };
+const extra = { "extra.test.ts": sampleTest("extra") };
+const draft = { session_id: "v", result: JSON.stringify({ expected: "known", findings: [] }) };
+const comparison = { session_id: "c", result: JSON.stringify({ reason: "gap", findings: [question, gap] }) };
+const correction = { session_id: "v2", result: JSON.stringify({ expected: "fixed", findings: [] }) };
+const recheck = { session_id: "c2", result: JSON.stringify({ reason: "resolved", findings: [] }) };
+
+function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
+  const f = fixture();
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, { verify: verifyTurns, compare: compareTurns, implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const root = worktreeOf(f);
+  const roles = () => roundCalls(f).map(call => call.role).filter(role => role !== "implement");
+  const start = () => run(f, (plan.next as { args: string[] }).args);
+  const resume = () => run(f, ["resume", root]);
+  const record = () => launchRecord(root).verification as { stop: unknown; history: { attempts: unknown[] } };
+  const checkTree = (joined: boolean) => {
+    assert.equal(roundCalls(f).filter(call => call.role === "implement").length, 1);
+    assert.equal(readFileSync(join(root, "CHANGE.md"), "utf8"), "implement 0\n");
+    for (const [path, source] of Object.entries({ ...original, ...extra })) {
+      if (joined) assert.equal(readFileSync(join(root, path), "utf8"), source);
+      else assert.ok(!existsSync(join(root, path)));
+    }
+    assert.ok(!existsSync(join(root, "abandoned.test.ts")));
+  };
+  return { root, roles, start, resume, record, checkTree };
+}
+
+const absent = [
+  { reason: "exit", turn: { exit: 7 } },
+  { reason: "missing-result", turn: { reply: { session_id: "empty" } } },
+  { reason: "missing-session", turn: { reply: { result: "{}" } } },
+  { reason: "missing-result", turn: { reply: {} } },
+];
+
+for (const stage of ["correction", "recheck"]) {
+  const correcting = stage === "correction";
+  const before = correcting ? ["verify", "compare"] : ["verify", "compare", "verify"];
+  const role = correcting ? "verify" : "compare";
+  const scenario = (turns: Turn[]) => setup(
+    [{ files: original, reply: draft }, ...correcting ? turns : [], { files: extra, reply: correction }],
+    [{ reply: comparison }, ...correcting ? [] : turns, { reply: recheck }],
+  );
+  for (const [i, { reason, turn }] of absent.entries()) {
+    test(stage + " resumes after " + reason + " " + i, { timeout: 60000 }, () => {
+      const { root, roles, start, resume, record, checkTree } = scenario([{ ...turn, files: { "abandoned.test.ts": "partial" } }]);
+      const stop = assertStopped(start(), "verification-technical", "resume");
+      assert.deepEqual((stop.next as { args: string[] }).args, ["resume", root]);
+      assert.ok(String(stop.detail).includes(question.example));
+      const { attempt } = JSON.parse(String(stop.detail));
+      assert.deepEqual(attempt, { stage, count: 1, dir: attempt.dir, reason, ...reason === "exit" ? { code: 7 } : {} });
+      assert.equal(readFileSync(join(attempt.dir, "abandoned.test.ts"), "utf8"), "partial");
+      const saved = record();
+      assert.deepEqual(saved.stop, { reason: stop.reason, detail: stop.detail, next: stop.next });
+      assert.deepEqual(saved.history.attempts, [attempt]);
+      assert.deepEqual(roles(), [...before, role]);
+      checkTree(false);
+      writeFileSync(join(attempt.dir, "known.test.ts"), "late");
+      assertSucceeded(resume());
+      assert.deepEqual(record().history.attempts, [attempt]);
+      assert.deepEqual(roles().slice(0, 5), [...before, role, role, ...correcting ? ["compare"] : []]);
+      checkTree(true);
+    });
+  }
+
+  const valid = correcting ? correction : recheck;
+  for (const [fault, turn] of Object.entries<Turn>({
+    malformed: { reply: { ...valid, result: "{" } },
+    incomplete: { reply: { ...valid, result: "{}" } },
+    reused: { reply: { ...valid, session_id: "v" } },
+    rewrite: { reply: valid, files: { "known.test.ts": sampleTest("rewritten") } },
+    scope: { reply: valid, files: { "source.ts": "out of scope" } },
+  })) {
+    test(stage + " consumes a returned response with " + fault, () => {
+      const { start, resume, roles, checkTree } = scenario([turn]);
+      assert.equal(start().status, 1);
+      assert.deepEqual(roles(), [...before, role]);
+      assert.equal(resume().status, 1);
+      assert.deepEqual(roles(), [...before, role]);
+      checkTree(false);
+    });
+  }
+}
+
+for (const stage of ["correction", "recheck"]) for (const reason of ["interrupt", "timeout", "launch"]) {
+  test(stage + " isolates a " + reason + " after implementation", { timeout: 60000 }, async () => {
+    const correcting = stage === "correction";
+    const { root, start, resume, roles, checkTree, record } = setup(
+      [{ exit: 1 }, { files: extra, reply: correction }], [{ reply: recheck }],
+    );
+    assertStopped(start(), "verification-failed");
+    checkTree(false);
+    const dirs: string[] = [];
+    const inject = () => verify(preparedAt(root)!, ISSUE_REPLY.body, async dir => {
+      dirs.push(dir);
+      if (dirs.length === 1) {
+        writeFileSync(join(dir, "known.test.ts"), original["known.test.ts"]);
+        return draft;
+      }
+      if (dirs.length === 2) return comparison;
+      if (!correcting && dirs.length === 3) {
+        writeFileSync(join(dir, "extra.test.ts"), extra["extra.test.ts"]);
+        return correction;
+      }
+      writeFileSync(join(dir, "abandoned.test.ts"), "partial");
+      if (reason === "interrupt") throw new Error("interrupted");
+      return reason;
+    });
+    const expected = () => ({ stage, count: 1, dir: dirs.at(-1), reason });
+    if (reason === "interrupt") await assert.rejects(inject(), /interrupted/);
+    else {
+      const stop = await inject();
+      assert.equal(stop?.reason, "verification-technical");
+      assert.equal(stop.next?.action, "resume");
+      assert.deepEqual(stop.next.args, ["resume", root]);
+      assert.ok(stop.next.instruction.trim());
+      assert.ok(stop.detail.includes(question.example));
+      assert.deepEqual(JSON.parse(stop.detail).attempt, expected());
+      assert.deepEqual(record().stop, stop);
+      assert.deepEqual(record().history.attempts, [expected()]);
+    }
+    assert.equal(dirs.length, correcting ? 3 : 4);
+    assert.deepEqual(roles(), ["verify"]);
+    checkTree(false);
+    writeFileSync(join(dirs.at(-1)!, "known.test.ts"), "late");
+    assertSucceeded(resume());
+    assert.deepEqual(record().history.attempts, [expected()]);
+    assert.deepEqual(roles().filter(role => ["verify", "compare"].includes(role)), correcting ? ["verify", "verify", "compare"] : ["verify", "compare"]);
+    checkTree(true);
+  });
+}
+
+test("both stages preserve failures in order and restart their own count", { timeout: 60000 }, () => {
+  const { root, roles, start, resume, record, checkTree } = setup(
+    [{ files: original, reply: draft }, { exit: 1 }, { exit: 2 }, { files: extra, reply: correction }],
+    [{ reply: comparison }, { exit: 3 }, { reply: recheck }],
+  );
+  const attempts = [];
+  for (const [i, role] of ["verify", "verify", "compare"].entries()) {
+    const stop = assertStopped(i ? resume() : start(), "verification-technical", "resume");
+    assert.deepEqual((stop.next as { args: string[] }).args, ["resume", root]);
+    const { attempt } = JSON.parse(String(stop.detail));
+    attempts.push({ stage: role === "verify" ? "correction" : "recheck", count: i === 2 ? 1 : i + 1, dir: attempt.dir, reason: "exit", code: i + 1 });
+    assert.deepEqual(attempt, attempts.at(-1));
+    assert.deepEqual(record().history.attempts, attempts);
+    assert.deepEqual(roles(), ["verify", "compare", "verify", "verify", "verify", "compare"].slice(0, [3, 4, 6][i]));
+    checkTree(false);
+  }
+  assertSucceeded(resume());
+  assert.deepEqual(record().history.attempts, attempts);
+  checkTree(true);
+});

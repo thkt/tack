@@ -10,15 +10,17 @@ import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { matchingIntegration, fetchSubmodules, installDependencies, guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 
 type Reply = { session_id: string; result: unknown };
-export type Ask = (cwd: string, prompt: string) => Promise<Reply | string>;
+type Absence = { reason: "launch" | "timeout" | "interrupt" | "missing-result" | "missing-session" } | { reason: "exit"; code: number };
+type Attempt = Absence & { stage: "correction" | "recheck"; count: number; dir: string };
+export type Ask = (cwd: string, prompt: string) => Promise<Reply | string | (Absence & { detail: string })>;
 type Identity = { suite?: string; name: string };
 type Target = Identity & { path: string; source: string; replacement?: Identity | null };
 type Finding = { targets?: Target[]; kind: string; clause: string; example: string; reason: string; remaining: string; paths?: string[] };
 type RejectedReply = { dir: string; session_id: string; response: unknown; testPatch?: string; findings: Finding[]; patch?: string };
-type Failure = Problem & { rejected?: RejectedReply | Draft; executionFailure?: Finding };
+type Failure = Problem & { absence?: Absence; rejected?: RejectedReply | Draft; executionFailure?: Finding };
 type Draft = { rejectedComparisons?: RejectedReply[]; rejectedDrafts?: RejectedReply[]; correctedCases?: Record<string, string[]>; tree: string; dir: string; session_id: string; expected: string; doubt?: string; findings: Finding[]; paths: string[]; patch: string };
 type Review = { session_id: string; reason: string; findings: Finding[]; expectedFailures?: Record<string, string> };
-type Compared = { original: Draft; comparison: Review };
+type Compared = { attempts?: Attempt[]; original: Draft; comparison: Review };
 type Measurement = { unexecuted?: "retry" | "recheck"; stale: boolean; issue?: string; cases: ReturnType<typeof testcasesOf>; path: string; command: string[]; code: number; output: string; verified: boolean };
 type Execution = { files: Measurement[]; discarded: Measurement[]; code: number };
 type Corrected = Compared & { changes?: ReturnType<typeof caseInventory>["changes"]; baseline?: Measurement[]; correction: Draft; changed: string[]; failures: Finding[]; execution?: Execution };
@@ -28,7 +30,7 @@ type History =
   | Compared & { phase: "reconsidering"; dir: string }
   | Compared & { phase: "correction-failed"; baseline?: Measurement[]; execution?: Execution; rejected?: Draft | RejectedReply; dir: string; failure: Problem }
   | Corrected & { phase: "corrected" }
-  | Corrected & { phase: "rechecking" }
+  | Corrected & { phase: "rechecking"; dir: string }
   | Corrected & { phase: "recheck-failed"; failure: Failure }
   | Corrected & { phase: "rechecked"; recheck: Review };
 
@@ -152,12 +154,28 @@ const rejectReply = (dir: string, reply: Reply, result: Record<string, unknown> 
   return { ...failed(dir, nonEmpty(result?.reason) ? detail + " " + result.reason : detail), rejected };
 };
 
+export const missingReply = (body: boolean, session: boolean) =>
+  !body ? "missing-result" : !session ? "missing-session" : null;
+
+const responseOf = (dir: string, reply: Awaited<ReturnType<Ask>>, retryable: boolean): Reply | Failure => {
+  if (typeof reply === "string") {
+    const absence: Absence = { reason: reply === "timeout" ? "timeout" : "launch" };
+    return { ...failed(dir, reply), absence: retryable ? absence : undefined };
+  }
+  if ("detail" in reply) {
+    const { detail, ...absence } = reply;
+    return { ...failed(dir, detail), absence: retryable ? absence : undefined };
+  }
+  const reason = missingReply(nonEmpty(reply.result), nonEmpty(reply.session_id));
+  return retryable && reason ? { ...failed(dir, reason), absence: { reason } } : reply;
+};
+
 const draftOf = async (dir: string, base: string, ask: Ask, prompt: string, initial = false, patch?: string): Promise<Draft | Failure> => {
   if (patch && git(["apply", "-"], dir, process.env, patch) === null) return failed(dir, "Cannot restore independent tests.");
   const restored = patch ? snapshot(dir, base) : null;
   if (patch && restored?.patch !== patch) return failed(dir, "Cannot verify restored tests.");
-  const reply = await ask(dir, prompt);
-  if (typeof reply === "string") return failed(dir, reply);
+  const reply = responseOf(dir, await ask(dir, prompt), !initial);
+  if ("detail" in reply) return reply;
   const result = nonEmpty(reply.result) ? parseObject(reply.result) : null;
   const doubt = initial && nonEmpty(result?.conflict) ? result.conflict : undefined;
   const expected = nonEmpty(result?.expected) ? result.expected : "";
@@ -477,8 +495,8 @@ const compare = async (prepared: Prepared, body: string, draft: Draft, ask: Ask,
   if (typeof dir !== "string") return dir;
   const { base } = prepared.launch;
   if (draft.patch && git(["apply", "-"], dir, process.env, draft.patch) === null) return failed(dir, "Cannot load tests.");
-  const reply = await ask(dir, comparePrompt(body, base, draft, prior));
-  if (typeof reply === "string") return failed(dir, reply);
+  const reply = responseOf(dir, await ask(dir, comparePrompt(body, base, draft, prior)), !!prior);
+  if ("detail" in reply) return reply;
   const result = nonEmpty(reply.result) ? parseObject(reply.result) : null;
   if (!nonEmpty(reply.session_id) || [draft.session_id, prior?.original.session_id, prior?.comparison?.session_id].includes(reply.session_id))
     return rejectReply(dir, reply, result, "Comparison reused a session.");
@@ -549,6 +567,19 @@ const persist = (prepared: Prepared, record: Record<string, unknown>, history?: 
   return null;
 };
 
+const retryAfter = (state: Extract<History, { phase: "reconsidering" | "rechecking" }>, absence: Absence) => {
+  const { dir, ...prior } = state;
+  const stage = state.phase === "reconsidering" ? "correction" : "recheck";
+  const attempts = state.attempts ?? [];
+  const count = 1 + attempts.filter(item => item.stage === stage).length;
+  const attempt: Attempt = { stage, count, dir, ...absence };
+  const updated = [...attempts, attempt];
+  const history = prior.phase === "reconsidering"
+    ? { ...prior, phase: "compared" as const, attempts: updated }
+    : { ...prior, phase: "corrected" as const, attempts: updated };
+  return { history, attempt };
+};
+
 const advanceVerification = async (prepared: Prepared, body: string, ask: Ask): Promise<Failure | null> => {
   const { gate, stored, launch } = prepared;
   if (stored.verification === undefined) return null;
@@ -596,10 +627,11 @@ const advanceVerification = async (prepared: Prepared, body: string, ask: Ask): 
     if (problem) return problem;
   }
   if (state.phase === "reconsidering" || state.phase === "rechecking") {
-    const dir = state.phase === "reconsidering" ? state.dir : state.correction.dir;
-    return failed(dir, `Interrupted while ${state.phase}. Preserve both attempts.`);
+    state = retryAfter(state, { reason: "interrupt" }).history;
+    const problem = save(state);
+    if (problem) return problem;
   }
-  const { comparison } = state;
+  const { comparison, attempts } = state;
   if (state.phase === "compared") {
     const decision = decide(isolated, comparison, false);
     if (decision === "accept") {
@@ -622,7 +654,7 @@ const advanceVerification = async (prepared: Prepared, body: string, ask: Ask): 
     if (isolated.patch && git(["apply", "-"], dir, process.env, isolated.patch) === null) return failed(dir, "Cannot restore tests.");
     const before = treeHash(dir);
     if (!before) return failed(dir, "Cannot inspect tests.");
-    const pending = save({ phase: "reconsidering", original, comparison, dir });
+    const pending = save({ phase: "reconsidering", attempts, original, comparison, dir });
     if (pending) return pending;
     const plan = { base, before, findings: correctionFindings(original, comparison), paths: isolated.paths };
     writeLaunch(join(dir, ".git", "correction.json"), plan);
@@ -635,7 +667,7 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check }
       return { ...failed(dir, "Invalid correction session: reused session."), rejected: correction };
     const scope = scopeOf(dir, plan, correction.tree);
     if (typeof scope === "string") return { ...failed(dir, scope), rejected: correction };
-    state = { phase: "corrected", original, comparison, correction, changed: scope.kept, failures: [] };
+    state = { phase: "corrected", attempts, original, comparison, correction, changed: scope.kept, failures: [] };
     const problem = save(state);
     if (problem) return problem;
   }
@@ -660,19 +692,19 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check }
     if (state.execution?.files.some(file => !readyForRecheck(file)))
       return failed(correction.dir, "Unverified tests.");
     if (state.execution && !fresh()) return failed(correction.dir, "Tests changed before recheck.");
-    const baseline = await baselineOf(correction.dir, base, isolated.patch, state.changed);
+    const baseline = state.baseline ?? await baselineOf(correction.dir, base, isolated.patch, state.changed);
     if (typeof baseline === "string") return failed(correction.dir, baseline);
     const inventory = caseInventory(baseline, state.execution?.files ?? [], correctionFindings(original, comparison));
     const action = correctionDecision(baseline.some(file => file.stale) || !fresh(), !!inventory.issue);
     if (action === "retry") return failed(correction.dir, "Stale comparison measurement.");
     if (action === "correction-failed") {
       const failure = failed(correction.dir, inventory.issue + "\n" + correction.patch);
-      return save({ phase: action, original, comparison, dir: correction.dir, rejected: correction, baseline, execution: state.execution, failure }) ?? failure;
+      return save({ phase: action, attempts, original, comparison, dir: correction.dir, rejected: correction, baseline, execution: state.execution, failure }) ?? failure;
     }
     state = { ...state, baseline, changes: inventory.changes };
-    const attempt = { ...state, phase: "rechecking" as const };
+    const ready = state;
     const recheck = await compare(prepared, body, correction, async (cwd, prompt) => {
-      const pending = save(attempt);
+      const pending = save({ ...ready, phase: "rechecking", dir: cwd });
       if (pending) return pending.detail;
       return ask(cwd, prompt);
     }, { ...state, original: isolated });
@@ -707,6 +739,10 @@ export const verify = async (prepared: Prepared, body: string, ask: Ask): Promis
       history = { ...history, original: { ...original, rejectedComparisons: [...original.rejectedComparisons ?? [], rejected] } };
     }
   }
+  let attempt: Attempt | undefined;
+  if (failure.absence && (history?.phase === "reconsidering" || history?.phase === "rechecking")) {
+    ({ history, attempt } = retryAfter(history, failure.absence));
+  }
   if (history?.phase === "reconsidering") history = { ...history, phase: "correction-failed", rejected, failure };
   if (history?.phase === "rechecking") history = { ...history, phase: "recheck-failed", failure };
   if (history?.phase === "corrected" && executionFailure) history = { ...history, failures: [...history.failures, executionFailure] };
@@ -721,11 +757,13 @@ export const verify = async (prepared: Prepared, body: string, ask: Ask): Promis
   ] : [...earlier];
   if (history && refused && history.phase !== "draft") pending.push(...refused.findings);
   const technical = history?.phase !== "rechecked" && failure.reason === "verification-failed" ? failure.detail : undefined;
-  const detail = JSON.stringify({ technical, problem: technical ? undefined : failure.detail, earlier, pending, execution, failures: corrected?.failures });
+  const detail = JSON.stringify({ attempt, technical, problem: technical ? undefined : failure.detail, earlier, pending, execution, failures: corrected?.failures });
   const classify = failure.reason !== "verification-non-test" && pending.length &&
     (corrected?.phase === "rechecked" || pending.some(f => ["question", "change", "technical"].includes(f.kind)));
   const remeasure = corrected?.phase === "corrected" && execution?.files.some(file => file.unexecuted === "retry");
-  const { reason, next } = classify ? unresolved(original?.dir ?? gate.root, pending, !!remeasure) : failure;
+  const { reason, next } = attempt
+    ? { reason: "verification-technical", next: resumeWith(gate.root, "応答がなかった原因を解消してから resume で同じ段階を再開する。") }
+    : classify ? unresolved(original?.dir ?? gate.root, pending, !!remeasure) : failure;
   const stop = { reason, next, detail };
   const verification = history ? { ...record, history, seal: historySeal(base, issue_digest, body, history), stop }
     : { ...record, rejectedDrafts, seal: historySeal(base, issue_digest, body, rejectedDrafts), stop };

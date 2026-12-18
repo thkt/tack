@@ -43,7 +43,7 @@ for (const base of ["fails", "unrunnable"]) {
     ["AAAA", [1, 2, 4]], ["AABA", []], ["ABAA", []], ["ABAAA", [3, 4, 5]],
   ] as const) {
     test(`settling uses only the contiguous agreement for ${digests} and ${base}`, () => {
-      const reviews = [...digests].map((issue_digest, i) => ({
+      const reviews = Array.from(digests, (issue_digest, i) => ({
         round: i + 1, issue_digest,
         required: ["self", "independent"].map(side =>
           example(`${i + 1}-${side}-1`, digests === "AAAA" && i === 2 ? "passes" : base)),
@@ -139,7 +139,10 @@ test("${name}", () => ${assertion});` },
   const prompt = readFileSync(join(f.logs, "repair-stdin"), "utf8");
   for (const lock of locks) assert.ok(prompt.includes(lock.condition));
   assert.doesNotMatch(prompt, /reverse\.test\.ts|start exceeds end/);
-  assert.deepEqual(first.required.map(row => row.condition).sort(), locks.map(row => row.condition).sort());
+  assert.deepEqual(first.required.map(row => {
+    assert(typeof row.condition === "string");
+    return row.condition;
+  }).sort(), locks.map(row => row.condition).sort());
   fakeReviewer(f, CLEAN);
   const second = reviewOut(f);
   assert.equal(second.verdict, "rejected");

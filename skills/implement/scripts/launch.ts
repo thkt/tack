@@ -256,13 +256,14 @@ const verifyDraft = async (call: WorktreeCall, switchNow = false): Promise<Resul
 
 const localReport = (summary: Record<string, unknown>, runId?: string) => {
   const publication = objectOf(summary.last_publication);
+  const text = (value: unknown) => typeof value === "string" ? value : "未確認";
   const { worktree, branch, head, verdicts, recorded_runs, interrupted, unresolved, review_gaps } = summary;
   const lines = [
-    `作業場所 ${worktree}（${branch}）`,
-    `手元 ${head ?? "未確認"}`,
-    publication ? `最終公開 ${publication.commit} ${publication.url}` : "公開記録なし",
+    `作業場所 ${text(worktree)}（${text(branch)}）`,
+    `手元 ${text(head)}`,
+    publication ? `最終公開 ${text(publication.commit)} ${text(publication.url)}` : "公開記録なし",
     `各巡の判定 ${Array.isArray(verdicts) && verdicts.length ? verdicts.map(value => value ?? "未確認").join(" → ") : "未確認"}`,
-    `レビュー対象の検査 ${summary.review_check ?? "未確認"}`,
+    `レビュー対象の検査 ${text(summary.review_check)}`,
   ];
   if (objectOf(summary.last_check)?.outcome === "failed") lines.push("直近のローカル検査は失敗");
   if (Array.isArray(recorded_runs)) {

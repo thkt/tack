@@ -159,7 +159,7 @@ test("publishable rejects uncommitted, partially committed and split changes eve
 test("publishable takes the base branch from launch.json's base_branch and succeeds when the base commit has no .dotagents.json", () => {
   const f = committed();
   const worktree = worktreeOf(f);
-  assert.notEqual(spawnSync("git", ["cat-file", "-e", `${launchRecord(worktree).base}:.dotagents.json`], { cwd: worktree }).status, 0);
+  assert.notEqual(spawnSync("git", ["cat-file", "-e", `${String(launchRecord(worktree).base)}:.dotagents.json`], { cwd: worktree }).status, 0);
   rewriteLaunch(f, (stored) => ({ ...stored, base_branch: "develop" }));
   const result = publishable(f);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);

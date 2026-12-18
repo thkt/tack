@@ -18,8 +18,12 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: oven-sh/setup-bun v2
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - &install-bun
+        name: Install pinned Bun canary
+        run: |
+          version=$(node -p "require('./package.json').packageManager.slice(4)")
+          npm install --prefix "$RUNNER_TEMP/bun" --ignore-scripts "@oven/bun-linux-x64@$version"
+          echo "$RUNNER_TEMP/bun/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
 
       - name: Install
         run: bun install --frozen-lockfile
@@ -35,8 +39,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: oven-sh/setup-bun v2
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - *install-bun
 
       - name: Install
         run: bun install --frozen-lockfile

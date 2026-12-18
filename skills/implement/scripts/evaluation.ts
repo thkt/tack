@@ -58,7 +58,7 @@ export function prepareEvaluation(dir: string, side: Side, context: string, roun
   function answers(output: unknown) {
     verify();
     const reply = objectOf(output);
-    if (reply?.read_error !== "") throw Error(label + ": " + (reply?.read_error || "missing read_error"));
+    if (reply?.read_error !== "") throw Error(label + ": " + (typeof reply?.read_error === "string" ? reply.read_error : "missing read_error"));
     const votes = reply?.votes;
     if (!Array.isArray(votes) || votes.length !== rows.length)
       throw Error(`${label}: expected ${rows.length} votes, received ${Array.isArray(votes) ? votes.length : 0}`);

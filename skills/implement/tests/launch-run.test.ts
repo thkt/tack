@@ -964,7 +964,7 @@ wait
   const waiting = await startWaiting(f, { action: "run", worktree: worktreeOf(f) }, 2);
   try {
     const children = readHolder(f, waiting.pid, ".children") as number[];
-    assert.deepEqual(children.toSorted(), pidsIn(f, "hanging-claude-pids").sort());
+    assert.deepEqual(children.toSorted((a, b) => a - b), pidsIn(f, "hanging-claude-pids").sort((a, b) => a - b));
     assert.equal(children.length, 2);
     assert.ok(!children.includes(pidsIn(f, "implement-pid")[0]));
     waiting.child.kill("SIGTERM");

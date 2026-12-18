@@ -210,8 +210,6 @@ try {
 }
 
 if (enabled("resume") || enabled("capture")) {
-  const verification = await import("../skills/implement/scripts/verification.ts");
-  mock.module("../skills/implement/scripts/verification.ts", () => ({ ...verification, pendingVerification: () => false }));
   const resume = enabled("resume") ? table("resume", primary) : [];
   const route = enabled("capture") ? table("route", plans.length * 256) : [];
   const mediaCase = () => mask >= primary;
@@ -222,7 +220,7 @@ if (enabled("resume") || enabled("capture")) {
   }));
   mock.module("../skills/implement/scripts/check.ts", () => ({ ...checks, checkCommandOf: () => bit(6) ? ["check"] : null }));
   mock.module("../skills/implement/scripts/capture.ts", () => ({
-    ...capture, captureStateOf: () => plans[mediaCase() ? (mask - primary) >> 8 : bit(10) ? 0 : 3],
+    ...capture, captureStateOf: ({ stored }: state.Prepared) => plans[mediaCase() ? (mask - primary) >> 8 : stored.verification || bit(10) ? 0 : 3],
   }));
   const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
   const verify = (stored: Record<string, unknown>, running: boolean) => {
@@ -230,19 +228,28 @@ if (enabled("resume") || enabled("capture")) {
     const result = next.kind === "call" ? next.action : mediaCase() && next.kind === "stop" ? next.reason : next.kind;
     assert.equal(result, mediaCase() ? route[mask - primary] : resume[mask], `mask=${mask}`);
   };
+  const joins = enabled("resume") ? table("resumeJoin", 1024) : [];
+  for (mask = 0; mask < joins.length; mask++) {
+    const correction = { patch: "tests", findings: [] };
+    const history = bit(4) ? { phase: "rechecked", correction, recheck: { findings: [] } }
+      : { phase: "corrected", correction, attempts: [{ stage: "recheck", count: 1, reason: "exit", code: 7 }] };
+    const seal = state.sha256(JSON.stringify([launch.base, launch.issue_digest, "body", history]));
+    const stored = {
+      ...launch, agreement_generation: 2,
+      implement: { session_id: "s", at: "now", issue_digest: bit(0) ? "d" : "old", agreement_generation: 2 },
+      pending_implementation: bit(7) ? { session_id: "s", result: "done" } : undefined,
+      verification: { base: launch.base, issue_digest: "d", body: "body", history, seal, patch: bit(4) ? correction.patch : undefined },
+      pending_turn: { base: "base", issue_digest: bit(1) ? "d" : "old", agreement_generation: 2, implemented: "s",
+        reply: { session_id: "s" }, round: { action: bit(2) ? "repair" : "continue" } },
+      integration: bit(3) || bit(5) ? { outcome: bit(3) ? "repair" : "review",
+        tree: bit(8) ? "tree" : "old", seal: bit(9) ? seal : "old",
+        generation: bit(6) ? 2 : 0, evidence: bit(5) ? "checked" : undefined } : undefined,
+    };
+    const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch, stored }, false);
+    assert.equal(next.kind === "call" && next.action, joins[mask], `resumeJoin mask=${mask}`);
+  }
   if (enabled("resume")) {
-    const expected = table("resumeJoin", 16);
-    for (mask = 0; mask < expected.length; mask++) {
-      const stored = {
-        implement: { session_id: "s", at: "now", issue_digest: bit(0) ? "d" : "old" },
-        verification: { seal: "v" },
-        pending_turn: { base: "base", issue_digest: bit(1) ? "d" : "old", implemented: "s",
-          reply: { session_id: "s" }, round: { action: bit(2) ? "repair" : "continue" } },
-        integration: bit(3) ? { outcome: "repair", seal: "v" } : undefined,
-      };
-      const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch, stored }, false);
-      assert.equal(next.kind === "call" && next.action, expected[mask], `resumeJoin mask=${mask}`);
-    }
+    execFileSync(process.execPath, ["test", "-t", "^recheck resumes after exit 0$", "./skills/implement/tests/verification-no-response.test.ts"], { stdio: "inherit" });
   }
   for (mask = 0; mask < resume.length; mask++) {
     const implement = { session_id: "s", at: bit(1) ? "now" : undefined, issue_digest: bit(2) ? "d" : "old" };
@@ -272,7 +279,7 @@ if (enabled("resume") || enabled("capture")) {
     verify({ ...stored, agreement_generation: 2, implement: { ...stored.implement, agreement_generation: 2 },
       reviews: [{ ...stored.reviews[0], issue_digest: "d", agreement_generation: bit(1) ? 2 : 0 }] }, bit(3));
   }
-  console.log(`nextOf: ${2 * (resume.length + route.length)} transitions agree with Lean`);
+  console.log(`nextOf: ${2 * (resume.length + route.length) + joins.length} transitions agree with Lean`);
 }
 const { checksOf, pullDifferences } = await import("../skills/implement/scripts/publish.ts");
 if (enabled("ci")) {

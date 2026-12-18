@@ -163,7 +163,10 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   const required = [...new Set([...paths, ...joined.paths.filter(isProofPath)])];
   const files = await measure(dir, joined.tree);
   if (typeof files === "string") return stop(files, "verification-technical");
-  const measured = objectOf(history.execution)?.files;
+  const execution = objectOf(history.execution);
+  const measured = execution?.files;
+  const partial = [measured, execution?.discarded].map(attempt =>
+    Array.isArray(attempt) ? attempt.filter(run => run.unexecuted && run.cases.length) : []);
   const deferred: string[] = Array.isArray(measured) ? measured.filter(run => run.unexecuted === "recheck").map(run => run.path) : [];
   let corrected = files.filter(file => deferred.includes(file.path));
   if (deferred.length && decision === "conflict") {
@@ -180,7 +183,7 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   }
   const transition = deferredInventory(history, corrected);
   const runs = { independent, implementation: branch, joined: files, corrected, changes: transition.changes };
-  if (corrected.length !== deferred.length || transition.issue || !complete(files, [independent, branch, corrected, ...(prior && Array.isArray(prior.files) ? [prior.files] : [])]))
+  if (corrected.length !== deferred.length || transition.issue || !complete(files, [independent, branch, corrected, ...partial, ...(prior && Array.isArray(prior.files) ? [prior.files] : [])]))
     return stop("Missing, duplicate or unexecuted original cases: " + JSON.stringify({ ...runs, issue: transition.issue }), "verification-technical");
   if (decision === "conflict" && delta)
     writeLaunch(checkpoint, { session: sessions.at(-1), delta: delta + "\n", tree: joined.tree, dir });

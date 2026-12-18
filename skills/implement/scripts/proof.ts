@@ -103,9 +103,11 @@ const xmlText = (value: string) => value.replaceAll("&#10;", "\n").replaceAll("&
 
 export const junitReport = (xml: string, path?: string) => {
   const entries = Array.from(xml.matchAll(TESTCASE));
-  const tests = entries.filter(([, attributes]) => !attributes.includes(' name="(unhandled error)"') || attributes.includes(' line="'));
-  const cases = tests
-    .filter(found => !path || xmlText(/ file="([^"]*)"/.exec(found[1])?.[1] ?? "") === path)
+  const outside = ([, attributes]: RegExpMatchArray) => attributes.includes(' name="(unhandled error)"') && !attributes.includes(' line="');
+  const errors = entries.filter(outside);
+  const inFile = (attributes: string) => xmlText(/ file="([^"]*)"/.exec(attributes)?.[1] ?? "") === path;
+  const cases = entries
+    .filter(entry => !outside(entry) && (!path || inFile(entry[1])))
     .map(found => ({
       ...(path && { suite: xmlText(/ classname="([^"]*)"/.exec(found[1])?.[1] ?? ""), assertions: / assertions="([0-9]+)"/.exec(found[1])?.[1] }),
       name: xmlText(/ name="([^"]*)"/.exec(found[1])?.[1] ?? ""),
@@ -113,7 +115,10 @@ export const junitReport = (xml: string, path?: string) => {
       skipped: /<skipped[\s/>]/.test(found[2] ?? ""),
       failed: /<failure[\s/>]/.test(found[2] ?? ""),
     }));
-  return { cases, unhandled: entries.length !== tests.length };
+  const possibleMissingApi = !!path && errors.length > 0 && errors.every(([, attributes, body]) =>
+    inFile(attributes) &&
+    /<failure type="TypeError" message="[^"]*\bundefined\b/.test(body ?? ""));
+  return { cases, unhandled: errors.length > 0, ...(path && { possibleMissingApi }) };
 };
 
 const unrunnable = (reason: UnrunnableReason, output: string): Judgment => ({ verdict: "unrunnable", reason, output });

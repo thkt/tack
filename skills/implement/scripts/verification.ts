@@ -57,7 +57,7 @@ const editRules = `Summary only: never edit tests. Coverage: name existing paths
 const comparePrompt = (body: string, base: string, draft: Draft, prior?: Corrected) =>
   `Compare independent tests directly with the full agreement. ${protocol} ${editRules}
 Do not edit. Read the actual tests including setup, inputs, assertions and expected results. Treat the summary as secondary. Check distinct effects separately, including persistence versus rejection even when subsequent actions coincide. Check each major completion condition, unsupported expectations and pre-test doubts even without a patch. Assess any unclassified doubt against the agreement and report each remaining cause separately. Explain the evidence for every resolution. ${prior ? "Recheck once after reconsideration. Check each original finding and side effects. Compare baseline and execution, inputs reaching assertions, early returns, skipped cases, shared helpers and changed failure status. Passing names alone prove nothing. Check correctedCases only for files with skips. Raise new findings only with the violated agreement clause and concrete defect. Inspect the recorded execution for invalid tests and missing dependencies, distinguishing expected failures against the base. Account for every earlier finding and retain all unresolved ones. Do not force agreement." : "Identify every disagreement for one exchange of evidence."}
-Reply only with JSON {"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. Only for unexecuted files marked recheck, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
+Reply only with JSON {"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. For files marked unexecuted=recheck, including partial runs with recorded cases, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. Explain every outside error separately from any failed assertions. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
 ${JSON.stringify({ body, base, ...evidence(draft), correctedCases: draft.correctedCases, prior: prior && { original: evidence(prior.original), comparison: prior.comparison, baseline: prior.baseline, changes: prior.changes, execution: prior.execution } })}`;
 
 const findingsOf = (value: unknown): Finding[] | null => {
@@ -207,8 +207,8 @@ const draftOf = async (dir: string, base: string, ask: Ask, prompt: string, init
   return { dir, session_id: reply.session_id, expected, doubt, findings, ...tests, correctedCases: (correctedCases ?? undefined) as Draft["correctedCases"] };
 };
 
-export const unexecutedDecision = (fresh: boolean, nonzero: boolean, empty: boolean, repeated: boolean) =>
-  fresh && nonzero && empty ? repeated ? "recheck" : "retry" : undefined;
+export const unexecutedDecision = (fresh: boolean, nonzero: boolean, incomplete: boolean, repeated: boolean) =>
+  fresh && nonzero && incomplete ? repeated ? "recheck" : "retry" : undefined;
 
 const readyForRecheck = (file: Measurement) => file.verified || file.unexecuted === "recheck";
 
@@ -237,7 +237,7 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
     if ("error" in ran || ran.timedOut || ran.code === null)
       return unavailable(args, "error" in ran ? ran.error : (ran.timedOut ? "Timed out. " : "Interrupted. ") + ran.output);
     const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
-    const { cases, unhandled } = junitReport(report, path);
+    const { cases, unhandled, possibleMissingApi } = junitReport(report, path);
     const targets = correctedCases?.[path];
     const executed = targets ? targets.every(name => {
       const matches = cases.filter(item => item.name === name);
@@ -249,7 +249,8 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
       cases.some(item => item.error) ? "JUnit error during testcase execution." :
       !executed ? "No confirmed testcase." :
       cases.some(item => item.failed) !== (ran.code !== 0) ? "JUnit failure status disagrees with runner exit " + ran.code + "." : undefined;
-    const unexecuted = unexecutedDecision(!stale, ran.code !== 0, cases.length === 0, files[index]?.unexecuted === "retry");
+    const incomplete = !cases.length || possibleMissingApi === true && !cases.some(item => item.error || item.skipped);
+    const unexecuted = unexecutedDecision(!stale, ran.code !== 0, incomplete, files[index]?.unexecuted === "retry");
     const measurement: Measurement = { unexecuted, path, command: args, code: ran.code, output: ran.output, verified: !issue, issue, cases, stale };
     if (index < 0) files.push(measurement);
     else discarded.push(...files.splice(index, 1, measurement));
@@ -350,7 +351,7 @@ const baselineOf = async (dir: string, base: string, patch: string, changed: str
   return files;
 };
 
-type Run = Pick<Measurement, "path" | "cases">;
+type Run = Pick<Measurement, "path" | "cases" | "unexecuted">;
 
 export const caseKey = (path: string, item: Identity) => JSON.stringify([path, item.suite ?? "", item.name]);
 
@@ -361,6 +362,7 @@ const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joine
   const changes = [];
   for (const file of files) {
     const path = file.path;
+    const deferred = !joined && (!file.cases.length || !!file.unexecuted);
     const prior = baseline.find(f => f.path === path)?.cases ?? [];
     const targets = targetsOf(findings, path);
     const same = (a: Identity, b: Identity) => caseKey(path, a) === caseKey(path, b);
@@ -376,7 +378,7 @@ const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joine
       if (expected.some(item => same(item, destination)))
         return { changes, issue: "Duplicate correction destination: " + JSON.stringify({ path, destination }) };
       expected.push(destination);
-      if (!file.cases.length && !joined) continue;
+      if (deferred && !matches.length) continue;
       if (matches.length !== 1 || (target ? observed.skipped || observed.error :
           observed.skipped !== original.skipped || observed.error !== original.error ||
           !joined && (observed.failed !== original.failed || observed.assertions !== original.assertions)))
@@ -388,7 +390,7 @@ const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joine
       if (joined && (item.skipped || item.error))
         return { changes, issue: "Unexecuted addition: " + JSON.stringify(changes.at(-1)) };
     }
-    if ((joined || file.cases.length) && (prior.length && !targets.length || findings.some(f => f.kind === "coverage" && f.paths?.includes(path))) &&
+    if (!deferred && (prior.length && !targets.length || findings.some(f => f.kind === "coverage" && f.paths?.includes(path))) &&
         !additions.some(n => !n.skipped && !n.error))
       return { changes, issue: "No new independent case: " + path };
   }
@@ -458,8 +460,8 @@ const executionFindings = (execution?: Execution, findings: Finding[] = [], expe
       kind: "technical", clause: "Corrected tests on the comparison commit",
       example: JSON.stringify(file.command), paths: [file.path],
       reason: (file.issue ?? (file.verified ? `Unexplained exit ${file.code}.` : "No confirmed testcase.")) + " " + file.output,
-      remaining: file.unexecuted === "retry" ? "Check the runner before resume to remeasure " + file.path + ". Another nonzero exit without testcases uses the only recheck. Recovery afterwards cannot reopen it." :
-        file.unexecuted === "recheck" && expected ? "No testcase ran. The only recheck is exhausted. Restoring the runner and resuming cannot repeat it." :
+      remaining: file.unexecuted === "retry" ? "Check the runner before resume to remeasure " + file.path + ". Another incomplete nonzero run uses the only recheck. Recovery afterwards cannot reopen it." :
+        file.unexecuted === "recheck" && expected ? "Execution was incomplete. The only recheck is exhausted. Restoring the runner and resuming cannot repeat it." :
         file.unexecuted === "recheck" ? "Await the single recheck for " + file.path :
         file.verified ? "Explain the failure of " + file.path : "Restore the checkout and runner, then resume to remeasure " + file.path,
     });
@@ -512,7 +514,7 @@ const compare = async (prepared: Prepared, body: string, draft: Draft, ask: Ask,
   const failedFiles = prior?.execution?.files.filter(file => file.code !== 0) ?? [];
   const expectedFailures: Record<string, string> = {};
   for (const file of failedFiles) {
-    const evidence = objectOf(result.expectedFailures)?.[file.path] ?? (failedFiles.length === 1 ? result.expectedFailure : undefined);
+    const evidence = objectOf(result.expectedFailures)?.[file.path] ?? (failedFiles.length === 1 && !(file.unexecuted && file.cases.length) ? result.expectedFailure : undefined);
     if (nonEmpty(evidence)) expectedFailures[file.path] = evidence;
   }
   findings.push(...executionFindings(prior?.execution, findings, expectedFailures));
@@ -661,7 +663,7 @@ const advanceVerification = async (prepared: Prepared, body: string, ask: Ask): 
     writeLaunch(join(dir, ".git", "correction.json"), plan);
     const check = import.meta.filename;
     const correction = await draftOf(dir, base, ask, `Reconsider once using both sides' evidence. ${protocol} ${editRules}
-Run bun ${JSON.stringify(check)} now to inspect the starting diff and again before submission. It compares the checkout to the restored original, reports scope violations and runs changed tests on the base. Fix violations here and repeat within this session. Use git show ${before}:PATH for original bytes. A regression failure on base can be expected. Exit 2 indicates unexecuted tests: verify the exact missing import against the agreement and report evidence in expected. Do not report an agreed missing API as a defect. For skips pass the correctedCases map as a JSON argument and include it in your reply. Describe resolved findings and pending joined execution ONLY in expected. Return findings:[] when edits resolve the issues and only joined execution awaits an agreed new API. Never repeat resolved test, coverage or summary findings. Retain unresolved defects. ${draftFormat}
+Run bun ${JSON.stringify(check)} now to inspect the starting diff and again before submission. It compares the checkout to the restored original, reports scope violations and runs changed tests on the base. Fix violations here and repeat within this session. Use git show ${before}:PATH for original bytes. A regression failure on base can be expected. Exit 2 indicates unexecuted tests: verify the exact missing API, including errors during suite registration, against the agreement and report evidence in expected. Do not report an agreed missing API as a defect. For skips pass the correctedCases map as a JSON argument and include it in your reply. Describe resolved findings and pending joined execution ONLY in expected. Return findings:[] when edits resolve the issues and only joined execution awaits an agreed new API. Never repeat resolved test, coverage or summary findings. Retain unresolved defects. ${draftFormat}
 ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check })}`);
     if ("reason" in correction) return correction;
     if ([original.session_id, comparison.session_id].includes(correction.session_id))

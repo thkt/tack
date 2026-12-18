@@ -57,7 +57,7 @@ const editRules = `Summary only: never edit tests. Coverage: name existing paths
 const comparePrompt = (body: string, base: string, draft: Draft, prior?: Corrected) =>
   `Compare independent tests directly with the full agreement. ${protocol} ${editRules}
 ${prior ? "" : `Run bun ${JSON.stringify(import.meta.filename)} sites PATH to list original sites (UTF-8 offsets). Before submitting pipe your complete JSON to bun ${JSON.stringify(import.meta.filename)} compare and fix reported violations within this session.`} Do not edit. Read the actual tests including setup, inputs, assertions and expected results. Treat the summary as secondary. Check distinct effects separately, including persistence versus rejection even when subsequent actions coincide. Check each major completion condition, unsupported expectations and pre-test doubts even without a patch. Assess any unclassified doubt against the agreement and report each remaining cause separately. Explain the evidence for every resolution. ${prior ? "Recheck once after reconsideration. Check each original finding and side effects. Compare baseline and execution, inputs reaching assertions, early returns, skipped cases, shared helpers and changed failure status. Passing names alone prove nothing. Check correctedCases only for files with skips. Raise new findings only with the violated agreement clause and concrete defect. Inspect the recorded execution for invalid tests and missing dependencies, distinguishing expected failures against the base. Account for every earlier finding and retain all unresolved ones. Do not force agreement." : "Identify every disagreement for one exchange of evidence."}
-Reply only with JSON {"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. Only for unexecuted files marked recheck, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
+Reply only with JSON {"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. For each awaitingAssertion case explain why the base throws before the assertion and which check must run after integration. Only for unexecuted files marked recheck, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
 ${JSON.stringify({ body, base, check: import.meta.filename, ...evidence(draft), correctedCases: draft.correctedCases, prior: prior && { original: evidence(prior.original), comparison: prior.comparison, baseline: prior.baseline, changes: prior.changes, execution: prior.execution } })}`;
 
 const findingsOf = (value: unknown): Finding[] | null => {
@@ -212,47 +212,54 @@ export const unexecutedDecision = (fresh: boolean, nonzero: boolean, empty: bool
 
 const readyForRecheck = (file: Measurement) => file.verified || file.unexecuted === "recheck";
 
-export const measureNodeAssertions = async (dir: string, path: string, cases: MeasuredCase[], xml: string) => {
-  if (!cases.length || !/["'](?:node:)?assert(?:\/strict)?["']/.test(readFileSync(join(dir, path), "utf8"))) return;
-  const report = xml + ".assert";
+export const assertionTrace = (dir: string, path: string, xml: string, enabled: boolean) => {
+  if (!enabled || !/(?:\bfrom\s*|\b(?:require|import)\s*\(\s*|\bimport\s*)["'](?:node:)?assert(?:\/strict)?["']/.test(readFileSync(join(dir, path), "utf8"))) return;
   const preload = xml + ".preload.mjs";
-  writeFileSync(preload, `import { expect, mock } from "bun:test";
+  const report = xml + ".assert";
+  writeFileSync(preload, `import { afterEach, beforeEach, mock } from "bun:test";
+import { appendFileSync } from "node:fs";
+import Module from "node:module";
 import plain from "node:assert";
 import strict from "node:assert/strict";
 
-const counted = fn => new Proxy(fn, {
-  apply(target, receiver, args) {
-    expect(true).toBe(true);
-    return Reflect.apply(target, receiver, args);
-  },
+const record = value => appendFileSync(${JSON.stringify(report)}, value + "\\n");
+let count;
+beforeEach(() => {
+  if (count !== undefined) record("overlap");
+  count = 0;
 });
-
-for (const [name, base] of [["node:assert", plain], ["node:assert/strict", strict]]) {
-  const methods = Object.fromEntries(Object.entries(base).map(([key, value]) =>
-    [key, typeof value === "function" && /^[a-z]/.test(key) ? counted(value) : value]));
-  const callable = new Proxy(counted(base), {
-    get(target, key) {
-      return typeof key === "string" && Object.hasOwn(methods, key) ? methods[key] : Reflect.get(target, key);
-    },
-  });
-  mock.module(name, () => ({ ...methods, default: callable }));
-}
+afterEach(() => {
+  record(count);
+  count = undefined;
+});
+const counted = fn => function(...args) {
+  if (count !== undefined) count++;
+  return Reflect.apply(fn, this, args);
+};
+const instrument = base => Object.assign(counted(base), Object.fromEntries(Object.entries(base).map(([key, value]) =>
+  [key, typeof value === "function" && /^[a-z]/.test(key) ? counted(value) : value])));
+const normal = instrument(plain);
+const strictMode = instrument(strict);
+normal.strict = strictMode.strict = strictMode;
+mock.module("node:assert", () => ({ ...normal, default: normal }));
+mock.module("node:assert/strict", () => ({ ...strictMode, default: strictMode }));
+const load = Module.prototype.require;
+Module.prototype.require = function(id) {
+  if (id === "node:assert" || id === "assert") return normal;
+  if (id === "node:assert/strict" || id === "assert/strict") return strictMode;
+  return load.call(this, id);
+};
 `);
-  const args = ["bun", "test", "./" + path, "--preload", preload,
-    "--reporter=junit", "--reporter-outfile=" + report];
-  const ran = await runInGroup(args, dir, proofTimeoutMs(), { tail: 6000 });
-  if ("error" in ran || ran.timedOut || ran.code === null || !existsSync(report)) return "Cannot trace node:assert in " + path;
-  const traced = testcasesOf(readFileSync(report, "utf8"), path, true);
-  if (traced.length !== cases.length || traced.some(item => item.failed) !== (ran.code !== 0))
-    return "Inconsistent node:assert run: " + path;
-  for (const item of cases) {
-    const matches = traced.filter(other => caseKey(path, other) === caseKey(path, item));
-    const observed = matches[0];
-    const count = Number(observed?.assertions) - Number(item.assertions);
-    if (matches.length !== 1 || observed.failed !== item.failed || observed.skipped !== item.skipped ||
-        observed.error !== item.error || !(count >= 0)) return "Inconsistent node:assert trace: " + caseKey(path, item);
-    item.nodeAssertions = count;
-  }
+  return {
+    preload,
+    collect(cases: MeasuredCase[]) {
+      const executed = cases.filter(item => !item.skipped);
+      const counts = existsSync(report) ? readFileSync(report, "utf8").trim().split("\n") : [];
+      if (counts.length !== executed.length || counts.some(value => !/^\d+$/.test(value)))
+        return "Cannot attribute node:assert calls: " + path;
+      executed.forEach((item, index) => { item.nodeAssertions = Number(counts[index]); });
+    },
+  };
 };
 
 const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">; changed: string[]; execution?: Execution }, fresh: () => boolean, checkpoint: (execution: Execution) => Problem | null): Promise<Problem | Finding | null> => {
@@ -275,13 +282,14 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
     const index = files.findIndex(file => file.path === path);
     if (index >= 0 && readyForRecheck(files[index])) continue;
     const xml = join(mkdtempSync(join(dir, ".git", "execution-")), "results.xml");
-    const args = [...command, "./" + path, "--reporter=junit", "--reporter-outfile=" + xml];
+    const trace = assertionTrace(dir, path, xml, command[0] === "bun");
+    const args = [...command, "./" + path, ...(trace ? ["--preload", trace.preload] : []), "--reporter=junit", "--reporter-outfile=" + xml];
     const ran = await runInGroup(args, dir, proofTimeoutMs(), { tail: 6000 });
     if ("error" in ran || ran.timedOut || ran.code === null)
       return unavailable(args, "error" in ran ? ran.error : (ran.timedOut ? "Timed out. " : "Interrupted. ") + ran.output);
     const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
     const cases = testcasesOf(report, path, true);
-    const traceError = command[0] === "bun" && await measureNodeAssertions(dir, path, cases, xml);
+    const traceError = trace?.collect(cases);
     if (traceError) return unavailable(args, traceError);
     const targets = correctedCases?.[path];
     const executed = targets ? targets.every(name => {
@@ -427,7 +435,9 @@ const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joine
       const action = !target ? "keep" : destination ? "replace" : "delete";
       const matches = destination ? file.cases.filter(n => same(n, destination)) : [];
       const observed = matches[0];
-      changes.push({ path, action, original, destination, matches });
+      const awaitingAssertion = target && !joined && observed?.failed && !observed.error && !observed.skipped &&
+        !Number(observed.assertions) && !observed.nodeAssertions && (Number(original.assertions) > 0 || !!original.nodeAssertions);
+      changes.push({ path, action, original, destination, matches, ...(awaitingAssertion && { awaitingAssertion }) });
       if (!destination) continue;
       if (expected.some(item => same(item, destination)))
         return { changes, issue: "Duplicate correction destination: " + JSON.stringify({ path, destination }) };
@@ -436,7 +446,7 @@ const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joine
       const stoppedAtCheck = observed?.failed && (Number(observed.assertions) > 0 || !!observed.nodeAssertions);
       const lostChecks = Number(observed?.assertions) < Number(original.assertions) ||
         (observed?.nodeAssertions ?? 0) < (original.nodeAssertions ?? 0);
-      if (matches.length !== 1 || (lostChecks && !stoppedAtCheck) || (target ? observed.skipped || observed.error :
+      if (matches.length !== 1 || (lostChecks && !stoppedAtCheck && !awaitingAssertion) || (target ? observed.skipped || observed.error :
           observed.skipped !== original.skipped || observed.error !== original.error ||
           !joined && (observed.failed !== original.failed || observed.assertions !== original.assertions)))
         return { changes, issue: (target ? "Missing replacement: " : "Changed unrelated case: ") + JSON.stringify(changes.at(-1)) };

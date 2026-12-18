@@ -6,7 +6,7 @@ import { runnerOf } from "../../_lib/repository.ts";
 import { runInGroup } from "./capture.ts";
 import { matchingIntegration, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 import { isProofPath, testcasesOf } from "./proof.ts";
-import { caseKey, measureNodeAssertions, deferredInventory, checkout, currentHandoff, joinDecision, joinTests, snapshot, type Ask } from "./verification.ts";
+import { caseKey, assertionTrace, deferredInventory, checkout, currentHandoff, joinDecision, joinTests, snapshot, type Ask } from "./verification.ts";
 
 type Target = { suite?: string; clause: string; path: string; name: string; input: string; expected: string };
 
@@ -38,10 +38,11 @@ async function measure(dir: string, tree: string, selected?: string[], trace = s
   if (treeHash(dir) !== tree) return "Installation changed the copy.";
   for (const path of paths) {
     const xml = join(dir, ".git", "cases-" + files.length + ".xml");
-    const ran = await runInGroup([...command, "./" + path, "--reporter=junit", "--reporter-outfile=" + xml], dir, proofTimeoutMs(), { tail: 6000 });
+    const counter = assertionTrace(dir, path, xml, trace.includes(path) && command[0] === "bun");
+    const ran = await runInGroup([...command, "./" + path, ...(counter ? ["--preload", counter.preload] : []), "--reporter=junit", "--reporter-outfile=" + xml], dir, proofTimeoutMs(), { tail: 6000 });
     if ("error" in ran || ran.timedOut || ran.code === null) return JSON.stringify(ran);
     const cases = testcasesOf(existsSync(xml) ? readFileSync(xml, "utf8") : "", path, true);
-    const traceError = trace.includes(path) && command[0] === "bun" && await measureNodeAssertions(dir, path, cases, xml);
+    const traceError = counter?.collect(cases);
     if (traceError) return traceError;
     files.push({ path, cases, code: ran.code, output: ran.output });
   }
@@ -164,7 +165,8 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   const required = [...new Set([...paths, ...joined.paths.filter(isProofPath)])];
   const measured = objectOf(history.execution)?.files;
   const deferred: string[] = Array.isArray(measured) ? measured.filter(run => run.unexecuted === "recheck").map(run => run.path) : [];
-  const files = await measure(dir, joined.tree, undefined, deferred);
+  const pending = new Set<string>(Array.isArray(history.changes) ? history.changes.filter(change => change.awaitingAssertion).map(change => change.path) : []);
+  const files = await measure(dir, joined.tree, undefined, [...deferred, ...pending]);
   if (typeof files === "string") return stop(files, "verification-technical");
   let corrected = files.filter(file => deferred.includes(file.path));
   if (deferred.length && decision === "conflict") {
@@ -179,9 +181,10 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
     if (typeof replay === "string") return stop(replay, "verification-technical");
     corrected = replay;
   }
-  const transition = deferredInventory(history, corrected);
+  const pendingRuns = files.filter(file => pending.has(file.path));
+  const transition = deferredInventory(history, [...corrected, ...pendingRuns]);
   const runs = { independent, implementation: branch, joined: files, corrected, changes: transition.changes };
-  if (corrected.length !== deferred.length || transition.issue || !complete(files, [independent, branch, corrected, ...(prior && Array.isArray(prior.files) ? [prior.files] : [])]))
+  if (pendingRuns.length !== pending.size || corrected.length !== deferred.length || transition.issue || !complete(files, [independent, branch, corrected, ...(prior && Array.isArray(prior.files) ? [prior.files] : [])]))
     return stop("Missing, duplicate or unexecuted original cases: " + JSON.stringify({ ...runs, issue: transition.issue }), "verification-technical");
   if (decision === "conflict" && delta)
     writeLaunch(checkpoint, { session: sessions.at(-1), delta: delta + "\n", tree: joined.tree, dir });

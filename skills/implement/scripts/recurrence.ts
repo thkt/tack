@@ -160,7 +160,7 @@ async function compare(root: string, plan: Plan & { method: "codex" }) {
       });
       assert(result.code === 0 && !result.timedOut, result.stderr || "Codex comparison failed or timed out");
       const reply = codexReplyOf(result.stdout);
-      assert(typeof reply !== "string", String(reply));
+      if (typeof reply === "string") assert.fail(reply);
       const tokens = (reply.usage as { output_tokens: number }).output_tokens;
       const decisions = (reply.structured_output as { decisions: string[] }).decisions;
       assert(nonEmpty(reply.session_id) && isPositiveSafeInteger(result.durationMs) && isPositiveSafeInteger(tokens));
@@ -178,7 +178,7 @@ async function compare(root: string, plan: Plan & { method: "codex" }) {
   }
 }
 
-function effectiveLint(exe: string, dir: string, root: string, plan: Plan & Static, baseline: string, content: string) {
+function effectiveLint(dir: string, root: string, plan: Plan & Static, baseline: string, content: string) {
   const old = JSON.parse(readFileSync(baseline, "utf8"));
   const next = JSON.parse(content);
   const level = plan.severity === "warning" ? "warn" : "error";
@@ -190,15 +190,19 @@ function effectiveLint(exe: string, dir: string, root: string, plan: Plan & Stat
   assert(!next.extends && !next.jsPlugins);
 
   const print = (file: string) => {
-    const config = JSON.parse(execFileSync(exe, ["-c", file, "--print-config"], { cwd: root, encoding: "utf8" }));
+    const config = JSON.parse(execFileSync(process.execPath, ["lint", "--no-script", "-c", file, "--print-config"], { cwd: root, encoding: "utf8" }));
     assert(objectOf(config.rules) && (config.overrides === undefined || Array.isArray(config.overrides)));
     return config;
   };
   const before = print(baseline);
   const after = print(join(root, plan.file));
   const probe = join(dir, "rule.json");
-  writeFileSync(probe, JSON.stringify({ plugins: after.plugins, categories: { correctness: "off" }, rules: { [plan.items.rule]: "error" } }));
-  const rules = print(probe).rules;
+  const resolvedRules = (names: string[], plugins = after.plugins) => {
+    const rules = Object.fromEntries(names.map(name => [name, "error"]));
+    writeFileSync(probe, JSON.stringify({ plugins, categories: { correctness: "off" }, rules }));
+    return print(probe).rules;
+  };
+  const rules = resolvedRules([plan.items.rule]);
   const [id] = Object.keys(rules);
   assert(nonEmpty(id));
   assert.deepEqual(rules, { [id]: "deny" });
@@ -206,11 +210,15 @@ function effectiveLint(exe: string, dir: string, root: string, plan: Plan & Stat
   assert(previous === undefined || previous === "allow" || (previous === "warn" && level === "error"), "Expected an effective increase");
   assert.deepEqual(after, { ...before, rules: { ...before.rules, [id]: level === "error" ? "deny" : "warn" } });
   assert.equal(after.overrides?.length ?? 0, next.overrides?.length ?? 0);
-  for (const override of after.overrides ?? []) assert(objectOf(override.rules) && !Object.hasOwn(override.rules, id), "Overridden rule");
+  for (const override of after.overrides ?? []) {
+    assert(objectOf(override.rules));
+    const overridden = resolvedRules(Object.keys(override.rules), override.plugins ?? after.plugins);
+    assert(!Object.hasOwn(overridden, id), "Overridden rule");
+  }
   return { baseline, previous, id };
 }
 
-function configuration(root: string, plan: Plan & Static, exe: string, dir: string, saveBaseline: (content: string) => string) {
+function configuration(root: string, plan: Plan & Static, dir: string, saveBaseline: (content: string) => string) {
   const { base, tree, file, items: { rule }, severity } = plan;
   assert(publicationLine(rule) && ["warning", "error"].includes(severity));
   const content = blob(root, tree, file);
@@ -218,7 +226,7 @@ function configuration(root: string, plan: Plan & Static, exe: string, dir: stri
   if (plan.method === "lint") {
     assert.equal(file, ".oxlintrc.json");
     const baseline = saveBaseline(existing ? blob(root, base, file) : "{}");
-    return effectiveLint(exe, dir, root, plan, baseline, content);
+    return effectiveLint(dir, root, plan, baseline, content);
   }
   assert(plan.method === "ast-grep" && !existing && /\.ya?ml$/.test(file));
   const config = Bun.YAML.parse(blob(root, base, "sgconfig.yml")) as { ruleDirs: string[] };
@@ -243,10 +251,9 @@ function diagnose(root: string, plan: Plan & Static) {
   assert.deepEqual(new Set(matches[0].prs), new Set(incidents.map(i => i.pr)));
   const dir = createTempDir("rule-diagnose-");
   const lint = method === "lint";
-  const tool = lint ? "oxlint" : "ast-grep";
-  const exe = join(import.meta.dirname, "../../../node_modules/.bin", tool);
+  const exe = lint ? process.execPath : join(import.meta.dirname, "../../../node_modules/.bin/ast-grep");
   const diagnosticsFor = (cwd: string, path: string, config: string) => {
-    const args = lint ? ["-c", config, "-f", "json"] : ["scan", "-r", config, "--json=compact"];
+    const args = lint ? ["lint", "--no-script", "-c", config, "-f", "json"] : ["scan", "-r", config, "--json=compact"];
     const run = spawnSync(exe, [...args, "--", path], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     const output = JSON.parse(run.stdout);
     if (lint) assert(output.number_of_files > 0);
@@ -257,7 +264,7 @@ function diagnose(root: string, plan: Plan & Static) {
   };
   let baseline: string | undefined;
   try {
-    const effective = configuration(root, plan, exe, dir, original => {
+    const effective = configuration(root, plan, dir, original => {
       const path = join(root, ".oxlint-before-" + randomUUID() + ".json");
       const fd = openSync(path, "wx", 0o600);
       baseline = path;
@@ -309,7 +316,7 @@ function diagnose(root: string, plan: Plan & Static) {
       const cwd = join(dir, revision);
       mkdirSync(dirname(join(cwd, path)), { recursive: true });
       writeFileSync(join(cwd, path), code);
-      return { source, revision, path, start, end, rule, command: tool + " " + file + " " + path, status: "ok", diagnostics: scan(cwd, path, code) };
+      return { source, revision, path, start, end, rule, command: (lint ? "bun lint --no-script -c " : "ast-grep scan -r ") + file + " " + path, status: "ok", diagnostics: scan(cwd, path, code) };
     };
     const prs = items.prs.map(pair => {
       const incident = incidents.find(i => i.pr === pair.pr);

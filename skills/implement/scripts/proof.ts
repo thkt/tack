@@ -103,6 +103,7 @@ const xmlText = (value: string) => value.replaceAll("&#10;", "\n").replaceAll("&
 
 export const testcasesOf = (xml: string, path?: string, details = false) =>
   Array.from(xml.matchAll(TESTCASE))
+    .filter(([, attributes]) => !attributes.includes(' name="(unhandled error)"') || attributes.includes(' line="'))
     .filter(found => !path || xmlText(/ file="([^"]*)"/.exec(found[1])?.[1] ?? "") === path)
     .map(found => ({
       ...(details && { suite: xmlText(/ classname="([^"]*)"/.exec(found[1])?.[1] ?? ""), assertions: / assertions="([0-9]+)"/.exec(found[1])?.[1] }),

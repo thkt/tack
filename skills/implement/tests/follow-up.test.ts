@@ -202,7 +202,7 @@ function recurrence(existing = false, reverted = false, violation = "throw failu
   }]));
   const saveHistory = () => writeFileSync(join(f.logs, "history"), JSON.stringify(history));
   saveHistory();
-  commit("package.json", JSON.stringify({ scripts: { "check:feedback": "test -z \"$FAIL_FEEDBACK\"" } }));
+  commit("package.json", JSON.stringify({ scripts: { lint: "exit 1", "check:feedback": "test -z \"$FAIL_FEEDBACK\"" } }));
   commit("AGENTS.md", "Allow cleanup by default.");
   commit("sgconfig.yml", "ruleDirs: [rules]\n");
   if (existing) commit("old.ts", "try { run() } finally { " + violation + " }\n");

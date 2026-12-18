@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { astGrepCommand, introducedMatches, type Judgment, type Proof, runProof } from "../scripts/proof.ts";
+import { astGrepCommand, introducedMatches, type Judgment, type Proof, runProof, testcasesOf } from "../scripts/proof.ts";
 import { assertGrandchildEnded, cleanGrandchild } from "./_session-fixture.ts";
 import { git, isolatedEnv, useLaunchFixture } from "./_launch-fixture.ts";
 
@@ -96,6 +96,17 @@ const judgedLeavingNoTrace = async (root: string, repo: string, tree: string, pr
   assert.deepEqual(readdirSync(place), []);
   return judged;
 };
+
+test("Bun's unhandled error outside tests is not a testcase, but a test with that name and a source line is", () => {
+  const xml = `<testcase name="(unhandled error)" classname="" time="0" file="x.test.ts" assertions="0">
+    <failure type="ResolveMessage" message="Cannot find module">error: Cannot find module</failure>
+  </testcase>`;
+  assert.deepEqual(testcasesOf(xml), []);
+  const named = `<testcase name="(unhandled error)" classname="" time="0" file="x.test.ts" line="3" assertions="0">
+    <failure type="Error" message="oops">Error: oops</failure>
+  </testcase>`;
+  assert.deepEqual(testcasesOf(named), [{ name: "(unhandled error)", skipped: false, failed: true }]);
+});
 
 test("a test proof whose assertion fails is judged fails, and one whose assertion holds is judged passes", async () => {
   await withRoot(async (root) => {

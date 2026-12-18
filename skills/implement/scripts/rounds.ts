@@ -1377,7 +1377,7 @@ const lastReplyOf = (stored: Record<string, unknown>): string | null => {
   const records = [stored.implement, ...listOf(stored, "repairs"), ...listOf(stored, "rereads"), ...listOf(stored, "continues")];
   const replies = records.flatMap((record) => {
     const { reply, at } = objectOf(record) ?? {};
-    return typeof reply === "string" && reply !== "" ? [{ reply, at: String(at ?? "") }] : [];
+    return typeof reply === "string" && reply !== "" ? [{ reply, at: typeof at === "string" ? at : "" }] : [];
   });
   return replies.reduce<{ reply: string; at: string } | null>((latest, entry) => (latest === null || entry.at >= latest.at ? entry : latest), null)?.reply ?? null;
 };
@@ -1635,7 +1635,7 @@ export const boundedNext = (next: Next, steps: readonly Record<string, unknown>[
   }
   const previous = steps.at(-1)?.action;
   if (next.action === previous) {
-    const detail = `${previous} succeeded without advancing launch.json, and the next step would call ${previous} again.`;
+    const detail = `${next.action} succeeded without advancing launch.json, and the next step would call ${next.action} again.`;
     return { kind: "stop", reason: "no-progress", next: guide("report", "launch_file を示し、同じ操作を繰り返さない。"), detail };
   }
   return next;

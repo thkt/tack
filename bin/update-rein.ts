@@ -49,7 +49,7 @@ test("boundary", () => {
   cli("mutation", "value.ts");
   const report = readFileSync(join(target, ".rein-records/mutator/report/mutation.json"), "utf8");
   const mutants: Mutant[] = JSON.parse(report).files["value.ts"].mutants;
-  const mutation = mutants.map(m => [m.mutatorName, m.replacement, m.status]).sort();
+  const mutation = mutants.map(m => [m.mutatorName, m.replacement, m.status]).sort((a, b) => a.join() < b.join() ? -1 : a.join() > b.join() ? 1 : 0);
   assert(mutation.length > 0 && mutants.every(m => m.status === "Killed"), report);
   return { classification, selected, mutation };
 }

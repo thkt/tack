@@ -2143,3 +2143,32 @@ for (const verdict of ["uncertain", "weakened", "missing evidence"]) {
     assert.equal(data.runs.reductions[0].after, 1);
   });
 }
+
+for (const earlyReturn of [false, true]) {
+  test("assert.fail sentinel " + (earlyReturn ? "does not excuse a missing assert.ok" : "is unreachable on expected throw"), () => {
+    const source = `import {test,expect} from "bun:test"; import assert from "node:assert"; import {run} from "./value";
+test("negative",()=>{
+  try { run(-1); assert.fail("must throw"); }
+  catch (e) {
+    ${earlyReturn ? "expect(e).toBeInstanceOf(Error); if(e.message==='negative')return; assert.ok(e.message==='negative');" :
+      'expect(e.message).toBe("negative");'}
+  }
+});`;
+    const { start, roles, f } = setup({
+      verify: [{ files: { "negative.test.ts": source }, reply: verified }],
+      implement: [{ ...IMPLEMENTED, files: { "value.ts": 'export function run(n:number){if(n<0)throw Error("negative");return n;}' } }],
+    }, false, "run rejects negative numbers with Error('negative')", { "value.ts": "export const run=(n:number)=>n;" });
+    const result = start();
+    if (earlyReturn) {
+      assertStopped(result, "verification-technical");
+      assert.ok(!roles().includes("self"));
+    } else {
+      assertSucceeded(result);
+      const { runs } = JSON.parse(readFileSync(join(f.logs, "mapping-input"), "utf8"));
+      assert.equal(runs.independent[0].cases[0].failed, true);
+      assert.equal(runs.independent[0].cases[0].nodeAssertions, 0);
+      assert.equal(runs.joined[0].cases[0].assertions, "1");
+      assert.ok(roles().includes("self"));
+    }
+  });
+}

@@ -258,7 +258,7 @@ const counted = fn => function(...args) {
   return Reflect.apply(fn, this, args);
 };
 const instrument = base => Object.assign(counted(base), Object.fromEntries(Object.entries(base).map(([key, value]) =>
-  [key, typeof value === "function" && /^[a-z]/.test(key) ? counted(value) : value])));
+  [key, key !== "fail" && typeof value === "function" && /^[a-z]/.test(key) ? counted(value) : value])));
 const normal = instrument(plain);
 const strictMode = instrument(strict);
 normal.strict = strictMode.strict = strictMode;

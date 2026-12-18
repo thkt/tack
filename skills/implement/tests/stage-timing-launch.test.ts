@@ -1,11 +1,12 @@
-import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { gateLocation } from "../../_lib/gate_record.ts";
 import { stageTimingOf } from "../scripts/stage-timing.ts";
-import { assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, IMPLEMENTED, ISSUE_REPLY, launchEnv, launchRecord, prepare, roundCalls, run, sampleTest, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import { assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, holdersOf, IMPLEMENTED, ISSUE_REPLY, launchEnv, launchFile, launchRecord, prepare, readHolder, recordFilesOf, roundCalls, run, sampleTest, SCRIPT, useLaunchFixture, waitFor, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -212,4 +213,53 @@ test("a mapped case absent from the actual run fails mapping", () => {
   assert.match(String(stopped.detail), /unexecuted/);
   const timing = stageTimingOf(gateLocation(worktreeOf(f))!.dir).stage_timing;
   assert.deepEqual(timing.history.filter(row => row.stage === "mapping").map(row => row.status), ["failed"]);
+});
+
+test("live local inspection leaves the running launch and its exclusive lock intact", async () => {
+  const f = fixture();
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const pause = join(f.logs, "pause-mapping");
+  writeFileSync(pause, "");
+  const root = worktreeOf(f);
+  const inspect = () => run(f, ["resume", root, "--inspect", "local"]);
+  const child = spawn(SCRIPT, (plan.next as { args: string[] }).args, { env: launchEnv(f), stdio: "ignore" });
+  const closed = once(child, "close");
+  let live;
+  try {
+    assert.ok(await waitFor(() => existsSync(join(f.logs, "mapping-input")), 20_000));
+    const dir = gateLocation(root)!.dir;
+    const snapshot = () => ({
+      launch: launchFile(f),
+      timing: readFileSync(join(dir, "stage-timing.jsonl"), "utf8"),
+      holders: recordFilesOf(f).map(name => [name, readFileSync(join(holdersOf(f), name), "utf8")]),
+    });
+    const before = snapshot();
+    const children = readHolder(f, child.pid!, ".children") as number[];
+    assert.ok(children.length > 0);
+    live = inspect();
+    assert.deepEqual(snapshot(), before);
+    assertStopped(run(f, ["resume", root]), "busy");
+    assertStopped(run(f, ["resume", root, "--inspect", "publication"]), "busy");
+    assert.deepEqual(snapshot(), before);
+    for (const pid of children) process.kill(pid, 0);
+  } finally {
+    rmSync(pause, { force: true });
+    await closed;
+  }
+  assert.equal(child.exitCode, 0);
+  assert.deepEqual(recordFilesOf(f), []);
+  const timing = (result: ReturnType<typeof run>) =>
+    (assertSucceeded(result).summary as ReturnType<typeof stageTimingOf>).stage_timing;
+  const completed = timing(inspect());
+  assert.equal(completed.status, "recorded");
+  const current = timing(live);
+  assert.match(String(assertSucceeded(live).local_report), /integration .*: running/);
+  for (const stage of ["integration", "mapping"]) {
+    const row = current.history.find(entry => entry.stage === stage)!;
+    assert.equal(row.status, "running");
+    assert.equal(row.duration_ms, null);
+    assert.equal(completed.history.find(entry => entry.stage === stage && entry.attempt === row.attempt)?.status, "passed");
+  }
 });

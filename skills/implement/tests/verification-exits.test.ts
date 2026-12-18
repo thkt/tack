@@ -25,11 +25,13 @@ for (const [index, stage] of stages.entries()) for (const fault of faults) {
     const root = worktreeOf(f);
     const state = () => preparedAt(root)!;
     const markers = new Set<string>();
+    const dirs: string[] = [];
     const counts = [0, 0, 0, 0];
     const attempt = async () => verify(state(), ISSUE_REPLY.body, async (dir, prompt) => {
       const n = prompt.startsWith("Independent") ? 0 : prompt.startsWith("Reconsider") ? 2 : prompt.includes("Recheck once") ? 3 : 1;
       counts[n]!++;
       const hit = n === index;
+      if (hit) dirs.push(dir);
       if (hit && fault === "interrupt" && counts[n] === 1) throw new Error("interrupted");
       if (hit && (fault === "launch" || fault === "timeout")) return fault;
       if (n === 0) writeFileSync(join(dir, file), passing);
@@ -64,7 +66,22 @@ for (const [index, stage] of stages.entries()) for (const fault of faults) {
       if (history.includes('"verified":true')) assert.ok(problem.detail.includes("measured"));
       assert.ok(pendingVerification(prepared.stored));
       assert.ok(joinTests(prepared, "implementation"));
-      assert.ok(counts[2]! <= 1 && counts[3]! <= 1);
+      if (index >= 2 && ["launch", "timeout", "interrupt"].includes(fault)) {
+        const interrupted = fault === "interrupt";
+        const count = interrupted ? 1 : pass + 1;
+        assert.equal(counts[index], interrupted ? 2 : count);
+        assert.equal(new Set(dirs).size, dirs.length);
+        const attempts = (record.history as { attempts: unknown[] }).attempts;
+        if (!interrupted) {
+          assert.equal(problem.reason, "verification-technical");
+          assert.equal(problem.next?.action, "resume");
+          assert.deepEqual(problem.next?.args, ["resume", root]);
+          assert.ok(problem.next?.instruction.trim());
+          assert.deepEqual(stop, problem);
+          assert.deepEqual(JSON.parse(problem.detail).attempt, attempts.at(-1));
+        }
+        assert.deepEqual(attempts, dirs.slice(0, count).map((dir, i) => ({ stage, count: i + 1, dir, reason: fault })));
+      } else assert.ok(counts[2]! <= 1 && counts[3]! <= 1);
     }
     assert.ok(counts[index]! > 0);
   });

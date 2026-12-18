@@ -38,7 +38,7 @@ test("a successful retry cannot silently discard unresolved evidence from the fi
   const state = require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
   const root = state.worktreeOf(f);
   const verification = state.launchRecord(root).verification as { stop: { reason: string; detail: string }; patch?: string };
-  assert.equal(verification.stop.reason, "verification-conflict");
+  assert.equal(verification.stop.reason, "verification-technical");
   assert.match(verification.stop.detail, /save or reject require/);
   assert.ok(!verification.patch);
   assert.equal(roundCalls(f).filter(call => call.role === "compare").length, 2);

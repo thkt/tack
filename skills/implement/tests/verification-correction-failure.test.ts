@@ -28,6 +28,7 @@ test("a failed correction retains the unresolved pre-test decision", () => {
         reply: { session_id: "v", result: JSON.stringify({ expected: "", findings: [question] }) },
       },
       { exit: 1 },
+      { exit: 2 },
     ],
     compare: [
       {
@@ -39,12 +40,14 @@ test("a failed correction retains the unresolved pre-test decision", () => {
     ],
   });
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
-  for (const result of [
+  for (const [index, result] of [
     run(f, (plan.next as { args: string[] }).args),
     run(f, ["resume", worktreeOf(f)]),
-  ]) {
-    const stop = assertStopped(result, "verification-conflict", "ask");
+  ].entries()) {
+    const stop = assertStopped(result, "verification-technical", "resume");
     assert.match(String(stop.detail), /save or reject require/);
-    assert.match(String(stop.detail), /exited 1/);
+    const attempt = JSON.parse(String(stop.detail)).attempt;
+    assert.equal(attempt.code, index + 1);
+    assert.equal(attempt.count, index + 1);
   }
 });

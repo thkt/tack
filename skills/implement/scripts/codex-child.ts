@@ -54,15 +54,19 @@ export const maxUsage = (kept: Usage, value: unknown) => combineUsage(kept, valu
 
 export const usageSince = (total: unknown, baseline: Usage) => combineUsage(baseline, total, (a, b) => Math.max(0, b - a));
 
+export const codexMessage = (events: Record<string, unknown>[]) => {
+  const message = events.findLast((event) => event.type === "item.completed" && objectOf(event.item)?.type === "agent_message");
+  const text = objectOf(message?.item)?.text;
+  return typeof text === "string" ? text : "";
+};
+
 export const codexReplyOf = (stdout: string | Record<string, unknown>[]): Record<string, unknown> | string => {
   const events = typeof stdout === "string" ? eventsOf(stdout) : stdout;
   const thread = events.values().map(threadIdOf).find((id) => id !== null);
   if (thread === undefined) return "codex exec printed no thread.started event with a thread_id.";
   const turn = events.findLast((event) => event.type === "turn.completed");
   if (!turn) return "codex exec printed no turn.completed event.";
-  const message = events.findLast((event) => event.type === "item.completed" && objectOf(event.item)?.type === "agent_message");
-  const text = objectOf(message?.item)?.text;
-  const result = typeof text === "string" ? text : "";
+  const result = codexMessage(events);
   return {
     session_id: thread,
     result,

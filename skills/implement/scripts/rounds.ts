@@ -6,14 +6,14 @@ import { isDeepStrictEqual } from "node:util";
 import { checkDetailsOf, runnerOf } from "../../_lib/repository.ts";
 import { integrateCopy } from "./integration.ts";
 import { compareTests } from "./compare-tests.ts";
-import { currentHandoff, joinTests, pendingVerification, reservedTests, verify } from "./verification.ts";
+import { type Ask, currentHandoff, joinTests, pendingVerification, reservedTests, verify } from "./verification.ts";
 import { randomUUID } from "node:crypto";
 import { type Phase, recordUsage, usageOf, warningOf } from "./usage.ts";
 import { dirname, join } from "node:path";
 import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
-import { addUsage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
+import { addUsage, codexMessage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
 import { appliedImplementation, fetchSubmodules, installDependencies, type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { approved, attempted, applyTrial, candidates, disagreement, trialRoute, sealedTrial, touchesTargets, type Trial } from "./improvements.ts";
 import { optionalRepairPrompt, trialPrompt, trialSchema, publicationSchema, publicationPrompt, evaluationPrompt, evaluationSchema, capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
@@ -91,7 +91,7 @@ const issueChange = (launch: Launch, worktree: string, purpose?: "inspect" | Des
 const alreadyImplemented = (worktree: string): string =>
   `The implementing session of ${worktree} has finished.`;
 
-type Outcome = ChildOutcome & { provider: Provider; reply: Record<string, unknown> | string };
+type Outcome = ChildOutcome & { completedWithoutSession?: boolean; provider: Provider; reply: Record<string, unknown> | string };
 
 const NO_SESSION: Record<Exclude<Provider, "agy">, string> = { claude: "No conversation found with session ID", codex: NO_ROLLOUT };
 
@@ -209,7 +209,10 @@ const runChild = async (provider: Provider, run: ChildRun, launchPath: string, p
   });
   if (typeof parsed !== "string") noteThreadUsage(launchPath, stored, parsed);
   const reply = typeof parsed === "string" ? `${parsed} ${tailOf(outcome)}` : { ...parsed, duration_ms: outcome.durationMs };
-  return { ...outcome, provider, reply };
+  const completedWithoutSession = typeof parsed === "string" && (provider === "agy"
+    ? event?.status === "SUCCESS" && nonEmpty(event.response)
+    : !!event && nonEmpty(codexMessage(events)));
+  return { ...outcome, provider, reply, completedWithoutSession };
 };
 
 const implementingRun = ({ worktree, model, effort }: WorktreeCall) =>
@@ -218,9 +221,17 @@ const implementingRun = ({ worktree, model, effort }: WorktreeCall) =>
 const resumeImplementing = (call: ChildCall, prompt: string, resume: string, launchPath: string, phase: Phase): Promise<Outcome> =>
   runChild(call.provider, { ...implementingRun(call), prompt, resume }, launchPath, phase);
 
-const verificationTurn = (prepared: Prepared, call: ChildCall) => async (cwd: string, prompt: string) => {
-  const reply = sessionReplyOf(await runChild(call.provider, { ...implementingRun(call), cwd, prompt }, prepared.launchPath, { action: "verification", round: 1 }));
-  return typeof reply === "string" ? reply : { session_id: reply.session_id, result: reply.result };
+const verificationTurn = (prepared: Prepared, call: ChildCall): Ask => async (cwd, prompt) => {
+  const outcome = await runChild(call.provider, { ...implementingRun(call), cwd, prompt }, prepared.launchPath, { action: "verification", round: 1 });
+  const reply = sessionReplyOf(outcome);
+  if (typeof reply !== "string") return { session_id: reply.session_id, result: reply.result };
+  const { code, timedOut, launchFailed, completedWithoutSession } = outcome;
+  if (launchFailed) return { reason: "launch", detail: reply };
+  if (timedOut) return { reason: "timeout", detail: reply };
+  if (code === null) return { reason: "interrupt", detail: reply };
+  if (code !== 0) return { reason: "exit", code, detail: reply };
+  const hasBody = completedWithoutSession ?? nonEmpty(objectOf(outcome.reply)?.result);
+  return { reason: hasBody ? "missing-session" : "missing-result", detail: reply };
 };
 
 const verifyBeforeWork = async (prepared: Prepared, call: ChildCall, body: string) => {

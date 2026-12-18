@@ -485,14 +485,20 @@ test("an entirely undecided agreement remains a question after the second assess
 for (const failure of [{ exit: 1 }, comparison("v2")]) {
   test("recheck failure retains the unresolved decision " + JSON.stringify(failure), () => {
     const question = finding("question", "V1 save versus reject");
-    const { start, resume } = setup({
+    const { start, resume, roles } = setup({
       verify: [{ files: { "known.test.ts": "valid" }, reply: verified }, { reply: draft("v2", "known", [question]) }],
-      compare: [comparison("c", summary), failure],
+      compare: [comparison("c", summary), failure, comparison("recovered")],
     });
-    const stop = assertStopped(start(), "verification-conflict", "ask");
+    const retry = "exit" in failure;
+    const stop = retry ? assertStopped(start(), "verification-technical", "resume") : assertStopped(start(), "verification-conflict", "ask");
     assert.match(String(stop.detail), /V1 save versus reject/);
-    assert.match(String(stop.detail), /technical/);
-    assert.equal(assertStopped(resume(), "verification-conflict", "ask").detail, stop.detail);
+    const resumed = assertStopped(resume(), "verification-conflict", "ask");
+    assert.match(String(resumed.detail), /V1 save versus reject/);
+    if (!retry) {
+      assert.match(String(stop.detail), /technical/);
+      assert.equal(resumed.detail, stop.detail);
+    }
+    assert.equal(roles().filter(role => role === "compare").length, retry ? 3 : 2);
   });
 }
 
@@ -563,7 +569,7 @@ for (const wrong of [false, true]) {
     assertStopped(start(), "child-failed");
     legacyMatch(f);
     assert.ok(joinTests(preparedAt(worktreeOf(f))!, "worker"));
-    if (wrong) assertStopped(resume(), "verification-failed");
+    if (wrong) assertStopped(resume(), "verification-technical", "resume");
     else {
       assertSucceeded(resume());
       assert.equal(read("ten.test.ts"), sampleTest("true"));
@@ -993,7 +999,7 @@ test("a later clean comparison must address the rejected comparison's unresolved
     compare: [{ reply: { session_id: "bad", result: JSON.stringify({ findings: [issue] }) } }, comparison("clean")],
   });
   assertStopped(start(), "verification-conflict");
-  const stop = assertStopped(resume(), "verification-conflict");
+  const stop = assertStopped(resume(), "verification-technical", "resume");
   assert.ok(String(stop.detail).includes(issue.example));
   assert.ok(readFileSync(join(f.logs, "compare-1-stdin"), "utf8").includes(issue.example));
   assert.ok(!roles().some(role => ["self", "independent", "continue"].includes(role)));

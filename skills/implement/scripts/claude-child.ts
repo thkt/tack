@@ -32,6 +32,7 @@ export interface ChildOutcome {
   timedOut: boolean;
   durationMs: number;
   sessionError?: string;
+  launchFailed?: boolean;
 }
 
 const runningChildren = new Set<number>();
@@ -183,7 +184,7 @@ export const runOnce = (command: string, argv: string[], run: ChildRun, session?
     child.on("error", (err) => {
       const code = (err as NodeJS.ErrnoException).code;
       const message = typeof code === "string" ? `${code}: ${err.message}` : String(err.message);
-      finish({ code: -1, stdout, stderr: message, timedOut: false });
+      finish({ code: -1, launchFailed: true, stdout, stderr: message, timedOut: false });
     });
     child.on("close", (code) => finish({ code, stdout, stderr: stderr.slice(-4000), timedOut }));
     child.stdin.on("error", () => {});
@@ -193,7 +194,7 @@ export const runOnce = (command: string, argv: string[], run: ChildRun, session?
 export const runClaudeOnce = (run: ChildRun): Promise<ChildOutcome> => {
   const argv = claudeArgv(run);
   if (typeof argv === "string") {
-    return Promise.resolve({ code: 1, stdout: "", stderr: `claude was not started: ${argv}`, timedOut: false, durationMs: 0 });
+    return Promise.resolve({ code: 1, launchFailed: true, stdout: "", stderr: `claude was not started: ${argv}`, timedOut: false, durationMs: 0 });
   }
   return runOnce("claude", argv, run);
 };

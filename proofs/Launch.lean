@@ -612,6 +612,13 @@ end CI
 
 namespace Verification
 
+def missingReply (body session : Bool) : String :=
+  if !body then "missing-result" else if !session then "missing-session" else "received"
+
+theorem consumes_iff (b s : Bool) :
+    missingReply b s = "received" ↔ b ∧ s := by
+  cases b <;> cases s <;> decide
+
 def correction (stale violation : Bool) : String :=
   if stale then "retry" else if violation then "correction-failed" else "rechecking"
 
@@ -696,6 +703,9 @@ def main (models : List String) : IO Unit := do
     IO.println "[joined]"
     for mask in [:16] do
       IO.println (Verification.joinedOutcome (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
+    IO.println "[missingReply]"
+    for mask in [:4] do
+      IO.println (Verification.missingReply (mask.testBit 0) (mask.testBit 1))
     IO.println "[correction]"
     for mask in [:4] do
       IO.println (Verification.correction (mask.testBit 0) (mask.testBit 1))

@@ -1,12 +1,12 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { caseKey, destinationsOf, rangesOf, sitesOf, type Identity, type Target } from "./correction-sites.ts";
+import { assertionImports, caseKey, destinationsOf, rangesOf, sitesOf, type Identity, type Target } from "./correction-sites.ts";
 import { runInGroup } from "./capture.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { runnerOf } from "../../_lib/repository.ts";
-import { isProofPath, junitReport } from "./proof.ts";
+import { isProofPath, junitReport, proofEnv } from "./proof.ts";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { matchingIntegration, fetchSubmodules, installDependencies, guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 
@@ -20,7 +20,7 @@ type Failure = Problem & { absence?: Absence; rejected?: RejectedReply | Draft; 
 type Draft = { rejectedComparisons?: RejectedReply[]; rejectedDrafts?: RejectedReply[]; correctedCases?: Record<string, string[]>; tree: string; dir: string; session_id: string; expected: string; doubt?: string; findings: Finding[]; paths: string[]; patch: string };
 type Review = { session_id: string; reason: string; findings: Finding[]; expectedFailures?: Record<string, string> };
 type Compared = { attempts?: Attempt[]; original: Draft; comparison: Review };
-type MeasuredCase = ReturnType<typeof junitReport>["cases"][number] & { nodeAssertions?: number };
+export type MeasuredCase = ReturnType<typeof junitReport>["cases"][number] & { nodeAssertions?: number };
 type Measurement = { unexecuted?: "retry" | "recheck"; stale: boolean; issue?: string; cases: MeasuredCase[]; path: string; command: string[]; code: number; output: string; verified: boolean };
 type Execution = { files: Measurement[]; discarded: Measurement[]; code: number };
 type Corrected = Compared & { changes?: ReturnType<typeof caseInventory>["changes"]; baseline?: Measurement[]; correction: Draft; changed: string[]; failures: Finding[]; execution?: Execution };
@@ -213,19 +213,40 @@ export const unexecutedDecision = (fresh: boolean, nonzero: boolean, incomplete:
 const readyForRecheck = (file: Measurement) => file.verified || file.unexecuted === "recheck";
 
 export const assertionTrace = (dir: string, path: string, xml: string, enabled: boolean) => {
-  if (!enabled || !/(?:\bfrom\s*|\b(?:require|import)\s*\(\s*|\bimport\s*)["'](?:node:)?assert(?:\/strict)?["']/.test(readFileSync(join(dir, path), "utf8"))) return;
+  if (!enabled) return;
+  const file = realpathSync(join(dir, path));
+  const original = readFileSync(file, "utf8");
+  if (!original.includes("assert")) return;
+  const imports = assertionImports(path, original);
+  if (typeof imports === "string") return imports;
+  if (!imports.length) return;
   const preload = xml + ".preload.mjs";
   const report = xml + ".assert";
-  writeFileSync(preload, `import { afterEach, beforeEach, mock } from "bun:test";
+  let source = Buffer.from(original);
+  for (const { start, end, name } of imports) {
+    const binding = name.endsWith("/strict") ? "strictMode" : "normal";
+    const wrapper = xml + "." + binding + ".cjs";
+    writeFileSync(wrapper, "module.exports = require(" + JSON.stringify(preload) + ")." + binding + ";");
+    source = Buffer.concat([source.subarray(0, start), Buffer.from(JSON.stringify(wrapper)), source.subarray(end)]);
+  }
+  const loader = path.endsWith("tsx") ? "tsx" : path.endsWith("jsx") ? "jsx" : path.endsWith("ts") ? "ts" : "js";
+  writeFileSync(preload, `import { afterEach, beforeEach } from "bun:test";
+import { plugin } from "bun";
 import { appendFileSync } from "node:fs";
-import Module from "node:module";
 import plain from "node:assert";
 import strict from "node:assert/strict";
 
+let loaded = false;
+plugin({ name: "test-assertions", setup(build) {
+  build.onLoad({ filter: new RegExp("^" + RegExp.escape(${JSON.stringify(file)}) + "$") }, () => {
+    loaded = true;
+    return { contents: ${JSON.stringify(source.toString())}, loader: "${loader}" };
+  });
+} });
 const record = value => appendFileSync(${JSON.stringify(report)}, value + "\\n");
 let count;
 beforeEach(() => {
-  if (count !== undefined) record("overlap");
+  if (!loaded || count !== undefined) record("unattributed");
   count = 0;
 });
 afterEach(() => {
@@ -241,17 +262,11 @@ const instrument = base => Object.assign(counted(base), Object.fromEntries(Objec
 const normal = instrument(plain);
 const strictMode = instrument(strict);
 normal.strict = strictMode.strict = strictMode;
-mock.module("node:assert", () => ({ ...normal, default: normal }));
-mock.module("node:assert/strict", () => ({ ...strictMode, default: strictMode }));
-const load = Module.prototype.require;
-Module.prototype.require = function(id) {
-  if (id === "node:assert" || id === "assert") return normal;
-  if (id === "node:assert/strict" || id === "assert/strict") return strictMode;
-  return load.call(this, id);
-};
+export { normal, strictMode };
 `);
   return {
     preload,
+    env: proofEnv(),
     collect(cases: MeasuredCase[]) {
       const executed = cases.filter(item => !item.skipped);
       const counts = existsSync(report) ? readFileSync(report, "utf8").trim().split("\n") : [];
@@ -283,8 +298,9 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
     if (index >= 0 && readyForRecheck(files[index])) continue;
     const xml = join(mkdtempSync(join(dir, ".git", "execution-")), "results.xml");
     const trace = assertionTrace(dir, path, xml, command[0] === "bun");
+    if (typeof trace === "string") return unavailable(command, trace);
     const args = [...command, "./" + path, ...(trace ? ["--preload", trace.preload] : []), "--reporter=junit", "--reporter-outfile=" + xml];
-    const ran = await runInGroup(args, dir, proofTimeoutMs(), { tail: 6000 });
+    const ran = await runInGroup(args, dir, proofTimeoutMs(), { env: trace?.env, tail: 6000 });
     if ("error" in ran || ran.timedOut || ran.code === null)
       return unavailable(args, "error" in ran ? ran.error : (ran.timedOut ? "Timed out. " : "Interrupted. ") + ran.output);
     const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
@@ -419,6 +435,10 @@ export { caseKey };
 export const correctionDecision = (stale: boolean, violation: boolean) =>
   stale ? "retry" : violation ? "correction-failed" : "rechecking";
 
+const lostAssertions = (original: MeasuredCase, observed: MeasuredCase) =>
+  Number(observed.assertions ?? 0) < Number(original.assertions ?? 0) ||
+  (observed.nodeAssertions ?? 0) < (original.nodeAssertions ?? 0);
+
 const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joined = false) => {
   const changes = [];
   for (const file of files) {
@@ -446,10 +466,8 @@ const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joine
         return { changes, issue: "Duplicate correction destination: " + JSON.stringify({ path, destination }) };
       expected.push(destination);
       if (deferred && !matches.length) continue;
-      const stoppedAtCheck = observed?.failed && (Number(observed.assertions) > 0 || !!observed.nodeAssertions);
-      const lostChecks = Number(observed?.assertions) < Number(original.assertions) ||
-        (observed?.nodeAssertions ?? 0) < (original.nodeAssertions ?? 0);
-      if (matches.length !== 1 || (lostChecks && !stoppedAtCheck && !awaitingAssertion) || (target ? observed.skipped || observed.error :
+      const failedBeforeCompletion = observed?.failed && (joined || Number(observed.assertions) > 0 || !!observed.nodeAssertions);
+      if (matches.length !== 1 || (lostAssertions(original, observed) && !failedBeforeCompletion && !awaitingAssertion) || (target ? observed.skipped || observed.error :
           observed.skipped !== original.skipped || observed.error !== original.error ||
           !joined && (observed.failed !== original.failed || observed.assertions !== original.assertions)))
         return { changes, issue: (target ? "Missing replacement: " : "Changed unrelated case: ") + JSON.stringify(changes.at(-1)) };

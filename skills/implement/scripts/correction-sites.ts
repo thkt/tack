@@ -34,22 +34,10 @@ const literalValue = (text: string) => text.slice(1, -1).replace(
   },
 );
 
-export const sitesOf = (path: string, original: string) => {
+const scan = (path: string, original: string, specs: { id: string; rule: object }[]) => {
   const [command, ...args] = astGrepCommand();
   const language = /[jt]sx$/.test(path) ? "Tsx" : "TypeScript";
-  const loop = { kind: "for_in_statement", field: "right" };
-  const table = { kind: "array", any: [
-    { inside: loop },
-    { inside: { kind: "as_expression", inside: loop } },
-    { inside: { kind: "arguments", inside: { kind: "call_expression", regex: "^(test|it)[.]each[(]" } } },
-  ] };
-  const row = { kind: "array", inside: table };
-  const rules = [
-    ...["call_expression", "expression_statement", "lexical_declaration", "variable_declarator", "string", "template_string", "ERROR"]
-      .map(kind => ({ id: kind, rule: { kind } })),
-    { id: "row", rule: row },
-    { id: "cell", rule: { any: ["true", "false", "number", "string", "null"].map(kind => ({ kind })), inside: row } },
-  ].map(spec => JSON.stringify({ language, ...spec }))
+  const rules = specs.map(spec => JSON.stringify({ language, ...spec }))
     .join("\n---\n");
   const result = spawnSync(command, [...args, "scan", "--inline-rules", rules, "--stdin", "--json=compact"], {
     input: original,
@@ -64,6 +52,38 @@ export const sitesOf = (path: string, original: string) => {
   } catch {
     return "Cannot parse target inventory: " + path;
   }
+  return nodes;
+};
+
+export const assertionImports = (path: string, original: string) => {
+  const nodes = scan(path, original, [{ id: "module", rule: {
+    kind: "string",
+    any: [
+      { inside: { kind: "import_statement", field: "source" } },
+      { inside: { kind: "arguments", inside: { kind: "call_expression", regex: "^(require|import)\\s*[(]" } } },
+    ],
+  } }]);
+  if (typeof nodes === "string") return nodes;
+  return nodes.map(node => ({ ...node.range.byteOffset, name: literalValue(node.text) }))
+    .filter(({ name }) => /^(node:)?assert(\/strict)?$/.test(name))
+    .sort((a, b) => b.start - a.start);
+};
+
+export const sitesOf = (path: string, original: string) => {
+  const loop = { kind: "for_in_statement", field: "right" };
+  const table = { kind: "array", any: [
+    { inside: loop },
+    { inside: { kind: "as_expression", inside: loop } },
+    { inside: { kind: "arguments", inside: { kind: "call_expression", regex: "^(test|it)[.]each[(]" } } },
+  ] };
+  const row = { kind: "array", inside: table };
+  const nodes = scan(path, original, [
+    ...["call_expression", "expression_statement", "lexical_declaration", "variable_declarator", "string", "template_string", "ERROR"]
+      .map(kind => ({ id: kind, rule: { kind } })),
+    { id: "row", rule: row },
+    { id: "cell", rule: { any: ["true", "false", "number", "string", "null"].map(kind => ({ kind })), inside: row } },
+  ]);
+  if (typeof nodes === "string") return nodes;
   const bytes = Buffer.from(original);
   const calls = nodes
     .filter((n) => n.ruleId === "call_expression")

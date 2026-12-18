@@ -6,7 +6,7 @@ import { runnerOf } from "../../_lib/repository.ts";
 import { runInGroup } from "./capture.ts";
 import { matchingIntegration, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 import { isProofPath, junitReport } from "./proof.ts";
-import { caseKey, assertionTrace, deferredInventory, checkout, currentHandoff, joinDecision, joinTests, snapshot, type Ask } from "./verification.ts";
+import { caseKey, assertionTrace, type MeasuredCase, deferredInventory, checkout, currentHandoff, joinDecision, joinTests, snapshot, type Ask } from "./verification.ts";
 
 type Target = { suite?: string; clause: string; path: string; name: string; input: string; expected: string };
 
@@ -22,7 +22,7 @@ const mapped = (value: unknown): value is Target => {
     nonEmpty(item.path) && isProofPath(item.path);
 };
 
-type Run = { path: string; cases: ReturnType<typeof junitReport>["cases"]; code: number; output: string };
+type Run = { path: string; cases: MeasuredCase[]; code: number; output: string };
 
 async function measure(dir: string, tree: string, options: { independentBaseline?: boolean; selected?: string[]; trace?: string[] } = {}): Promise<Run[] | string> {
   const trace = options.trace ?? options.selected ?? [];
@@ -40,7 +40,8 @@ async function measure(dir: string, tree: string, options: { independentBaseline
   for (const path of paths) {
     const xml = join(dir, ".git", "cases-" + files.length + ".xml");
     const counter = assertionTrace(dir, path, xml, trace.includes(path) && command[0] === "bun");
-    const ran = await runInGroup([...command, "./" + path, ...(counter ? ["--preload", counter.preload] : []), "--reporter=junit", "--reporter-outfile=" + xml], dir, proofTimeoutMs(), { tail: 6000 });
+    if (typeof counter === "string") return counter;
+    const ran = await runInGroup([...command, "./" + path, ...(counter ? ["--preload", counter.preload] : []), "--reporter=junit", "--reporter-outfile=" + xml], dir, proofTimeoutMs(), { env: counter?.env, tail: 6000 });
     if ("error" in ran || ran.timedOut || ran.code === null) return JSON.stringify(ran);
     const { cases, unhandled } = junitReport(existsSync(xml) ? readFileSync(xml, "utf8") : "", path);
     if (unhandled && cases.length && !options.independentBaseline) return "Unhandled error outside a testcase in " + path;
@@ -69,7 +70,8 @@ const complete = (files: Run[], originals: Run[][]) => {
     (file.code !== 0) === file.cases.some(c => c.failed)) &&
     originals.every(side => [...inventory(side)].every(([key, original]) => {
       const result = joined.get(key);
-      return original && result && (result.failed || !Number(original.assertions) || result.assertions !== "0");
+      return original && result && (result.failed ||
+        ((!Number(original.assertions) || result.assertions !== "0") && (result.nodeAssertions ?? 0) >= (original.nodeAssertions ?? 0)));
     }));
 };
 
@@ -119,12 +121,12 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   if (!apply(independentDir, patch)) return stop("Cannot restore independent tests.");
   const independentTree = treeHash(independentDir);
   if (!independentTree) return stop("Cannot read independent tests.");
-  const independent = await measure(independentDir, independentTree, { independentBaseline: true });
+  const independent = await measure(independentDir, independentTree, { independentBaseline: true, trace: paths });
   if (typeof independent === "string") return stop(independent, "verification-technical");
   const branchDir = checkout(prepared);
   if (typeof branchDir !== "string") return branchDir;
   if (!apply(branchDir, implementation && implementation + "\n") || treeHash(branchDir) !== source) return stop("Cannot isolate implementation tests.");
-  const branch = await measure(branchDir, source);
+  const branch = await measure(branchDir, source, { trace: paths });
   if (typeof branch === "string") return stop(branch, "verification-technical");
   writeLaunch(join(archive, "original.json"), { ...original, independentDir, independentTree, branchDir, branch });
   const decision = joinDecision(!!fresh(), true, resolved || apply(dir, patch, "--reverse", "--check", "--unidiff-zero"), apply(dir, patch, "--check"));
@@ -166,12 +168,11 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   if (!changes || changes.some(path => !paths.includes(path)) || delta === null) return stop("Resolution outside reviewed tests.");
   const required = [...new Set([...paths, ...joined.paths.filter(isProofPath)])];
   const execution = objectOf(history.execution);
-  const measured = execution?.files;
-  const partial = [measured, execution?.discarded].map(attempt =>
-    Array.isArray(attempt) ? attempt.filter(run => run.unexecuted && run.cases.length) : []);
-  const deferred: string[] = Array.isArray(measured) ? measured.filter(run => run.unexecuted === "recheck").map(run => run.path) : [];
+  const measured = Array.isArray(execution?.files) ? execution.files : [];
+  const partial = Array.isArray(execution?.discarded) ? execution.discarded.filter(run => run.unexecuted && run.cases.length) : [];
+  const deferred: string[] = measured.filter(run => run.unexecuted === "recheck").map(run => run.path);
   const pending = new Set<string>(Array.isArray(history.changes) ? history.changes.filter(change => change.awaitingAssertion).map(change => change.path) : []);
-  const files = await measure(dir, joined.tree, { trace: [...deferred, ...pending] });
+  const files = await measure(dir, joined.tree, { trace: paths });
   if (typeof files === "string") return stop(files, "verification-technical");
   let corrected = files.filter(file => deferred.includes(file.path));
   if (deferred.length && decision === "conflict") {
@@ -189,7 +190,7 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   const pendingRuns = files.filter(file => pending.has(file.path));
   const transition = deferredInventory(history, [...corrected, ...pendingRuns]);
   const runs = { independent, implementation: branch, joined: files, corrected, changes: transition.changes };
-  if (pendingRuns.length !== pending.size || corrected.length !== deferred.length || transition.issue || !complete(files, [independent, branch, corrected, ...partial, ...(prior && Array.isArray(prior.files) ? [prior.files] : [])]))
+  if (pendingRuns.length !== pending.size || corrected.length !== deferred.length || transition.issue || !complete(files, [independent, branch, corrected, measured, partial, ...(prior && Array.isArray(prior.files) ? [prior.files] : [])]))
     return stop("Missing, duplicate or unexecuted original cases: " + JSON.stringify({ ...runs, issue: transition.issue }), "verification-technical");
   if (decision === "conflict" && delta)
     writeLaunch(checkpoint, { session: sessions.at(-1), delta: delta + "\n", tree: joined.tree, dir });
@@ -200,7 +201,7 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   writeLaunch(join(archive, "mapping.json"), { session_id: reply.session_id, result });
   const targets = result?.targets;
   const declared = objectOf(verification.correctedCases) ?? {};
-  const observed = [...(Array.isArray(measured) ? measured : []), ...corrected].flatMap((file: Run) =>
+  const observed = [...measured, ...corrected].flatMap((file: Run) =>
     file.cases.filter(c => !c.skipped).map(c => ({ path: file.path, name: c.name, suite: c.suite })));
   if (result?.effective !== true || !nonEmpty(result.evidence) || !Array.isArray(result.findings) || result.findings.length || !Array.isArray(targets) || !targets.every(mapped) ||
       !observed.every(c => targets.some(t => t.path === c.path && t.name === c.name && (t.suite === undefined || c.suite === t.suite))) ||

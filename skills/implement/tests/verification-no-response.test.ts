@@ -5,7 +5,7 @@ import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
-  assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeGh, fakeRounds, fixture, IMPLEMENTED,
+  assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeGh, fakeProvider, fakeRounds, providerCalls, fixture, IMPLEMENTED,
   ISSUE_REPLY, launchRecord, roundCalls, run, sampleTest, useLaunchFixture, worktreeOf, type Turn,
 } from "./_launch-fixture.ts";
 
@@ -166,3 +166,55 @@ test("both stages preserve failures in order and restart their own count", { tim
   assert.deepEqual(record().history.attempts, attempts);
   checkTree(true);
 });
+
+for (const provider of ["codex", "agy"] as const) for (const stage of ["correction", "recheck"]) {
+  test(provider + " requires a completed " + stage + " before classifying the session", { timeout: 60000 }, () => {
+    const f = fixture();
+    fakeGh(f, ISSUE_REPLY);
+    const attempts = [{ id: "sid", incomplete: true }, {}, { id: "sid" }];
+    fakeProvider(f, provider, {
+      draft: [{ id: "v", body: draft.result, files: original }],
+      comparison: [{ id: "c", body: comparison.result }],
+      correction: stage === "correction" ? attempts : [{ id: "v2", body: correction.result, files: extra }],
+      recheck: attempts,
+      implement: [{ id: "worker", body: "finished", files: { "CHANGE.md": "done" } }],
+    }, `
+const stdin = fs.readFileSync(0, "utf8");
+const prompt = ${provider === "codex" ? "stdin" : "JSON.parse(stdin).message.content"};
+const role = prompt.startsWith("Independent acceptance") ? "draft" : prompt.startsWith("Reconsider") ? "correction" :
+  prompt.startsWith("Compare independent") ? (prompt.includes("Recheck once") ? "recheck" : "comparison") : "implement";
+`, `
+fs.appendFileSync(log, role + " {}\\n");
+for (const [path, content] of Object.entries(turn.files ?? {})) fs.writeFileSync(path, content);
+const body = turn.body ?? "{";
+if ("${provider}" === "codex") {
+  if (turn.id) say({ type: "thread.started", thread_id: turn.id });
+  say({ type: "item.completed", item: { type: "agent_message", text: body } });
+  if (!turn.incomplete) say({ type: "turn.completed" });
+} else {
+  if (turn.id) say({ event: "init", conversation_id: turn.id });
+  say({ event: "result", result: { status: turn.incomplete ? "ERROR" : "SUCCESS", conversation_id: turn.id, response: body } });
+}
+`);
+    const root = worktreeOf(f);
+    const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+    const resume = () => run(f, ["resume", root]);
+    const count = () => providerCalls(f, provider).filter(call => call.role === stage).length;
+    for (const [i, reason] of ["missing-result", "missing-session"].entries()) {
+      const stop = assertStopped(i ? resume() : run(f, [...(plan.next as { args: string[] }).args, "--provider", provider]), "verification-technical", "resume");
+      assert.deepEqual((stop.next as { args: string[] }).args, ["resume", root]);
+      const { attempt, technical } = JSON.parse(String(stop.detail));
+      assert.equal(attempt.stage, stage);
+      assert.equal(attempt.reason, reason);
+      assert.equal(attempt.count, i + 1);
+      assert.equal(count(), i + 1);
+      if (!i) assert.ok(technical.includes(provider === "codex" ? "no turn.completed" : "status ERROR"));
+      const saved = launchRecord(root).verification as { history: { attempts: unknown[] } };
+      assert.deepEqual(saved.history.attempts.at(-1), attempt);
+    }
+    assert.equal(resume().status, 1);
+    assert.equal(count(), 3);
+    assert.equal(resume().status, 1);
+    assert.equal(count(), 3);
+  });
+}

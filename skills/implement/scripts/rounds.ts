@@ -91,7 +91,7 @@ const issueChange = (launch: Launch, worktree: string, purpose?: "inspect" | Des
 const alreadyImplemented = (worktree: string): string =>
   `The implementing session of ${worktree} has finished.`;
 
-type Outcome = ChildOutcome & { provider: Provider; reply: Record<string, unknown> | string };
+type Outcome = ChildOutcome & { completedWithoutSession?: boolean; provider: Provider; reply: Record<string, unknown> | string };
 
 const NO_SESSION: Record<Exclude<Provider, "agy">, string> = { claude: "No conversation found with session ID", codex: NO_ROLLOUT };
 
@@ -209,7 +209,10 @@ const runChild = async (provider: Provider, run: ChildRun, launchPath: string, p
   });
   if (typeof parsed !== "string") noteThreadUsage(launchPath, stored, parsed);
   const reply = typeof parsed === "string" ? `${parsed} ${tailOf(outcome)}` : { ...parsed, duration_ms: outcome.durationMs };
-  return { ...outcome, provider, reply };
+  const completedWithoutSession = typeof parsed === "string" && (provider === "agy"
+    ? event?.status === "SUCCESS" && nonEmpty(event.response)
+    : !!event && nonEmpty(codexMessage(events)));
+  return { ...outcome, provider, reply, completedWithoutSession };
 };
 
 const implementingRun = ({ worktree, model, effort }: WorktreeCall) =>
@@ -222,16 +225,13 @@ const verificationTurn = (prepared: Prepared, call: ChildCall): Ask => async (cw
   const outcome = await runChild(call.provider, { ...implementingRun(call), cwd, prompt }, prepared.launchPath, { action: "verification", round: 1 });
   const reply = sessionReplyOf(outcome);
   if (typeof reply !== "string") return { session_id: reply.session_id, result: reply.result };
-  const { code, timedOut, launchFailed, provider } = outcome;
+  const { code, timedOut, launchFailed, completedWithoutSession } = outcome;
   if (launchFailed) return { reason: "launch", detail: reply };
   if (timedOut) return { reason: "timeout", detail: reply };
   if (code === null) return { reason: "interrupt", detail: reply };
   if (code !== 0) return { reason: "exit", code, detail: reply };
-  const events = eventsOf(outcome.stdout);
-  const body = provider === "codex" ? codexMessage(events)
-    : provider === "agy" ? objectOf(events.findLast(event => event.event === "result")?.result)?.response
-    : objectOf(outcome.reply)?.result;
-  return { reason: nonEmpty(body) ? "missing-session" : "missing-result", detail: reply };
+  const hasBody = completedWithoutSession ?? nonEmpty(objectOf(outcome.reply)?.result);
+  return { reason: hasBody ? "missing-session" : "missing-result", detail: reply };
 };
 
 const verifyBeforeWork = async (prepared: Prepared, call: ChildCall, body: string) => {

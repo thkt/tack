@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { assertStopped, assertSucceeded, commitToBase, fakeClaude, fixture, git, implementAt, interceptGit, launchRecord, prepare, SESSION_CHANGE, SESSION_REPLY, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import { assertStopped, assertSucceeded, commitToBase, fakeClaude, fixture, git, implementAt, interceptGit, launchRecord, prepare, run, SESSION_CHANGE, SESSION_REPLY, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
+import { stageTimingOf } from "../scripts/stage-timing.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { nextOf } from "../scripts/rounds.ts";
 
@@ -39,6 +40,9 @@ writeFileSync(${JSON.stringify(join(f.logs, "259-check-finished"))},'finished');
   ${quote(process.execPath)} ${quote(editor)}
 fi`);
     const result = implementAt(f);
+    const timing = stageTimingOf(preparedAt(root)!.gate.dir).stage_timing;
+    assert.deepEqual(timing.history.filter(row => row.stage === "final-check").map(row => row.status),
+      [when === "during-check" ? "failed" : "passed"]);
     if (when === "unchanged") {
       assertSucceeded(result);
       assert.notEqual(git(root, "rev-parse", "HEAD"), head);
@@ -64,7 +68,7 @@ fi`);
   });
 }
 
-for (const stop of ["late edit", "hook rejection"]) test(`partial index survives ${stop} after staging`, { timeout: 120_000 }, () => {
+for (const stop of ["late edit", "hook rejection", "hook clearing Git variables", "hook staging unchecked content"]) test(`partial index survives ${stop} after staging`, { timeout: 120_000 }, () => {
   const f = fixture();
   commitToBase(f, { "partial.txt": "base" });
   assert.equal(prepare(f).status, 0);
@@ -78,17 +82,22 @@ for (const stop of ["late edit", "hook rejection"]) test(`partial index survives
   const before = readFileSync(index);
   const head = git(root, "rev-parse", "HEAD");
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  if (stop === "hook rejection") {
+  if (stop !== "late edit") {
     const hook = git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit");
-    writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const command = stop === "hook rejection" ? "exit 1" :
+      stop === "hook staging unchecked content" ? "printf unchecked > CHANGE.md\ngit add CHANGE.md" :
+      "unset $(git rev-parse --local-env-vars)\ngit add partial.txt";
+    writeFileSync(hook, `#!/bin/sh\n${command}\n`, { mode: 0o755 });
   } else interceptGit(f, `if [ "$1" = write-tree ] && [ "$GIT_INDEX_FILE" = "${index}.lock" ]; then
   printf late > partial.txt
 fi`);
-  assertStopped(implementAt(f), stop === "hook rejection" ? "commit-failed" : "tree-changed");
-  assert.equal(git(root, "rev-parse", "HEAD"), head);
+  const unchecked = stop === "hook staging unchecked content";
+  assertStopped(implementAt(f), stop === "late edit" || unchecked ? "tree-changed" : "commit-failed");
+  if (unchecked) assert.equal(git(root, "show", "HEAD:CHANGE.md"), "unchecked");
+  else assert.equal(git(root, "rev-parse", "HEAD"), head);
   assert.deepEqual(readFileSync(index), before);
   assert.equal(git(root, "show", ":partial.txt"), "part");
-  assert.equal(readFileSync(file, "utf8"), stop === "hook rejection" ? "work" : "late");
+  assert.equal(readFileSync(file, "utf8"), stop === "late edit" ? "late" : "work");
   assert.ok(!launchRecord(root).reviews);
 });
 
@@ -109,3 +118,61 @@ test("a missing skip-worktree path cannot become a committed deletion", { timeou
   assert.equal(git(root, "show", ":large.txt"), "tracked");
   assert.ok(!launchRecord(root).reviews);
 });
+
+for (const mode of ["kept", "cleared", "cleared on staged retry"]) {
+  test(`pre-commit can stage checked content with Git environment ${mode}`, () => {
+    const f = fixture();
+    assert.equal(prepare(f).status, 0);
+    const root = worktreeOf(f);
+    const hook = git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit");
+    fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+    if (mode === "cleared on staged retry") {
+      writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      assertStopped(implementAt(f), "commit-failed");
+      assert.equal(git(root, "show", ":CHANGE.md"), "change");
+    }
+    writeFileSync(hook, `#!/bin/sh
+set -e
+${mode === 'kept' ? '' : 'unset $(git rev-parse --local-env-vars)'}
+git add CHANGE.md
+echo ran > "$LOGS/hook-ran"
+`, { mode: 0o755 });
+    if (mode === "cleared on staged retry") {
+      // Retry the same bytes. Appending the session change again would create partial staging.
+      fakeClaude(f, SESSION_REPLY);
+      const resumed = run(f, ["resume", root]);
+      assert.notEqual(JSON.parse(resumed.stdout).reason, "commit-failed", resumed.stdout);
+    } else assertSucceeded(implementAt(f));
+    assert.equal(readFileSync(join(f.logs, "hook-ran"), "utf8"), "ran\n");
+    assert.equal(git(root, "show", "HEAD:CHANGE.md"), "change");
+    assert.equal(git(root, "status", "--porcelain"), "");
+  });
+}
+
+for (const scenario of ["existing lock", "hook lock", "unchecked edit"]) {
+  test(`commit respects ${scenario} when a hook clears Git variables`, () => {
+    const f = fixture();
+    assert.equal(prepare(f).status, 0);
+    const root = worktreeOf(f);
+    const index = git(root, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    const before = readFileSync(index);
+    const head = git(root, "rev-parse", "HEAD");
+    const hook = git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit");
+    if (scenario === "existing lock") writeFileSync(index + ".lock", "other");
+    writeFileSync(hook, `#!/bin/sh
+set -e
+unset $(git rev-parse --local-env-vars)
+${scenario === "hook lock" ? 'printf other > "$(git rev-parse --git-path index).lock"; exit 1' : "printf unchecked > CHANGE.md"}
+git add CHANGE.md
+`, { mode: 0o755 });
+    fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+    assertStopped(implementAt(f), scenario === "unchecked edit" ? "tree-changed" : "commit-failed");
+    if (scenario === "unchecked edit") assert.equal(git(root, "show", "HEAD:CHANGE.md"), "unchecked");
+    else {
+      assert.equal(readFileSync(index + ".lock", "utf8"), "other");
+      assert.equal(git(root, "rev-parse", "HEAD"), head);
+      if (scenario === "existing lock") assert.deepEqual(readFileSync(index), before);
+    }
+    assert.ok(!launchRecord(root).reviews);
+  });
+}

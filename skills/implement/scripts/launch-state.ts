@@ -238,18 +238,27 @@ export const commitAll = (worktree: string, onto: string, message: string, expec
     const env = { ...process.env, GIT_INDEX_FILE: lock };
     const staged = spawnSync("git", ["add", "-A"], { cwd: worktree, encoding: "utf8", env });
     if (staged.status !== 0) return failed(outputOf(staged));
+    // Publish before hooks only for a clean index or an already staged retry.
+    // A hook that clears GIT_INDEX_FILE must be able to lock the real index itself.
+    // Keep partial staging isolated until success, including on hook rejection.
+    const prior = runQuiet("git", ["diff", "--cached", "--quiet", "--ignore-submodules=none", head.stdout.trim(), "--"], worktree);
+    if (prior.status !== 0 && prior.status !== 1) return failed(outputOf(prior));
+    const alreadyStaged = prior.status === 1 &&
+      runQuiet("git", ["diff", "--cached", "--quiet", "--ignore-submodules=none", expectedTree, "--"], worktree).status === 0;
     if (git(["write-tree"], worktree, env) !== expectedTree || treeHash(worktree) !== expectedTree)
       return { reason: "tree-changed", detail: "The working tree or staged tree changed before commit.", next: resumeWith(worktree) };
-    const ran = spawnSync("git", commit, { cwd: worktree, encoding: "utf8", env });
-    const keepStagedForRetry = ran.status !== 0 &&
-      runQuiet("git", ["diff", "--cached", "--quiet", head.stdout.trim(), "--"], worktree).status === 0;
-    if (ran.status === 0 || keepStagedForRetry) {
+    if (prior.status === 0 || alreadyStaged) {
       renameSync(lock, index);
       locked = false;
     }
+    const ran = spawnSync("git", commit, { cwd: worktree, encoding: "utf8", env: locked ? env : process.env });
     if (ran.status !== 0) return failed(outputOf(ran));
     if (git(["rev-parse", "HEAD^{tree}"], worktree) !== expectedTree)
       return { reason: "tree-changed", detail: "Committed tree differs from the checked tree.", next: resumeWith(worktree) };
+    if (locked) {
+      renameSync(lock, index);
+      locked = false;
+    }
   } catch (error) {
     return failed(String(error));
   } finally {

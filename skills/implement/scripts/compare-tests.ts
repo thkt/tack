@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
@@ -14,16 +14,47 @@ const home = join(import.meta.dirname, "../../..");
 type Pair = { module: string; independent: string; implementation: string };
 type Mutant = { id: string; status: string; location: unknown; replacement: string; mutatorName: string };
 
-function candidates(root: string, base: string, tree: string, paths: string[]) {
-  const diff = git(["diff", "--no-renames", "--diff-filter=AM", "--name-only", "-z", base, tree], root);
-  assert(diff !== null, "Cannot list joined changes");
-  const changed = new Set(diff.split("\0").filter(Boolean));
-  const tests = [...changed].filter(isProofPath);
+function changedObjects(root: string, base: string, tree: string) {
+  const diff = spawnSync("git", ["diff", "--no-renames", "--diff-filter=AM", "--raw", "--no-abbrev", "-z", base, tree], {
+    cwd: root,
+    maxBuffer: Infinity,
+  });
+  assert(diff.status === 0 && !diff.error, "Cannot list joined changes");
+  const records = new TextDecoder("utf-8", { fatal: true }).decode(diff.stdout).split("\0");
+  assert(records.pop() === "", "Invalid joined changes");
+  const changed = new Map<string, string>();
+  for (let i = 0; i < records.length; i += 2) {
+    const entry = /^:\d{6} \d{6} [0-9a-f]+ ([0-9a-f]+) [AM]$/.exec(records[i]);
+    assert(entry && records[i + 1], "Invalid joined changes");
+    changed.set(records[i + 1], entry[1]);
+  }
+  return changed;
+}
+
+export function candidates(root: string, base: string, tree: string, paths: string[]) {
+  const changed = changedObjects(root, base, tree);
+  const tests = [...changed.keys()].filter(isProofPath);
   const implementations = tests.filter(path => !paths.includes(path));
   if (!implementations.length || !paths.some(path => changed.has(path))) return [];
+  const batch = spawnSync("git", ["cat-file", "--batch"], {
+    cwd: root,
+    input: tests.map(path => changed.get(path) + "\n").join(""),
+    maxBuffer: Infinity,
+  });
+  assert(batch.status === 0 && !batch.error, "Cannot read joined tests");
+  const output = batch.stdout;
+  let offset = 0;
   const imports = new Map(tests.map(path => {
-    const source = git(["show", tree + ":" + path], root);
-    assert(source !== null, path);
+    const end = output.indexOf(10, offset);
+    assert(end >= offset, "Invalid joined test batch header");
+    const header = /^([0-9a-f]+) blob (\d+)$/.exec(output.toString("ascii", offset, end));
+    assert(header && header[1] === changed.get(path), "Invalid joined test batch object");
+    const size = Number(header[2]);
+    const start = end + 1;
+    assert(Number.isSafeInteger(size) && size >= 0 && size < output.length - start && output[start + size] === 10,
+      "Invalid joined test batch body");
+    const source = output.toString("utf8", start, start + size);
+    offset = start + size + 1;
     const modules = new Set<string>();
     const parser = new Bun.Transpiler({ loader: path.endsWith("x") ? "tsx" : "ts" });
     for (const { path: specifier } of parser.scanImports(source)) {
@@ -34,6 +65,7 @@ function candidates(root: string, base: string, tree: string, paths: string[]) {
     }
     return [path, modules] as const;
   }));
+  assert(offset === output.length, "Invalid joined test batch trailing output");
   const pairs: Pair[] = [];
   for (const independent of paths) {
     for (const module of imports.get(independent) ?? []) {

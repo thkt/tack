@@ -49,12 +49,13 @@ const runCheck = async (command: string[], worktree: string, tree: string | null
   return { n, tree, outcome, exit_code: exitCode, log_tail: logTailOf(`${ran.output}${ended}`), at };
 };
 
-export const checkTurn = async (worktree: string, root: string, stored: Record<string, unknown>, force = false): Promise<CheckRecord | null> => {
+export const checkTurn = async (worktree: string, root: string, stored: Record<string, unknown>, force = false, tree = treeHash(root)): Promise<CheckRecord | null> => {
   const command = checkCommandOf(worktree);
   if (command === null) return null;
-  const tree = treeHash(root);
   if (!force && passedCheckFor(lastOf(stored, "checks"), tree)) return null;
-  return runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
+  const checked = await runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
+  return tree && treeHash(root) === tree ? checked : { ...checked, outcome: "failed", changed: true,
+    log_tail: logTailOf(checked.log_tail + "\nThe working tree changed during the check; its result cannot authorize a commit or review.") };
 };
 
 export const checkFailure = (worktree: string, { n, exit_code, joined }: CheckRecord, canResume = false): Problem => {

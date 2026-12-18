@@ -57,30 +57,35 @@ const restack = (worktree: string, stored: Record<string, unknown>, launch: Laun
   return committed.status === 0 ? read() : { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(committed) };
 };
 
-interface Settled {
-  checks: Record<string, unknown>;
-  problem: Problem | null;
-}
+type Settled = { checks: Record<string, unknown> } & (
+  | { problem: null; tree: string }
+  | { problem: Problem; tree: string | null }
+);
 
 const settleTurn = async (
   worktree: string, { gate, stored, launch }: Prepared, title: string, action: "implement" | "integrate" | ResumedRound["action"],
 ): Promise<Settled> => {
+  const tree = treeHash(gate.root);
+  const changed = (): Problem => ({ reason: "tree-changed", detail: "The working tree changed during settlement.", next: resumeWith(worktree) });
   const joined = failedCheckOf(stored);
   if (joined?.joined) {
-    return { checks: {}, problem: { reason: "check-failed", detail: joined.log_tail, next: resumeWith(worktree) } };
+    return { tree, checks: {}, problem: { reason: "check-failed", detail: joined.log_tail, next: resumeWith(worktree) } };
   }
-  const check = await checkTurn(worktree, gate.root, stored, !!stored.trial);
+  if (!tree) return { tree, checks: {}, problem: changed() };
+  const check = await checkTurn(worktree, gate.root, stored, !!stored.trial, tree);
   if (check?.outcome === "failed") check.action = action;
   const checks = check === null ? {} : { checks: [...listOf(stored, "checks"), check] };
+  if (check?.changed) return { tree, checks, problem: changed() };
   const latest = check ?? failedCheckOf(stored);
-  if (latest?.outcome === "failed") return { checks, problem: checkFailure(worktree, latest, action !== "continue" && check !== null && checkCommandOf(worktree) !== null) };
+  if (latest?.outcome === "failed") return { tree, checks, problem: checkFailure(worktree, latest, action !== "continue" && check !== null && checkCommandOf(worktree) !== null) };
   const changes = uncommittedOf(worktree);
+  if (treeHash(gate.root) !== tree) return { tree, checks, problem: changed() };
   if (typeof changes === "string" && changes !== "") {
-    const problem = commitAll(worktree, commitOntoOf(stored, launch), commitMessageOf(launch.issue, title));
-    if (problem) return { checks, problem };
+    const problem = commitAll(worktree, commitOntoOf(stored, launch), commitMessageOf(launch.issue, title), tree);
+    if (problem) return { tree, checks, problem };
   }
   const state = restack(worktree, stored, launch);
-  return { checks, problem: "reason" in state ? state : notDoneOf(worktree, state, action !== "continue") };
+  return { tree, checks, problem: treeHash(gate.root) !== tree ? changed() : "reason" in state ? state : notDoneOf(worktree, state, action !== "continue") };
 };
 
 const issueChange = (launch: Launch, worktree: string, purpose?: "inspect" | DesignInspection): Problem | null => {
@@ -397,8 +402,12 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   if (conflict) return stop(conflict);
 
   if (stored.integration) Object.assign(child.base, { integration: stored.integration });
-  const { checks, problem: unsettled } = await settleTurn(worktree, { ...prepared, stored: child.base }, issueText.title, "implement");
+  const { checks, problem: unsettled, tree: settledTree } = await settleTurn(worktree, { ...prepared, stored: child.base }, issueText.title, "implement");
   const tree = treeHash(gate.root);
+  if (!unsettled && (!tree || tree !== settledTree)) {
+    writeLaunch(launchPath, { ...child.base, ...checks });
+    return stop({ reason: "tree-changed", detail: "The working tree changed after settlement.", next: resumeWith(worktree) });
+  }
   const finished = {
     session_id: reply.session_id,
     tree,
@@ -409,6 +418,10 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     at: new Date().toISOString(),
   };
   const comparison = await comparisonOf(prepared, tree);
+  if (!unsettled && (!tree || treeHash(gate.root) !== settledTree)) {
+    writeLaunch(launchPath, { ...child.base, ...checks });
+    return stop({ reason: "tree-changed", detail: "The working tree changed during final comparison.", next: resumeWith(worktree) });
+  }
   if (parallel && !currentHandoff(prepared)) return stop({ reason: "verification-failed", detail: "Handoff changed during implementation checks." });
   writeLaunch(launchPath, { ...child.base, ...comparison, ...checks, ...latestThreadUsage(launchPath), implement: parallel && stored.pending_implementation ? stored.implement : finished, pending_implementation: undefined, delivered_implementation: undefined, previous_implementation: undefined, previous_implementation_base: undefined });
   const shown = { session_id: reply.session_id, tree, ...shownOf(provider, reply), ...(child.resumed ? { resumed: true } : {}) };
@@ -838,8 +851,12 @@ const resumeRound = async (
     const conflict = await integrate(prepared, trial ? implemented : reply.session_id, call, action);
     if (conflict) return stopped(action, conflict);
   }
-  const { checks, problem } = await settleTurn(call.worktree, prepared, title, action);
+  const { checks, problem, tree: settledTree } = await settleTurn(call.worktree, prepared, title, action);
   const tree = treeHash(gate.root);
+  if (!problem && (!tree || tree !== settledTree)) {
+    writeLaunch(launchPath, { ...stored, ...checks });
+    return stopped(action, { reason: "tree-changed", detail: "The working tree changed after settlement.", next: resumeWith(call.worktree) });
+  }
   const record = {
     round: earlier.length + 1,
     ...(round.action === "repair" ? { review_round: round.reviewRound } : {}),
@@ -859,7 +876,12 @@ const resumeRound = async (
     at: new Date().toISOString(),
   };
   const recorded = action !== "reread" || problem === null || problem.reason === "check-failed";
-  writeLaunch(launchPath, { ...stored, ...(trial && { trial: undefined, trial_seal: undefined }), pending_turn: undefined, ...(action === "reread" && recorded ? { ...await comparisonOf(prepared, tree), pending_reread: undefined } : {}), ...checks, ...latestThreadUsage(launchPath), ...(recorded ? { [key]: [...earlier, entry] } : {}) });
+  const comparison = action === "reread" && recorded ? { ...await comparisonOf(prepared, tree), pending_reread: undefined } : {};
+  if (!problem && (!tree || treeHash(gate.root) !== settledTree)) {
+    writeLaunch(launchPath, { ...stored, ...checks });
+    return stopped(action, { reason: "tree-changed", detail: "The working tree changed during final comparison.", next: resumeWith(call.worktree) });
+  }
+  writeLaunch(launchPath, { ...stored, ...(trial && { trial: undefined, trial_seal: undefined }), pending_turn: undefined, ...comparison, ...checks, ...latestThreadUsage(launchPath), ...(recorded ? { [key]: [...earlier, entry] } : {}) });
   const shown = { ...record, ...shownOf(call.provider, reply) };
   return problem ? stopped(action, problem, shown) : { action, ok: true, ...shown };
 };
@@ -1101,10 +1123,12 @@ const rejoin = async (call: WorktreeCall): Promise<Result> => {
   if ("reason" in issue) return stopped("integrate", issue);
   const failure = await integrate(prepared, implemented, child, "integrate");
   if (failure) return stopped("integrate", failure);
-  const { checks, problem } = await settleTurn(gate.root, prepared, issue.title, "integrate");
+  const { checks, problem, tree } = await settleTurn(gate.root, prepared, issue.title, "integrate");
   const current = currentHandoff(prepared);
   if (!current) return stopped("integrate", { reason: "verification-failed", detail: "Handoff changed during checks." });
   writeLaunch(launchPath, { ...current, ...checks });
+  if (!problem && (!tree || treeHash(gate.root) !== tree))
+    return stopped("integrate", { reason: "tree-changed", detail: "The working tree changed after settlement.", next: resumeWith(gate.root) });
   return problem ? stopped("integrate", problem) : { action: "integrate", ok: true };
 };
 

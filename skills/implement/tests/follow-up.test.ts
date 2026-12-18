@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { prepareFollowUp } from "../scripts/follow-up.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import { fixture, git, launchEnv, REPO_REPLY, useLaunchFixture } from "./_launch-fixture.ts";
@@ -102,8 +102,8 @@ test("recover issue and draft after lost replies, with only final additional det
 });
 
 test("compare trigger, impact and scope across all pages, regardless of title", () => {
-  const { plan, entries, save, run } = setup();
-  const { facts } = prepareFollowUp(".", investigation);
+  const { f, plan, entries, save, run } = setup();
+  const { facts } = prepareFollowUp(f.repo, investigation);
   const title = "Improve parse";
   const other = facts.map((_, i) => ({ number: i + 1, title, body: facts.map((v, j) => i === j ? v + " changed" : v).join("\n") }));
   save([...entries(), ...other, { number: 4, title: "another title", body: facts.map(f => "- " + f).join("\n") }]);
@@ -178,7 +178,8 @@ test("a linked checkout of a bare repository can prepare an investigation", () =
   assert.equal(prepareFollowUp(path, investigation).permission, "issue");
 });
 
-function recurrence(existing = false, reverted = false, violation = "throw failure") {
+function recurrence(existing = false, reverted = false, violation = "throw failure",
+  settings: { rules: Record<string, string>; categories?: Record<string, string>; ignorePatterns?: string[]; overrides?: { files: string[]; rules: Record<string, string> }[] } = { rules: { "no-debugger": "error" } }) {
   const setupResult = setup();
   const { f } = setupResult;
   const commit = (path: string, value: string) => {
@@ -204,10 +205,10 @@ function recurrence(existing = false, reverted = false, violation = "throw failu
   commit("package.json", JSON.stringify({ scripts: { "check:feedback": "test -z \"$FAIL_FEEDBACK\"" } }));
   commit("AGENTS.md", "Allow cleanup by default.");
   commit("sgconfig.yml", "ruleDirs: [rules]\n");
-  if (existing) commit("old.ts", "try { run() } finally { throw failure }\n");
+  if (existing) commit("old.ts", "try { run() } finally { " + violation + " }\n");
   const file = ".oxlintrc.json";
   if (reverted) git(f.repo, "commit", "--allow-empty", "-qm", "Revert cleanup\n\nThis reverts commit " + incidents[0].after.revision + ".");
-  const base = commit(file, '{"rules":{"no-debugger":"error"}}');
+  const base = commit(file, JSON.stringify(settings));
   git(f.repo, "push", "origin", "HEAD:main");
   const parent = join(f.root, "parent");
   git(f.repo, "worktree", "add", "-qb", "parent", parent);
@@ -226,7 +227,7 @@ function recurrence(existing = false, reverted = false, violation = "throw failu
     return git(f.repo, "write-tree");
   };
   const rule = "no-unsafe-finally";
-  const config = (level: string) => change(file, JSON.stringify({ rules: { "no-debugger": "error", [rule]: level } }));
+  const config = (level: string, key = rule) => change(file, JSON.stringify({ ...settings, rules: { ...settings.rules, [key]: level } }));
   const range = { start: { line: 1, column: 1 }, end: { line: 2, column: 1 } };
   const prs = incidents.map(i => ({ pr: i.pr, before: { ...i.before, ...range }, after: { ...i.after, ...range } }));
   const code = "try { run() } finally { clearTimeout(timer) }\n";
@@ -248,18 +249,42 @@ function recurrence(existing = false, reverted = false, violation = "throw failu
   return { ...setupResult, plan, lint, verify, invoke, gate, grant, config, change, restore, history, saveHistory };
 }
 
-for (const [rule, violation, accepted] of [
-  ["typescript/no-explicit-any", "use(value as any)", true],
-  ["unicorn/no-null", "use(null)", true],
-  ["typescript/no-unused-vars", "const unused = 1", false],
-] as const) {
-  test("Oxlint keeps the plugin identity for " + rule, () => {
-    const { lint, verify, change } = recurrence(false, false, violation);
-    const tree = change(lint.file, JSON.stringify({ rules: { "no-debugger": "error", [rule]: "error" } }));
-    const report = verify({ ...lint, tree, items: { ...lint.items, rule } }, accepted);
-    assert.match(report, accepted ? /提案/ : /見逃し/);
+for (const [rule, alias, violation] of [
+  ["no-unused-vars", "typescript/no-unused-vars", "const unused = 1"],
+  ["typescript/no-explicit-any", "@typescript-eslint/no-explicit-any", "use(value as any)"],
+  ["unicorn/no-null", "eslint-plugin-unicorn/no-null", "use(null)"],
+]) {
+  test("reject an effective downgrade of " + alias, () => {
+    const { lint, verify, config } = recurrence(true, false, violation, { rules: { [alias]: "error" } });
+    assert.match(verify({ ...lint, tree: config("warn", rule), severity: "warning", items: { ...lint.items, rule } }, false), /effective increase/);
+  });
+
+  test("measure " + alias + " under its effective diagnostic ID", () => {
+    const { lint, verify, config } = recurrence(false, false, violation);
+    assert.match(verify({ ...lint, tree: config("error", alias), items: { ...lint.items, rule: alias } }, true), /提案/);
+  });
+
+  test("reject an effective override hiding an existing " + rule + " violation", () => {
+    const overrides = [{ files: ["old.ts"], rules: { [alias]: "off" } }];
+    const { lint, verify, config } = recurrence(true, false, violation, { rules: {}, overrides });
+    assert.match(verify({ ...lint, tree: config("error", rule), items: { ...lint.items, rule } }, false), /Overridden rule/);
   });
 }
+
+test("category error and default warning cannot be proposed as new warnings", () => {
+  for (const categories of [{ correctness: "error" }, undefined]) {
+    const { lint, verify, config } = recurrence(true, false, undefined, { rules: {}, categories });
+    assert.match(verify({ ...lint, severity: "warning", tree: config("warn") }, false), /effective increase/);
+  }
+});
+
+test("one effective change cannot hide multiple edits or a different planned rule", () => {
+  const { lint, verify, change, config } = recurrence();
+  const rules = { "no-debugger": "error", "no-unsafe-finally": "error", "eslint/no-unsafe-finally": "error" };
+  verify({ ...lint, tree: change(lint.file, JSON.stringify({ rules })) }, false);
+  verify({ ...lint, tree: config("error", "no-alert") }, false);
+  verify({ ...lint, tree: config("error"), items: { ...lint.items, rule: "unknown/no-unsafe-finally" } }, false);
+});
 
 test("an inaccessible parent launch still blocks standalone publication", () => {
   const { f, entries, gate, grant, run } = recurrence();
@@ -276,6 +301,56 @@ test("an inaccessible parent launch still blocks standalone publication", () => 
   assert.equal(prepareFollowUp(f.repo, { ...investigation, source: 41 }).permission, "issue");
 });
 
+test("non-directory metadata cannot block a valid parent or bypass publication checks", () => {
+  const { f, grant, entries, run } = recurrence();
+  writeFileSync(join(f.repo, ".git", "worktrees", ".DS_Store"), "metadata");
+  assert.equal(prepareFollowUp(f.repo, investigation).permission, "issue");
+  grant(true);
+  assert.throws(() => run(investigation), /forbids/);
+  assert.equal(entries().length, 1);
+});
+
+for (const [original, alias] of [
+  ["no-unsafe-finally", "eslint/no-unsafe-finally"],
+  ["eslint/no-unsafe-finally", "no-unsafe-finally"],
+]) {
+  test("reject weakening " + original + " through its alias", () => {
+    const { lint, verify, config } = recurrence(true, false, undefined, { rules: { [original]: "error" } });
+    verify({ ...lint, items: { ...lint.items, rule: alias }, tree: config("warn", alias), severity: "warning" }, false);
+  });
+
+  test("respect overrides for " + original + " through its alias", () => {
+    const overrides = [{ files: ["other.ts"], rules: { [original]: "off" } }];
+    const { lint, verify, config } = recurrence(false, false, undefined, { rules: {}, overrides });
+    verify({ ...lint, items: { ...lint.items, rule: alias }, tree: config("error", alias) }, false);
+  });
+
+  test("strengthen " + original + " in place with the equivalent plan ID", () => {
+    const { lint, verify, config } = recurrence(false, false, undefined, { rules: { [original]: "warn" } });
+    assert.match(verify({ ...lint, items: { ...lint.items, rule: alias }, tree: config("error", original) }, true), /提案/);
+  });
+}
+
+test("same rule name in a different plugin override is independent", () => {
+  const overrides = [{ files: ["11.ts"], rules: { "unicorn/no-lonely-if": "off" } }];
+  const { lint, verify, config } = recurrence(false, false, "if (a) run(); else { if (b) stop(); }", { rules: {}, overrides });
+  const rule = "no-lonely-if";
+  assert.match(verify({ ...lint, items: { ...lint.items, rule }, tree: config("error", rule) }, true), /提案/);
+});
+
+for (const ignored of ["old.ts", "other.ts"]) {
+  test("resolve ignorePatterns from the same directory when strengthening a warning with " + ignored + " ignored", () => {
+    const { f, lint, verify } = recurrence(true, false, undefined, {
+      rules: { "no-unsafe-finally": "warn" }, ignorePatterns: [ignored],
+    });
+    const snapshot = () => ({ files: readdirSync(f.repo).sort(), config: readFileSync(join(f.repo, lint.file), "utf8") });
+    const before = snapshot();
+    const excluded = ignored === "old.ts";
+    assert.match(verify(lint, excluded), excluded ? /既存 0件/ : /既存 1件/);
+    assert.deepEqual(snapshot(), before);
+  });
+}
+
 test("measure proposed Oxlint settings against both fixes, independent control and existing violations", () => {
   const { lint, verify, config, change, restore, entries } = recurrence(true);
   assert.match(verify(lint, false), /既存 1件/);
@@ -288,7 +363,7 @@ test("measure proposed Oxlint settings against both fixes, independent control a
 });
 
 test("only a verified warning can publish after checking the original launch in another worktree", () => {
-  const { f, lint, verify, grant, config, run, entries } = recurrence(true);
+  const { f, lint, verify, grant, config, run, entries } = recurrence(true, false, undefined, { rules: { "no-unsafe-finally": "off" } });
   const warning = { ...lint, severity: "warning" as const, tree: config("warn") };
   verify(warning, false, { FAIL_FEEDBACK: "1" });
   assert.match(verify(warning, true), /既存 1件/);

@@ -1675,3 +1675,10 @@ export function legacyReview({ evidence: _, panel: _panel, panel_seal: _seal, em
   }
   return review;
 }
+
+export const editId = (path: string, original: string, fragment = original) => {
+  const index = original.indexOf(fragment);
+  if (index < 0) throw new Error(fragment);
+  const start = Buffer.byteLength(original.slice(0,index));
+  return sha256(JSON.stringify([path, sha256(original), start, start + Buffer.byteLength(fragment)]));
+};

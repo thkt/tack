@@ -5,11 +5,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { pendingVerification, verify } from "../scripts/verification.ts";
-import { assertStopped, assertSucceeded, fakeGh, fakeRounds, fixture, ISSUE_REPLY, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import { editId, assertStopped, assertSucceeded, fakeGh, fakeRounds, fixture, ISSUE_REPLY, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
-const passing = 'import test from "node:test"; test("measured",()=>{});\n';
+const passing = 'test("measured",()=>{});';
 
 test("a correction that deletes a test with an unsupported expectation reaches the recheck without rerunning the deleted file", async () => {
   const f = fixture();
@@ -28,7 +28,7 @@ test("a correction that deletes a test with an unsupported expectation reaches t
     }
     if (role === "correct") unlinkSync(join(dir, "extra.test.ts"));
     const findings = role !== "compare" ? [] : [{
-      kind: "test", targets: [{path:"extra.test.ts", name:"measured", source:passing}], clause: "require", example: "extra.test.ts expects an outcome the agreement does not state",
+      kind: "test", targets: [{path:"extra.test.ts", name:"measured", id:editId("extra.test.ts",passing), replacement:null}], clause: "require", example: "extra.test.ts expects an outcome the agreement does not state",
       reason: "unsupported expectation", remaining: "remove it", paths: ["extra.test.ts"],
     }];
     const result = role === "draft" || role === "correct" ? { expected: "agreed outcome", findings } : { reason: "clause by clause", findings };

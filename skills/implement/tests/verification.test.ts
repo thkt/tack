@@ -7,7 +7,7 @@ import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify, joinTests } from "../scripts/verification.ts";
 import { investigationMarker } from "../../_lib/issue.ts";
-import { REJECTED, REPAIRED, judging, allStates, type Turn, sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, SCOPE_LINE, type Script, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import { editId, REJECTED, REPAIRED, judging, allStates, type Turn, sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, SCOPE_LINE, type Script, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -187,7 +187,7 @@ test("a newly agreed Issue still rejects a mixed reread without losing earlier w
 });
 
 const finding = (kind: string, example: string, paths?: string[]) =>
-  ({ kind, clause: "same agreement", example, reason: "distinguish outcomes", remaining: "review the input", paths, targets: kind === "test" ? paths?.map(path => ({ path, name: example, source: "wrong" })) : undefined });
+  ({ kind, clause: "same agreement", example, reason: "distinguish outcomes", remaining: "review the input", paths, targets: kind === "test" ? paths?.map(path => ({ path, name: example, id: editId(path,"wrong") })) : undefined });
 const draft = (session_id: string, expected: string, findings: unknown[] = []) =>
   ({ session_id, result: JSON.stringify({ expected, findings }) });
 const comparison = (session_id: string, ...findings: unknown[]) =>
@@ -563,7 +563,7 @@ for (const wrong of [false, true]) {
   test("legacy summary match requires direct comparison, wrong=" + wrong, () => {
     const { start, resume, roles, f, read } = setup({
       verify: [{files:{"ten.test.ts":sampleTest(String(!wrong))}, reply:verified}, {exit:1}],
-      compare: [comparison("c"), wrong ? comparison("fresh", {...finding("test","ten",["ten.test.ts"]),targets:[{path:"ten.test.ts",name:"false",source:sampleTest("false")}]}) : comparison("fresh")],
+      compare: [comparison("c"), wrong ? comparison("fresh", {...finding("test","ten",["ten.test.ts"]),targets:[{path:"ten.test.ts",name:"false",id:editId("ten.test.ts",sampleTest("false"),'test("false", () => {});'), replacement:null}]}) : comparison("fresh")],
       implement: [{exit:1}, IMPLEMENTED],
     });
     assertStopped(start(), "child-failed");
@@ -681,8 +681,8 @@ for (const conflict of [true, false]) {
   test("legacy acceptance waits for integration after reread, conflict=" + conflict, () => {
     const path = "ten.test.ts";
     const { f, start, resume, read } = setup({
-      verify: [{files:{[path]:sampleTest("old")},reply:verified},{files:{[path]:passing},reply:draft("v2","fixed")}],
-      compare: [comparison("c"), comparison("fresh",{ ...finding("test","ten",[path]), targets: [{path, name:"old", replacement:{name:"check"}, source:sampleTest("old")}] }), comparison("again")],
+      verify: [{files:{[path]:sampleTest("old")},reply:verified},{files:{[path]:sampleTest("check")},reply:draft("v2","fixed")}],
+      compare: [comparison("c"), comparison("fresh",{ ...finding("test","ten",[path]), targets: [{path, name:"old", replacement:{name:"check"}, id:editId(path,sampleTest("old"),'"old"')}] }), comparison("again")],
       reread: conflict ? [{...IMPLEMENTED, change:false}, {...IMPLEMENTED, change:false}] : [{exit:1},{exit:1}],
     });
     assertSucceeded(start());
@@ -1447,7 +1447,7 @@ test("two",()=>expect(2).toBe(1));
 `;
 const addedCase = 'test("three",()=>expect(3).toBe(3));\n';
 const numbersPath = "numbers.test.ts";
-const wrongTwo = { ...finding("test", "two must equal two", [numbersPath]), targets: [{ path: numbersPath, name: "two", source: "expect(2).toBe(1)" }] };
+const wrongTwo = { ...finding("test", "two must equal two", [numbersPath]), targets: [{ path: numbersPath, name: "two", id: editId(numbersPath,casesSource,"expect(2).toBe(1)") }] };
 const fixedTwo = casesSource.replace("expect(2).toBe(1)", "expect(2).toBe(2)");
 
 for (const mode of ["retry", "after", "omit", "expectation", "return"]) {
@@ -1550,9 +1550,9 @@ for (const mode of ["delete", "rename", "skip", "drop", "swap", "noop", "failing
     const remove = ["delete","rename","alias","lost suite"].includes(mode);
     const suite = mode === "lost suite" ? 'describe("other",()=>{if(!process.env.HIDE) test("unsupported",()=>expect(2).toBe(2));});\n' : "";
     const before = keep + suite + (remove ? old : "");
-    const rename = mode === "rename" ? old.replace("unsupported","supported") : "";
+    const rename = mode === "rename" ? old.replace("unsupported","supported") : mode === "alias" ? old.replace("unsupported","keep") : "";
     const after = keep + suite + rename + "\n" + (mode === "skip" ? extra.replace('test("limit"', 'test.skip("limit"') : extra);
-    const target = {path, name:"unsupported", suite:"", source:old, replacement: mode === "alias" ? {name:"keep", suite:""} : rename ? {name:"supported", suite:""} : null};
+    const target = {path, name:"unsupported", suite:"", id:remove ? editId(path,before,rename ? '"unsupported"' : old) : undefined, replacement: mode === "alias" ? {name:"keep", suite:""} : rename ? {name:"supported", suite:""} : null};
     const noop = mode === "noop" || mode === "failing noop";
     const conflict = noop || ["drop","swap","merge"].includes(mode);
     const branch = 'test("branch",()=>expect(3).toBe(3));';
@@ -1587,9 +1587,9 @@ for (const mode of ["absent","empty","path","ambiguous","duplicate","overlap","t
     assertStopped(start(),"verification-failed");
     const path = numbersPath;
     const original = 'import {test,expect} from "bun:test"; const n=1; test("a",()=>expect(n).toBe(2));test("b",()=>expect(n).toBe(2));';
-    const target = {path,name:"a",source:"const n=1"};
-    const targets = {absent:undefined,empty:[],path:[{...target,path:"other.test.ts"}],ambiguous:[{...target,source:"expect(n)"}],
-      title:[{...target,replacement:{name:"renamed"}}],duplicate:[target,target],overlap:[target,{...target,source:"n=1"}],shared:[target,{...target,name:"b"}]}[mode];
+    const target = {path,name:"a",id:editId(path,original,"const n=1;")};
+    const targets = {absent:undefined,empty:[],path:[{...target,path:"other.test.ts"}],ambiguous:[{...target,id:"unknown"}],
+      title:[{...target,replacement:{name:"renamed"}}],duplicate:[target,target],overlap:[target,{...target,id:editId(path,original,"n=1")}],shared:[target,{...target,name:"b"}]}[mode];
     let count = 0;
     const problem = await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async dir => {
       if (++count === 1) {writeFileSync(join(dir,path),original);return verified;}
@@ -1622,3 +1622,114 @@ test("terminal correction evidence survives resume beside an expected regression
   assert.deepEqual(copies(),previous);
   assert.deepEqual(roles().filter(role => role !== "implement"),["verify","compare","verify"]);
 });
+
+const dispatchLine = "const prompt = dispatch(f, simpler);";
+const rolesLine = 'assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);';
+const neighbor = "assert.ok(!prompt.includes(improvement.action));";
+
+for (const [line, count] of [[dispatchLine, 3], [rolesLine, 7]] as const) {
+  for (const mode of ["correct", "swap", "delete neighbor", "append", "stale", "wrong case"]) {
+    test("fixed correction sites " + count + " " + mode, async () => {
+      const { start, worktree } = setup({ verify: [{ exit: 1 }] });
+      assertStopped(start(), "verification-failed");
+      const path = "repeated.test.ts";
+      const header = `import {test} from "bun:test";
+import assert from "node:assert/strict";
+const f={}, simpler="wrong", improvement={action:"bad"}, dispatch=(_,x)=>x;
+const roles=()=>["verify","compare","verify","compare"];
+`;
+      const cases = Array.from({length:count}, (_,i) =>
+        `test("例 ${i}",()=>{ ${line === rolesLine ? 'const prompt="ok"; ' : ""}${line} ${neighbor} });\n`);
+      const index = mode === "swap" ? 0 : 1;
+      const original = header + cases.join("");
+      let turn = 0;
+      const problem = await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async (dir, prompt) => {
+        const write = () => writeFileSync(join(dir,path), header + cases.join(""));
+        if (++turn === 1) { write(); return verified; }
+        const {check} = JSON.parse(prompt.split("\n").at(-1)!);
+        if (turn === 2) {
+          const run = (...args:string[]) => spawnSync("bun",[check,...args],{cwd:dir,encoding:"utf8"});
+          const list = run("sites",path);
+          assert.equal(list.status,0,list.stderr);
+          const sites = JSON.parse(list.stdout).filter((s:{text:string})=>s.text===line);
+          assert.equal(sites.length,count);
+          const report = (id:string) => comparison("c",{...finding("test","example",[path]), targets:[{path,name:"例 1",id}]}).reply;
+          for (const id of ["unknown", sites[0].id]) {
+            const bad = run("compare",report(id).result);
+            assert.equal(bad.status,1);
+            assert.match(bad.stdout,/repeated.test.ts.*例 1.*(unknown|mismatch)/i);
+          }
+          const reply = report(sites[1].id);
+          assert.equal(run("compare",reply.result).status,0);
+          return mode === "stale" ? report(editId(path,original + "\n",line)) : mode === "wrong case" ? report(sites[0].id) : reply;
+        }
+        if (turn === 4) return comparison("again").reply;
+        cases[index] = cases[index].replace(line,line === rolesLine ? line.replace("roles()", "roles().slice()") : line.replace("simpler", '"ok"'));
+        if (mode === "delete neighbor") cases[1] = cases[1].replace(neighbor,"");
+        if (mode === "append") cases.push("void 0;\n");
+        write();
+        return draft("v2","fixed");
+      });
+      if (mode === "correct") { assert.equal(problem,null); assert.equal(turn,4); }
+      else if (mode === "stale" || mode === "wrong case") { assert.equal(turn,2); assert.match(String(problem?.detail),/target/i); }
+      else {
+        assert.equal(turn,3);
+        assert.match(String(problem?.detail),/Invalid correction scope/);
+        const history = (launchRecord(worktree).verification as {history:{original:{patch:string};rejected:{patch:string}}}).history;
+        assert.ok(history.original.patch.includes(original.split("\n")[3]));
+        assert.ok(history.rejected.patch.includes(cases[index].trim()));
+      }
+    });
+  }
+}
+
+for (const mode of ["shared", "disabled", "duplicate", "overlap"]) {
+  test("dynamic cases share one correction site: " + mode, async () => {
+    const { start, worktree } = setup({verify:[{exit:1}]});
+    assertStopped(start(),"verification-failed");
+    const path = "loop.test.ts";
+    const original = `import {test,expect} from "bun:test";
+const threshold = 1;
+for (const n of [1,2]) test("item " + n, () => {
+  if (threshold === 3 && n === 2) return;
+  expect(threshold).toBeGreaterThan(0);
+});
+`;
+    const first = {path, name:"item 1", id:editId(path,original,"const threshold = 1;")};
+    const second = {...first, name:"item 2"};
+    const targets = [first, mode === "duplicate" ? first : mode === "overlap" ?
+      {...second,id:editId(path,original,"threshold = 1")} : second];
+    let turn = 0;
+    const result = await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async (dir,prompt) => {
+      if (++turn === 1) {
+        writeFileSync(join(dir,path),original);
+        return verified;
+      }
+      const {check} = JSON.parse(prompt.split("\n").at(-1)!);
+      if (turn === 2) {
+        const reply = comparison("c",{...finding("test","both",[path]),targets}).reply;
+        const preflight = spawnSync("bun",[check,"compare"],{cwd:dir, input:reply.result, encoding:"utf8"});
+        if (mode === "duplicate" || mode === "overlap") {
+          assert.equal(preflight.status,1);
+          assert.ok(preflight.stdout.includes(mode));
+        } else assert.equal(preflight.status,0,preflight.stdout);
+        return reply;
+      }
+      if (turn === 4) return comparison("again").reply;
+      writeFileSync(join(dir,path),original.replace("= 1;",mode === "disabled" ? "= 3;" : "= 2;"));
+      if (mode === "disabled") {
+        const preflight = spawnSync("bun",[check],{cwd:dir,encoding:"utf8"});
+        assert.equal(preflight.status,1);
+        assert.match(preflight.stdout,/Missing replacement: .*item 2/);
+      }
+      return draft("v2","updated threshold");
+    });
+    if (mode === "shared") {
+      assert.equal(result,null);
+      assert.equal(turn,4);
+    } else {
+      assert.equal(turn,mode === "disabled" ? 3 : 2);
+      assert.ok(result?.detail.includes(mode === "disabled" ? "item 2" : mode),result?.detail);
+    }
+  });
+}

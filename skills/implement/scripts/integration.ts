@@ -24,10 +24,10 @@ const mapped = (value: unknown): value is Target => {
 
 type Run = { path: string; cases: ReturnType<typeof junitReport>["cases"]; code: number; output: string };
 
-async function measure(dir: string, tree: string, selected?: string[]): Promise<Run[] | string> {
+async function measure(dir: string, tree: string, options: { independentBaseline?: boolean; selected?: string[] } = {}): Promise<Run[] | string> {
   const listed = git(["ls-tree", "-rz", "--name-only", tree], dir);
   if (listed === null) return "Cannot inventory tests.";
-  const paths = selected ?? listed.split("\0").filter(path => /[._](?:test|spec)\.[cm]?[jt]sx?$/.test(path));
+  const paths = options.selected ?? listed.split("\0").filter(path => /[._](?:test|spec)\.[cm]?[jt]sx?$/.test(path));
   const runner = runnerOf(dir);
   if (runner) {
     const install = await runInGroup([runner.file, ...runner.install], dir, proofTimeoutMs(), { tail: 6000 });
@@ -41,7 +41,7 @@ async function measure(dir: string, tree: string, selected?: string[]): Promise<
     const ran = await runInGroup([...command, "./" + path, "--reporter=junit", "--reporter-outfile=" + xml], dir, proofTimeoutMs(), { tail: 6000 });
     if ("error" in ran || ran.timedOut || ran.code === null) return JSON.stringify(ran);
     const { cases, unhandled } = junitReport(existsSync(xml) ? readFileSync(xml, "utf8") : "", path);
-    if (unhandled && cases.length) return "Unhandled error outside a testcase in " + path;
+    if (unhandled && cases.length && !options.independentBaseline) return "Unhandled error outside a testcase in " + path;
     files.push({ path, cases, code: ran.code, output: ran.output });
   }
   if (treeHash(dir) !== tree) return "Tests changed the copy.";
@@ -115,7 +115,7 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   if (!apply(independentDir, patch)) return stop("Cannot restore independent tests.");
   const independentTree = treeHash(independentDir);
   if (!independentTree) return stop("Cannot read independent tests.");
-  const independent = await measure(independentDir, independentTree);
+  const independent = await measure(independentDir, independentTree, { independentBaseline: true });
   if (typeof independent === "string") return stop(independent, "verification-technical");
   const branchDir = checkout(prepared);
   if (typeof branchDir !== "string") return branchDir;
@@ -174,7 +174,7 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
       return stop("Cannot replay independent tests before resolution.", "verification-technical");
     const tree = treeHash(copy);
     if (!tree) return stop("Cannot inspect independent replay.");
-    const replay = await measure(copy, tree, deferred);
+    const replay = await measure(copy, tree, { selected: deferred });
     if (typeof replay === "string") return stop(replay, "verification-technical");
     corrected = replay;
   }

@@ -1538,6 +1538,39 @@ test("a new case cannot make an existing passing case stop executing its asserti
   assert.equal(turn, 3);
 });
 
+for (const mode of ["ordinary", "alone", "lost", "unhandled"]) {
+  test("independent baseline calls the new API in describe: " + mode, () => {
+    const path = "limit.test.ts";
+    const ordinary = 'test("ordinary", () => expect(value.allowed(9)).toBe(true));';
+    const source = `import {describe, test, expect} from "bun:test";
+import * as value from "./value";
+${mode === "alone" ? "" : mode === "lost" ? "if (!value.limit) " + ordinary : ordinary}
+describe("new API", () => {
+  const limit = value.limit();
+  test("limit", () => expect(limit).toBe(10));
+});`;
+    const { start, roles, worktree } = setup({
+      verify: [{ files: { [path]: source }, reply: verified }],
+      implement: [{ ...IMPLEMENTED, files: {
+        "value.ts": 'export const allowed = (n:number) => n <= 10;' +
+          (mode === "unhandled" ? "" : "export const limit = () => 10;"),
+      } }],
+    }, true, "Add a limit function returning 10 to value.ts.");
+    const result = start();
+    if (mode === "lost" || mode === "unhandled") {
+      const stopped = assertStopped(result, "verification-technical");
+      assert.match(String(stopped.detail), mode === "lost" ? /Missing, duplicate or unexecuted original cases/ : /Unhandled error outside a testcase in limit.test.ts/);
+      assert.ok(!roles().includes("self"));
+      return;
+    }
+    assertSucceeded(result);
+    const integration = launchRecord(worktree).integration as { files: { path: string; cases: { name: string }[] }[] };
+    const names = integration.files.find(file => file.path === path)?.cases.map(item => item.name);
+    assert.deepEqual(names?.sort(), mode === "alone" ? ["limit"] : ["limit", "ordinary"]);
+    assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
+  });
+}
+
 test("joined execution preserves original cases when a new import blocked the entire file on base", () => {
   const path = "limit.test.ts";
   const source = 'import {test,expect} from "bun:test"; import {existsSync} from "node:fs"; if (!existsSync("implemented")) test("original",()=>expect(1).toBe(1));\n';

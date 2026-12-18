@@ -18,7 +18,7 @@ method は codex。ルートの既存 AGENTS.md が対象で、同じ入力で�
 
 ## 検証記録
 
-候補の worktree で `bun <skill>/scripts/recurrence.ts verify plan.json` を実行する。対象の版、親の実行、計画、実測結果を照合し、check:feedback の成功後に Git 共通ディレクトリの tack-follow-ups/measurements に記録する。自己申告の診断や runs は使わない。検査失敗・未実行・記録不足なら見送る。条件や提案の変更後は再測定する。
+method が lint の場合は組み込みの `bun lint` を使う。tack の README の手順で Bun 1.5.0-canary.1（npm 配布名 `bun@1.4.5-canary.20261214.1`）を `PATH` の先頭に置き、`bun --revision` で確認する。候補の worktree で `bun <skill>/scripts/recurrence.ts verify plan.json` を実行する。対象の版、親の実行、計画、実測結果を照合し、check:feedback の成功後に Git 共通ディレクトリの tack-follow-ups/measurements に記録する。自己申告の診断や runs は使わない。検査失敗・未実行・記録不足なら見送る。条件や提案の変更後は再測定する。
 
 ## 別件の公開
 

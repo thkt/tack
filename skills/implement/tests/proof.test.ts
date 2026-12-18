@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { astGrepCommand, introducedMatches, type Judgment, type Proof, runProof, testcasesOf } from "../scripts/proof.ts";
+import { astGrepCommand, introducedMatches, type Judgment, type Proof, runProof, junitReport } from "../scripts/proof.ts";
 import { assertGrandchildEnded, cleanGrandchild } from "./_session-fixture.ts";
 import { git, isolatedEnv, useLaunchFixture } from "./_launch-fixture.ts";
 
@@ -101,12 +101,44 @@ test("Bun's unhandled error outside tests is not a testcase, but a test with tha
   const xml = `<testcase name="(unhandled error)" classname="" time="0" file="x.test.ts" assertions="0">
     <failure type="ResolveMessage" message="Cannot find module">error: Cannot find module</failure>
   </testcase>`;
-  assert.deepEqual(testcasesOf(xml), []);
+  assert.deepEqual(junitReport(xml), { cases: [], unhandled: true });
   const named = `<testcase name="(unhandled error)" classname="" time="0" file="x.test.ts" line="3" assertions="0">
     <failure type="Error" message="oops">Error: oops</failure>
   </testcase>`;
-  assert.deepEqual(testcasesOf(named), [{ name: "(unhandled error)", skipped: false, failed: true }]);
+  assert.deepEqual(junitReport(named), { cases: [{ name: "(unhandled error)", skipped: false, failed: true }], unhandled: false });
 });
+
+for (const [kind, trigger, column] of [
+  ["rejection", 'Promise.resolve().then(() => { expect("a").toEqual("b"); });', 46],
+  ["timer", 'setTimeout(() => { expect("a").toEqual("b"); }, 1);', 34],
+] as const) {
+  test(`an uncaught assertion in a ${kind} retains the assertion position`, async () => {
+    await withRoot(async root => {
+      const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
+      const content = `import {test, expect} from "bun:test";
+test("async", async () => {
+  ${trigger}
+  await new Promise(resolve => setTimeout(resolve, 100));
+});`;
+      const result = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content });
+      assert(result.verdict === "fails", result.output);
+      assert.deepEqual(result.failures?.map(({ line, column }) => [line, column]), [[3, column]]);
+    });
+  });
+}
+
+for (const expected of [1, 2]) {
+  test(`an error outside a test with a ${expected === 1 ? "passing" : "failing"} assertion makes the proof unrunnable`, async () => {
+    await withRoot(async root => {
+      const { repo, commit } = repoWith(root, { "package.json": BUN_MANIFEST });
+      const content = `import {test, expect} from "bun:test";
+test("ordinary", () => expect(1).toBe(${expected}));
+Promise.reject(Error("outside"));`;
+      const result = await judgedLeavingNoTrace(root, repo, commit, { kind: "test", path: "x.test.ts", content });
+      assert.equal(result.verdict, "unrunnable", result.output);
+    });
+  });
+}
 
 test("a test proof whose assertion fails is judged fails, and one whose assertion holds is judged passes", async () => {
   await withRoot(async (root) => {

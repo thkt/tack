@@ -27,6 +27,8 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 | `xr` | `use-cli-scout` で X の投稿や記事を読むとき |
 | `recall` | `use-cli-recall` |
 
+`implement` の再発防止ルールの検証には、組み込みの `bun lint` が使える Bun 1.5.0-canary.1（npm 配布名 `bun@1.4.5-canary.20261214.1`）が必要。下の「Rein で検査する」の手順で固定版を `PATH` の先頭に置き、そのシェルから agent を起動する。
+
 画面を撮影する場合は tack のルートで `bun install --frozen-lockfile` と `bun run playwright install --only-shell chromium` を実行する。対象 repo には撮影用の依存を入れない。
 
 ## 入れ方
@@ -82,7 +84,7 @@ REIN_FULL=1 bun run check:feedback
 bun run check
 ```
 
-開発には Bun 1.5.0-canary.1（npm 配布名 `bun@1.4.5-canary.20261214.1`）を使う。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。`bun run check:static` は組み込みの `bun lint --type-aware --max-warnings=0` と TypeScript 7.1.2 の `tsc` で ES2026 のコードを検査する。
+開発と再発防止の lint 検証では、`bun --revision` が `1.5.0-canary.1+174554cc2` を返すことを確認する。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。`bun run check:static` は組み込みの `bun lint --type-aware --max-warnings=0` と TypeScript 7.1.2 の `tsc` で ES2026 のコードを検査する。
 
 初回の全 quality 検査には `REIN_FULL=1` を付ける。以後は変更があるときに `bun run check:feedback` で関連テストを実行する。
 

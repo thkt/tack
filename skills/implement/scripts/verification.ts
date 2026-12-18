@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { runInGroup } from "./capture.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { runnerOf } from "../../_lib/repository.ts";
-import { isProofPath, testcasesOf } from "./proof.ts";
+import { isProofPath, junitReport } from "./proof.ts";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { matchingIntegration, fetchSubmodules, installDependencies, guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 
@@ -21,7 +21,7 @@ type Failure = Problem & { absence?: Absence; rejected?: RejectedReply | Draft; 
 type Draft = { rejectedComparisons?: RejectedReply[]; rejectedDrafts?: RejectedReply[]; correctedCases?: Record<string, string[]>; tree: string; dir: string; session_id: string; expected: string; doubt?: string; findings: Finding[]; paths: string[]; patch: string };
 type Review = { session_id: string; reason: string; findings: Finding[]; expectedFailures?: Record<string, string> };
 type Compared = { attempts?: Attempt[]; original: Draft; comparison: Review };
-type Measurement = { unexecuted?: "retry" | "recheck"; stale: boolean; issue?: string; cases: ReturnType<typeof testcasesOf>; path: string; command: string[]; code: number; output: string; verified: boolean };
+type Measurement = { unexecuted?: "retry" | "recheck"; stale: boolean; issue?: string; cases: ReturnType<typeof junitReport>["cases"]; path: string; command: string[]; code: number; output: string; verified: boolean };
 type Execution = { files: Measurement[]; discarded: Measurement[]; code: number };
 type Corrected = Compared & { changes?: ReturnType<typeof caseInventory>["changes"]; baseline?: Measurement[]; correction: Draft; changed: string[]; failures: Finding[]; execution?: Execution };
 type History =
@@ -237,7 +237,7 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
     if ("error" in ran || ran.timedOut || ran.code === null)
       return unavailable(args, "error" in ran ? ran.error : (ran.timedOut ? "Timed out. " : "Interrupted. ") + ran.output);
     const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
-    const cases = testcasesOf(report, path, true);
+    const { cases, unhandled } = junitReport(report, path);
     const targets = correctedCases?.[path];
     const executed = targets ? targets.every(name => {
       const matches = cases.filter(item => item.name === name);
@@ -245,6 +245,7 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
     }) : cases.length > 0 && cases.every(item => !item.skipped);
     const stale = !fresh();
     const issue = stale ? "Comparison checkout changed during execution." :
+      unhandled && cases.length ? "Unhandled error outside a testcase." :
       cases.some(item => item.error) ? "JUnit error during testcase execution." :
       !executed ? "No confirmed testcase." :
       cases.some(item => item.failed) !== (ran.code !== 0) ? "JUnit failure status disagrees with runner exit " + ran.code + "." : undefined;

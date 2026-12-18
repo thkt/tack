@@ -5,7 +5,7 @@ import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { runnerOf } from "../../_lib/repository.ts";
 import { runInGroup } from "./capture.ts";
 import { matchingIntegration, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
-import { isProofPath, testcasesOf } from "./proof.ts";
+import { isProofPath, junitReport } from "./proof.ts";
 import { caseKey, deferredInventory, checkout, currentHandoff, joinDecision, joinTests, snapshot, type Ask } from "./verification.ts";
 
 type Target = { suite?: string; clause: string; path: string; name: string; input: string; expected: string };
@@ -22,7 +22,7 @@ const mapped = (value: unknown): value is Target => {
     nonEmpty(item.path) && isProofPath(item.path);
 };
 
-type Run = { path: string; cases: ReturnType<typeof testcasesOf>; code: number; output: string };
+type Run = { path: string; cases: ReturnType<typeof junitReport>["cases"]; code: number; output: string };
 
 async function measure(dir: string, tree: string, selected?: string[]): Promise<Run[] | string> {
   const listed = git(["ls-tree", "-rz", "--name-only", tree], dir);
@@ -40,7 +40,8 @@ async function measure(dir: string, tree: string, selected?: string[]): Promise<
     const xml = join(dir, ".git", "cases-" + files.length + ".xml");
     const ran = await runInGroup([...command, "./" + path, "--reporter=junit", "--reporter-outfile=" + xml], dir, proofTimeoutMs(), { tail: 6000 });
     if ("error" in ran || ran.timedOut || ran.code === null) return JSON.stringify(ran);
-    const cases = testcasesOf(existsSync(xml) ? readFileSync(xml, "utf8") : "", path, true);
+    const { cases, unhandled } = junitReport(existsSync(xml) ? readFileSync(xml, "utf8") : "", path);
+    if (unhandled && cases.length) return "Unhandled error outside a testcase in " + path;
     files.push({ path, cases, code: ran.code, output: ran.output });
   }
   if (treeHash(dir) !== tree) return "Tests changed the copy.";

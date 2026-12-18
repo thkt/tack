@@ -212,7 +212,8 @@ function effectiveLint(dir: string, root: string, plan: Plan & Static, baseline:
   assert.equal(after.overrides?.length ?? 0, next.overrides?.length ?? 0);
   for (const override of after.overrides ?? []) {
     assert(objectOf(override.rules));
-    const overridden = resolvedRules(Object.keys(override.rules), override.plugins ?? after.plugins);
+    const plugins = [...new Set([...after.plugins, ...(override.plugins ?? [])])];
+    const overridden = resolvedRules(Object.keys(override.rules), plugins);
     assert(!Object.hasOwn(overridden, id), "Overridden rule");
   }
   return { baseline, previous, id };

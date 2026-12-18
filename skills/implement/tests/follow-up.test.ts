@@ -179,7 +179,7 @@ test("a linked checkout of a bare repository can prepare an investigation", () =
 });
 
 function recurrence(existing = false, reverted = false, violation = "throw failure",
-  settings: { rules: Record<string, string>; categories?: Record<string, string>; ignorePatterns?: string[]; overrides?: { files: string[]; rules: Record<string, string> }[] } = { rules: { "no-debugger": "error" } }) {
+  settings: { rules: Record<string, string>; categories?: Record<string, string>; ignorePatterns?: string[]; overrides?: { files: string[]; plugins?: readonly string[]; rules: Record<string, string> }[] } = { rules: { "no-debugger": "error" } }) {
   const setupResult = setup();
   const { f } = setupResult;
   const commit = (path: string, value: string) => {
@@ -249,11 +249,13 @@ function recurrence(existing = false, reverted = false, violation = "throw failu
   return { ...setupResult, plan, lint, verify, invoke, gate, grant, config, change, restore, history, saveHistory };
 }
 
-for (const [rule, alias, violation] of [
+const aliasedRules = [
   ["no-unused-vars", "typescript/no-unused-vars", "const unused = 1"],
   ["typescript/no-explicit-any", "@typescript-eslint/no-explicit-any", "use(value as any)"],
   ["unicorn/no-null", "eslint-plugin-unicorn/no-null", "use(null)"],
-]) {
+] as const;
+
+for (const [rule, alias, violation] of aliasedRules) {
   test("reject an effective downgrade of " + alias, () => {
     const { lint, verify, config } = recurrence(true, false, violation, { rules: { [alias]: "error" } });
     assert.match(verify({ ...lint, tree: config("warn", rule), severity: "warning", items: { ...lint.items, rule } }, false), /effective increase/);
@@ -263,9 +265,16 @@ for (const [rule, alias, violation] of [
     const { lint, verify, config } = recurrence(false, false, violation);
     assert.match(verify({ ...lint, tree: config("error", alias), items: { ...lint.items, rule: alias } }, true), /提案/);
   });
+}
 
-  test("reject an effective override hiding an existing " + rule + " violation", () => {
-    const overrides = [{ files: ["old.ts"], rules: { [alias]: "off" } }];
+for (const [rule, overridden, violation, plugins] of [
+  ...aliasedRules,
+  ["typescript/no-explicit-any", "@typescript-eslint/no-explicit-any", "use(value as any)", ["react"]],
+  ["typescript/no-explicit-any", "typescript/no-explicit-any", "use(value as any)", ["react"]],
+  ["unicorn/no-null", "unicorn/no-null", "use(null)", []],
+] as const) {
+  test(`reject an override hiding ${overridden} with plugins ${JSON.stringify(plugins)}`, () => {
+    const overrides = [{ files: ["old.ts"], plugins, rules: { [overridden]: "off" } }];
     const { lint, verify, config } = recurrence(true, false, violation, { rules: {}, overrides });
     assert.match(verify({ ...lint, tree: config("error", rule), items: { ...lint.items, rule } }, false), /Overridden rule/);
   });

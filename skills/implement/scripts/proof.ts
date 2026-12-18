@@ -101,22 +101,25 @@ const xmlText = (value: string) => value.replaceAll("&#10;", "\n").replaceAll("&
   .replaceAll("&quot;", '"').replaceAll("&apos;", "'")
   .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
-export const testcasesOf = (xml: string, path?: string, details = false) =>
-  Array.from(xml.matchAll(TESTCASE))
-    .filter(([, attributes]) => !attributes.includes(' name="(unhandled error)"') || attributes.includes(' line="'))
+export const junitReport = (xml: string, path?: string) => {
+  const entries = Array.from(xml.matchAll(TESTCASE));
+  const tests = entries.filter(([, attributes]) => !attributes.includes(' name="(unhandled error)"') || attributes.includes(' line="'));
+  const cases = tests
     .filter(found => !path || xmlText(/ file="([^"]*)"/.exec(found[1])?.[1] ?? "") === path)
     .map(found => ({
-      ...(details && { suite: xmlText(/ classname="([^"]*)"/.exec(found[1])?.[1] ?? ""), assertions: / assertions="([0-9]+)"/.exec(found[1])?.[1] }),
+      ...(path && { suite: xmlText(/ classname="([^"]*)"/.exec(found[1])?.[1] ?? ""), assertions: / assertions="([0-9]+)"/.exec(found[1])?.[1] }),
       name: xmlText(/ name="([^"]*)"/.exec(found[1])?.[1] ?? ""),
       ...(/<error[\s/>]/.test(found[2] ?? "") && { error: true }),
       skipped: /<skipped[\s/>]/.test(found[2] ?? ""),
       failed: /<failure[\s/>]/.test(found[2] ?? ""),
     }));
+  return { cases, unhandled: entries.length !== tests.length };
+};
 
 const unrunnable = (reason: UnrunnableReason, output: string): Judgment => ({ verdict: "unrunnable", reason, output });
 
 const assertionFailures = (cases: string[], path: string): AssertionFailure[] => cases.flatMap(body => {
-  const failure = /<failure type="AssertionError" message="([^"]*)">([\s\S]*?)<\/failure>/.exec(body);
+  const failure = /<failure type="AssertionError" message="([^"]*)"(?:\s+[\w:-]+="[^"]*")*>([\s\S]*?)<\/failure>/.exec(body);
   if (!failure) return [];
   const decode = (text: string) => text.replaceAll("&#10;", "\n").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
   const frame = /^\s*at (.+):(\d+):(\d+)$/m.exec(decode(failure[2]));
@@ -154,7 +157,8 @@ const judgeTest = async (work: string, root: string, path: string, content: stri
   if ("error" in ran) return unrunnable("no-testcase", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
-  const cases = testcasesOf(report);
+  const { cases, unhandled } = junitReport(report);
+  if (unhandled) return unrunnable(cases.length ? "error" : "no-testcase", ran.output);
   const lcov = join(work, "lcov.info");
   const lines = existsSync(lcov) ? readFileSync(lcov, "utf8").split("\n").filter(line => /^(SF|DA):/.test(line)) : [];
   const coverage = lines.length ? { coverage: lines } : { coverage_reason: "Bun provided no line coverage" };

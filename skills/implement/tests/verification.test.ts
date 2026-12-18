@@ -511,6 +511,22 @@ const twoCorrections = (first: string, second: string, objections: unknown[] = [
 }, true);
 
 const passing = 'import test from "node:test";test("check",()=>{});';
+const mixedErrors = 'import {test,expect} from "bun:test";test("both",()=>expect(1).toBe(2));Promise.reject(Error("outside"));';
+
+test("independent remeasurement rejects a failure mixed with an error outside tests", () => {
+  const { start, worktree } = twoCorrections(mixedErrors, passing);
+  assertStopped(start(), "verification-technical");
+  const verification = launchRecord(worktree).verification as { history: { execution: { files: { path: string; verified: boolean }[] } } };
+  assert.equal(verification.history.execution.files.find(file => file.path === "a.test.ts")?.verified, false);
+});
+
+test("integration rejects a failure mixed with an error outside tests", () => {
+  const { start, roles } = setup({ implement: [{ ...IMPLEMENTED, files: { "extra.test.ts": mixedErrors } }] });
+  const stopped = assertStopped(start(), "verification-technical");
+  assert.match(String(stopped.detail), /Unhandled error outside a testcase in extra.test.ts/);
+  assert.ok(!roles().includes("self"));
+});
+
 for (const skipped of [true, false]) {
   test("partial execution resumes at the interrupted file, skipped=" + skipped, () => {
     const { f, start, resume, worktree, roles } = twoCorrections(skipped ? passing.replace("()=>", "{skip:true},()=>") : passing, passing);

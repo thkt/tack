@@ -740,7 +740,12 @@ if (stdin.startsWith("Map joined checks")) {
     const names = data.correctedCases?.[path] ?? Array.from(source.matchAll(/(?:test|check)\\(["']([^"']+)/g), m => m[1]);
     return names.map(name => ({path, name, input:"fixture", expected:"fixture", clause:data.body}));
   });
-  process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({targets, effective, evidence:"fixture", findings:[]})}));
+  const verdict = fs.existsSync(logs+"/reduction-review") ? fs.readFileSync(logs+"/reduction-review","utf8") : "preserved";
+  const reductionReviews = data.runs.reductions.map(({id}) => ({
+    id, verdict: verdict === "missing evidence" ? "preserved" : verdict, beforeInput:"[1,2,2]", afterInput:"[1,2]",
+    evidence: verdict === "missing evidence" ? "" : "Each element remains checked and length is still asserted"
+  }));
+  process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({targets, reductionReviews, effective, evidence:"fixture", findings:[]})}));
   process.exit(0);
 }
 if (stdin.startsWith("Resolve test conflict")) {

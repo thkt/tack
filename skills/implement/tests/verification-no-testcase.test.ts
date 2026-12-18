@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  editId,
   fixture,
   fakeGh,
   fakeRounds,
@@ -24,7 +25,7 @@ test("a skipped corrected test is not evidence of a rerun", () => {
     reply: { session_id: id, result: JSON.stringify({ reason: "checked boundary", findings }) },
   });
   const problem = {
-    kind: "test", targets: [{path:"boundary.test.ts", name:"ten", source:"wrong"}],
+    kind: "test", targets: [{path:"boundary.test.ts", name:"ten", id:editId("boundary.test.ts","wrong")}],
     clause: "allow ten",
     example: "ten",
     reason: "wrong expectation",

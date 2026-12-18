@@ -43,8 +43,10 @@ const envWithout = (names: string[], extra: Record<string, string> = {}): NodeJS
   return { ...env, ...extra };
 };
 
+export const proofEnv = () => envWithout(STRIPPED_CHILD_ENV);
+
 const runGroup = (argv: string[], cwd: string, timeoutMs: number, keepStdout = false) =>
-  runInGroup(argv, cwd, timeoutMs, { env: envWithout(STRIPPED_CHILD_ENV), tail: OUTPUT_TAIL, keepStdout });
+  runInGroup(argv, cwd, timeoutMs, { env: proofEnv(), tail: OUTPUT_TAIL, keepStdout });
 
 const gitIn = (repo: string, args: string[], index: string): { ok: boolean; output: string; stdout: string } => {
   const result = spawnSync("git", args, { cwd: repo, env: envWithout([...STRIPPED_CHILD_ENV, ...STRIPPED_GIT_ENV], { GIT_INDEX_FILE: index }), encoding: "utf8" });

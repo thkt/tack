@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve, join, posix } from "node:path";
 import { gateLocation, git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
@@ -177,8 +178,8 @@ async function compare(root: string, plan: Plan & { method: "codex" }) {
   }
 }
 
-function effectiveLint(exe: string, dir: string, root: string, plan: Plan & Static, original: string, content: string) {
-  const old = JSON.parse(original);
+function effectiveLint(exe: string, dir: string, root: string, plan: Plan & Static, baseline: string, content: string) {
+  const old = JSON.parse(readFileSync(baseline, "utf8"));
   const next = JSON.parse(content);
   const level = plan.severity === "warning" ? "warn" : "error";
   const keys = Object.keys(next.rules).filter(key => next.rules[key] === level && old.rules?.[key] !== level);
@@ -193,8 +194,6 @@ function effectiveLint(exe: string, dir: string, root: string, plan: Plan & Stat
     assert(objectOf(config.rules) && (config.overrides === undefined || Array.isArray(config.overrides)));
     return config;
   };
-  const baseline = join(dir, "before.json");
-  writeFileSync(baseline, original);
   const before = print(baseline);
   const after = print(join(root, plan.file));
   const probe = join(dir, "rule.json");
@@ -211,14 +210,15 @@ function effectiveLint(exe: string, dir: string, root: string, plan: Plan & Stat
   return { baseline, previous, id };
 }
 
-function configuration(root: string, plan: Plan & Static, exe: string, dir: string) {
+function configuration(root: string, plan: Plan & Static, exe: string, dir: string, saveBaseline: (content: string) => string) {
   const { base, tree, file, items: { rule }, severity } = plan;
   assert(publicationLine(rule) && ["warning", "error"].includes(severity));
   const content = blob(root, tree, file);
   const existing = git(["ls-tree", base, "--", file], root);
   if (plan.method === "lint") {
     assert.equal(file, ".oxlintrc.json");
-    return effectiveLint(exe, dir, root, plan, existing ? blob(root, base, file) : "{}", content);
+    const baseline = saveBaseline(existing ? blob(root, base, file) : "{}");
+    return effectiveLint(exe, dir, root, plan, baseline, content);
   }
   assert(plan.method === "ast-grep" && !existing && /\.ya?ml$/.test(file));
   const config = Bun.YAML.parse(blob(root, base, "sgconfig.yml")) as { ruleDirs: string[] };
@@ -255,8 +255,19 @@ function diagnose(root: string, plan: Plan & Static) {
     assert.equal(run.status, diagnostics.some(d => d.severity === "error") ? 1 : 0, run.stderr);
     return diagnostics;
   };
+  let baseline: string | undefined;
   try {
-    const effective = configuration(root, plan, exe, dir);
+    const effective = configuration(root, plan, exe, dir, original => {
+      const path = join(root, ".oxlint-before-" + randomUUID() + ".json");
+      const fd = openSync(path, "wx", 0o600);
+      baseline = path;
+      try {
+        writeFileSync(fd, original);
+      } finally {
+        closeSync(fd);
+      }
+      return path;
+    });
     const scan = (cwd: string, path: string, code?: string) => {
       const targets = (config: string) => diagnosticsFor(cwd, path, config).filter(d => {
         const id = lint ? d.code : d.ruleId;
@@ -324,6 +335,7 @@ function diagnose(root: string, plan: Plan & Static) {
     assert(result.report.split("\n").every(publicationLine));
     return { measured, report: result.report };
   } finally {
+    if (baseline) unlinkSync(baseline);
     removeTempDir(dir);
   }
 }

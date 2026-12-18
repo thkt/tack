@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { prepareFollowUp } from "../scripts/follow-up.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import { fixture, git, launchEnv, REPO_REPLY, useLaunchFixture } from "./_launch-fixture.ts";
@@ -179,7 +179,7 @@ test("a linked checkout of a bare repository can prepare an investigation", () =
 });
 
 function recurrence(existing = false, reverted = false, violation = "throw failure",
-  settings: { rules: Record<string, string>; categories?: Record<string, string>; overrides?: { files: string[]; rules: Record<string, string> }[] } = { rules: { "no-debugger": "error" } }) {
+  settings: { rules: Record<string, string>; categories?: Record<string, string>; ignorePatterns?: string[]; overrides?: { files: string[]; rules: Record<string, string> }[] } = { rules: { "no-debugger": "error" } }) {
   const setupResult = setup();
   const { f } = setupResult;
   const commit = (path: string, value: string) => {
@@ -337,6 +337,19 @@ test("same rule name in a different plugin override is independent", () => {
   const rule = "no-lonely-if";
   assert.match(verify({ ...lint, items: { ...lint.items, rule }, tree: config("error", rule) }, true), /提案/);
 });
+
+for (const ignored of ["old.ts", "other.ts"]) {
+  test("resolve ignorePatterns from the same directory when strengthening a warning with " + ignored + " ignored", () => {
+    const { f, lint, verify } = recurrence(true, false, undefined, {
+      rules: { "no-unsafe-finally": "warn" }, ignorePatterns: [ignored],
+    });
+    const snapshot = () => ({ files: readdirSync(f.repo).sort(), config: readFileSync(join(f.repo, lint.file), "utf8") });
+    const before = snapshot();
+    const excluded = ignored === "old.ts";
+    assert.match(verify(lint, excluded), excluded ? /既存 0件/ : /既存 1件/);
+    assert.deepEqual(snapshot(), before);
+  });
+}
 
 test("measure proposed Oxlint settings against both fixes, independent control and existing violations", () => {
   const { lint, verify, config, change, restore, entries } = recurrence(true);

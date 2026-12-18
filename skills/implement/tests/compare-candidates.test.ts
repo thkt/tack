@@ -53,6 +53,38 @@ test("candidate modules and pair order come only from the requested tree, includ
   });
 });
 
+test("invalid UTF-8 paths cannot collapse into one replacement character and hide a pair", () => {
+  fixture((root, git, write) => {
+    write("value.ts", "export const value = 1;");
+    write("a.test.ts", 'import "./value";');
+    git("add", ".");
+    const shared = git("rev-parse", ":a.test.ts");
+    const empty = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: "", encoding: "utf8" }).trim();
+    const entry = (oid: string, prefix: number) => Buffer.concat([
+      Buffer.from(`100644 ${oid}\t`), Buffer.from([prefix]), Buffer.from(".test.ts\0"),
+    ]);
+    execFileSync("git", ["update-index", "-z", "--index-info"], {
+      cwd: root,
+      input: Buffer.concat([entry(shared, 0xfe), entry(empty, 0xff)]),
+    });
+    const { result, calls } = intercepted(root, git("write-tree"), ["a.test.ts"], "ok", true);
+    assert.equal(result.comparisons, undefined);
+    assert.match(result.skipped, /utf-8/i);
+    assert.deepEqual(calls.map(args => args[0]), ["diff"]);
+  });
+});
+
+test("a valid UTF-8 replacement character in a test path retains its pair", () => {
+  fixture((root, git, write) => {
+    write("value.ts", "export const value = 1;");
+    for (const path of ["a.test.ts", "\uFFFD.test.ts"]) write(path, 'import "./value";');
+    git("add", ".");
+    assert.deepEqual(candidates(root, "HEAD", git("write-tree"), ["a.test.ts"]), [
+      { module: "value.ts", independent: "a.test.ts", implementation: "\uFFFD.test.ts" },
+    ]);
+  });
+});
+
 test("both three MiB tests retain their shared extensionless import at the end", () => {
   fixture((root, git, write) => {
     write("value.ts", "export const value = 1;");

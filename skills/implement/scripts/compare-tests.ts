@@ -17,11 +17,10 @@ type Mutant = { id: string; status: string; location: unknown; replacement: stri
 function changedObjects(root: string, base: string, tree: string) {
   const diff = spawnSync("git", ["diff", "--no-renames", "--diff-filter=AM", "--raw", "--no-abbrev", "-z", base, tree], {
     cwd: root,
-    encoding: "utf8",
     maxBuffer: Infinity,
   });
   assert(diff.status === 0 && !diff.error, "Cannot list joined changes");
-  const records = diff.stdout.split("\0");
+  const records = new TextDecoder("utf-8", { fatal: true }).decode(diff.stdout).split("\0");
   assert(records.pop() === "", "Invalid joined changes");
   const changed = new Map<string, string>();
   for (let i = 0; i < records.length; i += 2) {

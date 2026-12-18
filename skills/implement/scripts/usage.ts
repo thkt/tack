@@ -36,7 +36,7 @@ export const usageOf = (root: string) => {
     const { provider, action, round, side, session_id, duration_ms, cost_usd } = row;
     if (action === "review") reviewing = true;
     let output_tokens = measured(row.output_tokens);
-    if (provider !== "claude" && output_tokens !== null && typeof session_id === "string") {
+    if (typeof provider === "string" && provider !== "claude" && output_tokens !== null && typeof session_id === "string") {
       const key = `${provider}:${session_id}`;
       const prior = Math.max(sessions.get(key) ?? 0, measured(row.baseline) ?? 0);
       sessions.set(key, Math.max(prior, output_tokens));

@@ -67,7 +67,7 @@ const MANIFEST = `${JSON.stringify({ name: "target", private: true, scripts: { "
 
 const INSTALL = { npm: "ci", bun: "install" };
 
-const checking = reused("checking", (files: Record<string, string> = { "package.json": MANIFEST, "package-lock.json": "{}\n" }, runner: keyof typeof INSTALL = "npm", child = ""): Fixture => {
+const checking = reused("checking", (files: Record<string, string> = { "package.json": MANIFEST, "package-lock.json": "{}\n" }, runner: keyof typeof INSTALL = "npm", child: string = ""): Fixture => {
   const f = fixture();
   commitToBase(f, files);
   writeFileSync(

@@ -49,8 +49,8 @@ async function measure(root: string, tree: string, pair: Pair, all: string[]) {
   const { module, independent, implementation } = pair;
   const api = join(home, "rein/src/index.ts");
   const { verifyMutation }: {
-    verifyMutation(target: { root: string; module: string }): Promise<Record<"survived" | "uncovered", { key: string; childProcess?: boolean }[]>>;
-    verifyMutation(target: { root: string; module: string; key: string }): Promise<{ verdict: string; unobserved?: string }>;
+    verifyMutation(this: void, target: { root: string; module: string }): Promise<Record<"survived" | "uncovered", { key: string; childProcess?: boolean }[]>>;
+    verifyMutation(this: void, target: { root: string; module: string; key: string }): Promise<{ verdict: string; unobserved?: string }>;
   } = await import(api);
   const file = join(root, ".rein.json");
   assert(lstatSync(file).isFile(), "Expected regular Rein configuration");

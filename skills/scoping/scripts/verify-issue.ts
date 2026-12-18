@@ -146,7 +146,7 @@ function publish(title: string, body: string) {
     if (reported && reported !== url) throw new Error(`Unexpected publication URL: ${reported}`);
     return readback(repo, url, title, body, "state" in current ? current.state : "OPEN");
   } catch (error) {
-    throw new Error(`Publication unverified for ${url || repo}. Inspect GitHub before retrying. ${error}`);
+    throw new Error(`Publication unverified for ${url || repo}. Inspect GitHub before retrying. ${String(error)}`);
   }
 }
 

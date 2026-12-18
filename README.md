@@ -27,6 +27,8 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 | `xr` | `use-cli-scout` で X の投稿や記事を読むとき |
 | `recall` | `use-cli-recall` |
 
+`implement` の再発防止ルールの検証には、組み込みの `bun lint` が使える Bun 1.5.0-canary.1（npm 配布名 `bun@1.4.5-canary.20261214.1`）が必要。下の「Rein で検査する」の手順で固定版を `PATH` の先頭に置き、そのシェルから agent を起動する。
+
 画面を撮影する場合は tack のルートで `bun install --frozen-lockfile` と `bun run playwright install --only-shell chromium` を実行する。対象 repo には撮影用の依存を入れない。
 
 ## 入れ方
@@ -68,15 +70,21 @@ tack を clone し、repo のルートで使う agent を `agent=codex`、`agent
 
 tack は共有 CLI を置く Home Repo で、`rein/` は [Rein](https://github.com/thkt/rein) の submodule である。ローカルと CI は tack が記録した同じコミットを使う。検査対象の repo がテスト、依存、`.rein.json` と検査記録 `.rein-records/` を持つ。tack 自身も検査対象になる。
 
-Git 2.36 以上と Bun 1.4.5 以上を用意し、clone した tack のルートで次を実行する。別 worktree を作ったときも、そのルートで初期化する。既存の checkout は移動せず、各 worktree で依存を個別に入れる。
+Git 2.36 以上と Node.js、npm を用意し、clone した tack のルートで次を実行する。別 worktree を作ったときも、そのルートで初期化する。既存の checkout は移動せず、各 worktree で依存を個別に入れる。
 
 ```sh
 git submodule update --init -- rein
+version=$(node -p "require('./package.json').packageManager")
+bun_path=$(npm exec --yes --package="$version" -- sh -c 'command -v bun')
+export PATH="$(dirname "$bun_path"):$PATH"
+bun --revision
 bun install --frozen-lockfile
 bun run check:classification --json
 REIN_FULL=1 bun run check:feedback
 bun run check
 ```
+
+開発と再発防止の lint 検証では、`bun --revision` が `1.5.0-canary.1+174554cc2` を返すことを確認する。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。`bun run check:static` は組み込みの `bun lint --type-aware --max-warnings=0` と TypeScript 7.1.2 の `tsc` で ES2026 のコードを検査する。
 
 初回の全 quality 検査には `REIN_FULL=1` を付ける。以後は変更があるときに `bun run check:feedback` で関連テストを実行する。
 

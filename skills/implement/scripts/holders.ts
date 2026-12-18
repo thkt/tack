@@ -38,8 +38,12 @@ const removeFile = (path: string): void => {
 };
 
 const STOP_ORDER = ["busy", "child-left-running", "holder-unreadable"] as const;
-type StopKind = (typeof STOP_ORDER)[number];
-type Judged = { kind: StopKind; n: number; holder: Record<string, unknown> };
+type Held = { file: string; pid: number; action: string; at: string };
+type Judged = { n: number } & (
+  | { kind: "holder-unreadable"; holder: { file: string } }
+  | { kind: "busy"; holder: Held }
+  | { kind: "child-left-running"; holder: Held & { children: number[]; command?: unknown } }
+);
 
 const judge = (dir: string, name: string): Judged | null => {
   const n = Number(name.slice(0, -".json".length));
@@ -70,13 +74,15 @@ const providerNameOf = (gateDir: string): string => {
   return isProvider(recorded) ? recorded : "claude";
 };
 
-const detailOf = (kind: StopKind, holder: Record<string, unknown>, worktree: string, gateDir: string): string => {
-  const { file, pid, action, at, children } = holder;
+const detailOf = ({ kind, holder }: Judged, worktree: string, gateDir: string): string => {
+  const { file } = holder;
   if (kind === "busy") {
+    const { pid, action, at } = holder;
     return `launch.ts ${action} (pid ${pid}, started ${at}) is working on ${worktree}. Wait for it to end, or end it, and call again. Its record is ${file}. Delete the record only when \`ps -p ${pid} -o command=\`, run outside any sandbox, shows a process that is not launch.ts.`;
   }
   if (kind === "child-left-running") {
-    const ids = (children as number[]).join(", ");
+    const { pid, action, at, children } = holder;
+    const ids = children.join(", ");
     if (holder.command !== undefined) {
       return `launch.ts ${action} (pid ${pid}) ended with a capture, check or proof group still running on ${worktree}. Confirm process group ids ${ids} before retrying. Its record is ${file}.`;
     }
@@ -92,7 +98,7 @@ export const hold = (gateDir: string, action: string, worktree: string): Holding
   const recordFile = join(dir, own);
   const childrenFile = join(dir, `${process.pid}.children.json`);
   const owner = { pid: process.pid, action, at: new Date().toISOString() };
-  const stop = ({ kind, holder }: Judged) => ({ reason: kind, detail: detailOf(kind, holder, worktree, gateDir), holder });
+  const stop = (entry: Judged) => ({ reason: entry.kind, detail: detailOf(entry, worktree, gateDir), holder: entry.holder });
   let active = false;
   const release = () => {
     if (!active) return;

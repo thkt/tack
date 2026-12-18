@@ -6,6 +6,15 @@
   },
   "overrides": [
     {
+      "files": ["**/tests/**/*.ts"],
+      "rules": {
+        "typescript/no-floating-promises": [
+          "error",
+          { "allowForKnownSafeCalls": [{ "from": "package", "package": "node:test", "name": "test" }] }
+        ]
+      }
+    },
+    {
       "files": ["**/*.ts"],
       "rules": {
         "no-restricted-globals": [

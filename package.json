@@ -2,18 +2,18 @@
   "name": "tack",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.4.5-canary.20261214.1",
   "scripts": {
-    "typecheck": "bun check --no-script -p tsconfig.json",
-    "lint": "oxlint bin hooks proofs skills && bun run typecheck",
+    "typecheck": "tsc",
+    "check:static": "bun lint --type-aware --max-warnings=0 bin hooks proofs skills && bun run typecheck",
     "test": "bun test --parallel=4 --timings=./test-timings.json ./skills ./hooks",
     "check:proofs": "bun proofs/verify-launch.ts",
     "rein": "./bin/rein",
     "update:rein": "bun bin/update-rein.ts",
     "check:affected": "./bin/rein affected",
     "check:classification": "./bin/rein classification",
-    "check:feedback": "bun run lint && bun run check:affected",
-    "check": "bun run lint && bun run check:classification && bun run test",
+    "check:feedback": "bun run check:static && bun run check:affected",
+    "check": "bun run check:static && bun run check:classification && bun run test",
     "mutation": "./bin/rein mutation"
   },
   "devDependencies": {
@@ -21,7 +21,7 @@
     "@mizchi/mutator": "0.5.8",
     "@types/node": "24.19.4",
     "fast-check": "4.11.0",
-    "oxlint": "1.95.0"
+    "typescript": "7.1.2"
   },
   "dependencies": {
     "playwright": "1.65.1"

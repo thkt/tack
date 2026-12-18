@@ -213,7 +213,7 @@ const recordedPullOf = (worktree: string, facts: PublishFacts, check: PullCheck)
   if ("reason" in found) return found;
   const { pull } = found;
   if (!found.differing.length && check.action === "publish" && headShaOf(pull) === facts.head) {
-    return { reason: "already-pushed", next: reviewBody(worktree), detail: `The pull request ${pull.html_url} already has the commit ${facts.head} as its head.` };
+    return { reason: "already-pushed", next: reviewBody(worktree), detail: `The pull request ${urlOf(pull)} already has the commit ${facts.head} as its head.` };
   }
   if (check.action === "ready" && typeof pull.draft !== "boolean") {
     return { reason: "pulls-unreadable", next: retryRead, detail: `Cannot determine whether ${check.last.url} is a draft.` };
@@ -221,7 +221,7 @@ const recordedPullOf = (worktree: string, facts: PublishFacts, check: PullCheck)
   const commit = check.action === "pushed" ? facts.head : check.last.commit;
   const differing = differingOf(found, facts, commit, check.action !== "ready");
   if (differing.length > 0) {
-    const detail = `The pull request ${pull.html_url} differs from the publication launch.json records: ${differing.join(", ")}.`;
+    const detail = `The pull request ${urlOf(pull)} differs from the publication launch.json records: ${differing.join(", ")}.`;
     return { reason: "pr-mismatch", detail };
   }
   const digest = facts.last?.bodyDigest;
@@ -230,7 +230,7 @@ const recordedPullOf = (worktree: string, facts: PublishFacts, check: PullCheck)
   }
   if (typeof pull.body === "string" && sha256(pull.body) === digest) return found;
   if (check.action === "pushed" && matchBody(check.built, pull.body)) return found;
-  const detail = `The body of the pull request ${pull.html_url} changed after launch.ts recorded it. launch.ts does not overwrite a change someone else made. A human decides how to keep it.`;
+  const detail = `The body of the pull request ${urlOf(pull)} changed after launch.ts recorded it. launch.ts does not overwrite a change someone else made. A human decides how to keep it.`;
   return { reason: "body-changed", detail };
 };
 
@@ -361,7 +361,7 @@ const publishedPullOf = (
   const { pull } = found;
   const { last, head } = facts;
   if (!found.differing.length && last !== null && head !== last.commit && headShaOf(pull) === last.commit) {
-    const detail = `The pull request ${pull.html_url} still has the published commit ${last.commit} as its head. Reviewed commit: ${head}.`;
+    const detail = `The pull request ${urlOf(pull)} still has the published commit ${last.commit} as its head. Reviewed commit: ${head}.`;
     return { reason: "not-pushed", next: recoverWith(worktree, "published", "PR の先端が今回の commit に進んだ場合だけ記録する。前回のままなら start から本文を再確認し、他は人に示す。", "verify"), detail };
   }
   const built = sent?.built ?? bodyTextOf(worktree, facts);
@@ -370,11 +370,11 @@ const publishedPullOf = (
   const differing = differingOf(found, facts, head);
   if (unattached === null || (sent?.phase === "attach" && pull.body !== built.text)) differing.push("body");
   if (differing.length > 0) {
-    const detail = `The pull request ${pull.html_url} differs from what launch.ts confirmed before the push: ${differing.join(", ")}. Show the differences to a human. Do not overwrite or repost.`;
+    const detail = `The pull request ${urlOf(pull)} differs from what launch.ts confirmed before the push: ${differing.join(", ")}. Show the differences to a human. Do not overwrite or repost.`;
     return { reason: "pr-mismatch", detail };
   }
   if (sent?.phase !== "attach" && unattached?.length) {
-    return { reason: "media-unattached", next: guide("ask", "添付が不足している。再送せず PR とレビューした媒体を人に示す。"), detail: `The body of ${pull.html_url} still holds the relative reference of ${unattached.join(", ")}. Confirm the PR and reviewed media with a human before retrying.` };
+    return { reason: "media-unattached", next: guide("ask", "添付が不足している。再送せず PR とレビューした媒体を人に示す。"), detail: `The body of ${urlOf(pull)} still holds the relative reference of ${unattached.join(", ")}. Confirm the PR and reviewed media with a human before retrying.` };
   }
   return { pull, body: pull.body as string };
 };

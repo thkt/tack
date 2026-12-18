@@ -128,8 +128,8 @@ test("agyReplyOf takes the session_id from the first init event when the result 
 
 test("agyReplyOf returns an error naming agy when neither the result nor an init event has a conversation_id", () => {
   const reply = agyReplyOf(ndjson([resultEvent({ status: "SUCCESS", response: "ok" })]), false);
-  assert.equal(typeof reply, "string");
-  assert.match(String(reply), /agy/);
+  assert(typeof reply === "string");
+  assert.match(reply, /agy/);
 });
 
 test("agyReplyOf reads the last result event when agy prints more than one", () => {
@@ -147,10 +147,10 @@ test("agyReplyOf reads the last result event when agy prints more than one", () 
 
 test("agyReplyOf returns an error with the status and error of a result whose status is not SUCCESS", () => {
   const reply = agyReplyOf(ndjson([{ event: "init", conversation_id: "c-1" }, resultEvent({ status: "ERROR", error: "invalid model selection x" })]), false);
-  assert.equal(typeof reply, "string");
-  assert.match(String(reply), /agy/);
-  assert.match(String(reply), /ERROR/);
-  assert.match(String(reply), /invalid model selection x/);
+  assert(typeof reply === "string");
+  assert.match(reply, /agy/);
+  assert.match(reply, /ERROR/);
+  assert.match(reply, /invalid model selection x/);
   assert.equal(typeof agyReplyOf(ndjson([resultEvent({ conversation_id: "c-1", response: "no status" })]), false), "string");
 });
 
@@ -163,8 +163,8 @@ test("agyReplyOf returns an error naming agy when the result event is missing or
     "",
   ]) {
     const reply = agyReplyOf(stdout, true);
-    assert.equal(typeof reply, "string", stdout);
-    assert.match(String(reply), /agy/, stdout);
+    assert(typeof reply === "string", stdout);
+    assert.match(reply, /agy/, stdout);
   }
 });
 

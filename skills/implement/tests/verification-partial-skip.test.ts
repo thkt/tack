@@ -41,8 +41,17 @@ test("a passing unrelated case cannot establish execution of a skipped correctio
   });
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
   run(f, (plan.next as { args: string[] }).args);
-  assert.equal(
-    roundCalls(f).some((x) => x.role === "implement"),
-    false,
-  );
+  const state = require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
+  const root = state.worktreeOf(f);
+  const verification = state.launchRecord(root).verification as { stop: { reason: string; detail: string }; patch?: string };
+  assert.equal(verification.stop.reason, "verification-technical");
+  assert.match(verification.stop.detail, /ten/);
+  assert.ok(!verification.patch);
+  const { history } = verification as typeof verification & {
+    history: { execution: { files: { cases: { name: string; skipped: boolean }[] }[] } };
+  };
+  const cases = history.execution.files.flatMap(file => file.cases);
+  assert.ok(cases.some(item => item.name === "ten" && item.skipped));
+  assert.ok(cases.some(item => item.name === "unrelated" && !item.skipped));
+  assert.ok(!roundCalls(f).some(call => ["self", "independent", "continue"].includes(call.role)));
 });

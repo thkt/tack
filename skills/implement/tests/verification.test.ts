@@ -54,15 +54,18 @@ test("verification compares concrete tests without hypotheses and survives imple
   assert.match(String((launchRecord(worktree).test_comparison as { skipped: string }).skipped), /No separate changed tests/);
   assert.equal(read("result.test.ts"), sampleTest("verify 0"));
   assert.equal(git(worktree, "status", "--porcelain"), "");
-  assert.deepEqual(roles().slice(0, 4), ["verify", "compare", "implement", "implement"]);
+  const calls = roles().slice(0, 4);
+  assert.equal(calls.filter(role => role === "implement").length, 2);
+  assert.equal(calls.at(-1), "implement");
+  assert.deepEqual(calls.filter(role => role !== "implement"), ["verify", "compare"]);
   assert.deepEqual(roles().slice(4).sort(), ["independent", "self"]);
 });
 
-test("verification failure can retry from base and malformed comparison stops before implementation", () => {
+test("verification failure can retry from base and malformed comparison blocks review", () => {
   const { start, resume, roles } = setup({ verify: [{ exit: 1, acceptance: true }, { acceptance: true, reply: verified }], compare: [{ reply: { session_id: "other", result: "CONFLICT boundary" } }] });
   assertStopped(start(), "verification-failed");
   assertStopped(resume(), "verification-failed");
-  assert.deepEqual(roles(), ["verify", "verify", "compare"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "verify", "compare"]);
 });
 
 test("verification conflict preserves both edits without partial application", () => {
@@ -75,7 +78,9 @@ test("verification conflict preserves both edits without partial application", (
   writeFileSync(join(worktree, "result.test.ts"), sampleTest("verify 0"));
   assertSucceeded(resume());
   assert.equal(read("result.test.ts"), sampleTest("verify 0"));
-  assert.deepEqual(roles().slice(0, 3), ["verify", "compare", "implement"]);
+  const calls = roles().slice(0, 3);
+  assert.equal(calls.filter(role => role === "implement").length, 1);
+  assert.deepEqual(calls.filter(role => role !== "implement"), ["verify", "compare"]);
   assert.deepEqual(roles().slice(3).sort(), ["independent", "self"]);
 });
 
@@ -86,7 +91,9 @@ test("verification rejects Issue drift after implementation without committing e
   assertStopped(resume(), "requirements-changed");
   assert.equal(read("CHANGE.md"), "implement 0\n");
   assert.equal(git(worktree, "rev-parse", "HEAD"), launchRecord(worktree).base);
-  assert.deepEqual(roles(), ["verify", "compare", "implement"]);
+  const calls = roles();
+  assert.equal(calls.filter(role => role === "implement").length, 1);
+  assert.deepEqual(calls.filter(role => role !== "implement"), ["verify", "compare"]);
   fakeRounds(f, {
     verify: [{}, { files: { "result.spec.ts": sampleTest("verify 1") }, reply: verified }],
     compare: [{}, { reply: { session_id: "comparison", result: JSON.stringify({ reason: "covered", findings: [] }) } }],
@@ -104,7 +111,10 @@ test("verification catches a missed boundary before either review, then checks t
   const testAt = (file: string) => spawnSync(process.execPath, ["test", file], { cwd: worktree }).status;
   assert.equal(testAt("implementation.test.ts"), 0);
   assert.equal(testAt("acceptance.test.ts"), 1);
-  assert.deepEqual(roles(), ["verify", "compare", "implement", "continue"]);
+  const calls = roles();
+  assert.equal(calls.filter(role => role === "implement").length, 1);
+  assert.equal(calls.at(-1), "continue");
+  assert.deepEqual(calls.filter(role => role !== "implement"), ["verify", "compare", "continue"]);
   writeFileSync(join(worktree, "value.ts"), "export const allowed = (n:number) => n <= 10;");
   fakeRounds(f, { continue: [{}, IMPLEMENTED], ...CLEAN_REVIEWS });
   assertSucceeded(run(f, ["resume", worktree]));
@@ -127,7 +137,7 @@ test("mixed verification preserves the reviewed test and reports excluded files 
   for (const path of ["product.ts", "README.md"]) assert.ok(String(stopped.detail).includes(path));
   assert.doesNotMatch(readFileSync(join(f.logs, "compare-0-stdin"), "utf8").replace(SCOPE_LINE, ""), /product.ts|README.md/);
   const instruction = readFileSync(join(f.logs, "implement-0-stdin"), "utf8");
-  assert.match(instruction, /Reserved paths .*\["accepted\.test\.ts"\]/);
+  assert.ok(instruction.includes(SCOPE_LINE));
   assert.equal(read("implementation.ts"), "kept");
   assert.equal(read("README.md"), "readme\n");
   for (const path of ["product.ts", "accepted.test.ts"]) assert.equal(existsSync(join(worktree, path)), false);
@@ -198,7 +208,9 @@ test("reconsideration keeps a correct test and resumes comparison without recrea
   const record = launchRecord(worktree).verification as { history: { original: { expected: string }; correction: { expected: string } } };
   assert.equal(record.history.original.expected, "continuous");
   assert.equal(record.history.correction.expected, "continuous agreement only");
-  assert.deepEqual(roles().slice(0, 6), ["verify", "compare", "compare", "verify", "compare", "implement"]);
+  const calls = roles().slice(0, 6);
+  assert.equal(calls.filter(role => role === "implement").length, 1);
+  assert.deepEqual(calls.filter(role => role !== "implement"), ["verify", "compare", "compare", "verify", "compare"]);
 });
 
 test("wrong assertions and missing checks are corrected together, executed and independently rechecked", () => {
@@ -232,7 +244,7 @@ test("pre-test ambiguity and missing inputs survive a split recheck and repeated
     assert.match(String(problem.detail), /save or reject/);
     assert.match(String(problem.detail), /V7–V10/);
   }
-  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "compare", "verify", "compare"]);
 });
 
 test("summary corrections cannot replace tests or consume another attempt after interruption", () => {
@@ -245,7 +257,7 @@ test("summary corrections cannot replace tests or consume another attempt after 
   });
   assertStopped(start(), "verification-failed");
   assertStopped(resume(), "verification-failed");
-  assert.deepEqual(roles(), ["verify", "compare", "verify"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "compare", "verify"]);
 });
 
 test("missing revisions stay technical while runnable tests are kept", () => {
@@ -261,7 +273,7 @@ test("missing revisions stay technical while runnable tests are kept", () => {
   const record = launchRecord(worktree).verification as { history: { correction: { patch: string } } };
   assert.match(record.history.correction.patch, /available.test.ts/);
   assert.equal(existsSync(join(worktree, "available.test.ts")), false);
-  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "compare", "verify", "compare"]);
 });
 
 test("a reused comparison session cannot certify its own correction on resume", () => {
@@ -274,7 +286,7 @@ test("a reused comparison session cannot certify its own correction on resume", 
   });
   assertStopped(start(), "verification-failed");
   assertStopped(resume(), "verification-failed");
-  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "compare", "verify", "compare"]);
 });
 
 test("a changed agreement during reconsideration invalidates both judgments", () => {
@@ -287,7 +299,7 @@ test("a changed agreement during reconsideration invalidates both judgments", ()
   });
   assertStopped(start(), "requirements-changed");
   assertStopped(resume(), "requirements-changed");
-  assert.ok(!roles().includes("implement"));
+  assert.ok(!roles().some(role => ["self", "independent", "continue"].includes(role)));
 });
 
 test("a missing agreed export can be explained only after remeasurement", () => {
@@ -300,13 +312,17 @@ test("a missing agreed export can be explained only after remeasurement", () => 
     compare: [comparison("c", finding("test", "limit", [path])), { reply: { session_id: "c2", result: JSON.stringify({
       reason: "new API", expectedFailures: { [path]: "value.ts lacks the agreed limit export" }, findings: [],
     }) } }],
-    implement: [{ exit: 1 }],
+    implement: [{ exit: 1 }, { exit: 1 }],
   }, true, "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.");
   const first = assertStopped(start(), "verification-technical", "report");
-  assert.deepEqual(roles(), ["verify", "compare", "verify"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "compare", "verify"]);
+  const attempts = roles().filter(role => role === "implement").length;
+  assert.ok(attempts <= 1);
   assert.match((first.next as { instruction: string }).instruction, /resume/);
   assertStopped(resume(), "child-failed");
-  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare", "implement"]);
+  const calls = roles();
+  assert.equal(calls.filter(role => role === "implement").length, attempts + 1);
+  assert.deepEqual(calls.filter(role => role !== "implement"), ["verify", "compare", "verify", "compare"]);
   const { history, patch } = launchRecord(worktree).verification as { history: { execution: { files: { verified: boolean; cases: unknown[] }[] } }; patch: string };
   assert.match(patch, /import .*limit/);
   assert.equal(history.execution.files[0].verified, false);
@@ -335,7 +351,7 @@ test("an unexplained failed rerun cannot be waived by a clean comparison", () =>
       assert.match(attempt.output, /missing fixture/);
     }
   }
-  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "compare", "verify", "compare"]);
 });
 
 test("a pre-test conflict still requires reconsideration when the first comparison finds no objection", () => {
@@ -352,7 +368,7 @@ test("a pre-test conflict still requires reconsideration when the first comparis
     assert.ok(String(stopped.detail).includes(v9.example));
   }
   assert.equal(existsSync(join(worktree, "known.test.ts")), false);
-  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "compare", "verify", "compare"]);
 });
 
 test("a failed installation records the remaining question and resumes only execution", () => {
@@ -374,7 +390,7 @@ test("a failed installation records the remaining question and resumes only exec
   assert.match(JSON.stringify(launchRecord(worktree).verification), /offline/);
   writeFileSync(bun, script);
   assertStopped(resume(), "verification-conflict", "ask");
-  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "compare", "verify", "compare"]);
 });
 
 test("rejected recheck keeps the actual conflict on resume", () => {
@@ -385,7 +401,7 @@ test("rejected recheck keeps the actual conflict on resume", () => {
   const problem = assertStopped(start(), "verification-failed");
   assert.match(String(problem.detail), /unresolved saving/);
   assert.equal(assertStopped(resume(), "verification-failed").detail, problem.detail);
-  assert.deepEqual(roles(), ["verify","compare","verify","compare"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify","compare","verify","compare"]);
 });
 
 test("a successful return to A repeats verification, integration and review even with the original tree", () => {
@@ -421,7 +437,7 @@ test("an npm script ignoring the corrected file cannot provide evidence", () => 
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
   assertStopped(run(f,(plan.next as {args:string[]}).args),"verification-technical","report");
   assertStopped(run(f, ["resume", worktreeOf(f)]), "verification-technical", "report");
-  assert.deepEqual(roles(), ["verify", "compare", "verify"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "compare", "verify"]);
 });
 
 test("a measured assertion failure on the base can be explained on recheck", () => {
@@ -449,7 +465,9 @@ test("checkout failure before recheck resumes without using another correction",
   interceptGit(f, "");
   assertSucceeded(resume());
   assert.equal(read("gap.test.ts"), sampleTest("kept"));
-  assert.deepEqual(roles().slice(0, 5), ["verify", "compare", "verify", "compare", "implement"]);
+  const calls = roles().slice(0, 5);
+  assert.equal(calls.filter(role => role === "implement").length, 1);
+  assert.deepEqual(calls.filter(role => role !== "implement"), ["verify", "compare", "verify", "compare"]);
 });
 
 test("an entirely undecided agreement remains a question after the second assessment", () => {
@@ -461,7 +479,7 @@ test("an entirely undecided agreement remains a question after the second assess
   for (const result of [start(), resume()]) {
     assert.match(String(assertStopped(result, "verification-conflict", "ask").detail), /input 7/);
   }
-  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"), ["verify", "compare", "verify", "compare"]);
 });
 
 for (const failure of [{ exit: 1 }, comparison("v2")]) {
@@ -551,7 +569,7 @@ for (const wrong of [false, true]) {
       assert.equal(read("ten.test.ts"), sampleTest("true"));
     }
     assert.match(readFileSync(join(f.logs,"compare-1-stdin"), "utf8"), /ten.test.ts/);
-    assert.equal(roles()[3], "compare");
+    assert.equal(roles().slice(3).find(role => role !== "implement"), "compare");
   });
 }
 
@@ -640,7 +658,7 @@ for (const fault of ["no cases", "edited test", "edited base"]) {
     const record = () => (launchRecord(worktree).verification as {history:{correction:{dir:string},execution:{files:{command:string[]}[]}}}).history;
     const { correction, execution } = record();
     assertStopped(stopped, "verification-technical");
-    assert.deepEqual(roles(), ["verify","compare","verify"]);
+    assert.deepEqual(roles().filter(role => role !== "implement"), ["verify","compare","verify"]);
     writeFileSync(bun, script);
     if (fault !== "no cases") {
       const file = join(correction.dir, path);
@@ -978,7 +996,7 @@ test("a later clean comparison must address the rejected comparison's unresolved
   const stop = assertStopped(resume(), "verification-conflict");
   assert.ok(String(stop.detail).includes(issue.example));
   assert.ok(readFileSync(join(f.logs, "compare-1-stdin"), "utf8").includes(issue.example));
-  assert.ok(!roles().includes("implement"));
+  assert.ok(!roles().some(role => ["self", "independent", "continue"].includes(role)));
 });
 
 for (const point of ["before review", "after review", "completion"]) {
@@ -1024,7 +1042,9 @@ test("a refused draft retains valid evidence and test bytes for a reasoned recov
     assert.ok(prompt.includes(pending.example));
     assert.doesNotMatch(prompt, /product\.ts/);
   }
-  assert.deepEqual(roles().slice(0, 6), ["verify", "verify", "compare", "verify", "compare", "implement"]);
+  const calls = roles().slice(0, 6);
+  assert.equal(calls.filter(role => role === "implement").length, 1);
+  assert.deepEqual(calls.filter(role => role !== "implement"), ["verify", "verify", "compare", "verify", "compare"]);
 });
 
 test("a recovery cannot replace tests from a refused draft", () => {
@@ -1095,6 +1115,7 @@ for (const action of ["publish", "ready", "published"] as const) {
 test("drift preserves the rechecked conflict through implementation and a second invalidation", () => {
   const question = finding("question", "accept or reject input 7");
   const { f, start, resume, worktree } = setup({
+    implement: [IMPLEMENTED, IMPLEMENTED],
     verify: [
       { reply: draft("v", "", [question]) },
       { reply: draft("v2", "", [question]) },
@@ -1143,6 +1164,7 @@ for (const legacy of [true, false]) {
 test("direct agreement after scoping preserves the original and corrected verification directories", () => {
   const change = finding("change", "change the limit");
   const { f, start, worktree } = setup({
+    implement: [IMPLEMENTED, IMPLEMENTED],
     verify: [
       { reply: draft("v", "", [change]) },
       { reply: draft("v2", "", [change]) },
@@ -1182,7 +1204,7 @@ for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
     const bun = join(f.bin, "bun");
     if (mode !== "pass" && mode !== "load") {
       const action = mode === "skip" ? "export HIDE=1" : mode === "missing" ? "set -- test ./implementation.test.ts \"$3\" \"$4\"" : "export DUPLICATE=1";
-      writeFileSync(bun, readFileSync(bun, "utf8").replace("exec ", 'if [ -f "$LOGS/implement-0-stdin" ] && [ "$2" = ./limit.test.ts ]; then ' + action + '; fi\nexec '));
+      writeFileSync(bun, readFileSync(bun, "utf8").replace("exec ", 'if [ -f .git/implementation.patch ] && [ "$2" = ./limit.test.ts ]; then ' + action + '; fi\nexec '));
     }
     const result = resume();
     if (mode === "pass") {
@@ -1251,7 +1273,10 @@ test("a joined assertion returns to implementation even without a project check 
   });
   assertSucceeded(start());
   assert.equal(read("limit.test.ts"), boundary);
-  assert.deepEqual(roles().slice(0, 4), ["verify", "compare", "implement", "continue"]);
+  const calls = roles().slice(0, 4);
+  assert.equal(calls.filter(role => role === "implement").length, 1);
+  assert.equal(calls.at(-1), "continue");
+  assert.deepEqual(calls.filter(role => role !== "implement"), ["verify", "compare", "continue"]);
   assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
   assert.equal(launchRecord(worktree).checks, undefined);
 });
@@ -1535,12 +1560,12 @@ for (const mode of ["delete", "rename", "skip", "drop", "swap", "noop", "failing
     assertStopped(start(),"verification-technical");
     if (suite) {
       const bun = join(f.bin,"bun");
-      writeFileSync(bun,readFileSync(bun,"utf8").replace("exec ", 'if [ -f "$LOGS/implement-0-stdin" ]; then export HIDE=1; fi\nexec '));
+      writeFileSync(bun,readFileSync(bun,"utf8").replace("exec ", 'if [ -f .git/implementation.patch ]; then export HIDE=1; fi\nexec '));
     }
     const result = resume();
     if (mode === "alias") {
       assert.match(String(assertStopped(result,"verification-failed").detail), /Duplicate correction destination.*keep/s);
-      assert.ok(!roles().includes("implement"));
+      assert.ok(!roles().some(role => ["self", "independent", "continue"].includes(role)));
     } else if (["delete","rename","keep","merge"].includes(mode)) assertSucceeded(result);
     else {
       const stop = assertStopped(result,"verification-technical");
@@ -1589,5 +1614,5 @@ test("terminal correction evidence survives resume beside an expected regression
   const previous = copies();
   assert.equal(assertStopped(resume(),"verification-failed").detail,first.detail);
   assert.deepEqual(copies(),previous);
-  assert.deepEqual(roles(),["verify","compare","verify"]);
+  assert.deepEqual(roles().filter(role => role !== "implement"),["verify","compare","verify"]);
 });

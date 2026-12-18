@@ -1,13 +1,32 @@
 /// <reference types="node" />
-import { type SpawnSyncReturns } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { hash, randomUUID } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDraftOf, viewIssue, type ViewedIssue } from "../../_lib/issue.ts";
-import { BRANCH_NAME, fixAccess, nonEmpty, objectOf, oneLine, outputOf, repositoryInfoOf, runQuiet } from "../../_lib/repository.ts";
+import { runnerOf, BRANCH_NAME, fixAccess, nonEmpty, objectOf, oneLine, outputOf, repositoryInfoOf, runQuiet } from "../../_lib/repository.ts";
 export { nonEmpty, objectOf, oneLine, outputOf, parseObject, REMOTE, remoteProblem, runQuiet } from "../../_lib/repository.ts";
 import { type GateLocation, gateLocation, LAUNCH_FILE, readJson } from "../../_lib/gate_record.ts";
 import { type Holding } from "./holders.ts";
+
+export const runShown = (file: string, args: string[], cwd: string): SpawnSyncReturns<Buffer> =>
+  spawnSync(file, args, { cwd, stdio: ["ignore", 2, 2] });
+
+export const exitOf = (run: SpawnSyncReturns<Buffer>): string =>
+  `exited ${run.status ?? run.error?.message ?? run.signal}; its output is on stderr`;
+
+export const fetchSubmodules = (worktree: string): string | null => {
+  if (!existsSync(join(worktree, ".gitmodules"))) return null;
+  const run = runShown("git", ["submodule", "update", "--init", "--recursive"], worktree);
+  return run.status === 0 ? null : `git submodule update --init --recursive ${exitOf(run)}`;
+};
+
+export const installDependencies = (worktree: string): string | null => {
+  const runner = runnerOf(worktree);
+  if (runner === null) return null;
+  const run = runShown(runner.file, runner.install, worktree);
+  return run.status === 0 ? null : `${[runner.file, ...runner.install].join(" ")} ${exitOf(run)}`;
+};
 
 const DIGEST = /^[0-9a-f]{64}$/;
 
@@ -124,6 +143,45 @@ export const invalidatedVerificationDirs = (stored: Record<string, unknown>) => 
   return dirs;
 };
 
+export const matchingIntegration = (value: unknown, stored: Record<string, unknown>, session: unknown) => {
+  const receipt = objectOf(value);
+  const verification = objectOf(stored.verification);
+  return receipt && receipt.generation === stored.agreement_generation && receipt.seal === verification?.seal &&
+    receipt.base === verification?.base && receipt.session === session && nonEmpty(receipt.tree) && nonEmpty(receipt.base) &&
+    nonEmpty(receipt.dir) && JSON.stringify(readJson(join(receipt.dir, ".git", "integration.json"), null)) === JSON.stringify(receipt)
+    ? receipt : null;
+};
+
+export const appliedImplementation = (stored: Record<string, unknown>) => {
+  const work = objectOf(stored.implement);
+  const joined = matchingIntegration(stored.integration, stored, work?.session_id);
+  if (joined) return { tree: joined.tree, base: joined.base };
+  const tree = stored.delivered_implementation ?? work?.partial;
+  return tree ? { tree, base: work?.base ?? objectOf(stored.verification)?.base } :
+    { tree: stored.previous_implementation, base: stored.previous_implementation_base };
+};
+
+export const invalidateWork = (stored: Record<string, unknown>, reason: "agreement" | "base", verification: unknown) => {
+  const prior = objectOf(stored.verification);
+  const unfinished = implementStateOf(stored) !== "finished";
+  const applied = appliedImplementation(stored);
+  const history = {
+    reason, base: prior?.base ?? stored.base, issue_digest: stored.issue_digest,
+    agreement_generation: stored.agreement_generation, implement: stored.implement,
+    verification: prior, integration: stored.integration,
+  };
+  return {
+    verification, invalidated_verification_dirs: invalidatedVerificationDirs(stored),
+    invalidated_work: [...listOf(stored, "invalidated_work"), history],
+    agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
+    previous_implementation: applied.tree,
+    previous_implementation_base: applied.base,
+    ...(unfinished ? {
+      implement: undefined, pending_implementation: undefined, delivered_implementation: undefined,
+    } : {}),
+  };
+};
+
 export type DesignInspection = { closedByMerge: () => boolean };
 
 export const agreedIssueOf = ({ issue, repository, issue_digest, base }: Launch, worktree: string, purpose?: "start" | "inspect" | DesignInspection): { found: ViewedIssue } | Problem => {
@@ -139,11 +197,9 @@ export const agreedIssueOf = ({ issue, repository, issue_digest, base }: Launch,
       const { stored, launchPath } = prepared;
       const record = objectOf(stored.verification);
       dirs = invalidatedVerificationDirs(stored);
-      if (record?.history || record?.patch || record?.rejectedDrafts) {
+      if (record && !record.invalidated_digest) {
         writeLaunch(launchPath, {
-          ...stored, agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
-          invalidated_verification_dirs: dirs,
-          verification: { base, invalidated_digest: issue_digest },
+          ...stored, ...invalidateWork(stored, "agreement", { base, invalidated_digest: issue_digest }),
         });
       }
     }
@@ -290,7 +346,7 @@ type ImplementState = "none" | "unfinished" | "finished";
 export const implementStateOf = (stored: Record<string, unknown>): ImplementState => {
   const record = objectOf(stored.implement);
   if (!nonEmpty(record?.session_id)) return "none";
-  return typeof record?.at === "string" ? "finished" : "unfinished";
+  return typeof record?.at === "string" && !stored.pending_implementation ? "finished" : "unfinished";
 };
 
 export const finishedSessionOf = (stored: Record<string, unknown>): string | null =>

@@ -14,7 +14,7 @@ import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts"
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
-import { type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
+import { appliedImplementation, fetchSubmodules, installDependencies, type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { approved, attempted, applyTrial, candidates, disagreement, trialRoute, sealedTrial, touchesTargets, type Trial } from "./improvements.ts";
 import { optionalRepairPrompt, trialPrompt, trialSchema, publicationSchema, publicationPrompt, evaluationPrompt, evaluationSchema, capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkRecordProblem, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
@@ -238,13 +238,37 @@ const comparisonOf = async ({ gate, stored, launch }: Prepared, tree: string | n
   return Array.isArray(paths) ? { test_comparison: await compareTests(gate.root, launch.base, tree, paths.filter(nonEmpty)) } : {};
 };
 
+const restorable = ({ gate: { root }, launch, stored }: Prepared, current: string) => {
+  const { tree, base } = appliedImplementation(stored);
+  const clean = git(["rev-parse", launch.base + "^{tree}"], root);
+  if (!tree || base === launch.base) return current === (tree ?? clean);
+  if (!nonEmpty(tree) || !nonEmpty(base)) return false;
+  if (current === clean) return true;
+  const changes = (from: string, to: string) =>
+    git(["diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", from, to, "--"], root);
+  const expected = changes(base, tree);
+  return expected !== null && changes(launch.base, current) === expected;
+};
+
+const restoreImplementation = (prepared: Prepared, tree: string) => {
+  const { root } = prepared.gate;
+  const current = treeHash(root);
+  return current && (current === tree || (restorable(prepared, current) && applyImplementation(root, current, tree)));
+};
+
+const applyImplementation = (root: string, current: string, tree: string) => {
+  const patch = git(["diff", "--binary", "--no-renames", current, tree], root);
+  return !!patch && git(["apply", "-"], root, process.env, patch + "\n") !== null && treeHash(root) === tree;
+};
+
 export const implement = async (given: WorktreeCall): Promise<Result> => {
   const { worktree, fresh } = given;
   const stop = stopped.bind(null, "implement");
 
   const prepared = preparedAt(worktree);
   if (prepared === null) return stop(notPrepared(worktree));
-  const { gate, launchPath, stored, launch } = prepared;
+  const { gate, launchPath, launch } = prepared;
+  let { stored } = prepared;
   const provider = fresh ? chosenProviderOf(given.provider) : providerOf(given, stored);
   if (typeof provider !== "string") return stop(provider);
   const call: ChildCall = { ...given, provider };
@@ -253,8 +277,47 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   const issueText = agreedTextOf(launch, worktree, "start");
   if ("reason" in issueText) return stop(issueText);
 
-  const verification = await verifyBeforeWork(prepared, call, issueText.body);
-  if (verification) return stop(verification);
+  const parallel = stored.verification !== undefined;
+  if (parallel && objectOf(stored.verification)?.base !== launch.base)
+    return stop({ reason: "verification-failed", detail: "Confirm the agreement against the new base before starting." });
+  if (parallel && fresh) {
+    if (!currentHandoff(prepared)) return stop({ reason: "verification-failed", detail: "Stale implementation handoff." });
+    const current = treeHash(gate.root);
+    if (!current || !restorable(prepared, current))
+      return stop({ reason: "verification-failed", detail: "Cannot restore implementation over external changes." });
+    const applied = appliedImplementation(stored);
+    const { recorded_runs, publications, agreement_generation, verification, invalidated_verification_dirs,
+      invalidated_work, thread_usage } = stored;
+    writeLaunch(join(gate.dir, "before-fresh-" + randomUUID() + ".json"), stored);
+    stored = prepared.stored = {
+      ...launch, provider, recorded_runs, publications, agreement_generation, verification,
+      invalidated_verification_dirs, invalidated_work, thread_usage,
+      previous_implementation: applied.tree,
+      previous_implementation_base: applied.base,
+    };
+    writeLaunch(launchPath, stored);
+  }
+  const earlierWork = objectOf(stored.implement);
+  const directory = parallel ? !fresh && nonEmpty(earlierWork?.dir) ? earlierWork.dir : join(gate.dir, "implementation-" + randomUUID()) : worktree;
+  if (parallel && !fresh && earlierWork?.dir &&
+      (dirname(directory) !== gate.dir || !existsSync(directory) || git(["rev-parse", "--show-toplevel"], directory) !== directory))
+    return stop({ reason: "verification-failed", detail: "Cannot resume the saved implementation directory." });
+  if (parallel && !existsSync(directory)) {
+    if (git(["worktree", "add", "--detach", directory, launch.base], worktree) === null)
+      return stop({ reason: "child-failed", detail: "Cannot isolate implementation." });
+    const submodule = fetchSubmodules(directory);
+    if (submodule) return stop({ reason: "submodule-failed", detail: submodule });
+    const install = installDependencies(directory);
+    if (install) return stop({ reason: "install-failed", detail: install });
+  }
+  const worker = { ...call, worktree: directory };
+  const saveWork = (record: Record<string, unknown>, pending?: unknown) => {
+    const current = currentHandoff(prepared);
+    if (!current) return false;
+    Object.assign(stored, current, { provider, implement: record, pending_implementation: pending });
+    writeLaunch(launchPath, stored);
+    return true;
+  };
 
   const startNew = async (): Promise<ImplementChild> => {
     const { recorded_runs, publications, invalidated_verification_dirs } = stored;
@@ -262,22 +325,23 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const recordOn = (session_id?: string) => ({ ...launch, agreement_generation: stored.agreement_generation, verification: stored.verification, invalidated_verification_dirs, recorded_runs, publications, provider, implement: { session_id, ...started } });
     const sessionId = provider === "claude" ? randomUUID() : undefined;
     const base = recordOn(sessionId);
-    writeLaunch(launchPath, base);
-    const onSession = sessionId === undefined ? (id: string) => writeLaunch(launchPath, recordOn(id)) : undefined;
-    const prompt = promptFor(launch.issue, launch.repository, issueText) + reservedTests(stored);
-    const outcome = await runChild(provider, { ...implementingRun(call), prompt, sessionId, onSession }, launchPath, { action: "implement", round: 1 });
+    const startedSession = (id?: string) => parallel ? saveWork({ ...started, session_id: id, dir: directory, base: launch.base }) : writeLaunch(launchPath, recordOn(id));
+    startedSession(sessionId);
+    const onSession = sessionId === undefined ? startedSession : undefined;
+    const prompt = promptFor(launch.issue, launch.repository, issueText) + (parallel ? "\nIndependent verification runs concurrently. Run the agreed implementation checks here before submitting. Prefer new test files and explain edits to existing tests." : "");
+    const outcome = await runChild(provider, { ...implementingRun(worker), prompt, sessionId, onSession }, launchPath, { action: "implement", round: 1 });
     return { outcome, resumed: false, issueDigest: launch.issue_digest, base, baseline: NO_USAGE };
   };
   const resume = async (): Promise<ImplementChild> => {
     const earlier = objectOf(stored.implement) ?? {};
     const prompt = resumePrompt(launch.issue, launch.repository, issueText, launch.base) + reservedTests(stored);
     const baseline = baselineOf(stored, earlier.session_id);
-    const outcome = await resumeImplementing(call, prompt, earlier.session_id as string, launchPath, { action: "implement", round: 1 });
+    const outcome = await resumeImplementing(worker, prompt, earlier.session_id as string, launchPath, { action: "implement", round: 1 });
     return noSessionOf(outcome, earlier.session_id as string) ? startNew() : { outcome, resumed: true, issueDigest: earlier.issue_digest, base: stored, baseline };
   };
   const complete = async () => {
     const earlier = objectOf(stored.implement);
-    const pending = objectOf(earlier?.pending);
+    const pending = objectOf(stored.pending_implementation ?? earlier?.pending);
     if (!fresh && pending && earlier?.agreement_generation === stored.agreement_generation && earlier?.issue_digest === launch.issue_digest && nonEmpty(pending.session_id) && pending.session_id === earlier.session_id) {
       return { base: stored, resumed: true, issueDigest: earlier.issue_digest, reply: pending };
     }
@@ -285,16 +349,39 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const replied = sessionReplyOf(child.outcome);
     if (typeof replied === "string") return replied;
     const reply = sinceBaseline(provider, replied, child.baseline);
-    if (stored.verification) {
-      writeLaunch(launchPath, { ...child.base, ...latestThreadUsage(launchPath), implement: {
-        ...objectOf(child.base.implement), agreement_generation: stored.agreement_generation, session_id: reply.session_id, pending: reply,
-      } });
+    if (parallel) {
+      const tree = treeHash(directory);
+      if (!tree || !saveWork({
+        dir: directory, base: launch.base, session_id: reply.session_id, tree, partial: earlierWork?.partial,
+        issue_digest: launch.issue_digest, agreement_generation: stored.agreement_generation,
+        reply: reply.result, ...recordedUsageOf(provider, reply), at: new Date().toISOString(),
+      }, reply)) return "Stale implementation or unreadable tree.";
     }
     return { ...child, reply };
   };
-  const child = await complete();
+  const [child, verification] = await Promise.all([
+    complete(), verify(prepared, issueText.body, verificationTurn(prepared, call)),
+  ]);
+  if (parallel && !currentHandoff(prepared)) return stop(verification ?? { reason: "verification-failed", detail: "Stale implementation handoff." });
+  const submitted = parallel ? treeHash(directory) : null;
+  if (parallel && typeof child !== "string" && submitted !== objectOf(stored.implement)?.tree)
+    return stop({ reason: "verification-failed", detail: "Submitted implementation changed in " + directory });
+  if (parallel && !stored.delivered_implementation) {
+    const tree = submitted;
+    if (!tree || !restoreImplementation(prepared, tree))
+      return stop({ reason: "verification-failed", detail: "Cannot restore implementation from " + directory });
+    if (typeof child === "string") saveWork({ ...objectOf(stored.implement), partial: tree });
+    else {
+      stored.delivered_implementation = tree;
+      writeLaunch(launchPath, stored);
+    }
+  }
+  const drift = parallel && issueChange(launch, worktree);
+  if (drift) return stop(drift);
+  if (verification) return stop(verification);
   if (typeof child === "string") return stop({ reason: "child-failed", detail: child });
   const { reply } = child;
+  if (parallel) child.base = stored;
   const conflict = await integrate(prepared, reply.session_id, call);
   if (conflict) return stop(conflict);
 
@@ -310,7 +397,9 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     ...recordedUsageOf(provider, reply),
     at: new Date().toISOString(),
   };
-  writeLaunch(launchPath, { ...child.base, ...await comparisonOf(prepared, tree), ...checks, ...latestThreadUsage(launchPath), implement: finished });
+  const comparison = await comparisonOf(prepared, tree);
+  if (parallel && !currentHandoff(prepared)) return stop({ reason: "verification-failed", detail: "Handoff changed during implementation checks." });
+  writeLaunch(launchPath, { ...child.base, ...comparison, ...checks, ...latestThreadUsage(launchPath), implement: parallel && stored.pending_implementation ? stored.implement : finished, pending_implementation: undefined, delivered_implementation: undefined, previous_implementation: undefined, previous_implementation_base: undefined });
   const shown = { session_id: reply.session_id, tree, ...shownOf(provider, reply), ...(child.resumed ? { resumed: true } : {}) };
   if (unsettled !== null) return stop(unsettled, shown);
   return { action: "implement", ok: true, ...shown };

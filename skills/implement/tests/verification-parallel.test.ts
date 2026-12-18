@@ -1,0 +1,578 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { preparedAt } from "../scripts/launch-state.ts";
+import { verify } from "../scripts/verification.ts";
+import {
+  assertSucceeded, commitToBase, moveBaseToParent, CLEAN_REVIEWS, fakeGh, fakeRounds, fixture, git, IMPLEMENTED,
+  ISSUE_REPLY, launchRecord, roundCalls, run, sampleTest, useLaunchFixture, worktreeOf,
+  type Script,
+} from "./_launch-fixture.ts";
+
+useLaunchFixture();
+
+function launch(script: Script = {}) {
+  const f = fixture();
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS, ...script });
+  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const root = worktreeOf(f);
+  const roles = () => roundCalls(f).map(call => call.role);
+  const start = () => run(f, (plan.next as { args: string[] }).args);
+  return { f, root, roles, start };
+}
+
+function blockWorker(f: ReturnType<typeof fixture>, waiting: string) {
+  const child = join(f.bin, "claude");
+  const signal = waiting === "implement" ? "compare" : "implement";
+  const marker = join(f.logs, "released");
+  const hook = `
+if (role === "verify" || role === "implement") {
+  fs.writeFileSync(logs + "/" + role + "-cwd", process.cwd());
+  fs.writeFileSync(logs + "/" + role + "-head", require("node:child_process").execFileSync("git", ["rev-parse","HEAD"]));
+}
+if (role === "${waiting}") {
+  const end = Date.now() + 5000;
+  while (!fs.existsSync(logs + "/${signal}-done") && Date.now() < end) Bun.sleepSync(25);
+  if (fs.existsSync(logs + "/${signal}-done")) fs.writeFileSync(logs + "/released", role);
+}
+`;
+  const stub = readFileSync(child, "utf8");
+  assert.ok(stub.includes("const role = roleOf();") && stub.includes("process.exit(turn.exit || 0);"));
+  writeFileSync(child, stub.replace("const role = roleOf();", prefix => prefix + hook)
+    .replace("process.exit(turn.exit || 0);", end => 'fs.writeFileSync(logs + "/" + role + "-done", role);\n' + end));
+  return marker;
+}
+
+for (const waiting of ["implement", "verify"]) {
+  test(`while ${waiting} waits the other side can finish and both reach review once`, { timeout: 60000 }, () => {
+    const { f, root, start, roles } = launch({
+      implement: [{ ...IMPLEMENTED, reply: { session_id: "s-1", result: "finished-private-answer" } }],
+    });
+    const marker = blockWorker(f, waiting);
+    const outcome = start();
+    assertSucceeded(outcome);
+    const log = (name: string) => readFileSync(join(f.logs, name), "utf8").trim();
+    assert.notEqual(log("verify-cwd"), log("implement-cwd"));
+    for (const side of ["verify", "implement"]) assert.equal(log(side + "-head"), launchRecord(root).base);
+    assert.doesNotMatch(log("verify-0-stdin"), /implement 0|finished-private-answer/);
+    assert.equal(readFileSync(join(root, "result.test.ts"), "utf8"), sampleTest("verify 0"));
+    assert.equal(readFileSync(join(root, "CHANGE.md"), "utf8"), "implement 0\n");
+    assert.equal(git(root, "status", "--porcelain"), "");
+    assert.deepEqual(roles().sort(), ["compare", "implement", "independent", "self", "verify"]);
+    assert.ok(existsSync(marker), `the other worker did not finish while ${waiting} was waiting`);
+  });
+}
+
+test("verification interruption retains the completed implementation across resume", { timeout: 60000 }, () => {
+  const files = { "result.test.ts": sampleTest("retry") };
+  const reply = { session_id: "retry", result: JSON.stringify({ expected: "observable outcome", findings: [] }) };
+  const { f, root, roles, start } = launch({ verify: [{ exit: 1 }, { files, reply }] });
+  blockWorker(f, "verify");
+  assert.notEqual(start().status, 0);
+  assert.deepEqual(roles().sort(), ["implement", "verify"]);
+  const change = () => readFileSync(join(root, "CHANGE.md"), "utf8");
+  assert.equal(change(), "implement 0\n");
+  assertSucceeded(run(f, ["resume", root]));
+  assert.deepEqual(roles().sort(), ["compare", "implement", "independent", "self", "verify", "verify"]);
+  assert.equal(change(), "implement 0\n");
+  assert.equal(readFileSync(join(root, "result.test.ts"), "utf8"), files["result.test.ts"]);
+});
+
+for (const drift of ["A to B to A", "base only"]) {
+  test(`late verification after ${drift} cannot replace current state`, { timeout: 60000 }, async () => {
+    const f = fixture();
+    commitToBase(f, { "version.txt": "second" });
+    const interrupt = (body: string) => {
+      fakeGh(f, { ...ISSUE_REPLY, body });
+      const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+      return run(f, (plan.next as { args: string[] }).args);
+    };
+    fakeRounds(f, { verify: [{ exit: 1 }, { exit: 1 }, { exit: 1 }], implement: [IMPLEMENTED] });
+    const body = ISSUE_REPLY.body;
+    assert.notEqual(interrupt(body).status, 0);
+    const root = worktreeOf(f);
+    const old = preparedAt(root)!;
+    let snapshot: Record<string, unknown> | undefined;
+    let submitted = false;
+    await verify(old, body, async dir => {
+      if (submitted) return "late assessment";
+      submitted = true;
+      writeFileSync(join(dir, "obsolete.test.ts"), sampleTest("obsolete"));
+      if (drift === "base only") {
+        moveBaseToParent(f);
+        assert.notEqual(preparedAt(root)!.launch.base, old.launch.base);
+      } else {
+        assert.notEqual(interrupt(body + " changed").status, 0);
+        assert.notEqual(interrupt(body).status, 0);
+        assert.equal(roundCalls(f).filter(call => call.role === "verify").length, 3);
+      }
+      if (drift !== "base only") {
+        let drafted = false;
+        await verify(preparedAt(root)!, body, async current => {
+          if (drafted) return "comparison pending";
+          drafted = true;
+          writeFileSync(join(current, "current.test.ts"), sampleTest("current"));
+          return { session_id: "current", result: JSON.stringify({ expected: "current", findings: [] }) };
+        });
+      }
+      snapshot = launchRecord(root);
+      if (drift !== "base only") assert.match(JSON.stringify(snapshot.verification), /current\.test\.ts/);
+      return { session_id: "obsolete", result: JSON.stringify({ expected: "obsolete", findings: [] }) };
+    });
+    const before = snapshot as Record<string, unknown> | undefined;
+    assert.ok(before);
+    const after = launchRecord(root);
+    assert.equal(after.base, before.base);
+    const active = (record: Record<string, unknown>) => {
+      const result = record.verification as { patch?: string; dir?: string; expected?: string };
+      return [result?.patch, result?.dir, result?.expected];
+    };
+    assert.deepEqual(active(after), active(before));
+  });
+}
+
+test("neither reviewer starts while both edits to the same test await integration", { timeout: 60000 }, () => {
+  const files = { "result.test.ts": sampleTest("implementation") };
+  const { root, start, roles } = launch({ implement: [{ ...IMPLEMENTED, files }] });
+  assert.notEqual(start().status, 0);
+  assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
+  const record = launchRecord(root).verification as { dir: string };
+  assert.equal(readFileSync(join(record.dir, "result.test.ts"), "utf8"), sampleTest("verify 0"));
+  assert.equal(readFileSync(join(root, "result.test.ts"), "utf8"), files["result.test.ts"]);
+});
+
+for (const correct of [true, false]) {
+  test(`same summary, rounds 1,2,4 initially expect stop=${correct}: keep the stopping assertion at integration`, { timeout: 60000 }, () => {
+    const f = fixture();
+    const clause = "同じ合意、同じ行で新たな反例が3巡あれば停止。成功した巡は除外し、連続は問わない。";
+    const body = "## 範囲\n\n- " + clause;
+    fakeGh(f, { ...ISSUE_REPLY, body });
+    commitToBase(f, {
+      "settling.ts": 'export const stops = (rounds: string[]) => rounds.filter(r => r === "fails").length >= 3;\n',
+      "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": "bun test" } }),
+      "bun.lock": '{"lockfileVersion":1,"workspaces":{"":{"name":"example"}},"packages":{}}',
+    });
+    writeFileSync(join(f.bin, "bun"), `#!/bin/sh
+[ "$1" = install ] && exit 0
+exec '${process.execPath}' "$@"
+`, { mode: 0o755 });
+    const path = "gap.test.ts";
+    const source = (stop: boolean) => `import { test, expect } from "bun:test";
+import { stops } from "./settling";
+test("gap", () => expect(stops(["fails","fails","passes","fails"])).toBe(${stop}));
+`;
+    const issue = {
+      kind: correct ? "summary" : "test", clause, example: "1,2,4 stop vs continue",
+      reason: "round 3 is excluded", remaining: correct ? "clarify summary" : "expect true",
+      paths: correct ? [] : [path],
+      targets: correct ? undefined : [{ path, name: "gap", source: source(false) }],
+    };
+    const answer = (session_id: string, result: object) => ({ reply: { session_id, result: JSON.stringify(result) } });
+    fakeRounds(f, {
+      implement: [IMPLEMENTED], ...CLEAN_REVIEWS,
+      verify: [
+        { files: { [path]: source(correct) }, ...answer("author", { expected: "連続する3巡で停止", findings: [] }) },
+        { files: correct ? {} : { [path]: source(true) }, ...answer("revision", { expected: clause, findings: [] }) },
+      ],
+      compare: [
+        answer("comparison", { reason: issue.reason, findings: [issue] }),
+        answer("recheck", { reason: "1,2,4 stop", findings: [] }),
+      ],
+    });
+    const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+    const result = run(f, (plan.next as { args: string[] }).args);
+    const prompt = readFileSync(join(f.logs, "compare-0-stdin"), "utf8");
+    const data = JSON.parse(prompt.trim().split("\n").at(-1)!);
+    assert.equal(data.body, body);
+    assert.ok(data.patch.includes(source(correct).trim().split("\n").at(-1)!));
+    assertSucceeded(result);
+    assert.equal(readFileSync(join(worktreeOf(f), path), "utf8"), source(true));
+  });
+}
+
+const response = (session_id: string, result: object) => ({ session_id, result: JSON.stringify(result) });
+const accepted = (id: string) => response(id, { expected: "10 is accepted", findings: [] });
+const assessment = (id: string, findings: object[] = []) => ({
+  reply: response(id, { reason: "compared assertion with the issue", findings }),
+});
+const clarification = {
+  kind: "summary", clause: "10 is accepted", example: "inclusive vs exclusive",
+  reason: "the assertion includes ten", remaining: "clarify inclusive", paths: [],
+};
+const readLog = (f: ReturnType<typeof fixture>, name: string) => readFileSync(join(f.logs, name), "utf8");
+const observe = (f: ReturnType<typeof fixture>, code: string) => {
+  const path = join(f.bin, "claude");
+  const before = "if (turn.reply !== undefined)";
+  const stub = readFileSync(path, "utf8");
+  assert.ok(stub.includes(before));
+  writeFileSync(path, stub.replace(before, () => code + "\n" + before));
+};
+const planFor = (f: ReturnType<typeof fixture>) => {
+  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  return (plan.next as { args: string[] }).args;
+};
+
+test("verification retry and summary reconsideration remain isolated from completed implementation", () => {
+  const files = { "ten.test.ts": 'import { test, expect } from "bun:test"; test("ten", () => expect(10 <= 10).toBe(true));' };
+  const { f, root, start } = launch({
+    implement: [{ files: { "private.ts": "export const delta = 'patch-secret';" },
+      reply: { session_id: "private", result: "plan-secret reading-secret" } }],
+    verify: [{ exit: 1 }, { files, reply: accepted("draft") }, { reply: accepted("revision") }],
+    compare: [assessment("first", [clarification]), assessment("second")],
+  });
+  blockWorker(f, "verify");
+  observe(f, `
+if (role === "verify" || role === "compare") {
+  const tree = require("node:child_process").execFileSync("git", ["status", "--porcelain"]).toString();
+  fs.writeFileSync(logs + "/" + role + index, JSON.stringify([args, stdin, tree, fs.existsSync("private.ts")]));
+}
+`);
+  assert.notEqual(start().status, 0);
+  assertSucceeded(run(f, ["resume", root]));
+  for (const name of ["verify0", "verify1", "verify2", "compare0"]) {
+    const record = readLog(f, name);
+    assert.doesNotMatch(record, /plan-secret|reading-secret|patch-secret|private\.ts/);
+    assert.equal(JSON.parse(record)[3], false);
+  }
+  assert.match(readFileSync(join(root, "private.ts"), "utf8"), /patch-secret/);
+  assert.equal(roundCalls(f).filter(call => call.role === "implement").length, 1);
+  assert.ok(roundCalls(f).findIndex(call => call.role === "implement") < roundCalls(f).findLastIndex(call => call.role === "verify"));
+  assert.ok(existsSync(join(f.logs, "released")));
+});
+
+test("equal rules remain a question after exchange without a patch and on resume", () => {
+  const f = fixture();
+  const body = "## 範囲\n\n- Accept input 7.\n- Reject input 7.";
+  fakeGh(f, { ...ISSUE_REPLY, body });
+  const question = { kind: "question", clause: body, example: "accept or reject input 7",
+    reason: "equal priority", remaining: "choose one outcome", paths: [] };
+  fakeRounds(f, {
+    implement: [IMPLEMENTED], ...CLEAN_REVIEWS,
+    verify: ["first", "second"].map(id => ({ reply: response(id, { expected: "", findings: [question] }) })),
+    compare: [assessment("c1", [question]), assessment("c2", [question])],
+  });
+  const args = planFor(f);
+  const root = worktreeOf(f);
+  for (const request of [args, ["resume", root]]) {
+    const result = run(f, request);
+    assert.notEqual(result.status, 0);
+    const stop = (launchRecord(root).verification as { stop: { reason: string; detail: string; next: {action: string} } }).stop;
+    assert.equal(stop.reason, "verification-conflict");
+    assert.equal(stop.next.action, "ask");
+    assert.match(stop.detail, /accept or reject input 7/);
+    assert.deepEqual(roundCalls(f).map(call => call.role).filter(role => role !== "implement"),
+      ["verify", "compare", "verify", "compare"]);
+  }
+  for (const name of ["compare-0-stdin", "verify-1-stdin", "compare-1-stdin"]) {
+    const input = readLog(f, name);
+    assert.match(input, /Accept input 7/);
+    assert.match(input, /Reject input 7/);
+  }
+});
+
+test("unread agreement, interrupted verification and blocked integration resume different work", () => {
+  const unread = launch();
+  fakeGh(unread.f, null);
+  assert.notEqual(unread.start().status, 0);
+  assert.deepEqual(unread.roles(), []);
+  const initial = existsSync(unread.root) ? launchRecord(unread.root) : undefined;
+  fakeGh(unread.f, ISSUE_REPLY);
+  assertSucceeded(initial ? run(unread.f, ["resume", unread.root]) : unread.start());
+  assert.deepEqual(unread.roles().sort(), ["compare", "implement", "independent", "self", "verify"]);
+
+  const files = { "result.test.ts": sampleTest("retry") };
+  const interrupted = launch({ verify: [{ exit: 1 }, { files, reply: accepted("retry") }] });
+  assert.notEqual(interrupted.start().status, 0);
+  const pending = launchRecord(interrupted.root);
+  assert.notDeepEqual(pending.verification, initial?.verification);
+  assertSucceeded(run(interrupted.f, ["resume", interrupted.root]));
+  assert.deepEqual(interrupted.roles().sort(), ["compare", "implement", "independent", "self", "verify", "verify"]);
+
+  const blocked = launch({ implement: [{ ...IMPLEMENTED, files }] });
+  assert.notEqual(blocked.start().status, 0);
+  const conflict = launchRecord(blocked.root);
+  assert.match(JSON.stringify(conflict.verification), /verify 0/);
+  assert.notDeepEqual(conflict.verification, pending.verification);
+  assert.notEqual(run(blocked.f, ["resume", blocked.root]).status, 0);
+  assert.deepEqual(blocked.roles().sort(), ["compare", "implement", "verify"]);
+});
+
+const roundsBody = "## 範囲\n\n- Stop after three failures in the same agreement, ignoring successful rounds.";
+const stopCode = 'export const stops = (rounds: boolean[]) => rounds.filter(Boolean).length >= 3;\n';
+const gap = (stop: boolean) => 'import { test, expect } from "bun:test";\nimport { stops } from "./settling";\n' +
+  'test("gap", () => expect(stops([true,true,false,true])).toBe(' + stop + '));\n';
+const roundsFixture = () => {
+  const f = fixture();
+  fakeGh(f, { ...ISSUE_REPLY, body: roundsBody });
+  commitToBase(f, {
+    "settling.ts": stopCode,
+    "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": "bun test" } }),
+    "bun.lock": '{"lockfileVersion":1,"workspaces":{"":{"name":"example"}},"packages":{}}',
+  });
+  writeFileSync(join(f.bin, "bun"), '#!/bin/sh\n[ "$1" = install ] && exit 0\nexec "' + process.execPath + '" "$@"\n', { mode: 0o755 });
+  return f;
+};
+
+for (const bothWrong of [false, true]) {
+  test("rounds 1,2,4 with identical summary and shared mistake=" + bothWrong, () => {
+    const f = roundsFixture();
+    const path = "gap.test.ts";
+    const issue = {
+      kind: bothWrong ? "test" : "summary", clause: roundsBody, example: "1,2,4 stop vs continue",
+      reason: "exclude the third round", remaining: bothWrong ? "assert true" : "clarify the summary",
+      paths: bothWrong ? [path] : [],
+      targets: bothWrong ? [{ path, name: "gap", suite: "", source: "toBe(false)" }] : undefined,
+    };
+    fakeRounds(f, {
+      ...CLEAN_REVIEWS,
+      implement: [bothWrong ? { ...IMPLEMENTED, files: { "settling.ts": "export const stops = () => false;\n" } } : IMPLEMENTED],
+      verify: [
+        { files: { [path]: gap(!bothWrong) }, reply: response("v", { expected: "three consecutive failures", findings: [] }) },
+        { files: bothWrong ? { [path]: gap(true) } : {}, reply: response("revision", { expected: roundsBody, findings: [] }) },
+      ],
+      compare: [assessment("first", [issue]), assessment("second")],
+      continue: [{ exit: 1 }],
+    });
+    observe(f, 'if (role === "compare" && fs.existsSync("gap.test.ts")) fs.writeFileSync(logs + "/seen-" + index, fs.readFileSync("gap.test.ts"));');
+    const result = run(f, planFor(f));
+    const input = JSON.parse(readLog(f, "compare-0-stdin").trim().split("\n").at(-1)!);
+    assert.equal(input.body, roundsBody);
+    assert.ok(input.patch.includes(gap(!bothWrong).trim().split("\n").at(-1)!));
+    const root = worktreeOf(f);
+    const roles = roundCalls(f).map(call => call.role);
+    if (bothWrong) {
+      assert.notEqual(result.status, 0);
+      assert.ok(roles.includes("continue"));
+      assert.ok(!roles.includes("self") && !roles.includes("independent"));
+      assert.match(readFileSync(join(root, "settling.ts"), "utf8"), /false/);
+    } else {
+      assertSucceeded(result);
+      const sequence = roles.filter(role => role === "verify" || role === "compare");
+      assert.equal(sequence[0], "verify");
+      assert.equal(sequence[1], "compare");
+      assert.ok(sequence.every((role, i) => role !== "compare" || sequence[i - 1] === "verify"));
+      for (let i = 0; i < sequence.filter(role => role === "compare").length; i++) {
+        assert.equal(readLog(f, "seen-" + i), gap(true));
+      }
+    }
+    assert.equal(readFileSync(join(root, path), "utf8"), gap(true));
+  });
+}
+
+for (const waiting of ["implement", "verify"]) {
+  test("independent preflight, saved histories and checked review while waiting for " + waiting, () => {
+    const f = roundsFixture();
+    const joined = join(f.logs, "joined");
+    const testSource = gap(true) + 'if (require("node:fs").existsSync("CHANGE.md")) require("node:fs").writeFileSync(' +
+      JSON.stringify(joined) + ', String(stops([true,true,false,true])));\n';
+    fakeRounds(f, {
+      ...CLEAN_REVIEWS, implement: [IMPLEMENTED],
+      verify: [{ files: { "gap.test.ts": testSource }, reply: response("author", { expected: "stop", findings: [] }) }],
+    });
+    const args = planFor(f);
+    const root = worktreeOf(f);
+    const marker = blockWorker(f, waiting);
+    observe(f, `
+const exec = require("node:child_process");
+if (role === "verify" || role === "implement") {
+  const gitDir = fs.readFileSync(${JSON.stringify(join(root, ".git"))}, "utf8").trim().replace(/^gitdir: /, "");
+  const readState = () => JSON.parse(fs.readFileSync(gitDir + "/agent-gate/launch.json", "utf8"));
+  const state = readState();
+  if (role === "${waiting}") {
+    const first = role === "verify" ? "implement" : "verification";
+    const session = first === "implement" ? "s-1" : "author";
+    const until = Date.now() + 10000;
+    while (Date.now() < until) {
+      const saved = readState()[first];
+      if (saved?.session_id === session) {
+        fs.writeFileSync(logs + "/first", JSON.stringify(saved));
+        break;
+      }
+      Bun.sleepSync(30);
+    }
+  }
+  fs.writeFileSync(logs + "/" + role + "-generation", JSON.stringify([state.base, state.agreement_generation]));
+  const check = role === "verify" ? ["test", "./gap.test.ts"] : ["-e", 'process.exit(require("node:fs").readFileSync("CHANGE.md","utf8").trim() === "implement 0" ? 0 : 1)'];
+  const path = role === "verify" ? "gap.test.ts" : "CHANGE.md";
+  const original = fs.readFileSync(path, "utf8");
+  const measure = () => exec.spawnSync(process.execPath, check).status;
+  fs.writeFileSync(path, role === "verify" ? original.replace("toBe(true)", "toBe(false)") : "wrong");
+  const bad = measure();
+  fs.writeFileSync(path, original);
+  const good = measure();
+  fs.writeFileSync(logs + "/" + role + "-checks", JSON.stringify([bad, good]));
+}
+if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + role + "-result", fs.readFileSync(logs + "/joined"));
+`);
+    assertSucceeded(run(f, args));
+    const calls = roundCalls(f);
+    const ids = new Set<string>();
+    for (const role of ["verify", "implement", "compare"]) {
+      const call = calls.find(item => item.role === role)!;
+      assert.ok(!call.args.includes("--resume") && !call.args.includes("--continue"));
+      const flag = call.args.indexOf("--session-id");
+      if (flag >= 0) {
+        const id = call.args[flag + 1]!;
+        assert.ok(!ids.has(id));
+        ids.add(id);
+      }
+      const input = readLog(f, role + "-0-stdin");
+      assert.ok(input.includes("Stop after three failures"));
+    }
+    assert.ok(calls.findIndex(c => c.role === "compare") > calls.findIndex(c => c.role === "verify"));
+    assert.match(readLog(f, "compare-0-stdin"), /toBe\(true\)/);
+    for (const role of ["implement", "verify"]) {
+      const [bad, good] = JSON.parse(readLog(f, role + "-checks"));
+      assert.equal(bad, 1);
+      assert.equal(good, 0);
+      const current = launchRecord(root);
+      assert.equal(readLog(f, role + "-head").trim(), current.base);
+      assert.equal(readLog(f, role + "-generation"), JSON.stringify([current.base, current.agreement_generation]));
+    }
+    for (const reviewer of ["independent", "self"]) assert.equal(readLog(f, reviewer + "-result"), "true");
+    const saved = () => {
+      const record = launchRecord(root);
+      const impl = record.implement as { session_id: string; issue_digest: string; tree: string };
+      const draft = record.verification as { session_id: string; issue_digest: string; history: {original: {dir: string}} };
+      assert.equal(impl.session_id, "s-1");
+      assert.equal(draft.session_id, "author");
+      assert.ok(impl.issue_digest && impl.tree);
+      assert.equal(impl.issue_digest, draft.issue_digest);
+      assert.equal(readFileSync(join(draft.history.original.dir, "gap.test.ts"), "utf8"), testSource);
+      return [impl, draft.history] as const;
+    };
+    const before = saved();
+    assert.ok(existsSync(join(f.logs, "first")), `no completed side saved while ${waiting} waited`);
+    const first = JSON.parse(readLog(f, "first"));
+    if (waiting === "verify") assert.deepEqual(first, before[0]);
+    else assert.deepEqual(first.history.original, before[1]?.original);
+    assertSucceeded(run(f, ["resume", root]));
+    assert.deepEqual(saved(), before);
+    assert.deepEqual(roundCalls(f).map(c => c.role).sort(), ["compare", "implement", "independent", "self", "verify"]);
+    assert.ok(existsSync(marker));
+  });
+}
+
+for (const late of ["implement", "verify"]) {
+  for (const drift of ["agreement", "base"]) {
+    test("late " + late + " preserves new approvals and archived work after " + drift + " change", async () => {
+      const { launchEnv, waitFor, rewriteLaunch } = await import("./_launch-fixture.ts");
+      const f = fixture();
+      commitToBase(f, { "edition.txt": "old base" });
+      fakeGh(f, ISSUE_REPLY);
+      fakeRounds(f, { verify: [{ exit: 1 }], implement: [{ exit: 1 }] });
+      assert.notEqual(run(f, planFor(f)).status, 0);
+      const previousCalls = (role: string) => roundCalls(f).filter(call => call.role === role).length;
+      const lateIndex = previousCalls(late);
+      const root = worktreeOf(f);
+      const hold = join(f.logs, "hold");
+      const release = join(f.logs, "release");
+      const work = (id: string) => ({
+        reply: { session_id: id, result: id }, files: { "answer.txt": id },
+      });
+      const checks = (id: string) => ({ files: { "result.test.ts": sampleTest(id) }, reply: accepted(id) });
+      fakeRounds(f, {
+        ...CLEAN_REVIEWS,
+        verify: [...Array.from({length: previousCalls("verify")}, () => ({})), checks("old-check"), checks("new-check")],
+        implement: [...Array.from({length: previousCalls("implement")}, () => ({})), work("old-work"), work("new-work")],
+        compare: [assessment("one"), assessment("two")],
+        reread: [work("new-work")],
+      });
+      observe(f, `
+if (role === "${late}" && index === ${lateIndex}) {
+  fs.writeFileSync(logs + "/hold", role);
+  const end = Date.now() + 150000;
+  while (!fs.existsSync(logs + "/release") && Date.now() < end) Bun.sleepSync(40);
+}
+`);
+      const { spawn } = await import("node:child_process");
+      const rounds = new URL("../scripts/rounds.ts", import.meta.url).pathname;
+      const command = `import { runRounds } from ${JSON.stringify(rounds)}; await runRounds({worktree: process.argv[1]});`;
+      const child = spawn(process.execPath, ["-e", command, root], { env: launchEnv(f), stdio: ["ignore", "ignore", "pipe"] });
+      let errors = "";
+      child.stderr.on("data", data => { errors += data; });
+      const exited = new Promise<void>(resolve => child.once("close", () => resolve()));
+      let approved: Record<string, unknown> | undefined;
+      let archive: { dir: string; record: string } | undefined;
+      let priorTree: string | undefined;
+      let previousBase: unknown;
+      try {
+        await waitFor(() => existsSync(hold) || child.exitCode !== null, 60000);
+        assert.ok(existsSync(hold), errors);
+        const first = late === "implement" ? "verification" : "implement";
+        const session = first === "verification" ? "old-check" : "old-work";
+        const saved = await waitFor(() => {
+          const result = launchRecord(root)[first] as { session_id?: string } | undefined;
+          return result?.session_id === session;
+        }, 10000);
+        const old = launchRecord(root);
+        previousBase = old.base;
+        const script = JSON.parse(readLog(f, "script.json"));
+        script.implement[previousCalls("implement")] = work("new-work");
+        script.verify[previousCalls("verify")] = checks("new-check");
+        writeFileSync(join(f.logs, "script.json"), JSON.stringify(script));
+        if (drift === "agreement") {
+          fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " changed" });
+          const changed = run(f, ["resume", root]);
+          assert.notEqual(changed.status, 0);
+          assert.match(changed.stdout, /requirements-changed/);
+          fakeGh(f, ISSUE_REPLY);
+        } else {
+          commitToBase(f, { "edition.txt": "new base" });
+          const base = git(f.repo, "rev-parse", "HEAD");
+          git(root, "merge", "--ff-only", base);
+          rewriteLaunch(f, record => ({ ...record, base }));
+        }
+        const startIndex = roundCalls(f).length;
+        const current = run(f, planFor(f));
+        assertSucceeded(current);
+        approved = launchRecord(root);
+        if (drift === "agreement") assert.notEqual(approved.agreement_generation, old.agreement_generation);
+        else assert.notEqual(approved.base, old.base);
+        const verification = approved.verification as { base: string; session_id: string };
+        assert.ok(verification);
+        assert.equal(verification.base, approved.base);
+        assert.equal(verification.session_id, "new-check");
+        const fresh = roundCalls(f).slice(startIndex).map(call => call.role);
+        assert.ok(fresh.includes("verify") && fresh.includes("compare"));
+        assert.ok(fresh.includes("implement") || fresh.includes("reread"));
+        assert.ok(fresh.includes("independent") && fresh.includes("self"));
+        assert.equal(readFileSync(join(root, "answer.txt"), "utf8"), "new-work");
+        assert.equal(child.exitCode, null);
+        assert.ok(saved, "other side did not persist while first worker was still running");
+        if (late === "implement") {
+          const previous = old.verification as { history: { original: {dir: string} } };
+          const dir = previous.history.original.dir;
+          assert.ok((approved.invalidated_verification_dirs as string[]).includes(dir));
+          archive = { dir, record: readFileSync(join(dir, ".git", "verification.json"), "utf8") };
+          assert.match(archive.record, /old-check/);
+        } else {
+          priorTree = (old.implement as { tree: string }).tree;
+          assert.ok(priorTree);
+          assert.ok(JSON.stringify(approved).includes(priorTree));
+        }
+      } finally {
+        writeFileSync(release, "finish");
+        await exited;
+      }
+      const after = launchRecord(root);
+      for (const field of ["base", "agreement_generation", "implement", "verification", "reviews", "invalidated_verification_dirs"]) {
+        assert.deepEqual(after[field], approved[field], field);
+      }
+      if (archive) {
+        assert.equal(readFileSync(join(archive.dir, ".git", "verification.json"), "utf8"), archive.record);
+        assert.equal(JSON.parse(archive.record).base, previousBase);
+        assert.equal(JSON.parse(archive.record).body, ISSUE_REPLY.body);
+        assert.equal(readFileSync(join(archive.dir, "result.test.ts"), "utf8"), sampleTest("old-check"));
+      }
+      if (priorTree) {
+        assert.ok(JSON.stringify(after).includes(priorTree));
+        assert.equal(git(root, "show", priorTree + ":answer.txt"), "old-work");
+      }
+      assert.equal(readFileSync(join(root, "answer.txt"), "utf8"), "new-work");
+      assert.equal(readFileSync(join(root, "result.test.ts"), "utf8"), sampleTest("new-check"));
+    });
+  }
+}

@@ -44,8 +44,11 @@ test("coverage-only correction cannot discard the existing independent case", ()
   });
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
   run(f, (plan.next as { args: string[] }).args);
-  assert.equal(
-    roundCalls(f).some((x) => x.role === "implement"),
-    false,
-  );
+  const state = require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
+  const root = state.worktreeOf(f);
+  const verification = state.launchRecord(root).verification as { stop: { reason: string; detail: string }; patch?: string };
+  assert.equal(verification.stop.reason, "verification-failed");
+  assert.match(verification.stop.detail, /append independent cases/);
+  assert.ok(!verification.patch);
+  assert.ok(!roundCalls(f).some(call => ["self", "independent", "continue"].includes(call.role)));
 });

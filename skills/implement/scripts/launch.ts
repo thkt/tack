@@ -280,6 +280,15 @@ const localReport = (summary: Record<string, unknown>, runId?: string) => {
     const warning = warningOf(total);
     if (warning) lines.push(warning);
   }
+  const timing = objectOf(summary.stage_timing);
+  if (timing) {
+    const duration = (value: unknown) => typeof value === "number" ? `${value} ms` : "計測不能";
+    lines.push(`工程別の時間・回数 ${text(timing.status)}、実行区間 ${duration(timing.active_ms)}、試行間の空白 ${duration(timing.between_attempts_ms)}、うち起動をまたぐ空白 ${duration(timing.between_invocations_ms)}`);
+    if (Array.isArray(timing.stages)) for (const stage of timing.stages)
+      lines.push(`${stage.stage}: ${stage.count} 回、成功 ${stage.passed}、失敗 ${stage.failed}、未完了 ${stage.unfinished}、${stage.status}、${duration(stage.duration_ms)}`);
+    if (Array.isArray(timing.history)) for (const attempt of timing.history.filter(row => row.stage === "integration" || row.stage === "final-check"))
+      lines.push(`${attempt.stage} ${attempt.attempt}: ${attempt.status}、${duration(attempt.duration_ms)}`);
+  }
   if (runId) lines.push(`中断分（${runId}） ${interrupted ? JSON.stringify(interrupted) : "未確認"}`);
   if (summary.no_publish) lines.push("公開禁止。未実施の確認と CI は未確認");
   if (Array.isArray(review_gaps) && review_gaps.length) lines.push(`レビュー未確認 ${JSON.stringify(review_gaps)}`);

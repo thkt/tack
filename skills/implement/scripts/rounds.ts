@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { stageTimingOf } from "./stage-timing.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { prepareEvaluation } from "./evaluation.ts";
 import { mkdtempSync, appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
@@ -69,7 +70,7 @@ const settleTurn = async (
   if (joined?.joined) {
     return { checks: {}, problem: { reason: "check-failed", detail: joined.log_tail, next: resumeWith(worktree) } };
   }
-  const check = await checkTurn(worktree, gate.root, stored, !!stored.trial);
+  const check = await checkTurn(worktree, gate.root, stored, !!stored.trial, gate.dir);
   if (check?.outcome === "failed") check.action = action;
   const checks = check === null ? {} : { checks: [...listOf(stored, "checks"), check] };
   const latest = check ?? failedCheckOf(stored);
@@ -1587,6 +1588,7 @@ export const inspect = ({ worktree, runId }: WorktreeCall): Result => {
     latest_reply: reply,
     ...runsOf(prepared.gate.dir, runId),
     ...usageOf(prepared.gate.dir),
+    ...stageTimingOf(prepared.gate.dir),
     ...checkEvidenceOf(stored),
     check_required: launch.check_required ?? false,
     no_publish: launch.no_publish ?? false,

@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { StageTiming } from "./stage-timing.ts";
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
 import { treeHash } from "../../_lib/gate_record.ts";
 import { logTailOf, runInGroup } from "./capture.ts";
@@ -49,12 +50,13 @@ const runCheck = async (command: string[], worktree: string, tree: string | null
   return { n, tree, outcome, exit_code: exitCode, log_tail: logTailOf(`${ran.output}${ended}`), at };
 };
 
-export const checkTurn = async (worktree: string, root: string, stored: Record<string, unknown>, force = false): Promise<CheckRecord | null> => {
+export const checkTurn = async (worktree: string, root: string, stored: Record<string, unknown>, force = false, timingDir?: string): Promise<CheckRecord | null> => {
   const command = checkCommandOf(worktree);
   if (command === null) return null;
   const tree = treeHash(root);
   if (!force && passedCheckFor(lastOf(stored, "checks"), tree)) return null;
-  return runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
+  const run = () => runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
+  return timingDir ? new StageTiming(timingDir).run("final-check", run, value => value.outcome === "passed") : run();
 };
 
 export const checkFailure = (worktree: string, { n, exit_code, joined }: CheckRecord, canResume = false): Problem => {

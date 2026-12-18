@@ -7,6 +7,33 @@ export type Target = Identity & { path: string; id?: string; source?: string; re
 type Span = { start: number; end: number };
 type Node = { text: string; ruleId: string; range: { byteOffset: Span; start: { line: number } } };
 
+export const caseKey = (path: string, item: Identity) => JSON.stringify([path, item.suite ?? "", item.name]);
+
+export const destinationsOf = (path: string, targets: Target[]) => {
+  const destinationKey = (item: Identity | null) => item && caseKey(path, item);
+  const destinations = new Map<string, Identity | null | undefined>();
+  for (const target of targets) {
+    const key = caseKey(path, target);
+    const prior = destinations.get(key);
+    const next = target.replacement;
+    if (prior === undefined) destinations.set(key, next);
+    else if (next !== undefined && destinationKey(prior) !== destinationKey(next))
+      return "Invalid target " + key + ": conflicting destinations";
+  }
+  return destinations;
+};
+
+const escapes = new Map(Object.entries({ n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v", "0": "\0" }));
+const literalValue = (text: string) => text.slice(1, -1).replace(
+  /\\(u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|\r\n|[\s\S])/g,
+  (raw, escape: string) => {
+    if (/^[\r\n\u2028\u2029]/.test(escape)) return "";
+    if (escape.length === 1) return escapes.get(escape) ?? escape;
+    const point = Number.parseInt(escape.slice(escape[1] === "{" ? 2 : 1), 16);
+    return point <= 0x10ffff ? String.fromCodePoint(point) : raw;
+  },
+);
+
 export const sitesOf = (path: string, original: string) => {
   const [command, ...args] = astGrepCommand();
   const language = /[jt]sx$/.test(path) ? "Tsx" : "TypeScript";
@@ -32,6 +59,16 @@ export const sitesOf = (path: string, original: string) => {
     .sort((a, b) => b.range.byteOffset.start - a.range.byteOffset.start);
   const tests = calls.filter((n) => /^(test|it)(?:\.\w+)*\s*\(/.test(n.text));
   const suites = calls.filter((n) => /^describe(?:\.\w+)*\s*\(/.test(n.text));
+  const strings = new Map(nodes.filter(n => n.ruleId === "string").map(n => [n.range.byteOffset.start, n.text]));
+  const titleOf = (call?: Node) => {
+    const head = call?.text.match(/^[^(]+\(\s*/)?.[0];
+    if (!call || !head) return;
+    const start = call.range.byteOffset.start + Buffer.byteLength(head);
+    const literal = strings.get(start);
+    if (!literal) return;
+    const separator = call.text.slice(head.length + literal.length).trimStart()[0];
+    if (separator === "," || separator === "+") return { start, value: literalValue(literal), separator };
+  };
   const seen = new Set<string>();
   const version = sha256(original);
   return nodes
@@ -40,15 +77,12 @@ export const sitesOf = (path: string, original: string) => {
       const owner = tests.find((t) => t.range.byteOffset.start <= start && t.range.byteOffset.end >= end);
       const declaration = tests.find((t) => t.range.byteOffset.start === start);
       const enclosing = suites.filter((t) => t.range.byteOffset.start < start && t.range.byteOffset.end > end);
-      const suite = enclosing.length === 1 ? enclosing[0].text.match(/^[^(]+\(\s*(["'])(.*?)\1\s*,/)?.[2] : undefined;
-      const title = (declaration ?? owner)?.text.match(/^[^(]+\(\s*(["'])(.*?)\1\s*([,+])/);
-      const name = title?.[3] === "," ? title[2] : undefined;
-      const prefix = title?.[3] === "+" ? title[2] : undefined;
-      const rename =
-        ruleId === "string" &&
-        owner &&
-        title &&
-        start === owner.range.byteOffset.start + Buffer.byteLength(title[0].slice(0, title[0].indexOf(title[1])));
+      const group = enclosing.length === 1 ? titleOf(enclosing[0]) : undefined;
+      const suite = group?.separator === "," ? group.value : undefined;
+      const title = titleOf(declaration ?? owner);
+      const name = title?.separator === "," ? title.value : undefined;
+      const prefix = title?.separator === "+" ? title.value : undefined;
+      const rename = ruleId === "string" && start === title?.start;
       if (
         (ruleId === "string" && !rename) ||
         (declaration && ruleId === "call_expression" && bytes[end] === ";".charCodeAt(0)) ||
@@ -68,6 +102,7 @@ export const sitesOf = (path: string, original: string) => {
           kind: ruleId,
           line: range.start.line + 1,
           suite,
+          suitePrefix: group?.separator === "+" ? group.value : undefined,
           name,
           prefix,
           operation,
@@ -81,6 +116,8 @@ export const sitesOf = (path: string, original: string) => {
 };
 
 export const rangesOf = (path: string, original: string, targets: Target[], saved = false) => {
+  const destinations = destinationsOf(path, targets);
+  if (typeof destinations === "string") return destinations;
   const sites = sitesOf(path, original);
   if (typeof sites === "string") return sites;
   const ranges = new Map<string, (typeof sites)[number]>();
@@ -96,6 +133,7 @@ export const rangesOf = (path: string, original: string, targets: Target[], save
     if (!site) return problem("unknown or stale identifier");
     if (
       (site.suite !== undefined && site.suite !== suite) ||
+      (site.suitePrefix && !suite?.startsWith(site.suitePrefix)) ||
       (site.name !== undefined && site.name !== name) ||
       (site.prefix && !name.startsWith(site.prefix)) ||
       site.operation !== (replacement === null ? "remove" : replacement ? "rename" : "replace")

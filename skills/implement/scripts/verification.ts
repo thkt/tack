@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { rangesOf, sitesOf, type Identity, type Target } from "./correction-sites.ts";
+import { caseKey, destinationsOf, rangesOf, sitesOf, type Identity, type Target } from "./correction-sites.ts";
 import { runInGroup } from "./capture.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { runnerOf } from "../../_lib/repository.ts";
@@ -358,7 +358,7 @@ const baselineOf = async (dir: string, base: string, patch: string, changed: str
 
 type Run = Pick<Measurement, "path" | "cases">;
 
-export const caseKey = (path: string, item: Identity) => JSON.stringify([path, item.suite ?? "", item.name]);
+export { caseKey };
 
 export const correctionDecision = (stale: boolean, violation: boolean) =>
   stale ? "retry" : violation ? "correction-failed" : "rechecking";
@@ -369,11 +369,15 @@ const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joine
     const path = file.path;
     const prior = baseline.find(f => f.path === path)?.cases ?? [];
     const targets = targetsOf(findings, path);
+    const destinations = destinationsOf(path, targets);
+    if (typeof destinations === "string") return { changes, issue: destinations };
     const same = (a: Identity, b: Identity) => caseKey(path, a) === caseKey(path, b);
     const expected: Identity[] = [];
     for (const original of prior) {
-      const target = targets.find(t => same(t, original));
-      const destination = target?.replacement === undefined ? original : target.replacement;
+      const key = caseKey(path, original);
+      const target = destinations.has(key);
+      const replacement = destinations.get(key);
+      const destination = replacement === undefined ? original : replacement;
       const action = !target ? "keep" : destination ? "replace" : "delete";
       const matches = destination ? file.cases.filter(n => same(n, destination)) : [];
       const observed = matches[0];

@@ -5,7 +5,9 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
-import { verify, joinTests } from "../scripts/verification.ts";
+import { testcasesOf } from "../scripts/proof.ts";
+import { rangesOf } from "../scripts/correction-sites.ts";
+import { deferredInventory, verify, joinTests } from "../scripts/verification.ts";
 import { investigationMarker } from "../../_lib/issue.ts";
 import { editId, REJECTED, REPAIRED, judging, allStates, type Turn, sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, SCOPE_LINE, type Script, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
@@ -1733,3 +1735,76 @@ for (const n of [1,2]) test("item " + n, () => {
     }
   });
 }
+
+const oneCase = 'test("one",()=>{expect(1).toBe(2);});';
+const renamedCase = 'test("two",()=>{expect(1).toBe(1);});';
+const one = { path: numbersPath, name: "one" };
+const renameOne = { ...one, id: editId(numbersPath, oneCase, '"one"'), replacement: { name: "two" } };
+const fixOne = { ...one, id: editId(numbersPath, oneCase, "expect(1).toBe(2)") };
+
+for (const mode of ["expression first", "title first", "conflict"]) {
+  test("combined correction " + mode, async () => {
+    const { start, worktree } = setup({ verify: [{ exit: 1 }] });
+    assertStopped(start(), "verification-failed");
+    const targets = mode === "conflict" ? [renameOne, { ...renameOne, replacement: { name: "three" } }] :
+      mode === "title first" ? [renameOne, fixOne] : [fixOne, renameOne];
+    const objection = { ...finding("test", "fix and rename", [numbersPath]), targets };
+    let turn = 0;
+    const result = await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async (dir, prompt) => {
+      if (++turn === 1) {
+        writeFileSync(join(dir, numbersPath), oneCase);
+        return verified;
+      }
+      if (turn === 2) {
+        const reply = comparison("c", objection).reply;
+        const { check } = JSON.parse(prompt.split("\n").at(-1)!);
+        const checkResult = spawnSync("bun", [check, "compare"], { cwd: dir, input: reply.result, encoding: "utf8" });
+        if (mode === "conflict") {
+          assert.equal(checkResult.status, 1);
+          assert.match(checkResult.stdout, /conflicting destinations/);
+        } else assert.equal(checkResult.status, 0, checkResult.stdout);
+        return reply;
+      }
+      if (turn === 4) return comparison("again").reply;
+      writeFileSync(join(dir, numbersPath), renamedCase);
+      return draft("v2", "renamed and fixed");
+    });
+    if (mode === "conflict") {
+      assert.equal(turn, 2);
+      assert.match(String(result?.detail), /conflicting destinations/);
+      return;
+    }
+    assert.equal(result, null);
+    assert.equal(turn, 4);
+    const { history } = launchRecord(worktree).verification as { history: unknown };
+    const inventory = deferredInventory(history, [{ path: numbersPath, cases: [{ name: "two", failed: false, skipped: false }] }]);
+    assert.equal(inventory.issue, undefined);
+    assert.deepEqual(inventory.changes.map(change => change.destination?.name), ["two"]);
+  });
+}
+
+test("escaped correction identities match Bun names and reject other cases", () => {
+  const suite = 'suite "quoted"';
+  const name = 'says "hi"';
+  const original = `import { describe, test, expect } from "bun:test";
+  describe(${JSON.stringify(suite)},()=>{
+    test(${JSON.stringify(name)},()=>expect(1).toBe(1));
+    test('it\\'s \\x41\\u{1F600} ' + 2,()=>expect(2).toBe(2));
+  });
+  describe(${JSON.stringify(suite)} + 3,()=>test("other",()=>expect(3).toBe(3)));`;
+  const { repo } = fixture();
+  writeFileSync(join(repo, numbersPath), original);
+  const run = spawnSync("bun", ["test", numbersPath, "--reporter=junit", "--reporter-outfile=cases.xml"], { cwd: repo, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  const cases = testcasesOf(readFileSync(join(repo, "cases.xml"), "utf8"), numbersPath, true);
+  assert.deepEqual(cases.map(item => [item.suite, item.name]), [[suite, name], [suite, "it's A😀 2"], [suite + 3, "other"]]);
+  const targets = cases.map(({ suite, name }, index) => ({
+    path: numbersPath, suite, name, id: editId(numbersPath, original, `expect(${index + 1}).toBe(${index + 1})`),
+  }));
+  const [first, second, third] = targets;
+  const ranges = rangesOf(numbersPath, original, targets);
+  assert.ok(Array.isArray(ranges) && ranges.length === 3, String(ranges));
+  for (const target of [{ ...first, suite: "other" }, { ...first, name: second.name }, { ...second, name }, { ...third, suite: "other" }]) {
+    assert.match(String(rangesOf(numbersPath, original, [target])), /case or operation mismatch/);
+  }
+});

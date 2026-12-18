@@ -771,11 +771,9 @@ def main (models : List String) : IO Unit := do
 
   if enabled "resume" then
     IO.println "[resumeJoin]"
-    for mask in [:256] do
+    for mask in [:1024] do
       let b := Nat.testBit mask
-      IO.println (Verification.resumeJoin (b 0) (b 1) (b 2) (b 3) (b 4) (b 5) (b 6) (b 7) true true)
-    for (sameTree, sameSeal) in [(false, true), (true, false)] do
-      IO.println (Verification.resumeJoin true false false false true true true false sameTree sameSeal)
+      IO.println (Verification.resumeJoin (b 0) (b 1) (b 2) (b 3) (b 4) (b 5) (b 6) (b 7) (b 8) (b 9))
     IO.println "[resume]"
     for mask in [:32768] do
       let b := Nat.testBit mask

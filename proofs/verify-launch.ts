@@ -228,12 +228,8 @@ if (enabled("resume") || enabled("capture")) {
     const result = next.kind === "call" ? next.action : mediaCase() && next.kind === "stop" ? next.reason : next.kind;
     assert.equal(result, mediaCase() ? route[mask - primary] : resume[mask], `mask=${mask}`);
   };
-  const mismatches = ["tree", "seal"] as const;
-  const reviewable = (1 << 0) | (1 << 4) | (1 << 5) | (1 << 6);
-  const joins = enabled("resume") ? table("resumeJoin", 256 + mismatches.length) : [];
-  for (const [index, expected] of joins.entries()) {
-    const mismatch = index < 256 ? undefined : mismatches[index - 256];
-    mask = mismatch ? reviewable : index;
+  const joins = enabled("resume") ? table("resumeJoin", 1024) : [];
+  for (mask = 0; mask < joins.length; mask++) {
     const correction = { patch: "tests", findings: [] };
     const history = bit(4) ? { phase: "rechecked", correction, recheck: { findings: [] } }
       : { phase: "corrected", correction, attempts: [{ stage: "recheck", count: 1, reason: "exit", code: 7 }] };
@@ -246,11 +242,11 @@ if (enabled("resume") || enabled("capture")) {
       pending_turn: { base: "base", issue_digest: bit(1) ? "d" : "old", agreement_generation: 2, implemented: "s",
         reply: { session_id: "s" }, round: { action: bit(2) ? "repair" : "continue" } },
       integration: bit(3) || bit(5) ? { outcome: bit(3) ? "repair" : "review",
-        seal: mismatch === "seal" ? "old" : seal, tree: mismatch === "tree" ? "old" : "tree",
+        tree: bit(8) ? "tree" : "old", seal: bit(9) ? seal : "old",
         generation: bit(6) ? 2 : 0, evidence: bit(5) ? "checked" : undefined } : undefined,
     };
     const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch, stored }, false);
-    assert.equal(next.kind === "call" && next.action, expected, `resumeJoin mask=${mask} mismatch=${mismatch ?? "none"}`);
+    assert.equal(next.kind === "call" && next.action, joins[mask], `resumeJoin mask=${mask}`);
   }
   if (enabled("resume")) {
     execFileSync(process.execPath, ["test", "-t", "^recheck resumes after exit 0$", "./skills/implement/tests/verification-no-response.test.ts"], { stdio: "inherit" });

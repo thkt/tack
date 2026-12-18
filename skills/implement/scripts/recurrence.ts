@@ -177,26 +177,48 @@ async function compare(root: string, plan: Plan & { method: "codex" }) {
   }
 }
 
-const oxlintId = (rule: string) => rule.includes("/") ? rule : "eslint/" + rule;
+function effectiveLint(exe: string, dir: string, root: string, plan: Plan & Static, original: string, content: string) {
+  const old = JSON.parse(original);
+  const next = JSON.parse(content);
+  const level = plan.severity === "warning" ? "warn" : "error";
+  const keys = Object.keys(next.rules).filter(key => next.rules[key] === level && old.rules?.[key] !== level);
+  assert.equal(keys.length, 1);
+  const [key] = keys;
+  assert([undefined, "off", "warn"].includes(old.rules?.[key]));
+  assert.deepEqual(next, { ...old, rules: { ...old.rules, [key]: level } });
+  assert(!next.extends && !next.jsPlugins);
 
-function configuration(root: string, plan: Plan & Static) {
+  const print = (file: string) => {
+    const config = JSON.parse(execFileSync(exe, ["-c", file, "--print-config"], { cwd: root, encoding: "utf8" }));
+    assert(objectOf(config.rules) && (config.overrides === undefined || Array.isArray(config.overrides)));
+    return config;
+  };
+  const baseline = join(dir, "before.json");
+  writeFileSync(baseline, original);
+  const before = print(baseline);
+  const after = print(join(root, plan.file));
+  const probe = join(dir, "rule.json");
+  writeFileSync(probe, JSON.stringify({ plugins: after.plugins, categories: { correctness: "off" }, rules: { [plan.items.rule]: "error" } }));
+  const rules = print(probe).rules;
+  const [id] = Object.keys(rules);
+  assert(nonEmpty(id));
+  assert.deepEqual(rules, { [id]: "deny" });
+  const previous = before.rules[id];
+  assert(previous === undefined || previous === "allow" || (previous === "warn" && level === "error"), "Expected an effective increase");
+  assert.deepEqual(after, { ...before, rules: { ...before.rules, [id]: level === "error" ? "deny" : "warn" } });
+  assert.equal(after.overrides?.length ?? 0, next.overrides?.length ?? 0);
+  for (const override of after.overrides ?? []) assert(objectOf(override.rules) && !Object.hasOwn(override.rules, id), "Overridden rule");
+  return { baseline, previous, id };
+}
+
+function configuration(root: string, plan: Plan & Static, exe: string, dir: string) {
   const { base, tree, file, items: { rule }, severity } = plan;
   assert(publicationLine(rule) && ["warning", "error"].includes(severity));
   const content = blob(root, tree, file);
   const existing = git(["ls-tree", base, "--", file], root);
   if (plan.method === "lint") {
     assert.equal(file, ".oxlintrc.json");
-    const old = existing ? JSON.parse(blob(root, base, file)) : {};
-    const next = JSON.parse(content);
-    const level = severity === "warning" ? "warn" : "error";
-    const matches = (key: string) => oxlintId(key) === oxlintId(rule);
-    const keys = Object.keys(next.rules).filter(matches);
-    assert.equal(keys.length, 1);
-    const [key] = keys;
-    assert([undefined, "off", "warn"].includes(old.rules?.[key]) && old.rules?.[key] !== level);
-    assert.deepEqual(next, { ...old, rules: { ...old.rules, [key]: level } });
-    assert(!next.extends && !next.jsPlugins && !next.overrides?.some((v: { rules?: Record<string, unknown> }) => Object.keys(v.rules ?? {}).some(matches)));
-    return;
+    return effectiveLint(exe, dir, root, plan, existing ? blob(root, base, file) : "{}", content);
   }
   assert(plan.method === "ast-grep" && !existing && /\.ya?ml$/.test(file));
   const config = Bun.YAML.parse(blob(root, base, "sgconfig.yml")) as { ruleDirs: string[] };
@@ -213,7 +235,6 @@ function configuration(root: string, plan: Plan & Static) {
 }
 
 function diagnose(root: string, plan: Plan & Static) {
-  configuration(root, plan);
   const { count, items, severity, incidents, method, file } = plan;
   const { rule } = items;
   assert.equal(items.issue, plan.cause);
@@ -222,30 +243,46 @@ function diagnose(root: string, plan: Plan & Static) {
   assert.deepEqual(new Set(matches[0].prs), new Set(incidents.map(i => i.pr)));
   const dir = createTempDir("rule-diagnose-");
   const lint = method === "lint";
-  const diagnosticId = lint ? oxlintId(rule) : rule;
   const tool = lint ? "oxlint" : "ast-grep";
   const exe = join(import.meta.dirname, "../../../node_modules/.bin", tool);
-  const args = lint ? ["-c", join(root, file), "-f", "json"] : ["scan", "-r", join(root, file), "--json=compact"];
-  const scan = (cwd: string, path: string, code?: string) => {
+  const diagnosticsFor = (cwd: string, path: string, config: string) => {
+    const args = lint ? ["-c", config, "-f", "json"] : ["scan", "-r", config, "--json=compact"];
     const run = spawnSync(exe, [...args, "--", path], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     const output = JSON.parse(run.stdout);
     if (lint) assert(output.number_of_files > 0);
     const diagnostics = lint ? output.diagnostics : output;
     assert(Array.isArray(diagnostics));
     assert.equal(run.status, diagnostics.some(d => d.severity === "error") ? 1 : 0, run.stderr);
-    return diagnostics.flatMap(d => {
-      const id = lint ? d.code : d.ruleId;
-      assert(nonEmpty(id));
-      const reported = lint ? oxlintId(id.replace(/^([^()]+)\(([^()]+)\)$/, "$1/$2")) : id;
-      if (reported !== diagnosticId) return [];
-      assert.equal(d.severity, severity);
-      const offset = lint ? d.labels[0].span.offset : d.range.byteOffset.start;
-      assert(Number.isSafeInteger(offset) && offset >= 0);
-      const lines = Buffer.from(code ?? "").subarray(0, offset).toString().split("\n");
-      return [{ path, rule, line: lines.length, column: lines.at(-1)!.length + 1 }];
-    });
+    return diagnostics;
   };
   try {
+    const effective = configuration(root, plan, exe, dir);
+    const scan = (cwd: string, path: string, code?: string) => {
+      const targets = (config: string) => diagnosticsFor(cwd, path, config).filter(d => {
+        const id = lint ? d.code : d.ruleId;
+        assert(nonEmpty(id));
+        if (!effective) return id === rule;
+        return id.replace(/^([^()]+)\(([^()]+)\)$/, "$1/$2").replace(/^eslint\//, "") === effective.id;
+      });
+      const diagnostics = targets(join(root, file));
+      if (effective) {
+        const before = targets(effective.baseline);
+        if (effective.previous === "warn") {
+          const locations = (items: typeof before, expected: string) => items.map(d => {
+            assert.equal(d.severity, expected);
+            return JSON.stringify([d.filename, d.labels[0].span]);
+          }).sort();
+          assert.deepEqual(locations(before, "warning"), locations(diagnostics, severity));
+        } else assert.equal(before.length, 0);
+      }
+      return diagnostics.map(d => {
+        assert.equal(d.severity, severity);
+        const offset = lint ? d.labels[0].span.offset : d.range.byteOffset.start;
+        assert(Number.isSafeInteger(offset) && offset >= 0);
+        const lines = Buffer.from(code ?? "").subarray(0, offset).toString().split("\n");
+        return { path, rule, line: lines.length, column: lines.at(-1)!.length + 1 };
+      });
+    };
     const existing = scan(root, ".").length;
     const examples = new Set<string>();
     const measure = (target: Target, code: string, source: string) => {

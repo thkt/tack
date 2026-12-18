@@ -458,7 +458,18 @@ if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
   }
   const answers = logs + "/assessment.json";
   if (fs.existsSync(answers)) {
-    const change = JSON.parse(fs.readFileSync(answers, "utf8"))[input.phase]?.[side];
+    if (fs.existsSync(logs + "/check-private")) {
+      const checkpoint = fs.readFileSync(logs + "/check-private", "utf8");
+      const files = fs.readdirSync(descriptor.dir).map(file => fs.readFileSync(descriptor.dir + "/" + file, "utf8"));
+      if (fs.existsSync(checkpoint) || [${prompt}, ...files].some(text => text.includes("private rationale"))) process.exit(5);
+    }
+    const correcting = ${prompt}.includes("Your draft failed validation");
+    if (correcting && fs.existsSync(logs + "/correct-once")) {
+      const retry = fs.readFileSync(logs + "/correct-once", "utf8");
+      if (retry) Object.assign(votes.at(-1), JSON.parse(retry));
+      fs.appendFileSync(logs + "/corrections", side + " " + args[args.indexOf("--resume") + 1] + "\\n");
+    }
+    const change = correcting && fs.existsSync(logs + "/correct-once") ? null : JSON.parse(fs.readFileSync(answers, "utf8"))[input.phase]?.[side];
     if (change === "failed") process.exit(3);
     if (change === "missing-index") fs.unlinkSync(descriptor.dir + "/" + descriptor.index);
     else if (change === "missing") votes.pop();

@@ -1,9 +1,9 @@
 import { recordProblem } from "../scripts/rounds.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { effective, reviewRoute, type Panel } from "../scripts/decisions.ts";
+import { effective, reviewRoute, sealPanel, type Panel } from "../scripts/decisions.ts";
 import {
   assertStopped,
   assertSucceeded,
@@ -22,6 +22,7 @@ import {
   git,
   lastReview,
   launchFile,
+  launchPathOf,
   NEGATIVE_INPUT,
   proofImplemented,
   QUOTED,
@@ -285,4 +286,88 @@ test("an empty accepted review remains bound to both versions and both replies",
     else last[field].verified = "different";
     assert.equal(recordProblem(root, stored)?.reason, "review-inconsistent", field);
   }
+});
+
+test("resume an interrupted evaluation without repeating discovery or the other vote", () => {
+  const f = scenario({ initial: { self: { verification: "private rationale" }, independent: "failed" } });
+  const checkpoint = join(dirname(launchPathOf(f)), "evaluation.json");
+  writeFileSync(join(f.logs, "check-private"), checkpoint);
+  assertStopped(review(f), "review-failed");
+  assert.match(readFileSync(checkpoint, "utf8"), /private rationale/);
+  assert.doesNotMatch(launchFile(f), /private rationale/);
+  const calls = readFileSync(join(f.logs, "calls"), "utf8");
+  writeFileSync(join(f.logs, "assessment.json"), JSON.stringify({ initial: { self: "failed" } }));
+  reviewOut(f);
+  assert.equal(readFileSync(join(f.logs, "calls"), "utf8"), calls);
+  assert.equal(panelOf(f).stages[0].votes.self[0].verification, "private rationale");
+  assert.equal(existsSync(checkpoint), false);
+});
+
+test("only the mistaken evaluator corrects the full batch in its session", () => {
+  const f = scenario({ initial: { self: { token: "old" } } });
+  writeFileSync(join(f.logs, "correct-once"), "");
+  reviewOut(f);
+  assert.equal(readFileSync(join(f.logs, "corrections"), "utf8"), "self assessment\n");
+  assert.equal(panelOf(f).stages.length, 1);
+});
+
+for (const change of ["answer", "tree"]) {
+  test("reject saved evaluation after a change to the " + change, () => {
+    const f = scenario({ initial: { independent: "failed" } });
+    assertStopped(review(f), "review-failed");
+    const path = join(dirname(launchPathOf(f)), "evaluation.json");
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    const calls = readFileSync(join(f.logs, "calls"), "utf8");
+    if (change === "answer") {
+      saved.draft.batches[0].self.output.votes[0].impact = "altered";
+      writeFileSync(path, JSON.stringify(saved));
+    } else {
+      const root = worktreeOf(f);
+      writeFileSync(join(root, "calc.ts"), "export const double = (n: number) => n * 3;");
+      git(root, "add", "calc.ts");
+      git(root, "commit", "--amend", "--no-edit", "-q");
+    }
+    const stopped = assertStopped(review(f), "review-stale");
+    assert.match(String(stopped.detail), change === "answer" ? /Inconsistent saved/ : /expired/);
+    assert.equal(readFileSync(join(f.logs, "calls"), "utf8"), calls);
+    assert.equal(JSON.parse(launchFile(f)).reviews, undefined);
+  });
+}
+
+test("resume only the missing reconsideration and retain the original exchange", () => {
+  const f = scenario({ initial: { independent: unresolved }, reconsider: { self: "failed" } });
+  assertStopped(review(f), "review-failed");
+  writeFileSync(join(f.logs, "assessment.json"), JSON.stringify({
+    initial: { self: "failed", independent: "failed" }, reconsider: { independent: "failed" },
+  }));
+  reviewOut(f);
+  const { stages } = panelOf(f);
+  assert.deepEqual(stages.map(stage => stage.phase), ["initial", "reconsider"]);
+  assert.equal(stages[0].votes.independent[0].priority, "pending");
+  assert.equal(stages[1].votes.independent[0].priority, "required");
+});
+
+for (const change of [{ depends_on: ["absent"] }, { duplicate: "absent" }]) {
+  test("a correction still checks " + JSON.stringify(change) + " and stops once", () => {
+    const f = scenario({ initial: { self: { quote: "" } } });
+    const before = launchFile(f);
+    writeFileSync(join(f.logs, "correct-once"), JSON.stringify(change));
+    const stopped = assertStopped(review(f), "review-failed");
+    assert.match(String(stopped.detail), "duplicate" in change ? /unknown duplicate/ : /unknown dependency/);
+    assert.equal(readFileSync(join(f.logs, "corrections"), "utf8"), "self assessment\n");
+    assert.equal(launchFile(f), before);
+  });
+}
+
+test("a sealed batch still has to match the original evaluator and stage", () => {
+  const f = scenario({ initial: { independent: "failed" } });
+  assertStopped(review(f), "review-failed");
+  const path = join(dirname(launchPathOf(f)), "evaluation.json");
+  const { draft } = JSON.parse(readFileSync(path, "utf8"));
+  draft.batches[0] = { independent: draft.batches[0].self };
+  const seal = sealPanel(worktreeOf(f), JSON.parse(launchFile(f)), draft);
+  writeFileSync(path, JSON.stringify({ draft, seal }));
+  const stopped = assertStopped(review(f), "review-stale");
+  assert.match(String(stopped.detail), /independent.*token mismatch/);
+  assert.equal(existsSync(path), true);
 });

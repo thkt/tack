@@ -69,50 +69,57 @@ export const tokenFor = (context: string, phase: string, report: Report) =>
   sha256(JSON.stringify([context, phase, report]));
 
 export function checkVotes(stage: Stage, context: string, lines: string[], waivers: Reference[], confirmations: Reference[] = [], proposals?: Stage) {
-  const { cases, votes, phase } = stage;
+  return SIDES.flatMap(side => checkAssessment(side, stage.votes[side], stage, context, lines, waivers, confirmations, proposals));
+}
+
+export function checkAssessment(side: Side, answers: Vote[], { cases, phase }: Pick<Stage, "cases" | "phase">, context: string, lines: string[], waivers: Reference[], confirmations: Reference[], proposals?: Stage) {
   const unexecuted: [number, Vote][] = [];
   const keys = cases.map(item => item.key);
   if (new Set(keys).size !== keys.length) throw Error("Duplicate case");
-  for (const side of SIDES) {
-    const answers = votes[side];
-    if (!Array.isArray(answers) || answers.length !== cases.length) throw Error("Incomplete " + side + " assessment");
-    for (const [i, report] of cases.entries()) {
-      const vote = answers[i];
-      const { key, check, finding } = report;
-      const reject = (reason: string): never => { throw Error(side + " " + key + ": " + reason); };
-      if (vote.key !== key || vote.token !== tokenFor(context, phase, report) ||
-        vote.current !== (check.current?.verdict ?? "none") || vote.base !== (check.base?.verdict ?? "none")) reject("stale evidence");
-      if (!["required", "pending", "optional"].includes(vote.priority) || !["agreement", "regression", "none"].includes(vote.support) ||
-        ![vote.occurrence, vote.expected, vote.observed, vote.impact, vote.verification].every(nonEmpty) ||
-        typeof vote.valid !== "boolean" || typeof vote.question !== "string" || !Array.isArray(vote.missing) || !vote.missing.every(nonEmpty) ||
-        (vote.priority === "pending") !== nonEmpty(vote.question) || typeof vote.quote !== "string" ||
-        (vote.quote && !lines.includes(citedTextOf(vote.quote)))) reject("invalid evidence or quotation");
-      if (vote.new_question !== undefined && (typeof vote.new_question !== "string" ||
-        (vote.new_question !== "" && (!nonEmpty(vote.new_question) || vote.priority !== "pending" || !confirmations.some(ref => ref.key === key)))))
-        reject("invalid confirmation response");
-      const comparison = vote.comparison;
-      const observed = comparison && comparison.method !== "none";
-      if (observed && (vote.support !== "regression" || finding.proof.kind !== "none" ||
-        !["measurement", "execution-path"].includes(comparison.method) || !nonEmpty(comparison.base) ||
-        !nonEmpty(comparison.current) || comparison.base.trim() === comparison.current.trim() ||
-        check.current !== null || check.base !== null)) reject("invalid version comparison");
-      if (vote.priority === "required") {
-        if (!vote.valid || vote.missing.length || vote.support === "none" || (vote.support === "agreement" && !vote.quote && (report.origin === "new" || !confirmations.some(ref => ref.key === key))) ||
-          (vote.support === "regression" && !observed && !(finding.proof.kind === "test" && vote.current === "fails" && vote.base === "passes"))) reject("unsupported obligation");
-      } else if (vote.support !== "none") reject("inconsistent priority");
-      if (vote.valid && vote.current === "passes" && vote.priority !== "optional") reject("passing proof");
-      if (!Array.isArray(vote.waivers) || vote.waivers.length !== waivers.length || waivers.some(({ round, key }, j) => {
-        const decision = vote.waivers[j];
-        return decision.round !== round || decision.key !== key || !nonEmpty(decision.reason) || typeof decision.applies !== "boolean";
-      })) reject("missing or invalid waiver reference");
-      if (vote.separation !== undefined && (typeof vote.separation !== "string" ||
-        (vote.separation && (!nonEmpty(vote.separation) || (!report.prior_duplicate && !report.prior_candidates?.length) || vote.duplicate)))) reject("invalid separation");
-      if (vote.duplicate !== "" && !keys.slice(0, i).includes(vote.duplicate)) reject("unknown duplicate");
-      if (!Array.isArray(vote.depends_on) || vote.depends_on.some(k => k === key || (!keys.includes(k) && !report.prior_dependencies?.includes(k)))) reject("unknown dependency");
-      if (![vote.fault.path, vote.fault.before, vote.fault.after, vote.correction.kind, vote.correction.path, vote.correction.content, vote.correction.rule].every(v => typeof v === "string")) reject("invalid verification request");
-      if (phase !== "initial" && !(phase === "reconsider" && proposals && competing(proposals.votes, i)) &&
-        (vote.fault.path || vote.correction.kind !== "none")) unexecuted.push([i, vote]);
-    }
+  if (!Array.isArray(answers) || answers.length !== cases.length) throw Error("Incomplete " + side + " assessment");
+  for (const [i, report] of cases.entries()) {
+    const vote = answers[i];
+    const { key, check, finding } = report;
+    const reject = (reason: string): never => { throw Error(side + " " + key + ": " + reason); };
+    if (vote?.key !== key || vote.token !== tokenFor(context, phase, report)) reject("stale evidence: key or token mismatch");
+    if (vote.current !== (check.current?.verdict ?? "none")) reject("current verdict mismatch");
+    if (vote.base !== (check.base?.verdict ?? "none")) reject("base verdict mismatch");
+    if (!["required", "pending", "optional"].includes(vote.priority) || !["agreement", "regression", "none"].includes(vote.support) ||
+      ![vote.occurrence, vote.expected, vote.observed, vote.impact, vote.verification].every(nonEmpty) ||
+      typeof vote.valid !== "boolean" || typeof vote.question !== "string" || !Array.isArray(vote.missing) || !vote.missing.every(nonEmpty) ||
+      (vote.priority === "pending") !== nonEmpty(vote.question) || typeof vote.quote !== "string" ||
+      (vote.quote && !lines.includes(citedTextOf(vote.quote)))) reject("invalid evidence or quotation");
+    if (vote.new_question !== undefined && (typeof vote.new_question !== "string" ||
+      (vote.new_question !== "" && (!nonEmpty(vote.new_question) || vote.priority !== "pending" || !confirmations.some(ref => ref.key === key)))))
+      reject("invalid confirmation response");
+    const comparison = vote.comparison;
+    const observed = comparison && comparison.method !== "none";
+    if (observed && !nonEmpty(comparison.base)) reject("invalid version comparison: missing base result");
+    if (observed && !nonEmpty(comparison.current)) reject("invalid version comparison: missing current result");
+    if (observed && (vote.support !== "regression" || finding.proof.kind !== "none" ||
+      !["measurement", "execution-path"].includes(comparison.method) || comparison.base.trim() === comparison.current.trim() ||
+      check.current !== null || check.base !== null)) reject("invalid version comparison: regression without proof needs distinct base and current results, otherwise use method none");
+    if (vote.priority === "required") {
+      if (!vote.valid) reject("unsupported obligation: invalid proof");
+      if (vote.missing.length) reject("unsupported obligation: missing evidence remains");
+      if (vote.support === "none") reject("unsupported obligation: no support");
+      if (vote.support === "agreement" && !vote.quote && (report.origin === "new" || !confirmations.some(ref => ref.key === key)))
+        reject("unsupported obligation: missing agreement quote");
+      if (vote.support === "regression" && !observed && !(finding.proof.kind === "test" && vote.current === "fails" && vote.base === "passes"))
+        reject("unsupported obligation: regression needs base passing and current failing or distinct results for both versions");
+    } else if (vote.support !== "none") reject("inconsistent priority");
+    if (vote.valid && vote.current === "passes" && vote.priority !== "optional") reject("passing proof");
+    if (!Array.isArray(vote.waivers) || vote.waivers.length !== waivers.length || waivers.some(({ round, key }, j) => {
+      const decision = vote.waivers[j];
+      return !decision || decision.round !== round || decision.key !== key || !nonEmpty(decision.reason) || typeof decision.applies !== "boolean";
+    })) reject("missing or invalid waiver reference");
+    if (vote.separation !== undefined && (typeof vote.separation !== "string" ||
+      (vote.separation && (!nonEmpty(vote.separation) || (!report.prior_duplicate && !report.prior_candidates?.length) || vote.duplicate)))) reject("invalid separation");
+    if (vote.duplicate !== "" && !keys.slice(0, i).includes(vote.duplicate)) reject("unknown duplicate");
+    if (!Array.isArray(vote.depends_on) || vote.depends_on.some(k => k === key || (!keys.includes(k) && !report.prior_dependencies?.includes(k)))) reject("unknown dependency");
+    if (![vote.fault?.path, vote.fault?.before, vote.fault?.after, vote.correction?.kind, vote.correction?.path, vote.correction?.content, vote.correction?.rule].every(v => typeof v === "string")) reject("invalid verification request");
+    if (phase !== "initial" && !(phase === "reconsider" && proposals && competing(proposals.votes, i)) &&
+      (vote.fault.path || vote.correction.kind !== "none")) unexecuted.push([i, vote]);
   }
   return unexecuted;
 }

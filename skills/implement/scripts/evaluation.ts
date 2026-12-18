@@ -10,6 +10,10 @@ interface Input {
   [field: string]: unknown;
 }
 
+export const correctionPrompt = (error: unknown, prompt: string) =>
+  "Your draft failed validation: " + String(error) +
+  ". Reread the same evidence. Correct your draft and return the entire assessment. Do not downgrade an obligation to bypass validation.\n" + prompt;
+
 function wrapped(value: unknown) {
   return JSON.stringify(value)
     .match(/[\s\S]{1,1024}/gu)!
@@ -60,13 +64,23 @@ export function prepareEvaluation(dir: string, side: Side, context: string, roun
     const reply = objectOf(output);
     if (reply?.read_error !== "") throw Error(label + ": " + (typeof reply?.read_error === "string" ? reply.read_error : "missing read_error"));
     const votes = reply?.votes;
+    const seen = new Set<string>();
+    if (Array.isArray(votes)) {
+      for (const [i, vote] of votes.entries()) {
+        if (seen.has(vote?.key)) throw Error(label + ": duplicate votes at " + i + " " + vote?.key);
+        seen.add(vote?.key);
+      }
+      const missing = rows.find(row => !seen.has(row.key));
+      if (missing) throw Error(label + ": missing votes at " + missing.index + " " + missing.key);
+    }
     if (!Array.isArray(votes) || votes.length !== rows.length)
       throw Error(`${label}: expected ${rows.length} votes, received ${Array.isArray(votes) ? votes.length : 0}`);
     return rows.map(({ key, token }, i) => {
       const vote = votes[i];
-      if (vote?.key !== key || vote.token !== token) throw Error(label + ": stale evidence at " + i + " " + key);
+      if (vote?.key !== key) throw Error(label + ": stale evidence: wrong key order at " + i + " " + key);
+      if (vote.token !== token) throw Error(label + ": stale evidence: token mismatch at " + i + " " + key);
       return { ...vote, token: cases[i].token } as Vote;
     });
   }
-  return { reference, answers };
+  return { reference, answers, verify };
 }

@@ -1808,3 +1808,62 @@ test("escaped correction identities match Bun names and reject other cases", () 
     assert.match(String(rangesOf(numbersPath, original, [target])), /case or operation mismatch/);
   }
 });
+
+for (const mode of ["first failure", "failing expect", "assert both", "assert one", "assert kept", "loop table", "each table"]) {
+  test("correction execution evidence " + mode, async () => {
+    const { start, worktree } = setup({ verify: [{ exit: 1 }] }, false, ISSUE_REPLY.body, {
+      "value.ts": "export const allowed = (n:number) => n < 10;",
+    });
+    assertStopped(start(), "verification-failed");
+    const header = 'import {test,expect} from "bun:test"; import {allowed} from "./value";\n';
+    const shared = mode.startsWith("assert") || mode === "failing expect";
+    const original = header + (shared ? `import assert from "node:assert/strict";
+const threshold = 1;
+for (const n of [1,2]) test("item "+n,()=>{
+  if (threshold === 3 && n === 2) return;
+  ${mode === "failing expect" ? "expect(threshold).toBeGreaterThan(1);" : "assert.ok(threshold > 0);"}
+});` : mode === "each table" ? 'test.each([[9,true],[10,false]])("limit %i",(n,want)=>expect(allowed(n)).toBe(want));' :
+      mode === "loop table" ? 'for (const [n,want] of [[9,true],[10,false]] as const) test("limit "+n,()=>expect(allowed(n)).toBe(want));' :
+      'test("limit",()=>{expect(allowed(10)).toBe(false); expect(allowed(9)).toBe(true);});');
+    const fragment = shared ? "const threshold = 1;" : mode === "loop table" ? "[10,false]" :
+      mode === "each table" ? "false" : "expect(allowed(10)).toBe(false)";
+    const corrected = shared ? original.replace("= 1;", mode === "assert kept" ? "= 2;" : "= 3;") : original.replace("false", "true");
+    const names = shared ? mode === "assert one" ? ["item 1"] : ["item 1", "item 2"] : [mode === "first failure" ? "limit" : "limit 10"];
+    const targets = names.map(name => ({ path: numbersPath, name, id: editId(numbersPath, original, fragment) }));
+    const blocked = shared && mode !== "assert kept";
+    let turn = 0;
+    const result = await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async (dir, prompt) => {
+      if (++turn === 1) {
+        writeFileSync(join(dir, numbersPath), original);
+        return verified;
+      }
+      if (turn === 2) return comparison("c", { ...finding("test", mode, [numbersPath]), targets }).reply;
+      if (turn === 4) return { session_id: "again", result: JSON.stringify({ reason: "checked", findings: [],
+        ...(!shared && { expectedFailures: { [numbersPath]: "base excludes ten" } }) }) };
+      const check = JSON.parse(prompt.split("\n").at(-1)!).check;
+      const preflight = (text: string) => {
+        writeFileSync(join(dir, numbersPath), text);
+        return spawnSync("bun", [check], { cwd: dir, encoding: "utf8" });
+      };
+      if (mode.endsWith("table")) {
+        const neighbor = preflight(corrected.replace("[9,true]", "[9,false]"));
+        assert.match(neighbor.stdout, /Invalid correction scope/);
+      }
+      const checked = preflight(corrected);
+      assert.equal(checked.status, blocked ? 1 : 0, checked.stdout);
+      if (blocked) assert.match(checked.stdout, /item 2/);
+      return draft("v2", "corrected");
+    });
+    if (blocked) assert.match(String(result?.detail), /item 2/);
+    else assert.equal(result, null);
+    assert.equal(turn, blocked ? 3 : 4);
+  });
+}
+
+test("a dynamic suite ends at its own argument and template prefixes bind the correct case", () => {
+  const original = 'for (const s of ["x"]) describe("s" + s, () => { test("b", () => { expect(1).toBe(2); }); test(`a ${s}`, () => expect(2).toBe(2)); });';
+  const first = { path: numbersPath, suite: "sx", name: "b", id: editId(numbersPath, original, "expect(1).toBe(2)") };
+  const second = { ...first, name: "a x", id: editId(numbersPath, original, "expect(2).toBe(2)") };
+  assert.ok(Array.isArray(rangesOf(numbersPath, original, [first, second])));
+  assert.match(String(rangesOf(numbersPath, original, [{ ...second, name: "b x" }])), /case or operation mismatch/);
+});

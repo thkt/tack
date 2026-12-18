@@ -37,8 +37,19 @@ const literalValue = (text: string) => text.slice(1, -1).replace(
 export const sitesOf = (path: string, original: string) => {
   const [command, ...args] = astGrepCommand();
   const language = /[jt]sx$/.test(path) ? "Tsx" : "TypeScript";
-  const rules = ["call_expression", "expression_statement", "lexical_declaration", "variable_declarator", "string", "ERROR"]
-    .map((kind) => JSON.stringify({ id: kind, language, rule: { kind } }))
+  const loop = { kind: "for_in_statement", field: "right" };
+  const table = { kind: "array", any: [
+    { inside: loop },
+    { inside: { kind: "as_expression", inside: loop } },
+    { inside: { kind: "arguments", inside: { kind: "call_expression", regex: "^(test|it)[.]each[(]" } } },
+  ] };
+  const row = { kind: "array", inside: table };
+  const rules = [
+    ...["call_expression", "expression_statement", "lexical_declaration", "variable_declarator", "string", "template_string", "ERROR"]
+      .map(kind => ({ id: kind, rule: { kind } })),
+    { id: "row", rule: row },
+    { id: "cell", rule: { any: ["true", "false", "number", "string", "null"].map(kind => ({ kind })), inside: row } },
+  ].map(spec => JSON.stringify({ language, ...spec }))
     .join("\n---\n");
   const result = spawnSync(command, [...args, "scan", "--inline-rules", rules, "--stdin", "--json=compact"], {
     input: original,
@@ -59,13 +70,17 @@ export const sitesOf = (path: string, original: string) => {
     .sort((a, b) => b.range.byteOffset.start - a.range.byteOffset.start);
   const tests = calls.filter((n) => /^(test|it)(?:\.\w+)*\s*\(/.test(n.text));
   const suites = calls.filter((n) => /^describe(?:\.\w+)*\s*\(/.test(n.text));
-  const strings = new Map(nodes.filter(n => n.ruleId === "string").map(n => [n.range.byteOffset.start, n.text]));
+  const strings = new Map(nodes.filter(n => n.ruleId === "string" || n.ruleId === "template_string").map(n => [n.range.byteOffset.start, n.text]));
   const titleOf = (call?: Node) => {
     const head = call?.text.match(/^[^(]+\(\s*/)?.[0];
     if (!call || !head) return;
     const start = call.range.byteOffset.start + Buffer.byteLength(head);
     const literal = strings.get(start);
     if (!literal) return;
+    if (literal.startsWith("`")) {
+      const interpolation = literal.match(/^(?:\\[\s\S]|[^\\])*?\$\{/);
+      if (interpolation) return { start, value: literalValue(interpolation[0].slice(0, -1)), separator: "+" };
+    }
     const separator = call.text.slice(head.length + literal.length).trimStart()[0];
     if (separator === "," || separator === "+") return { start, value: literalValue(literal), separator };
   };
@@ -82,9 +97,10 @@ export const sitesOf = (path: string, original: string) => {
       const title = titleOf(declaration ?? owner);
       const name = title?.separator === "," ? title.value : undefined;
       const prefix = title?.separator === "+" ? title.value : undefined;
+      const string = ruleId === "string" || ruleId === "template_string";
       const rename = ruleId === "string" && start === title?.start;
       if (
-        (ruleId === "string" && !rename) ||
+        (string && !rename) ||
         (declaration && ruleId === "call_expression" && bytes[end] === ";".charCodeAt(0)) ||
         (!declaration && tests.some((t) => t.range.byteOffset.start > start && t.range.byteOffset.end <= end))
       )

@@ -6,7 +6,7 @@ import { runnerOf } from "../../_lib/repository.ts";
 import { runInGroup } from "./capture.ts";
 import { matchingIntegration, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 import { isProofPath, testcasesOf } from "./proof.ts";
-import { caseKey, deferredInventory, checkout, currentHandoff, joinDecision, joinTests, snapshot, type Ask } from "./verification.ts";
+import { caseKey, measureNodeAssertions, deferredInventory, checkout, currentHandoff, joinDecision, joinTests, snapshot, type Ask } from "./verification.ts";
 
 type Target = { suite?: string; clause: string; path: string; name: string; input: string; expected: string };
 
@@ -24,7 +24,7 @@ const mapped = (value: unknown): value is Target => {
 
 type Run = { path: string; cases: ReturnType<typeof testcasesOf>; code: number; output: string };
 
-async function measure(dir: string, tree: string, selected?: string[]): Promise<Run[] | string> {
+async function measure(dir: string, tree: string, selected?: string[], trace = selected ?? []): Promise<Run[] | string> {
   const listed = git(["ls-tree", "-rz", "--name-only", tree], dir);
   if (listed === null) return "Cannot inventory tests.";
   const paths = selected ?? listed.split("\0").filter(path => /[._](?:test|spec)\.[cm]?[jt]sx?$/.test(path));
@@ -41,6 +41,8 @@ async function measure(dir: string, tree: string, selected?: string[]): Promise<
     const ran = await runInGroup([...command, "./" + path, "--reporter=junit", "--reporter-outfile=" + xml], dir, proofTimeoutMs(), { tail: 6000 });
     if ("error" in ran || ran.timedOut || ran.code === null) return JSON.stringify(ran);
     const cases = testcasesOf(existsSync(xml) ? readFileSync(xml, "utf8") : "", path, true);
+    const traceError = trace.includes(path) && command[0] === "bun" && await measureNodeAssertions(dir, path, cases, xml);
+    if (traceError) return traceError;
     files.push({ path, cases, code: ran.code, output: ran.output });
   }
   if (treeHash(dir) !== tree) return "Tests changed the copy.";
@@ -160,10 +162,10 @@ export async function integrateCopy(prepared: Prepared, session: unknown, ask: A
   const delta = git(["diff", "--binary", "--no-renames", "--no-ext-diff", source, joined.tree], dir);
   if (!changes || changes.some(path => !paths.includes(path)) || delta === null) return stop("Resolution outside reviewed tests.");
   const required = [...new Set([...paths, ...joined.paths.filter(isProofPath)])];
-  const files = await measure(dir, joined.tree);
-  if (typeof files === "string") return stop(files, "verification-technical");
   const measured = objectOf(history.execution)?.files;
   const deferred: string[] = Array.isArray(measured) ? measured.filter(run => run.unexecuted === "recheck").map(run => run.path) : [];
+  const files = await measure(dir, joined.tree, undefined, deferred);
+  if (typeof files === "string") return stop(files, "verification-technical");
   let corrected = files.filter(file => deferred.includes(file.path));
   if (deferred.length && decision === "conflict") {
     const copy = checkout(prepared);

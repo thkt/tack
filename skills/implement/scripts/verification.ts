@@ -20,7 +20,8 @@ type Failure = Problem & { absence?: Absence; rejected?: RejectedReply | Draft; 
 type Draft = { rejectedComparisons?: RejectedReply[]; rejectedDrafts?: RejectedReply[]; correctedCases?: Record<string, string[]>; tree: string; dir: string; session_id: string; expected: string; doubt?: string; findings: Finding[]; paths: string[]; patch: string };
 type Review = { session_id: string; reason: string; findings: Finding[]; expectedFailures?: Record<string, string> };
 type Compared = { attempts?: Attempt[]; original: Draft; comparison: Review };
-type Measurement = { unexecuted?: "retry" | "recheck"; stale: boolean; issue?: string; cases: ReturnType<typeof testcasesOf>; path: string; command: string[]; code: number; output: string; verified: boolean };
+type MeasuredCase = ReturnType<typeof testcasesOf>[number] & { nodeAssertions?: number };
+type Measurement = { unexecuted?: "retry" | "recheck"; stale: boolean; issue?: string; cases: MeasuredCase[]; path: string; command: string[]; code: number; output: string; verified: boolean };
 type Execution = { files: Measurement[]; discarded: Measurement[]; code: number };
 type Corrected = Compared & { changes?: ReturnType<typeof caseInventory>["changes"]; baseline?: Measurement[]; correction: Draft; changed: string[]; failures: Finding[]; execution?: Execution };
 type History =
@@ -211,6 +212,49 @@ export const unexecutedDecision = (fresh: boolean, nonzero: boolean, empty: bool
 
 const readyForRecheck = (file: Measurement) => file.verified || file.unexecuted === "recheck";
 
+export const measureNodeAssertions = async (dir: string, path: string, cases: MeasuredCase[], xml: string) => {
+  if (!cases.length || !/["'](?:node:)?assert(?:\/strict)?["']/.test(readFileSync(join(dir, path), "utf8"))) return;
+  const report = xml + ".assert";
+  const preload = xml + ".preload.mjs";
+  writeFileSync(preload, `import { expect, mock } from "bun:test";
+import plain from "node:assert";
+import strict from "node:assert/strict";
+
+const counted = fn => new Proxy(fn, {
+  apply(target, receiver, args) {
+    expect(true).toBe(true);
+    return Reflect.apply(target, receiver, args);
+  },
+});
+
+for (const [name, base] of [["node:assert", plain], ["node:assert/strict", strict]]) {
+  const methods = Object.fromEntries(Object.entries(base).map(([key, value]) =>
+    [key, typeof value === "function" && /^[a-z]/.test(key) ? counted(value) : value]));
+  const callable = new Proxy(counted(base), {
+    get(target, key) {
+      return typeof key === "string" && Object.hasOwn(methods, key) ? methods[key] : Reflect.get(target, key);
+    },
+  });
+  mock.module(name, () => ({ ...methods, default: callable }));
+}
+`);
+  const args = ["bun", "test", "./" + path, "--preload", preload,
+    "--reporter=junit", "--reporter-outfile=" + report];
+  const ran = await runInGroup(args, dir, proofTimeoutMs(), { tail: 6000 });
+  if ("error" in ran || ran.timedOut || ran.code === null || !existsSync(report)) return "Cannot trace node:assert in " + path;
+  const traced = testcasesOf(readFileSync(report, "utf8"), path, true);
+  if (traced.length !== cases.length || traced.some(item => item.failed) !== (ran.code !== 0))
+    return "Inconsistent node:assert run: " + path;
+  for (const item of cases) {
+    const matches = traced.filter(other => caseKey(path, other) === caseKey(path, item));
+    const observed = matches[0];
+    const count = Number(observed?.assertions) - Number(item.assertions);
+    if (matches.length !== 1 || observed.failed !== item.failed || observed.skipped !== item.skipped ||
+        observed.error !== item.error || !(count >= 0)) return "Inconsistent node:assert trace: " + caseKey(path, item);
+    item.nodeAssertions = count;
+  }
+};
+
 const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">; changed: string[]; execution?: Execution }, fresh: () => boolean, checkpoint: (execution: Execution) => Problem | null): Promise<Problem | Finding | null> => {
   const { dir, correctedCases } = state.correction;
   const unavailable = (command: string[], reason: string): Finding => ({
@@ -237,6 +281,8 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
       return unavailable(args, "error" in ran ? ran.error : (ran.timedOut ? "Timed out. " : "Interrupted. ") + ran.output);
     const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
     const cases = testcasesOf(report, path, true);
+    const traceError = command[0] === "bun" && await measureNodeAssertions(dir, path, cases, xml);
+    if (traceError) return unavailable(args, traceError);
     const targets = correctedCases?.[path];
     const executed = targets ? targets.every(name => {
       const matches = cases.filter(item => item.name === name);
@@ -387,7 +433,10 @@ const caseInventory = (baseline: Run[], files: Run[], findings: Finding[], joine
         return { changes, issue: "Duplicate correction destination: " + JSON.stringify({ path, destination }) };
       expected.push(destination);
       if (!file.cases.length && !joined) continue;
-      if (matches.length !== 1 || (target ? observed.skipped || observed.error || !original.failed && Number(observed.assertions) < Number(original.assertions) :
+      const stoppedAtCheck = observed?.failed && (Number(observed.assertions) > 0 || !!observed.nodeAssertions);
+      const lostChecks = Number(observed?.assertions) < Number(original.assertions) ||
+        (observed?.nodeAssertions ?? 0) < (original.nodeAssertions ?? 0);
+      if (matches.length !== 1 || (lostChecks && !stoppedAtCheck) || (target ? observed.skipped || observed.error :
           observed.skipped !== original.skipped || observed.error !== original.error ||
           !joined && (observed.failed !== original.failed || observed.assertions !== original.assertions)))
         return { changes, issue: (target ? "Missing replacement: " : "Changed unrelated case: ") + JSON.stringify(changes.at(-1)) };

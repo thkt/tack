@@ -265,8 +265,11 @@ for (const operation of ["add", "update-index"] as const) {
       mkdirSync(bin);
       const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
       writeFileSync(join(bin, "git"), `#!/bin/sh
-printf '%s\\n' "$1" >> "$TREE_HASH_OPERATIONS"
-[ "$1" = "$TREE_HASH_FAIL_OPERATION" ] && exit 73
+for op do
+  case "$op" in ls-files|read-tree|add|update-index|write-tree) break ;; esac
+done
+printf '%s\\n' "$op" >> "$TREE_HASH_OPERATIONS"
+[ "$op" = "$TREE_HASH_FAIL_OPERATION" ] && exit 73
 exec "$TREE_HASH_REAL_GIT" "$@"
 `, { mode: 0o755 });
       const source = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))};

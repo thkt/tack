@@ -43,7 +43,7 @@ writeFileSync(${JSON.stringify(join(f.logs, "application-edit-observed"))},"yes"
     interceptGit(f, `${driftAt === 3 ? `if [ "$PWD" = "${worktreeOf(f)}" ] && [ "$1" = apply ] && [ "$2" = --whitespace=nowarn ]; then
 '${process.execPath}' '${applicationEditor}' || exit 92
 fi` : ""}
-if [ "$1" = write-tree ] && [ -n "$GIT_INDEX_FILE" ]; then
+if echo " $* " | grep -q " write-tree " && [ -n "$GIT_INDEX_FILE" ]; then
 bytes=$(wc -c < "$GIT_INDEX_FILE") || exit 91
 printf '%s\\t%s\\n' "$bytes" "$GIT_INDEX_FILE" >> "$LOGS/index-measurements"
 fi`);

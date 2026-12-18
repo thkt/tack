@@ -23,6 +23,7 @@ for (const stage of ["add", "update-index", "write-tree"]) {
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 const args=process.argv.slice(2);
+const operation=args.find(arg=>["add","update-index","write-tree"].includes(arg));
 const mutate=()=>{
  const path=process.env.GIT_INDEX_FILE;
  if (${JSON.stringify(fault)}==='rename') renameSync(path,path+'.away');
@@ -32,10 +33,10 @@ const mutate=()=>{
  if (${JSON.stringify(fault)}==='intent') bytes.writeUInt16BE(bytes.readUInt16BE(at-2)|0x2000,at-2);
  else if (${JSON.stringify(fault)}==='namelen') bytes.writeUInt16BE((bytes.readUInt16BE(at-2)&0xf000)|7,at-2);else bytes[at]=116;writeFileSync(path,bytes);}
 };
-if(args[0]===${JSON.stringify(stage)} && args[0]!=='add') mutate();
+if(operation===${JSON.stringify(stage)} && operation!=='add') mutate();
 const result=spawnSync(${JSON.stringify(realGit)},args,{stdio:'inherit',env:process.env});
-if (${JSON.stringify(fault)}==='intent' && args[0]==='add' && result.status===0) {const prepared=spawnSync(${JSON.stringify(realGit)},['update-index','--skip-worktree','sample'],{stdio:'inherit',env:process.env});if(prepared.status!==0)process.exit(1);}
-if(args[0]===${JSON.stringify(stage)} && args[0]==='add' && result.status===0) mutate();
+if (${JSON.stringify(fault)}==='intent' && operation==='add' && result.status===0) {const prepared=spawnSync(${JSON.stringify(realGit)},['update-index','--skip-worktree','sample'],{stdio:'inherit',env:process.env});if(prepared.status!==0)process.exit(1);}
+if(operation===${JSON.stringify(stage)} && operation==='add' && result.status===0) mutate();
 process.exit(result.status??1);
 `);
       const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
@@ -75,3 +76,27 @@ test("259 distinguishes a legitimate empty repository from a disappeared private
   assert.equal(treeHash(root), expected);
   assert.equal(existsSync(join(root, ".git", "index")), false);
 }));
+
+for (const setting of ["index.skipHash", "core.splitIndex"]) {
+  test(`Git alias inherits ${setting} without changing the private index format`, () => withTempRepo(root => {
+    writeFileSync(join(root, "sample"), "staged");
+    assert.equal(git(["add", "sample"], root), "");
+    writeFileSync(join(root, "sample"), "edited");
+    writeFileSync(join(root, ".gitignore"), "sample\n");
+    const index = readFileSync(join(root, ".git", "index"));
+    const config = readFileSync(join(root, ".git", "config"));
+    const source = join(root, ".git", "alias.ts");
+    writeFileSync(source, `import {treeHash, git} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))};
+import {legacyTreeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../benchmarks/legacy-tree-hash-259.ts"))};
+const root = process.cwd();
+console.log(JSON.stringify([git(["config","--get",${JSON.stringify(setting)}],root), legacyTreeHash(root), treeHash(root)]));`);
+    const result = git(["-c", setting + "=true", "-c", "alias.test-hash=!bun .git/alias.ts", "test-hash"], root);
+    assert.ok(result);
+    const [inherited, legacy, current] = JSON.parse(result);
+    assert.equal(inherited, "true");
+    assert.ok(legacy);
+    assert.equal(current, legacy);
+    assert.deepEqual(readFileSync(join(root, ".git", "index")), index);
+    assert.deepEqual(readFileSync(join(root, ".git", "config")), config);
+  }));
+}

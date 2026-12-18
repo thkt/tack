@@ -178,8 +178,11 @@ test("failed Git stages and a corrupt temporary index return null and leave the 
     const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
     const shim = join(bin, "git");
     writeFileSync(shim, `#!/bin/sh
-if [ "$1" = "$FAIL_GIT" ]; then exit 1; fi
-if [ "$1" = write-tree ] && [ -n "$CORRUPT_INDEX" ]; then printf corrupt > "$GIT_INDEX_FILE"; fi
+for op do
+  case "$op" in ls-files|read-tree|add|update-index|write-tree) break ;; esac
+done
+if [ "$op" = "$FAIL_GIT" ]; then exit 1; fi
+if [ "$op" = write-tree ] && [ -n "$CORRUPT_INDEX" ]; then printf corrupt > "$GIT_INDEX_FILE"; fi
 exec ${quote(realGit)} "$@"
 `, { mode: 0o755 });
     const script = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(JSON.stringify(treeHash(process.argv[1])));`;

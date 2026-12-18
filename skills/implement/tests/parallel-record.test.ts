@@ -296,3 +296,57 @@ for (const mode of ["reagree", "manual", "manual edited", "manual stale receipt"
     }
   });
 }
+
+for (const mode of ["reread failure", "verification failure", "rebased verification failure", "external edit"]) {
+  test(`fresh before reread completes after ${mode}`, { timeout: 120000 }, () => {
+    const f = fixture();
+    const moved = mode.startsWith("rebased");
+    const failedVerification = mode.includes("verification");
+    fakeGh(f, ISSUE_REPLY);
+    fakeRounds(f, {
+      ...CLEAN_REVIEWS,
+      implement: [IMPLEMENTED, IMPLEMENTED],
+      reread: [{ exit: 1 }],
+      verify: ["old", ...(failedVerification ? ["failed"] : []), "new"].map(session_id => session_id === "failed" ? { exit: 1 } : {
+        files: { "result.test.ts": sampleTest(session_id) },
+        reply: { session_id, result: JSON.stringify({ expected: "observable outcome", findings: [] }) },
+      }),
+      compare: ["first", "second"].map(session_id => ({ reply: { session_id, result: JSON.stringify({ reason: "ok", findings: [] }) } })),
+    });
+    const start = () => {
+      const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+      return run(f, (plan.next as { args: string[] }).args);
+    };
+    assertSucceeded(start());
+    const root = worktreeOf(f);
+    const old = launchRecord(root);
+    if (moved) {
+      commitToBase(f, { "edition.txt": "updated" });
+      const base = git(f.repo, "rev-parse", "HEAD");
+      git(root, "rebase", base);
+      rewriteLaunch(f, record => ({ ...record, base, reviews: undefined }));
+    }
+    fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
+    assertStopped(start(), failedVerification ? "verification-failed" : "child-failed");
+    const fresh = () => run(f, ["resume", root, "--recover", "fresh"]);
+    if (mode === "external edit") {
+      const file = join(root, "CHANGE.md");
+      writeFileSync(file, "peer");
+      const before = launchFile(f);
+      const calls = roundCalls(f);
+      assertStopped(fresh(), "verification-failed");
+      assert.equal(launchFile(f), before);
+      assert.deepEqual(roundCalls(f), calls);
+      assert.equal(readFileSync(file, "utf8"), "peer");
+      return;
+    }
+    assertSucceeded(fresh());
+    assert.equal(git(root, "show", "HEAD:CHANGE.md"), "implement 1");
+    assert.equal(git(root, "show", "HEAD:result.test.ts"), sampleTest("new").trim());
+    if (moved) assert.equal(git(root, "show", "HEAD:edition.txt"), "updated");
+    const record = launchRecord(root);
+    assert.equal((record.integration as { generation: number }).generation, record.agreement_generation);
+    assert.notEqual(record.agreement_generation, old.agreement_generation);
+    assert.deepEqual((record.invalidated_work as { integration: unknown }[])[0]?.integration, old.integration);
+  });
+}

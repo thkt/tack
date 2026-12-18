@@ -174,10 +174,10 @@ export const invalidateWork = (stored: Record<string, unknown>, reason: "agreeme
     verification, invalidated_verification_dirs: invalidatedVerificationDirs(stored),
     invalidated_work: [...listOf(stored, "invalidated_work"), history],
     agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
+    previous_implementation: applied.tree,
+    previous_implementation_base: applied.base,
     ...(unfinished ? {
       implement: undefined, pending_implementation: undefined, delivered_implementation: undefined,
-      previous_implementation: applied.tree,
-      previous_implementation_base: applied.base,
     } : {}),
   };
 };

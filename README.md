@@ -86,6 +86,8 @@ bun run check
 
 開発と再発防止の lint 検証では、`bun --revision` が `1.5.0-canary.1+174554cc2` を返すことを確認する。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。`bun run check:static` は組み込みの `bun lint --type-aware --max-warnings=0` と TypeScript 7.1.2 の `tsc` で ES2026 のコードを検査する。
 
+`/implement` の合流と最終検査の工程記録は、`bun skills/implement/scripts/launch.ts resume <worktree> --inspect local` で時間・回数・試行別の成否を表示する。構造化した履歴は summary の `stage_timing` にある。記録形式、再開時の解釈、計測負荷の実測は [工程計測の検証記録](proofs/stage-timing.md) を参照。
+
 初回の全 quality 検査には `REIN_FULL=1` を付ける。以後は変更があるときに `bun run check:feedback` で関連テストを実行する。
 
 別の対象を検査する例を示す。`../project` は Rein を設定済みの package への相対パスに置き換え、対象側の手順で依存を入れておく。`src/example.ts` は対象 package 内の検査したいファイルに置き換える。

@@ -15,7 +15,6 @@ type Pair = { module: string; independent: string; implementation: string };
 type Mutant = { id: string; status: string; location: unknown; replacement: string; mutatorName: string };
 
 function changedObjects(root: string, base: string, tree: string) {
-  // Two full object IDs per path can exceed the default buffer even for a short name list.
   const diff = spawnSync("git", ["diff", "--no-renames", "--diff-filter=AM", "--raw", "--no-abbrev", "-z", base, tree], {
     cwd: root,
     encoding: "utf8",
@@ -38,7 +37,6 @@ export function candidates(root: string, base: string, tree: string, paths: stri
   const tests = [...changed.keys()].filter(isProofPath);
   const implementations = tests.filter(path => !paths.includes(path));
   if (!implementations.length || !paths.some(path => changed.has(path))) return [];
-  // Send only IDs. Paths can contain newlines, and equal blobs resolve imports relative to each path.
   const batch = spawnSync("git", ["cat-file", "--batch"], {
     cwd: root,
     input: tests.map(path => changed.get(path) + "\n").join(""),

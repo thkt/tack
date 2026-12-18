@@ -81,7 +81,6 @@ test("separate changed tests without a shared changed module return no pairs aft
 test("large raw diffs still exit normally without any changed tests", () => {
   fixture((root, git) => {
     const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: "export {};", encoding: "utf8" }).trim();
-    // Raw records include two object IDs each, so this exceeds the default 1 MiB buffer.
     const input = Array.from({ length: 12000 }, (_, i) => `100644 ${blob}\tfile${i}.ts\n`).join("");
     execFileSync("git", ["update-index", "--index-info"], { cwd: root, input });
     assert.deepEqual(candidates(root, "HEAD", git("write-tree"), ["absent.test.ts"]), []);

@@ -1,9 +1,9 @@
 import { recordProblem } from "../scripts/rounds.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { effective, reviewRoute, type Panel } from "../scripts/decisions.ts";
+import { effective, reviewRoute, sealPanel, type Panel } from "../scripts/decisions.ts";
 import {
   assertStopped,
   assertSucceeded,
@@ -22,6 +22,7 @@ import {
   git,
   lastReview,
   launchFile,
+  launchPathOf,
   NEGATIVE_INPUT,
   proofImplemented,
   QUOTED,
@@ -285,4 +286,165 @@ test("an empty accepted review remains bound to both versions and both replies",
     else last[field].verified = "different";
     assert.equal(recordProblem(root, stored)?.reason, "review-inconsistent", field);
   }
+});
+
+test("resume an interrupted evaluation without repeating discovery or the other vote", () => {
+  const f = scenario({ initial: { self: { verification: "private rationale" }, independent: "failed" } });
+  const checkpoint = join(dirname(launchPathOf(f)), "evaluation.json");
+  writeFileSync(join(f.logs, "check-private"), checkpoint);
+  assertStopped(review(f), "review-failed");
+  assert.match(readFileSync(checkpoint, "utf8"), /private rationale/);
+  assert.doesNotMatch(launchFile(f), /private rationale/);
+  const calls = readFileSync(join(f.logs, "calls"), "utf8");
+  writeFileSync(join(f.logs, "assessment.json"), JSON.stringify({ initial: { self: "failed" } }));
+  reviewOut(f);
+  assert.equal(readFileSync(join(f.logs, "calls"), "utf8"), calls);
+  assert.equal(panelOf(f).stages[0].votes.self[0].verification, "private rationale");
+  assert.equal(existsSync(checkpoint), false);
+});
+
+test("only the mistaken evaluator corrects the full batch in its session", () => {
+  const f = scenario({ initial: { self: { token: "old" } } });
+  writeFileSync(join(f.logs, "correct-once"), "");
+  reviewOut(f);
+  assert.equal(readFileSync(join(f.logs, "corrections"), "utf8"), "self assessment\n");
+  assert.equal(panelOf(f).stages.length, 1);
+});
+
+for (const change of ["answer", "tree"]) {
+  test("reject saved evaluation after a change to the " + change, () => {
+    const f = scenario({ initial: { independent: "failed" } });
+    assertStopped(review(f), "review-failed");
+    const path = join(dirname(launchPathOf(f)), "evaluation.json");
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    const calls = readFileSync(join(f.logs, "calls"), "utf8");
+    if (change === "answer") {
+      saved.draft.batches[0].self.output.votes[0].impact = "altered";
+      writeFileSync(path, JSON.stringify(saved));
+    } else {
+      const root = worktreeOf(f);
+      writeFileSync(join(root, "calc.ts"), "export const double = (n: number) => n * 3;");
+      git(root, "add", "calc.ts");
+      git(root, "commit", "--amend", "--no-edit", "-q");
+    }
+    const stopped = assertStopped(review(f), "review-stale");
+    assert.match(String(stopped.detail), change === "answer" ? /Inconsistent saved/ : /expired/);
+    assert.equal(readFileSync(join(f.logs, "calls"), "utf8"), calls);
+    assert.equal(JSON.parse(launchFile(f)).reviews, undefined);
+  });
+}
+
+for (const verify of [false, true]) {
+  test("resume reconsideration after independent finishes first, verification=" + verify, () => {
+    const correction = testProof("actual.test.ts", 'test("negative", () => expect(double(-1)).toBe(-2));');
+    const initial = verify ? { self: { correction, valid: false, ...unresolved } } : { independent: unresolved };
+    const finding = verify ? { ...FINDING, ...NEGATIVE_INPUT, quote: "", proof: testProof("old.test.ts", 'test("unrelated", () => expect(1).toBe(1));') } : undefined;
+    const f = scenario({ initial, reconsider: { self: "failed" } }, finding);
+    const gate = dirname(launchPathOf(f));
+    writeFileSync(join(f.logs, "independent-first"), join(gate, "usage.jsonl"));
+    assertStopped(review(f), "review-failed");
+    const { draft } = JSON.parse(readFileSync(join(gate, "evaluation.json"), "utf8"));
+    assert.deepEqual(Object.keys(draft.batches[0]), ["independent", "self"]);
+    assert.deepEqual(Object.keys(draft.batches.at(-1)), ["independent"]);
+    const blocked = { self: "failed", independent: "failed" };
+    writeFileSync(join(f.logs, "assessment.json"), JSON.stringify({
+      initial: blocked, verification: blocked, reconsider: { independent: "failed" },
+    }));
+    reviewOut(f);
+    const { stages } = panelOf(f);
+    assert.deepEqual(stages.map(stage => stage.phase), verify ? ["initial", "verification", "reconsider"] : ["initial", "reconsider"]);
+    assert.equal(stages[0].votes[verify ? "self" : "independent"][0].priority, "pending");
+    assert.equal(stages.at(-1)!.votes.independent[0].priority, "required");
+  });
+}
+
+for (const change of [{ depends_on: ["absent"] }, { duplicate: "absent" }]) {
+  test("a correction still checks " + JSON.stringify(change) + " and stops once", () => {
+    const f = scenario({ initial: { self: { quote: "" } } });
+    const before = launchFile(f);
+    writeFileSync(join(f.logs, "correct-once"), JSON.stringify(change));
+    const stopped = assertStopped(review(f), "review-failed");
+    assert.match(String(stopped.detail), "duplicate" in change ? /unknown duplicate/ : /unknown dependency/);
+    assert.equal(readFileSync(join(f.logs, "corrections"), "utf8"), "self assessment\n");
+    assert.equal(launchFile(f), before);
+  });
+}
+
+test("a sealed batch still has to match the original evaluator and stage", () => {
+  const f = scenario({ initial: { independent: "failed" } });
+  assertStopped(review(f), "review-failed");
+  const path = join(dirname(launchPathOf(f)), "evaluation.json");
+  const { draft } = JSON.parse(readFileSync(path, "utf8"));
+  draft.batches[0] = { independent: draft.batches[0].self };
+  const seal = sealPanel(worktreeOf(f), JSON.parse(launchFile(f)), draft);
+  writeFileSync(path, JSON.stringify({ draft, seal }));
+  const stopped = assertStopped(review(f), "review-stale");
+  assert.match(String(stopped.detail), /independent.*token mismatch/);
+  assert.equal(existsSync(path), true);
+});
+
+const positive = testProof("positive.test.ts", 'test("positive", () => expect(double(1)).toBe(2));');
+const targeted = { path: "calc.ts", before: "n * 2", after: "n * 3" };
+
+for (const side of ["self", "independent"]) {
+  const peer = side === "self" ? "independent" : "self";
+  const privateVote = { verification: "private rationale" };
+  for (const change of [{ path: "not-a-test.ts" }, { content: "" }, { kind: "unknown" }]) {
+    test(side + " corrects only its invalid proof " + JSON.stringify(change), () => {
+      const f = scenario({ initial: { [side]: { correction: { ...positive, ...change } }, [peer]: privateVote } });
+      writeFileSync(join(f.logs, "correct-once"), JSON.stringify({ correction: positive }));
+      writeFileSync(join(f.logs, "check-private"), join(dirname(launchPathOf(f)), "evaluation.json"));
+      reviewOut(f);
+      assert.equal(readFileSync(join(f.logs, "corrections"), "utf8"), side + " assessment\n");
+      const [initial, verified] = panelOf(f).stages;
+      assert.equal(initial.votes[peer][0].verification, privateVote.verification);
+      assert.deepEqual(verified.cases[0].finding.proof, positive);
+    });
+  }
+
+  test(side + " can use a proof proposed by the other evaluator for its fault", () => {
+    const f = scenario({ initial: { [side]: { fault: targeted }, [peer]: { correction: positive } } });
+    writeFileSync(join(f.logs, "correct-once"), "");
+    reviewOut(f);
+    assert.equal(existsSync(join(f.logs, "corrections")), false);
+    const verified = panelOf(f).stages[1].cases[0];
+    assert.deepEqual(verified.finding.proof, positive);
+    assert.deepEqual(verified.fault?.change, targeted);
+  });
+
+  for (const interrupted of [false, true]) {
+    test(side + " resumes alone after " + (interrupted ? "interrupted proof correction" : "unresolved fault without proof"), () => {
+      const bad = interrupted ? { correction: { ...positive, content: "" } } : { fault: targeted };
+      const f = scenario({ initial: { [side]: bad, [peer]: privateVote } });
+      const checkpoint = join(dirname(launchPathOf(f)), "evaluation.json");
+      writeFileSync(join(f.logs, "check-private"), checkpoint);
+      writeFileSync(join(f.logs, "correct-once"), JSON.stringify(interrupted ? "failed" : bad));
+      assertStopped(review(f), "review-failed");
+      assert.equal(readFileSync(join(f.logs, "corrections"), "utf8"), side + " assessment\n");
+      assert.deepEqual(Object.keys(JSON.parse(readFileSync(checkpoint, "utf8")).draft.batches[0]), [peer]);
+      const calls = readFileSync(join(f.logs, "calls"), "utf8");
+      writeFileSync(join(f.logs, "assessment.json"), JSON.stringify({ initial: { [peer]: "failed" } }));
+      reviewOut(f);
+      assert.equal(readFileSync(join(f.logs, "calls"), "utf8"), calls);
+      assert.equal(panelOf(f).stages[0].votes[peer][0].verification, privateVote.verification);
+    });
+  }
+}
+
+test("an invalid proof followed by a fault without proof shares one correction allowance", () => {
+  const f = scenario({ initial: { self: { correction: { ...positive, content: "" } } } });
+  writeFileSync(join(f.logs, "correct-once"), JSON.stringify({ fault: targeted }));
+  const stop = assertStopped(review(f), "review-failed");
+  assert.match(String(stop.detail), /self 1-self-1.*fault requires a proof/);
+  assert.equal(readFileSync(join(f.logs, "corrections"), "utf8"), "self assessment\n");
+});
+
+test("a saved fault can be corrected once after its missing peer returns without a proof", () => {
+  const f = scenario({ initial: { independent: { fault: targeted }, self: "failed" } });
+  assertStopped(review(f), "review-failed");
+  writeFileSync(join(f.logs, "assessment.json"), JSON.stringify({ initial: { independent: "failed" } }));
+  writeFileSync(join(f.logs, "correct-once"), JSON.stringify({ correction: positive, fault: targeted }));
+  reviewOut(f);
+  assert.equal(readFileSync(join(f.logs, "corrections"), "utf8"), "independent assessment\n");
+  assert.deepEqual(panelOf(f).stages[1].cases[0].fault?.change, targeted);
 });

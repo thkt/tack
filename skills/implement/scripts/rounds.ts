@@ -1,8 +1,8 @@
 /// <reference types="node" />
 import { stageTimingOf } from "./stage-timing.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
-import { prepareEvaluation } from "./evaluation.ts";
-import { mkdtempSync, appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import { correctionPrompt, prepareEvaluation } from "./evaluation.ts";
+import { unlinkSync, mkdtempSync, appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { checkDetailsOf, runnerOf } from "../../_lib/repository.ts";
 import { integrateCopy } from "./integration.ts";
@@ -15,7 +15,7 @@ import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts"
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexMessage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
-import { appliedImplementation, fetchSubmodules, installDependencies, type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
+import { type Side, placeJson, sha256, appliedImplementation, fetchSubmodules, installDependencies, type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { approved, attempted, applyTrial, candidates, disagreement, trialRoute, sealedTrial, touchesTargets, type Trial } from "./improvements.ts";
 import { optionalRepairPrompt, trialPrompt, trialSchema, publicationSchema, publicationPrompt, evaluationPrompt, evaluationSchema, capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkRecordProblem, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
@@ -25,7 +25,7 @@ import { citedTextOf, investigationsOf, requirementsOf } from "../../_lib/issue.
 import { type Finding, findingsOf, proofOf, proofUnaccepted, treat, type Treated } from "./treatments.ts";
 import { type Recheck, recheckAll, recheckOf, rerunByProof, suppressionOf } from "./rechecks.ts";
 import { runProof } from "./proof.ts";
-import { checkVotes, exchangeNeeded, needsProposalExchange, measurementNotes, revisionOf, tokenFor, type Report, type Stage, type Pair } from "./evidence.ts";
+import { faultWithoutProof, checkAssessment, checkVotes, exchangeNeeded, needsProposalExchange, measurementNotes, revisionOf, tokenFor, type Report, type Stage, type Pair } from "./evidence.ts";
 import { reviewHistory, agreementPeriod, previousMatches, tracked, groupOf, confirmationsOf, waiversOf, panelContext, project, sealPanel, decisionHistory, needsReview, decisionProblem, decisionTarget, effective, findingKey, pendingProblem, reviewRoute } from "./decisions.ts";
 
 const CHILD_TIMEOUT_MS = 3_600_000;
@@ -444,6 +444,17 @@ interface Review {
 
 type TreatedReview = Review & { treatments: Treated[] };
 
+interface EvaluationDraft {
+  binding: string;
+  at: string;
+  rerun: Recheck[];
+  reviews: Record<Side, TreatedReview>;
+  carried: (Report & { passed?: boolean })[];
+  revised?: Report[];
+  batches: Partial<Record<Side, { output: unknown; resume?: string; usage?: unknown; cost_usd?: unknown }>>[];
+  detail?: string;
+}
+
 type HoldsDocument = (path: string) => boolean;
 
 type Unaccepted = { unaccepted: string | null };
@@ -652,7 +663,15 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   }
   let found: Promise<Found> | null = null;
   const scope = () => (found ??= scopeOf(gate.root, launch.base, tree));
-  const rerun = await recheckAll(gate.root, tree, rerunByProof(required, last?.issue_digest !== launch.issue_digest), scope);
+  const binding = sha256(JSON.stringify([gate.root, head, tree, round, provider, issueText, { ...stored, thread_usage: undefined }]));
+  const draftPath = join(gate.dir, "evaluation.json");
+  const savedDraft = readJson(draftPath, null);
+  const draft = objectOf(savedDraft)?.draft as EvaluationDraft | undefined;
+  if (draft && draft.binding !== binding)
+    return stop({ reason: "review-stale", detail: "Saved evaluation expired for round " + round + ". Restore the same agreement, base, HEAD, tree, provider and review history or move the checkpoint aside to review afresh: " + draftPath });
+  if (savedDraft !== undefined && (!draft || objectOf(savedDraft)?.seal !== sealPanel(gate.root, stored, { ...draft })))
+    return stop({ reason: "review-stale", detail: "Inconsistent saved evaluation for round " + round + ". Restore the intact checkpoint before resuming: " + draftPath });
+  const rerun = draft?.rerun ?? await recheckAll(gate.root, tree, rerunByProof(required, last?.issue_digest !== launch.issue_digest), scope);
   const changedByRechecks = headMoved() ?? treeChanged("the proofs ran again");
   if (changedByRechecks !== null) return stop(changedByRechecks, { rechecks: rerun });
   const settled = rerun.filter((recheck) => recheck.state !== "unrunnable");
@@ -675,7 +694,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     const stale = issueChange(launch, worktree) ?? headMoved() ?? treeChanged("verification") ?? joinTests(prepared, implemented, true);
     if (stale) return stop(stale);
   }
-  const [self, independent] = await Promise.all([
+  const [self, independent] = draft ? [draft.reviews.self, draft.reviews.independent] : await Promise.all([
     runReview(
       provider,
       { ...common, ...selfReview, resume: implemented, fork: true },
@@ -702,13 +721,16 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const withTreatments = async (review: Review): Promise<TreatedReview> => ({
     ...review, treatments: await Array.fromAsync(review.findings, finding => measure(finding)),
   });
-  const [mine, other, carried] = await Promise.all([withTreatments(self), withTreatments(independent),
-    Array.fromAsync(previous, async report => {
-      const recheck = rerun.find(item => item.key === report.key);
-      const check = await measure(report.finding, recheck);
-      return { ...report, check, recheck };
-    })]);
+  const [mine, other, carried]: [TreatedReview, TreatedReview, EvaluationDraft["carried"]] = draft
+    ? [structuredClone(draft.reviews.self), structuredClone(draft.reviews.independent), draft.carried]
+    : await Promise.all([withTreatments(self), withTreatments(independent),
+      Array.fromAsync(previous, async report => {
+        const recheck = rerun.find(item => item.key === report.key);
+        const check = await measure(report.finding, recheck);
+        return { ...report, check, recheck };
+      })]);
   const reviews = { self: mine, independent: other };
+  const progress: EvaluationDraft = draft ?? { binding, rerun, at: new Date().toISOString(), reviews: structuredClone(reviews), carried, batches: [] };
   const { monitored = [], assess: activeCases = [] } = Object.groupBy(carried, item =>
     item.origin === "watch" && item.passed && item.check.current?.verdict === "passes" ? "monitored" : "assess");
   const cases: Report[] = [...activeCases, ...SIDES.flatMap(side => reviews[side].findings.map((finding, i) => ({
@@ -719,7 +741,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const source = {
     round, tree, ...(checkPassed ? { review_check: "passed" } : {}),
     ...(state.decision === "reused" ? { capture: state.passed.n } : {}),
-    issue_digest: launch.issue_digest, agreement_generation: stored.agreement_generation, at: new Date().toISOString(),
+    issue_digest: launch.issue_digest, agreement_generation: stored.agreement_generation, at: progress.at,
     self: recordOf(mine), independent: recordOf(other),
   };
   const lines = requirementsOf(body).citable_lines.map(citedTextOf);
@@ -730,6 +752,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const waivers = waiversOf(history, launch.issue_digest);
   const confirmations = confirmationsOf(history, launch.issue_digest).filter(ref => cases.some(report => report.key === ref.key));
   const directories = new Map<string, string>();
+  let restoring = !!draft;
   const assess = async (phase: Stage["phase"], reports: Report[], exchange?: Pair) => {
     const input = { phase, tree, base: launch.base, issue: issueText, lines, scope: panel.scope, waivers, exchange, attempted: attempted(stored),
       verified: [mine.verified, other.verified],
@@ -737,23 +760,84 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       initial_reasons: exchange && stages.length > 1 ? stages[0].votes : undefined,
       confirmations, reconcile_proposals: phase === "reconsider" && stages.length === 1 && needsProposalExchange(stages[0]),
       cases: reports.map(report => ({ ...report, measurement: measurementNotes(report), token: tokenFor(context, phase, report) })) };
-    const votes = {} as Pair;
-    const results = await Promise.allSettled(SIDES.map(async side => {
+    const votes: Pair = { self: [], independent: [] };
+    const batch = progress.batches[stages.length] ??= {};
+    const stage = { phase, cases: reports, votes };
+    const proposals = stages.length === 1 ? stages[0] : undefined;
+    const evaluators = SIDES.map(side => {
       const dir = directories.get(side) ?? createTempDir("launch-evaluation-");
       directories.set(side, dir);
       const prepared = prepareEvaluation(dir, side, context, round, stages.length, { ...input, previous: reviews[side].previous });
+      const validate = (output: unknown) => {
+        const answers = prepared.answers(output);
+        checkAssessment(side, answers, stage, context, lines, waivers, confirmations, proposals);
+        votes[side] = answers;
+      };
+      if (batch[side]) validate(batch[side].output);
       const prompt = evaluationPrompt(side, prepared.reference);
-      const result = replyOf(await runChild(provider, { ...common, prompt, schema: evaluationSchema, evidenceDir: dir }, launchPath, { action: "review", round, side }));
-      if (typeof result === "string") throw Error(side + ": " + result);
-      const review = reviews[side];
-      if (countsTokens(provider)) review.usage = addUsage(addUsage(NO_USAGE, review.usage), result.usage);
-      else review.cost_usd = countOf(review.cost_usd) + countOf(result.total_cost_usd);
-      votes[side] = prepared.answers(result.structured_output);
-    }));
+      const ask = async (retry?: { error: unknown; resume: string }): Promise<void> => {
+        if (retry) {
+          prepared.verify();
+          const stale = headMoved() ?? treeChanged("evaluation draft") ?? issueChange(launch, worktree);
+          if (stale) throw Error(stale.detail);
+        }
+        const run = { ...common, prompt: retry ? correctionPrompt(retry.error, prompt) : prompt,
+          resume: retry?.resume, schema: evaluationSchema, evidenceDir: dir };
+        const result = replyOf(await runChild(provider, run, launchPath, { action: "review", round, side }));
+        if (typeof result === "string") throw Error(side + ": " + result);
+        if (retry && result.session_id !== retry.resume) throw Error(side + ": evaluation session changed during correction");
+        const resume = !retry && nonEmpty(result.session_id) ? result.session_id : undefined;
+        try {
+          validate(result.structured_output);
+        } catch (error) {
+          if (!resume || nonEmpty(objectOf(result.structured_output)?.read_error)) throw error;
+          return ask({ error, resume });
+        }
+        batch[side] = { output: result.structured_output, resume, ...spentOf(provider, result) };
+      };
+      return { side, ask, verify: prepared.verify };
+    });
+    const pending = evaluators.filter(({ side }) => !batch[side]);
+    if (restoring && pending.length) {
+      if (pending.length !== 1 || progress.batches.length !== stages.length + 1) throw Error("Inconsistent saved evaluation stage");
+      unlinkSync(draftPath);
+      restoring = false;
+    }
+    let results = await Promise.allSettled(pending.map(({ ask }) => ask()));
+    while (results.every(result => result.status === "fulfilled")) {
+      const unsupported = evaluators.flatMap(({ side, ask }) => {
+        const error = faultWithoutProof(side, stage, proposals);
+        return error ? [{ side, ask, error }] : [];
+      });
+      if (!unsupported.length) break;
+      results = await Promise.allSettled(unsupported.map(async ({ side, ask, error }) => {
+        const resume = batch[side]?.resume;
+        delete batch[side];
+        if (!resume) throw Error(error);
+        await ask({ error, resume });
+      }));
+    }
     const failures = results.filter(result => result.status === "rejected");
-    if (failures.length) throw Error(failures.map(result => String(result.reason)).join("\n"));
-    const stage = { phase, cases: reports, votes };
-    checkVotes(stage, context, lines, waivers, confirmations, stages.length === 1 ? stages[0] : undefined);
+    for (const evaluator of evaluators) evaluator.verify();
+    for (const side of SIDES) {
+      const review = reviews[side];
+      const reply = batch[side];
+      if (!reply) continue;
+      if (countsTokens(provider)) review.usage = addUsage(addUsage(NO_USAGE, review.usage), reply.usage);
+      else review.cost_usd = countOf(review.cost_usd) + countOf(reply.cost_usd);
+    }
+    if (failures.length) {
+      const stale = headMoved() ?? treeChanged("assessment") ?? issueChange(launch, worktree);
+      if (stale) throw Error(stale.detail);
+      const detail = failures.map(result => String(result.reason)).join("\n");
+      if (Object.keys(batch).length === 1) {
+        progress.detail = detail;
+        placeJson(draftPath, { draft: progress, seal: sealPanel(gate.root, stored, { ...progress }) }, undefined, 0o600);
+        throw Error(detail + ". Retry review with the same agreement, base, tree and history to resume " + phase + " round " + round);
+      }
+      throw Error(detail);
+    }
+    checkVotes(stage, context, lines, waivers, confirmations, proposals);
     stages.push(stage);
     return stage;
   };
@@ -763,7 +847,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       let stage = await assess("initial", cases);
       const early = needsProposalExchange(stage);
       if (early) stage = await assess("reconsider", cases, stage.votes);
-      const revised = await Array.fromAsync(cases, async (item, i) => {
+      const revised = progress.revised ?? await Array.fromAsync(cases, async (item, i) => {
         const { correction, fault } = revisionOf(stages[0], i, stage);
         if (!correction && !fault) return item;
         const finding = { ...item.finding, proof: correction ?? item.finding.proof };
@@ -775,9 +859,13 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
           ? await recheckOf({ key: item.key, proof: finding.proof, base: check.base, basis:check.treatment, in_scope:check.in_scope }, check.current, scope) : item.recheck;
         return { ...item, finding, check, recheck, ...(fault && tested ? { fault: { change: fault, result: tested } } : {}) };
       });
-      if (revised.some((item, i) => item !== cases[i])) stage = await assess("verification", revised);
+      if (progress.revised || revised.some((item, i) => item !== cases[i])) {
+        progress.revised = revised;
+        stage = await assess("verification", revised);
+      }
       if (exchangeNeeded(stages)) await assess("reconsider", stage.cases, stage.votes);
     }
+    if (restoring) throw Error("Inconsistent saved evaluation: no interrupted stage");
     if (previous.length || cases.length) projection = { panel, ...project(panel, history, source) };
     const record = { ...source, self: recordOf(mine), independent: recordOf(other), ...projection };
     const sealed = { ...record, ...(projection.panel ? { panel_seal: sealPanel(gate.root, stored, record) } : { empty_seal: panelContext(gate.root, stored, record) }) };
@@ -793,6 +881,8 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     return { action: "review", ok: true, round, tree, verdict: projection.verdict, required: active.required,
       ...(cases.length ? { evidence: projection.evidence, pending: active.pending } : {}), rechecks: projection.rechecks, reviews };
   } catch (error) {
+    if (restoring)
+      return stop({ reason: "review-stale", detail: "Cannot replay saved evaluation. Restore the original evidence and checkpoint " + draftPath + ". " + String(error) });
     return stop({ reason: "review-failed", detail: String(error) }, { reviews, stages });
   } finally {
     for (const dir of directories.values()) removeTempDir(dir);

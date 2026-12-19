@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { prepareEvaluation } from "../scripts/evaluation.ts";
 import { evaluationPrompt } from "../scripts/prompts.ts";
+import { checkAssessment, tokenFor } from "../scripts/evidence.ts";
+import { finding, required, failed } from "./_evidence.ts";
+import { answer } from "./_panel.ts";
 import { readEvaluation } from "./_evaluation.ts";
 
 const sample = (count: number, size: number) =>
@@ -82,20 +85,20 @@ for (const side of ["self", "independent"] as const) {
   test(side + " rejects mismatched answers, inaccessible evidence and stale bindings", () => {
     const dir = createTempDir("evaluation-");
     try {
-      const cases = sample(2, 2).map((item) => ({ ...item, token: item.key, measurement: "tested" }));
+      const cases = sample(5, 2).map((item) => ({ ...item, token: item.key, measurement: "tested" }));
       const input = { phase: "initial", cases, tree: "tree", base: "base", issue: "contract" };
       const view = prepareEvaluation(dir, side, "ctx", 17, 0, input);
-      const [a, b] = readEvaluation(view.reference).cases;
+      const [a, b, ...rest] = readEvaluation(view.reference).cases;
       for (const votes of [[a], [a, a], [a, b, b], [b, a], [a, { ...b, token: a.token }]])
-        assert.throws(() => view.answers({ votes, read_error: "" }), /votes|stale evidence/);
-      const reply = { votes: [a, b], read_error: "" };
+        assert.throws(() => view.answers({ votes: [...votes, ...rest], read_error: "" }), /votes|stale evidence/);
+      const reply = { votes: [a, b, ...rest], read_error: "" };
       assert.throws(() => view.answers({ ...reply, read_error: "case B line 8 truncated" }), /case B line 8 truncated/);
       for (const change of [
         { issue: "new" },
         { base: "new" },
         { tree: "new" },
         { phase: "verification" },
-        { cases: [cases[0], { ...cases[1], log: "other" }] },
+        { cases: cases.with(1, { ...cases[1], log: "other" }) },
       ]) {
         const next = prepareEvaluation(dir, side, "ctx", 17, 0, { ...input, ...change });
         assert.throws(() => next.answers(reply), /stale evidence/);
@@ -122,7 +125,7 @@ for (const side of ["self", "independent"] as const) {
       assert.throws(() => rebuilt.answers(reply), /index: missing or altered/);
       const recovered = prepareEvaluation(dir, side, "ctx", 17, 0, input);
       assert.equal(recovered.reference.index, view.reference.index);
-      assert.equal(recovered.answers(reply).length, 2);
+      assert.equal(recovered.answers(reply).length, 5);
       chmodSync(file, 0o600);
       writeFileSync(file, readFileSync(join(dir, rows[1].evidence)));
       chmodSync(file, 0o400);
@@ -158,4 +161,41 @@ test("rounds 17 and 18 fit by reference even with distinct scope lines or repeat
       }
     }
   }
+});
+
+test("five rows identify the first broken reference without replacing it", () => {
+  const dir = createTempDir("evaluation-");
+  try {
+    const cases = sample(5, 2).map(item => ({ ...item, measurement: "tested", token: item.key }));
+    const view = prepareEvaluation(dir, "self", "ctx", 17, 0, { phase: "initial", cases });
+    const votes = readEvaluation(view.reference).cases;
+    const check = (votes: unknown[]) => view.answers({ votes, read_error: "" });
+    assert.throws(() => check(votes.toReversed()), /order.*17-self-0/);
+    assert.throws(() => check(votes.toSpliced(2, 1)), /missing.*17-self-2/);
+    assert.throws(() => check([...votes, votes[4]]), /duplicate.*17-self-4/);
+    assert.throws(() => check(votes.toSpliced(4, 1, { ...votes[4], token: "old" })), /token.*17-self-4/);
+    assert.equal(check(votes).length, 5);
+  } finally {
+    removeTempDir(dir);
+  }
+});
+
+test("required assessments explain the missing evidence and retain supported judgments", () => {
+  const report = { key: "1-self-1", origin: "required" as const, side: "self" as const, finding,
+    check: { treatment: "quoted" as const, quote_valid: true, current: failed, base: failed } };
+  const validate = (choice: Partial<ReturnType<typeof answer>>, confirmed = false) => {
+    const vote = answer({ ...report, token: tokenFor("ctx", "initial", report) }, { ...required, ...choice });
+    return checkAssessment("self", [vote], { cases: [report], phase: "initial" }, "ctx", [finding.quote], [],
+      confirmed ? [{ key: report.key, round: 1 }] : []);
+  };
+  assert.throws(() => validate({ quote: "" }), /1-self-1.*missing agreement quote/);
+  assert.throws(() => validate({ missing: ["unknown"] }), /1-self-1.*missing evidence/);
+  assert.throws(() => validate({ support: "regression" }), /1-self-1.*base.*current/);
+  for (const field of ["base", "current"]) {
+    const comparison = { method: "execution-path" as const, base: "passes", current: "fails", [field]: "" };
+    assert.throws(() => validate({ support: "regression", comparison }), new RegExp("1-self-1.*missing " + field));
+  }
+  assert.deepEqual(validate({ quote: "" }, true), []);
+  Object.assign(report.check, { base: { verdict: "passes", output: "ok" } });
+  assert.deepEqual(validate({ support: "regression" }), []);
 });

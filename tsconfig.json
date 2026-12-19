@@ -2,8 +2,7 @@
   "compilerOptions": {
     "target": "ES2026",
     "module": "ES2022",
-    "moduleResolution": "bundler",
-    "strict": true,
+    "verbatimModuleSyntax": true,
     "noUnusedParameters": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,

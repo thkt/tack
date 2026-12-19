@@ -25,30 +25,41 @@ type Verification = {
   unobserved: boolean;
   snapshot: Record<string, string>;
 };
-type Evidence = {
+interface EvidenceFiles {
   before: string;
   after: string;
   test: string;
   module: string;
-} & ({ kind: "mutation"; initial: Verification; final: Verification }
-  | { kind: "fault"; initial: Inspection[]; final: Inspection[] });
+}
+interface MutationEvidence extends EvidenceFiles { kind: "mutation"; initial: Verification; final: Verification }
+interface FaultEvidence extends EvidenceFiles { kind: "fault"; initial: Inspection[]; final: Inspection[] }
+type Evidence = MutationEvidence | FaultEvidence;
 
-type Plan = {
+type FollowUpContext = {
   repository: string;
   source: number;
   trigger: string;
   impact: string;
   scope: string;
   evidence: string;
-} & ({ kind: "investigation"; category: "existing" | "dependency" | "large" | "uncertain"; options: string }
-  | ({ base: string; tree: string } & (
-    Rule | { kind: "design"; round: number; benefit: string } |
-    { kind: "tests"; verified: Evidence[]; feedback: string; retained: boolean }
-  )));
+};
+
+interface InvestigationPlan extends FollowUpContext {
+  kind: "investigation";
+  category: "existing" | "dependency" | "large" | "uncertain";
+  options: string;
+}
+
+interface ImprovementContext extends FollowUpContext { base: string; tree: string }
+export interface DesignPlan extends ImprovementContext { kind: "design"; round: number; benefit: string }
+interface TestPlan extends ImprovementContext { kind: "tests"; verified: Evidence[]; feedback: string; retained: boolean }
+type RulePlan = ImprovementContext & Rule;
+type ImprovementPlan = DesignPlan | TestPlan | RulePlan;
+export type FollowUpPlan = InvestigationPlan | ImprovementPlan;
 
 const oid = /^[0-9a-f]{40}$/;
 
-function inspect(root: string, cli: string, definition: string) {
+function inspect(root: string, cli: string, definition: string): Inspection {
   const tree = treeHash(root);
   assert(tree);
   const result = spawnSync(cli, ["improve", "faults", definition, "--inspect"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
@@ -63,7 +74,7 @@ function contents(root: string, tree: string, path: string) {
   return result.stdout;
 }
 
-function detection(root: string, item: Evidence) {
+function detection(root: string, item: Evidence): string {
   assert(line(item.module) && line(item.test));
   const source = contents(root, item.before, item.module);
   if (item.kind === "mutation") {
@@ -100,7 +111,7 @@ function detection(root: string, item: Evidence) {
   return item.test + " — " + item.module + " additional fault " + sha256(JSON.stringify(item.initial[0].request.faults)) + " missed → detected";
 }
 
-function improvement(root: string, plan: Exclude<Plan, { kind: "investigation" }>) {
+function improvement(root: string, plan: ImprovementPlan): string {
   assert(oid.test(plan.base) && oid.test(plan.tree));
   const before = git(["rev-parse", plan.base + "^{tree}"], root);
   assert(before && before !== plan.tree && git(["cat-file", "-t", plan.base], root) === "commit");
@@ -138,7 +149,18 @@ function improvement(root: string, plan: Exclude<Plan, { kind: "investigation" }
   return records.map(e => detection(root, e)).join("\n");
 }
 
-export function prepareFollowUp(root: string, plan: Plan) {
+interface PreparedFollowUp {
+  repository: string;
+  title: string;
+  body: string;
+  permission: "issue" | "issue+draft";
+  key: string;
+  branch: string;
+  facts: string[];
+  digest: string;
+}
+
+export function prepareFollowUp(root: string, plan: FollowUpPlan): PreparedFollowUp {
   const { repository, source, trigger, impact, scope, evidence } = plan;
   assert(/^[\w.-]+\/[\w.-]+$/.test(repository) && isPositiveSafeInteger(source) && [trigger, impact, scope, evidence].every(line));
   publicationOrigin(root, plan);
@@ -201,7 +223,12 @@ function closedByMerge(root: string, { launch, stored }: Prepared, branch: strin
     nonEmpty(merge) && oid.test(merge) && git(["merge-base", "--is-ancestor", merge, base], root) === "";
 }
 
-export function deliverFollowUp(root: string, plan: Plan, permission: string, digest: string) {
+type Delivery =
+  | { status: "duplicate"; numbers: number[] }
+  | { status: "awaiting-decision"; issue: number }
+  | { status: "draft"; issue: number; pull: number };
+
+export function deliverFollowUp(root: string, plan: FollowUpPlan, permission: string, digest: string): Delivery {
   const preview = prepareFollowUp(root, plan);
   assert(permission === preview.permission && digest === preview.digest, "Review the exact publication and grant its scope");
   const { repository, title, body, branch, facts, key } = preview;

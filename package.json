@@ -7,7 +7,7 @@
     "typecheck": "bun check --no-script",
     "lint": "bun lint --no-script --type-aware --max-warnings=0 bin hooks proofs skills",
     "check:static": "bun run lint && bun run typecheck",
-    "test": "bun test --parallel=4 --timings=./test-timings.json ./skills ./hooks",
+    "test": "bun test --parallel=7 --timings=./test-timings.json ./skills ./hooks",
     "check:proofs": "bun proofs/verify-launch.ts",
     "rein": "./bin/rein",
     "update:rein": "bun bin/update-rein.ts",
@@ -18,12 +18,12 @@
     "mutation": "./bin/rein mutation"
   },
   "devDependencies": {
-    "@ast-grep/cli": "0.51.3",
-    "@mizchi/mutator": "0.5.8",
-    "@types/node": "24.19.4",
-    "fast-check": "4.11.0"
+    "@ast-grep/cli": "0.51.4",
+    "@mizchi/mutator": "0.5.9",
+    "@types/node": "26.6.12",
+    "fast-check": "5.0.1"
   },
   "dependencies": {
-    "playwright": "1.65.1"
+    "playwright": "1.66.1"
   }
 }

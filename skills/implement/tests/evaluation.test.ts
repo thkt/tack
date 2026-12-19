@@ -199,3 +199,20 @@ test("required assessments explain the missing evidence and retain supported jud
   Object.assign(report.check, { base: { verdict: "passes", output: "ok" } });
   assert.deepEqual(validate({ support: "regression" }), []);
 });
+
+test("dependencies may point forward but duplicates must refer to earlier cases", () => {
+  const cases = ["first", "second"].map(key => ({ key, origin: "required" as const, side: "self" as const, finding,
+    check: { treatment: "quoted" as const, quote_valid: true, current: failed, base: failed } }));
+  const votes = cases.map(report => answer({ ...report, token: tokenFor("ctx", "initial", report) }, required));
+  const validate = () => checkAssessment("self", votes, { cases, phase: "initial" }, "ctx", [finding.quote], [], []);
+  votes[0].depends_on = ["second"];
+  votes[1].duplicate = "first";
+  assert.deepEqual(validate(), []);
+  votes[0].duplicate = "second";
+  assert.throws(validate, /unknown duplicate/);
+  votes[0].duplicate = "first";
+  assert.throws(validate, /unknown duplicate/);
+  votes[0].duplicate = "";
+  votes[0].depends_on = ["missing"];
+  assert.throws(validate, /unknown dependency/);
+});

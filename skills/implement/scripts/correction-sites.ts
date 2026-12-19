@@ -3,7 +3,7 @@ import { sha256 } from "./launch-state.ts";
 import { astGrepCommand } from "./proof.ts";
 
 export type Identity = { suite?: string; name: string };
-export type Target = Identity & { path: string; id?: string; source?: string; replacement?: Identity | null };
+export interface Target extends Identity { path: string; id?: string; source?: string; replacement?: Identity | null }
 type Span = { start: number; end: number };
 type Node = { text: string; ruleId: string; range: { byteOffset: Span; start: { line: number } } };
 
@@ -69,7 +69,22 @@ export const assertionImports = (path: string, original: string) => {
     .sort((a, b) => b.start - a.start);
 };
 
-export const sitesOf = (path: string, original: string) => {
+interface Site extends Span {
+  id: string;
+  path: string;
+  kind: string;
+  line: number;
+  suite: string | undefined;
+  suitePrefix: string | undefined;
+  name: string | undefined;
+  prefix: string | undefined;
+  operation: string;
+  text: string;
+  before: string;
+  after: string;
+}
+
+export const sitesOf = (path: string, original: string): Site[] | string => {
   const loop = { kind: "for_in_statement", field: "right" };
   const table = { kind: "array", any: [
     { inside: loop },
@@ -91,9 +106,9 @@ export const sitesOf = (path: string, original: string) => {
   const tests = calls.filter((n) => /^(test|it)(?:\.\w+)*\s*\(/.test(n.text));
   const suites = calls.filter((n) => /^describe(?:\.\w+)*\s*\(/.test(n.text));
   const strings = new Map(nodes.filter(n => n.ruleId === "string" || n.ruleId === "template_string").map(n => [n.range.byteOffset.start, n.text]));
-  const titleOf = (call?: Node) => {
-    const head = call?.text.match(/^[^(]+\(\s*/)?.[0];
-    if (!call || !head) return;
+  const parseTitle = (call: Node) => {
+    const head = call.text.match(/^[^(]+\(\s*/)?.[0];
+    if (!head) return;
     const start = call.range.byteOffset.start + Buffer.byteLength(head);
     const literal = strings.get(start);
     if (!literal) return;
@@ -104,17 +119,21 @@ export const sitesOf = (path: string, original: string) => {
     const separator = call.text.slice(head.length + literal.length).trimStart()[0];
     if (separator === "," || separator === "+") return { start, value: literalValue(literal), separator };
   };
+  const titles = new Map<Node, ReturnType<typeof parseTitle>>();
+  const titleOf = (call?: Node) => call && titles.getOrInsertComputed(call, parseTitle);
+  const declarations = new Map<number, Node>();
+  for (const test of tests) declarations.getOrInsert(test.range.byteOffset.start, test);
   const seen = new Set<string>();
   const version = sha256(original);
   return nodes
     .flatMap(({ text, range, ruleId }) => {
       const { start, end } = range.byteOffset;
-      const owner = tests.find((t) => t.range.byteOffset.start <= start && t.range.byteOffset.end >= end);
-      const declaration = tests.find((t) => t.range.byteOffset.start === start);
+      const declaration = declarations.get(start);
+      const owner = declaration ?? tests.find((t) => t.range.byteOffset.start <= start && t.range.byteOffset.end >= end);
       const enclosing = suites.filter((t) => t.range.byteOffset.start < start && t.range.byteOffset.end > end);
       const group = enclosing.length === 1 ? titleOf(enclosing[0]) : undefined;
       const suite = group?.separator === "," ? group.value : undefined;
-      const title = titleOf(declaration ?? owner);
+      const title = titleOf(owner);
       const name = title?.separator === "," ? title.value : undefined;
       const prefix = title?.separator === "+" ? title.value : undefined;
       const string = ruleId === "string" || ruleId === "template_string";
@@ -151,11 +170,12 @@ export const sitesOf = (path: string, original: string) => {
     .sort((a, b) => a.start - b.start || a.end - b.end);
 };
 
-export const rangesOf = (path: string, original: string, targets: Target[], saved = false) => {
+export const rangesOf = (path: string, original: string, targets: Target[], saved = false): Site[] | string => {
   const destinations = destinationsOf(path, targets);
   if (typeof destinations === "string") return destinations;
   const sites = sitesOf(path, original);
   if (typeof sites === "string") return sites;
+  const byId = new Map(sites.map(site => [site.id, site] as const));
   const ranges = new Map<string, (typeof sites)[number]>();
   const bindings = new Set<string>();
   for (const target of targets) {
@@ -165,7 +185,7 @@ export const rangesOf = (path: string, original: string, targets: Target[], save
     const site =
       legacy && original.indexOf(legacy) === original.lastIndexOf(legacy)
         ? sites.find((s) => s.text === legacy)
-        : sites.find((s) => s.id === id);
+        : id === undefined ? undefined : byId.get(id);
     if (!site) return problem("unknown or stale identifier");
     if (
       (site.suite !== undefined && site.suite !== suite) ||
@@ -179,7 +199,7 @@ export const rangesOf = (path: string, original: string, targets: Target[], save
     if (bindings.has(key)) return problem("duplicate binding");
     bindings.add(key);
     if (ranges.has(site.id)) continue;
-    if ([...ranges.values()].some((r) => r.start < site.end && r.end > site.start)) return problem("overlapping ranges");
+    if (ranges.values().some((r) => r.start < site.end && r.end > site.start)) return problem("overlapping ranges");
     ranges.set(site.id, site);
   }
   return [...ranges.values()].sort((a, b) => a.start - b.start);

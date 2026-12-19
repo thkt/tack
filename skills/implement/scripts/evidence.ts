@@ -25,6 +25,8 @@ export interface Reference { key: string; round: number }
 
 type Priority = "required" | "pending" | "optional";
 
+interface Waiver extends Reference { applies: boolean; reason: string }
+
 export interface Vote {
   key: string;
   token: string;
@@ -47,7 +49,7 @@ export interface Vote {
   duplicate: string;
   separation?: string;
   depends_on: string[];
-  waivers: (Reference & { applies: boolean; reason: string })[];
+  waivers: Waiver[];
   correction: ProofField;
   fault: Fault;
 }
@@ -89,10 +91,11 @@ export function faultWithoutProof(side: Side, stage: Stage, proposals?: Stage) {
   }
 }
 
-export function checkAssessment(side: Side, answers: Vote[], { cases, phase }: Pick<Stage, "cases" | "phase">, context: string, lines: string[], waivers: Reference[], confirmations: Reference[], proposals?: Stage) {
+export function checkAssessment(side: Side, answers: Vote[], { cases, phase }: Pick<Stage, "cases" | "phase">, context: string, lines: string[], waivers: Reference[], confirmations: Reference[], proposals?: Stage): [number, Vote][] {
   const unexecuted: [number, Vote][] = [];
-  const keys = cases.map(item => item.key);
-  if (new Set(keys).size !== keys.length) throw Error("Duplicate case");
+  const keys = new Set(cases.map(item => item.key));
+  const seen = new Set<string>();
+  if (keys.size !== cases.length) throw Error("Duplicate case");
   if (!Array.isArray(answers) || answers.length !== cases.length) throw Error("Incomplete " + side + " assessment");
   for (const [i, report] of cases.entries()) {
     const vote = answers[i];
@@ -132,8 +135,9 @@ export function checkAssessment(side: Side, answers: Vote[], { cases, phase }: P
     })) reject("missing or invalid waiver reference");
     if (vote.separation !== undefined && (typeof vote.separation !== "string" ||
       (vote.separation && (!nonEmpty(vote.separation) || (!report.prior_duplicate && !report.prior_candidates?.length) || vote.duplicate)))) reject("invalid separation");
-    if (vote.duplicate !== "" && !keys.slice(0, i).includes(vote.duplicate)) reject("unknown duplicate");
-    if (!Array.isArray(vote.depends_on) || vote.depends_on.some(k => k === key || (!keys.includes(k) && !report.prior_dependencies?.includes(k)))) reject("unknown dependency");
+    if (vote.duplicate !== "" && !seen.has(vote.duplicate)) reject("unknown duplicate");
+    seen.add(key);
+    if (!Array.isArray(vote.depends_on) || vote.depends_on.some(k => k === key || (!keys.has(k) && !report.prior_dependencies?.includes(k)))) reject("unknown dependency");
     if (![vote.fault?.path, vote.fault?.before, vote.fault?.after, vote.correction?.kind, vote.correction?.path, vote.correction?.content, vote.correction?.rule].every(v => typeof v === "string")) reject("invalid verification request");
     if (canRevise(phase, proposals, i)) {
       const problem = proofUnaccepted(vote.correction);
@@ -179,7 +183,14 @@ export const duplicateDecision = (vote: Vote) => ({
   waivers: vote.waivers.map(({ round, key, applies }) => ({ round, key, applies })),
 });
 
-function conflicts({ cases, votes }: Stage, unresolved = new Set<number>(), invalid = new Set<number>()) {
+interface Conflicts {
+  groups: Map<string, string>;
+  disputed: Set<string>;
+  exchange: boolean;
+  possible: Map<string, Set<string>>;
+}
+
+function conflicts({ cases, votes }: Stage, unresolved = new Set<number>(), invalid = new Set<number>()): Conflicts {
   const groups = new Map<string, string>();
   const disputed = new Set<string>();
   let exchange = false;
@@ -223,7 +234,25 @@ function conflicts({ cases, votes }: Stage, unresolved = new Set<number>(), inva
 export const exchangeNeeded = (stages: Stage[]) =>
   stages.slice(stages.findLastIndex(stage => stage.phase === "reconsider") + 1).some(stage => conflicts(stage).exchange);
 
-export function consensus(stage: Stage, unresolved = new Set<number>(), invalid = new Set<number>(), requests: [number, Vote][] = [], answered = new Set<string>()) {
+export interface Assessment extends Record<string, unknown> {
+  key: string;
+  priority: Priority;
+  measurement: string | string[];
+  specification: string;
+  confirmed: Vote[];
+  missing: string[];
+  question: string;
+  identity: string;
+  unverified?: boolean;
+  needs_correction?: boolean;
+  pending_corrections?: ProofField[];
+  pending_faults?: Fault[];
+  possible_duplicates?: string[];
+  depends_on: string[];
+  inherited?: Reference;
+}
+
+export function consensus(stage: Stage, unresolved = new Set<number>(), invalid = new Set<number>(), requests: [number, Vote][] = [], answered = new Set<string>()): Assessment[] {
   const { cases, votes } = stage;
   const corrections = cases.map((report, i) => invalid.has(i) ? [...(report.pending_corrections ?? [])] : [] as ProofField[]);
   const faults = cases.map(({ pending_faults = [], fault, check }, i) => {
@@ -240,7 +269,7 @@ export function consensus(stage: Stage, unresolved = new Set<number>(), invalid 
   const unexecuted = new Set<number>();
   corrections.forEach((changes,i) => { if (changes.length) unexecuted.add(i); });
   faults.forEach((changes, i) => { if (changes.length) unexecuted.add(i); });
-  const { groups, disputed, possible } = conflicts(stage, new Set([...unresolved, ...unexecuted]), invalid);
+  const { groups, disputed, possible } = conflicts(stage, unresolved.union(unexecuted), invalid);
   return cases.map(({ key, recheck, fault, prior_dependencies }, i) => {
     const a = votes.self[i];
     const b = votes.independent[i];

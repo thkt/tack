@@ -8,6 +8,12 @@ import { GIT_ENV } from "../../_lib/tests/_git-repo.ts";
 import { sha256, writeLaunch, type Prepared } from "../scripts/launch-state.ts";
 import type { integrateCopy } from "../scripts/integration.ts";
 
+export function legacyInventory(root: string, tree: string, paths: string[]) {
+  const listed = git(["ls-tree", "-rz", "--name-only", tree], root);
+  assert.ok(listed !== null);
+  for (const path of listed.split("\0")) if (path) paths.push(path);
+}
+
 export async function integrationScenario(integrate: typeof integrateCopy, count: number, changes: number, edit?: (root: string) => void) {
   const root = createTempDir("tree-hash-integration-");
   const run = (...args: string[]) => {
@@ -49,8 +55,8 @@ export async function integrationScenario(integrate: typeof integrateCopy, count
     writeLaunch(prepared.launchPath, stored);
     const index = readFileSync(join(root, ".git", "index"));
     const start = performance.now();
-    const problem = await integrate(prepared, "implementation-session", async (_dir, prompt) => {
-      assert.ok(prompt.startsWith("Map joined checks"));
+    const problem = await integrate(prepared, "implementation-session", async (_dir, _prompt, role) => {
+      assert.equal(role, "mapping");
       edit?.(root);
       return { session_id: "mapper", result: JSON.stringify({
         effective: true, evidence: "Both files assert 1 + 1 equals 2.", findings: [],

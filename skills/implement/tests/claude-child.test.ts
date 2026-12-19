@@ -1,63 +1,66 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
-import { waitFor, useLaunchFixture } from "./_launch-fixture.ts";
-import { checkSessionCleanup, checkSessionStop, cleanGrandchild, isAlive, spawnGrandchild } from "./_session-fixture.ts";
+import { bunInterpreter, waitFor, useLaunchFixture } from "./_launch-fixture.ts";
+import { childRun, checkSessionCleanup, checkSessionStop, cleanGrandchild, isAlive, spawnGrandchild } from "./_session-fixture.ts";
 import { test } from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { endAll, runClaudeOnce, sessionGroups } from "../scripts/claude-child.ts";
+import { claudeArgv, endAll, runClaudeOnce, sessionGroups } from "../scripts/claude-child.ts";
 import type { ChildRun } from "../scripts/claude-child.ts";
+import { errorMessage } from "../scripts/launch-state.ts";
 
 checkSessionCleanup();
 
+test("error messages preserve thrown text and null as well as Error messages", () => {
+  assert.equal(errorMessage(new Error("disk full")), "disk full");
+  assert.equal(errorMessage("read failed"), "read failed");
+  assert.equal(errorMessage(null), "null");
+  assert.equal(errorMessage({ message: "disk full" }), "disk full");
+});
+
 useLaunchFixture();
 
-const argvOfOnce = async (extra: Partial<ChildRun>): Promise<string[]> => {
-  const { outcome, argv } = await runWithSettings(undefined, extra);
-  assert.equal(outcome.code, 0, outcome.stderr);
-  assert.ok(argv);
-  return argv;
-};
+const argvOf = (extra: Partial<ChildRun>): string[] => claudeArgv(childRun(extra), {});
 
-test("runClaudeOnce puts --fork-session right after --resume <id> when fork and resume are passed, and leaves it out when fork comes without resume", async () => {
-  const forked = await argvOfOnce({ resume: "s-7", fork: true });
+test("claudeArgv puts --fork-session right after --resume <id> when fork and resume are passed, and leaves it out when fork comes without resume", () => {
+  const forked = argvOf({ resume: "s-7", fork: true });
   const at = forked.indexOf("--resume");
   assert.deepEqual(forked.slice(at, at + 3), ["--resume", "s-7", "--fork-session"]);
-  assert.ok(!(await argvOfOnce({ fork: true })).includes("--fork-session"));
-  assert.ok(!(await argvOfOnce({ resume: "s-7" })).includes("--fork-session"));
+  assert.ok(!argvOf({ fork: true }).includes("--fork-session"));
+  assert.ok(!argvOf({ resume: "s-7" }).includes("--fork-session"));
 });
 
-test("runClaudeOnce passes --session-id with the sessionId value when it is given, and no --session-id when it is not", async () => {
-  const given = await argvOfOnce({ sessionId: "0b5c1f3e-2a4d-4e6f-8a9b-1c2d3e4f5a6b" });
+test("claudeArgv passes --session-id with the sessionId value when it is given, and no --session-id when it is not", () => {
+  const given = argvOf({ sessionId: "0b5c1f3e-2a4d-4e6f-8a9b-1c2d3e4f5a6b" });
   const at = given.indexOf("--session-id");
   assert.deepEqual(given.slice(at, at + 2), ["--session-id", "0b5c1f3e-2a4d-4e6f-8a9b-1c2d3e4f5a6b"]);
-  assert.ok(!(await argvOfOnce({})).includes("--session-id"));
+  assert.ok(!argvOf({}).includes("--session-id"));
 });
 
-test("runClaudeOnce uses tools as the --allowedTools value when it is passed", async () => {
-  const argv = await argvOfOnce({ tools: "Read,Glob,Grep,LS" });
+test("claudeArgv uses tools as the --allowedTools value when it is passed", () => {
+  const argv = argvOf({ tools: "Read,Glob,Grep,LS" });
   assert.equal(argv[argv.indexOf("--allowedTools") + 1], "Read,Glob,Grep,LS");
 });
 
-test("Claude can read the assigned evaluation directory", async () => {
-  const argv = await argvOfOnce({ schema: {}, evidenceDir: "/evidence for self" });
+test("Claude can read the assigned evaluation directory", () => {
+  const argv = argvOf({ schema: {}, evidenceDir: "/evidence for self" });
   assert.equal(argv[argv.indexOf("--add-dir") + 1], "/evidence for self");
-  assert.ok(!(await argvOfOnce({ schema: {} })).includes("--add-dir"));
+  assert.ok(!argvOf({ schema: {} }).includes("--add-dir"));
 });
 
-test("runClaudeOnce with everyTurn true passes --output-format stream-json --verbose where json was, and keeps every other argument in its order", async () => {
-  const plain = await argvOfOnce({ resume: "s-7", sessionId: "s-8" });
-  const every = await argvOfOnce({ resume: "s-7", sessionId: "s-8", everyTurn: true });
+test("claudeArgv with everyTurn true passes --output-format stream-json --verbose where json was, and keeps every other argument in its order", () => {
+  const plain = argvOf({ resume: "s-7", sessionId: "s-8" });
+  const every = argvOf({ resume: "s-7", sessionId: "s-8", everyTurn: true });
   const at = plain.indexOf("--output-format");
   assert.deepEqual(plain.slice(at, at + 2), ["--output-format", "json"]);
   assert.deepEqual(every, [...plain.slice(0, at), "--output-format", "stream-json", "--verbose", ...plain.slice(at + 2)]);
 });
 
-test("runClaudeOnce with everyTurn false passes the same arguments as without everyTurn", async () => {
-  assert.deepEqual(await argvOfOnce({ everyTurn: false }), await argvOfOnce({}));
+test("claudeArgv with everyTurn false passes the same arguments as without everyTurn", () => {
+  assert.deepEqual(argvOf({ everyTurn: false }), argvOf({}));
 });
 
 test("runClaudeOnce calls onStart once with the pid of the child it started, which is the pid the child reports for itself", async () => {
@@ -83,7 +86,7 @@ const hangingClaude = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "claude-child-hang-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  writeFileSync(join(bin, "claude"), "#!/usr/bin/env bun\nsetTimeout(() => {}, 60_000);\n", { mode: 0o755 });
+  writeFileSync(join(bin, "claude"), `#!${bunInterpreter}\nsetTimeout(() => {}, 60_000);\n`, { mode: 0o755 });
   return bin;
 };
 
@@ -155,7 +158,7 @@ const runWithSettings = async (settings?: string, extra: Partial<ChildRun> = {},
   const called = join(dir, "called");
   writeFileSync(
     join(bin, "claude"),
-    `#!/usr/bin/env bun
+    `#!${bunInterpreter}
 const fs = require("node:fs");
 fs.writeFileSync(${JSON.stringify(called)}, JSON.stringify({
   argv: process.argv.slice(2), stdin: fs.readFileSync(0, "utf8"), cwd: process.cwd(), pid: process.pid,
@@ -177,7 +180,15 @@ fs.writeFileSync(${JSON.stringify(called)}, JSON.stringify({
   }
 };
 
-const passedSettingsOf = async (settings: string | undefined, file?: string): Promise<Record<string, any>> => {
+interface PassedSettings {
+  env?: Record<string, string>;
+  sandbox: {
+    [key: string]: unknown;
+    network: { strictAllowlist: boolean; deniedDomains: string[]; allowedDomains?: string[] };
+  };
+}
+
+const passedSettingsOf = async (settings: string | undefined, file?: string): Promise<PassedSettings> => {
   const { outcome, argv } = await runWithSettings(settings, {}, file);
   assert.equal(outcome.code, 0, outcome.stderr);
   assert.ok(argv, "claude was not started");
@@ -185,7 +196,7 @@ const passedSettingsOf = async (settings: string | undefined, file?: string): Pr
   return JSON.parse(argv.at(-1)!);
 };
 
-const assertSandboxTable = (passed: Record<string, any>): void => {
+const assertSandboxTable = (passed: PassedSettings): void => {
   for (const [key, value] of Object.entries(SANDBOX_TABLE)) assert.equal(passed.sandbox[key], value, `sandbox.${key}`);
   assert.equal(passed.sandbox.network.strictAllowlist, true, "sandbox.network.strictAllowlist");
   for (const host of GITHUB_HOSTS) assert.ok(passed.sandbox.network.deniedDomains.includes(host), `deniedDomains lacks ${host}`);
@@ -205,7 +216,7 @@ test("runClaudeOnce keeps the sandbox values when CLAUDE_RUN_SETTINGS sets each 
 test("runClaudeOnce keeps the other keys and the deniedDomains entries of CLAUDE_RUN_SETTINGS in the JSON it passes with --settings", async () => {
   const given = {
     env: { FOO: "bar" },
-    sandbox: { excludedCommands: ["docker"], network: { allowedDomains: ["example.com"], deniedDomains: ["evil.example", "github.com"] } },
+    sandbox: { excludedCommands: ["docker"], network: { allowedDomains: ["example.com"], deniedDomains: ["evil.example", null, "github.com", "evil.example", 42] } },
   };
   const passed = await passedSettingsOf(JSON.stringify(given));
   assert.deepEqual(passed.env, { FOO: "bar" });
@@ -359,9 +370,9 @@ exit 0
   }
 });
 
-test("group selection follows exactly the selected roots and their descendants regardless of row order", () => {
+test("group selection follows exactly the selected roots and their descendants regardless of row order", async () => {
   const row = fc.record({ parent: fc.nat(), group: fc.integer({ min: 0, max: 20 }), root: fc.boolean() });
-  fc.assert(fc.property(fc.array(row, { maxLength: 50 }), rows => {
+  await fc.assert(fc.property(fc.array(row, { maxLength: 50 }), rows => {
     const roots: number[] = [];
     const expected = new Set<number>();
     const selected = new Set<number>();
@@ -385,7 +396,7 @@ test("a timed out session cannot start a detached child while ps returns its sna
   const file = join(dir, "grandchild");
   try {
     writeFileSync(join(dir, "ps"), '#!/bin/sh\n/bin/ps "$@"\ntouch "$(dirname "$0")/snapshot"\nsleep 0.5\n', { mode: 0o755 });
-    writeFileSync(join(dir, "claude"), `#!/usr/bin/env bun
+    writeFileSync(join(dir, "claude"), `#!${bunInterpreter}
 console.log("ready");
 while (!require("node:fs").existsSync("snapshot")) await Bun.sleep(5);
 ${spawnGrandchild(file)}

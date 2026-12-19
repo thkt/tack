@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { designCriteria } from "../../_lib/design.ts";
 import { PASSED_CHECK } from "./check.ts";
-import { ASSESSED, type Launch, proofTimeoutMs } from "./launch-state.ts";
+import { objectOf, parseObject, ASSESSED, type Launch, proofTimeoutMs } from "./launch-state.ts";
 
 export interface IssueText {
   title: string;
@@ -45,29 +45,34 @@ const BETTER_APPROACH_HEADING = "## A better approach";
 
 const OUTCOME = "Check the user-visible outcome and any agreed counterexample against the Issue. Report the evidence even when checks pass. If the counterexample occurs, report the unmet condition. Mark missing evidence as unverified.";
 
-const REPORT_SECTIONS = `End the reply with two sections, under the exact headings \`${CANNOT_REACH_HEADING}\` and \`${BETTER_APPROACH_HEADING}\`. The first holds what you found that the Issue as written cannot reach. The second holds an approach that serves the Issue's purpose better than the method the Issue names. Before you put an item in either section, ask whether resolving it requires rewriting the Issue's purpose, premise, scope, completion conditions, or method. If it does, write the item: name the part of the Issue it concerns, and what you observed during this work that shows it. Leave out what you only suspect. If it can be decided inside the Issue, it does not belong in these sections; list it with the decisions the Issue does not state. Write anything of this kind only in these two sections, nowhere else in the reply. When a section has no item, write \`none\` under it. \`none\` is the usual answer.`;
-
-const firstReply = `When you are done, reply with: the files you changed, what \`git status --short\` and \`git rev-parse HEAD\` printed, each decision you made that the Issue does not state, and each step the Issue hands over to a named person. ${OUTCOME} ${REPORT_SECTIONS}`;
+const firstReply = `In outside, summarize changed files, what \`git status --short\` and \`git rev-parse HEAD\` printed, decisions not specified by the Issue and steps assigned to a named person. ${OUTCOME}`;
 
 const laterReply = (opening: string): string =>
-  `When you are done, reply with: ${opening}; the files you changed; what \`git status --short\` and \`git rev-parse HEAD\` printed; each decision you made for this Issue that the Issue does not state, including the ones from your earlier turns and leaving out the ones you later undid; and each step the Issue hands over to a named person. ${OUTCOME} ${REPORT_SECTIONS} Include the items from your earlier turns that still hold.`;
+  `${firstReply} Also include ${opening}. Keep earlier decisions and observations that still hold, omitting those later undone.`;
 
-interface Report {
+export interface Report {
   cannot_reach: string;
   better_approach: string;
   outside: string;
 }
 
-export const reportOf = (reply: string): Report | null => {
+export function reportOf(value: unknown): Report | null {
+  const data = typeof value === "string" ? parseObject(value) : objectOf(value);
+  if (!data) return null;
+  const { outside, cannot_reach, better_approach } = data;
+  if (typeof outside !== "string" || typeof cannot_reach !== "string" || typeof better_approach !== "string" || Object.keys(data).length !== reportSchema.required.length) return null;
+  return { outside, cannot_reach, better_approach };
+}
+
+export const legacyReportOf = (reply: string): Report | null => {
   const lines = reply.split("\n");
-  const headings = (heading: string): number[] => lines.flatMap((line, index) => (line.trim() === heading ? [index] : []));
-  const cannotReach = headings(CANNOT_REACH_HEADING);
-  const first = cannotReach.at(-1);
-  if (first === undefined) return null;
-  const second = headings(BETTER_APPROACH_HEADING).find((index) => index > first);
-  if (second === undefined) return null;
+  const cannotReach = (line: string) => line.trim() === CANNOT_REACH_HEADING;
+  const limit = lines.findLastIndex(cannotReach);
+  if (limit < 0) return null;
+  const approach = lines.findIndex((line, index) => index > limit && line.trim() === BETTER_APPROACH_HEADING);
+  if (approach < 0) return null;
   const joined = (from: number, to?: number): string => lines.slice(from, to).join("\n").trim();
-  return { cannot_reach: joined(first + 1, second), better_approach: joined(second + 1), outside: joined(0, cannotReach[0]) };
+  return { cannot_reach: joined(limit + 1, approach), better_approach: joined(approach + 1), outside: joined(0, lines.findIndex(cannotReach)) };
 };
 
 export const promptFor = (issue: number, repository: string, issueText: IssueText): string =>
@@ -215,6 +220,12 @@ const requiredObject = <T extends Record<string, unknown>>(properties: T) => ({
 const arrayOf = <T>(items: T) => ({ type: "array", items });
 const stringField = { type: "string" };
 
+export const reportSchema = requiredObject({
+  outside: { ...stringField, description: "Work summary, evidence and decisions within the Issue." },
+  cannot_reach: { ...stringField, description: "Observed limits requiring a change to the Issue’s purpose, premise, scope or completion conditions. Name the affected part and evidence, or write none." },
+  better_approach: { ...stringField, description: "A better way to meet the purpose requiring a change to the specified method. Cite observations, omit speculation, or write none." },
+});
+
 export const STATES: readonly unknown[] = ["fixed", "open", "withdrawn"];
 export const ROLES: readonly unknown[] = ["current", "historical", "proposal"];
 export const PROOF_KINDS: readonly unknown[] = ["none", "test", "ast-grep"];
@@ -249,11 +260,11 @@ const JUDGING_SCHEMA = requiredObject({
 const PUBLISHED_PROPERTIES = {
   assessments: requiredObject(Object.fromEntries(ASSESSED.map((name) => [name, stringField]))),
   documents: arrayOf(requiredObject({
-    path: stringField,
-    role: { type: "string", enum: ROLES },
+    path: { ...stringField, description: "Unique git ls-files path of a regular repository file consulted for this change." },
+    role: { type: "string", enum: ROLES, description: "Current behavior, historical record or unadopted proposal." },
     reason: stringField,
   })),
-  handoff: arrayOf(stringField),
+  handoff: arrayOf({ ...stringField, description: "Issue-specific verification gap, follow-up or task assigned to a named owner." }),
 };
 
 export const publicationSchema = requiredObject(PUBLISHED_PROPERTIES);
@@ -270,13 +281,13 @@ ${criteria.map(({ condition, evidence }) => `- ${condition} ${evidence}`).join("
 
 const REVIEW_CLOSING = `Do not edit any file in this worktree. Do not commit. Do not copy this worktree or write files outside it to try a proof. launch.ts runs every proof itself.
 
-Give the result through the structured output. \`findings\` lists every finding. \`location\` is \`file:line\`, or an empty string when no line applies. \`condition\` is the input or state that triggers the finding, \`problem\` is what goes wrong, and \`action\` is what to do. \`verified\` says what you checked and how, including any unverified conditions. Keep private decisions and optional findings out of verified and previous reasons. For fixed or withdrawn, explain the original problem, conditions and resolution in the Issue language. An empty \`findings\` is a valid result.
+For each finding, give the file:line (empty if inapplicable), trigger, problem and remedy. In verified, describe checks, methods and limits. Keep private decisions and optional findings out of verified and previous reasons. For fixed or withdrawn, explain the original problem, conditions and resolution in the Issue language.
 
 Collect candidates independently. Supply a quote and proof. Both reviewers assess every candidate independently after launch.ts measures it.
 
 \`quote\` is one whole line of the Issue that the finding shows is not met, or an empty string. You can cite a line only from a section whose heading is exactly \`範囲\`, or starts with \`完了条件\`, \`不変条件\`, or \`状態と遷移\`. The section runs to the next heading of the same or a higher level, and includes the lines under its lower-level headings and inside its code blocks. So \`完了条件と検証方法\` can be cited, and \`範囲外\` and \`範囲に入れないもの\` cannot. A heading line, a code fence line, an empty line, a line of only \`|\`, \`-\`, \`:\`, and blanks, and the header row of a table cannot be cited. For a table row, quote the whole row. For any other line, launch.ts compares the line and \`quote\` after removing surrounding blanks and a leading list marker (\`- \`, \`* \`, or a number followed by \`. \`). A non-empty \`quote\` that matches no such line is rejected.
 
-\`proof\` is \`{ kind, path, content, rule }\`. Use \`kind\` \`none\` with an empty \`path\`, \`content\`, and \`rule\` when you give no proof. For \`kind\` \`test\`, launch.ts expands the tree of this worktree, untracked files included, into a temporary directory, writes \`content\` to \`path\` there, overwriting any file at that path, and runs \`bun test ./<path>\` with \`--timeout=${proofTimeoutMs()}\` at the root of the expanded tree. The whole run has the same limit of ${proofTimeoutMs()} ms, and a proof that runs past it is unrunnable with reason \`timeout\`, not a failure. \`path\` is relative to the repository root, its file name contains \`.test.\` or \`.spec.\`, and \`rule\` is empty. For \`kind\` \`ast-grep\`, launch.ts runs \`ast-grep scan --rule\` with \`rule\` as the rule file at the root of the expanded tree and counts any match as a failure; \`path\` and \`content\` are empty. Report what the proof observes. Keep each problem separate so a required response can describe its own result without unrelated observations.
+For \`proof\`, use \`kind\` \`none\` with an empty \`path\`, \`content\`, and \`rule\` when you give no proof. For \`kind\` \`test\`, launch.ts expands the tree of this worktree, untracked files included, into a temporary directory, writes \`content\` to \`path\` there, overwriting any file at that path, and runs \`bun test ./<path>\` with \`--timeout=${proofTimeoutMs()}\` at the root of the expanded tree. The whole run has the same limit of ${proofTimeoutMs()} ms, and a proof that runs past it is unrunnable with reason \`timeout\`, not a failure. \`path\` is relative to the repository root, its file name contains \`.test.\` or \`.spec.\`, and \`rule\` is empty. For \`kind\` \`ast-grep\`, launch.ts runs \`ast-grep scan --rule\` with \`rule\` as the rule file at the root of the expanded tree and counts any match as a failure; \`path\` and \`content\` are empty. Report what the proof observes. Keep each problem separate so a required response can describe its own result without unrelated observations.
 
 On re-review, prioritize the previous fixes and affected paths. Report new counterexamples too.
 Separate what happened (problem) from the triggering input (condition) and evidence. In evidence give occurrence (repository path to a target-version contract, measurement or execution path, the required document path, "issue" for explicit inputs, or "hypothesis" for a purely defensive assumption), expected (agreed result or existing behavior), observed (actual result) and impact (affected user and consequence). Use stable literal inputs and outputs. In verified, use a separate line per observation, including the exact condition or source path, source version and measured facts. A link, assertion by a reviewer or shared words cannot establish an obligation.
@@ -288,9 +299,7 @@ export const PUBLISHED_FIELDS = `The pull request body publishes \`assessments\`
 
 Give each explanation one home. \`assessments.code\` explains the final change and why. \`assessments.requirements\` maps the change to the behavior the Issue agreed. \`assessments.tests\` states what was actually verified and the limits of that verification. \`assessments.documentation\` explains which documents and sources apply, where they agree with the change, and which premises changed. Give a substantive reason in all four, also when one of them does not apply. Do not repeat the same change, conclusion, or caveat across them, and do not retell the history of review rounds and repairs.
 
-In \`documents\`, list the principal repository documents you actually consulted. \`path\` is relative to the repository root, written as \`git ls-files\` prints it, and must be a regular file of this repository in this worktree. A directory, a symlink, a file reached through a symlinked directory, a file git ignores, and a file outside this repository are rejected. List each path once. Name a rejected file you consulted in \`assessments.documentation\` instead. \`role\` is \`current\` for a document that states what holds now, \`historical\` for a record of the past, and \`proposal\` for something not adopted. \`reason\` says why you consulted it.
-
-\`handoff\` lists only what is specific to this Issue: conditions left unverified, required follow-up, and steps handed to a named owner. The publishing side adds the routine tasks itself (publication, CI, the check of the published body, and human review, approval, and merge), so do not repeat them. Return \`[]\` when nothing remains.`;
+List the principal documents consulted. Mention in assessments.documentation any source that cannot be listed. Omit routine publication, CI, review, approval and merge tasks from handoff.`;
 
 export const notAcceptedPrompt = (reason: string): string =>
   `Your result was not accepted: ${reason} Correct that and give the whole result again through the structured output, in the shape the schema asks for. Do no further work.`;
@@ -381,7 +390,7 @@ export function reviewPrompts(
 }
 
 export const evaluationSchema = requiredObject({
-  read_error: stringField,
+  read_error: { ...stringField, description: "Empty on success. Otherwise identify the unreadable key, file, range and reason." },
   votes: arrayOf(requiredObject({
     key: stringField, token: stringField, current: stringField, base: stringField, quote: stringField,
     improvement: requiredObject({ kind: { type: "string", enum: ["none", "design", "performance"] }, basis: stringField, preserve: stringField }),
@@ -402,7 +411,7 @@ Explain occurrence with sources and version, expected obligation or existing beh
 For each case evaluate EVERY human waiver in order by original round and key. Explain changes or uncertainty. Apply only for the same trigger, impact and evidence with reason still valid. Compare actual facts across reporters, wording, file moves and proof paths. Never infer from location, key or shared words. Use duplicate to reference the first equivalent case key within this batch, else "". Reassess prior_candidates and keep prior_duplicate unless evidence shows the cases differ. A separation reason is allowed only when prior_duplicate exists or prior_candidates is nonempty. Give the specific difference in trigger, impact or evidence in separation only when resolving that prior link or candidate as distinct. Never set both duplicate and separation. In all other cases, including new cases without prior links, set separation to "". Explain other distinctions in verification. In depends_on list the direct dependency keys among these cases regardless of priority, including passing proofs. Retain prior_dependencies even if a target is monitored and absent from the cases. Use [] for no listed dependencies.
 For optional findings only, set improvement.kind to design or performance only for directly observed, actionable debt within changed lines or their function. Cite the concrete reduction in basis and exact behavior to preserve in preserve. Exclude assumptions, waived issues, resolved problems and previously attempted proposals with unchanged evidence even if reworded. Otherwise use none and empty strings.
 Only in the initial assessment propose a corrected temporary proof for a defective one or a focused fault replacing a unique source fragment to check detection if needed. For pending_faults, request the next outstanding targeted fault unchanged in the initial assessment. Do not repeat a completed fault check or ask an already answered contract question. Compare pending_corrections and propose the appropriate executable correction. Reassess a failing optional proof against current callers even if its failure and coverage are unchanged. A deferred fault alone does not require rewriting the proof. If reconcile_proposals is true, compare the competing proposals and reasons for each contested case. Repeat the chosen correction or fault in full for those cases only. Unresolved alternatives remain pending. Otherwise use correction kind none and empty strings in unused fields. Check any revised proof and fault results independently. Never change files.
-Read only the supplied directory and relevant project sources. Do not inspect other sessions, launch records or sibling directories. The descriptor below gives filenames relative to dir. Read index as JSON Lines in ranges through count, one row per case in order. Read common files by field name, especially issue and lines. Read each evidence and notes (measurement) file and compare before (original) when present. Equal filenames mean identical content. Each file except index is JSON wrapped every 1024 characters. Remove physical line breaks to parse it. Use line ranges, search and inspect the ends of long proofs and logs. Compare across all rows for duplicates, dependencies and waivers. In reconsideration compare exchange and any initial_reasons by case index. Echo the current index token only. Use comparison.method none with empty comparison fields whenever support is agreement or none. Return read_error as "" on success. If evidence cannot be read completely enough to judge, return no votes and identify the key, file, range and reason in read_error.
+Read only the supplied directory and relevant project sources. Do not inspect other sessions, launch records or sibling directories. The descriptor below gives filenames relative to dir. Read index as JSON Lines in ranges through count, one row per case in order. Read common files by field name, especially issue and lines. Read each evidence and notes (measurement) file and compare before (original) when present. Equal filenames mean identical content. Each file except index is JSON wrapped every 1024 characters. Remove physical line breaks to parse it. Use line ranges, search and inspect the ends of long proofs and logs. Compare across all rows for duplicates, dependencies and waivers. In reconsideration compare exchange and any initial_reasons by case index. Echo the current index token only. Use comparison.method none with empty comparison fields whenever support is agreement or none. If evidence is insufficient to judge because of a read failure, return no votes.
 EVALUATION_INPUT
 ${JSON.stringify(input)}`;
 

@@ -11,7 +11,8 @@ for (const relapse of [true, false])
     const pass = { verdict: "passes" as const, output: "ok" },
       bad = missing.self.treatments[0],
       good = { ...bad, current: pass, treatment: "not-shown" as const };
-    const reviews: (Record<string, unknown> & { required: { key: string }[] })[] = [];
+    interface Round extends Record<string, unknown> { required: { key: string }[] }
+    const reviews: Round[] = [];
     for (let round = 1; round <= 3; round++) {
       const prior = reviews.at(-1);
       const cases: import("../scripts/evidence.ts").Report[] = await Promise.all(

@@ -22,14 +22,16 @@ type Incident = {
 };
 type Trial = { prompt: string; expected: string[]; model: string; path: string };
 type Point = { line: number; column: number };
-type Target = Example & { start: Point; end: Point };
-type Static = {
+interface Target extends Example { start: Point; end: Point }
+interface ValidExample extends Target { code: string }
+interface StaticRule extends RuleDetails {
   method: "lint" | "ast-grep";
   count: { rules: { issue: string; prs: number[] }[] };
-  items: { issue: string; rule: string; prs: { pr: number; before: Target; after: Target }[]; valid: (Target & { code: string })[] };
+  items: { issue: string; rule: string; prs: { pr: number; before: Target; after: Target }[]; valid: ValidExample[] };
   severity: "warning" | "error";
-};
-export type Rule = {
+}
+interface CodexRule extends RuleDetails { method: "codex"; trial: Trial }
+interface RuleDetails {
   kind: "rule";
   cause: string;
   incidents: Incident[];
@@ -38,14 +40,18 @@ export type Rule = {
   cost: string;
   unknowns: string;
   file: string;
-} & (Static | { method: "codex"; trial: Trial });
-type Plan = Rule & { base: string; tree: string; repository: string; source: number };
+}
+export type Rule = StaticRule | CodexRule;
+interface PlanContext { base: string; tree: string; repository: string; source: number }
+interface StaticPlan extends StaticRule, PlanContext {}
+interface CodexPlan extends CodexRule, PlanContext {}
+type Plan = StaticPlan | CodexPlan;
 
 const oid = /^[a-f0-9]{40}$/;
 export const publicationLine = (s: unknown) => nonEmpty(s) && !/[\r\n]|<!--|file:\/\/|\/Users\/|\/private\/|\/home\//i.test(s);
 const pathOK = (s: string) => publicationLine(s) && /^[\w.-]+(?:\/[\w.-]+)*$/.test(s) && posix.normalize(s) === s && !s.startsWith("../") && !s.split("/").includes(".git");
 
-export function publicationOrigin(root: string, plan: { repository: string; source: number; kind: string }) {
+export function publicationOrigin(root: string, plan: { repository: string; source: number; kind: string }): string {
   const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root);
   const here = gateLocation(root);
   assert(common && here);
@@ -103,7 +109,15 @@ function reversals(root: string, base: string) {
   return records;
 }
 
-function origins(root: string, plan: Plan, branch: string) {
+type IncidentReader = (revision: string, path: string) => string;
+
+function incidentReader(root: string): IncidentReader {
+  const contents = new Map<string, string>();
+  return (revision: string, path: string) =>
+    contents.getOrInsertComputed(revision + ":" + path, () => blob(root, revision, path));
+}
+
+function origins(root: string, plan: Plan, branch: string, read = incidentReader(root)): string[] {
   const { repository, incidents, base, cause } = plan;
   assert(incidents.length >= 2 && incidents.length === new Set(incidents.map(i => i.pr)).size);
   const reverts = reversals(root, base);
@@ -124,12 +138,12 @@ function origins(root: string, plan: Plan, branch: string) {
     assert.equal(git(["merge-base", "--is-ancestor", after.revision, merge], root), "");
     assert(!seen.has(merge) && !seen.has(after.revision), "Duplicate correction");
     seen.add(merge).add(after.revision);
-    const old = blob(root, before.revision, before.path);
-    const fixed = blob(root, after.revision, after.path);
+    const old = read(before.revision, before.path);
+    const fixed = read(after.revision, after.path);
     const pair = sha256(JSON.stringify([before.path, old, fixed]));
     assert(!seen.has(pair), "Duplicate correction");
     seen.add(pair);
-    assert(old !== fixed && fixed === blob(root, merge, after.path) && old !== blob(root, base, after.path));
+    assert(old !== fixed && fixed === read(merge, after.path) && old !== read(base, after.path));
     for (const r of reverts) {
       if (git(["merge-base", "--is-ancestor", merge, r.commit], root) !== "") continue;
       const reverted = r.reverted;
@@ -140,7 +154,9 @@ function origins(root: string, plan: Plan, branch: string) {
   });
 }
 
-async function compare(root: string, plan: Plan & { method: "codex" }) {
+interface TrialRun { session: string; decisions: string[]; duration: number; tokens: number }
+
+async function compare(root: string, plan: CodexPlan): Promise<{ runs: TrialRun[]; report: string }> {
   const { trial, file, base, tree, incidents } = plan;
   const { model, prompt, expected } = trial;
   assert(file === "AGENTS.md" && trial.path === file && nonEmpty(prompt) && publicationLine(model));
@@ -178,7 +194,9 @@ async function compare(root: string, plan: Plan & { method: "codex" }) {
   }
 }
 
-function effectiveLint(dir: string, root: string, plan: Plan & Static, baseline: string, content: string) {
+interface EffectiveLint { baseline: string; previous: "allow" | "warn" | undefined; id: string }
+
+function effectiveLint(dir: string, root: string, plan: StaticPlan, baseline: string, content: string): EffectiveLint {
   const old = JSON.parse(readFileSync(baseline, "utf8"));
   const next = JSON.parse(content);
   const level = plan.severity === "warning" ? "warn" : "error";
@@ -219,7 +237,7 @@ function effectiveLint(dir: string, root: string, plan: Plan & Static, baseline:
   return { baseline, previous, id };
 }
 
-function configuration(root: string, plan: Plan & Static, dir: string, saveBaseline: (content: string) => string) {
+function configuration(root: string, plan: StaticPlan, dir: string, saveBaseline: (content: string) => string): EffectiveLint | undefined {
   const { base, tree, file, items: { rule }, severity } = plan;
   assert(publicationLine(rule) && ["warning", "error"].includes(severity));
   const content = blob(root, tree, file);
@@ -243,7 +261,46 @@ function configuration(root: string, plan: Plan & Static, dir: string, saveBasel
   assert(next.id === rule && next.severity === severity && next.language === "TypeScript");
 }
 
-function diagnose(root: string, plan: Plan & Static) {
+export function diagnosticLocator(code: string): (offset: number) => Point {
+  const bytes = Buffer.from(code);
+  const starts = [0];
+  let newline = bytes.indexOf(10);
+  return (offset: number) => {
+    assert(Number.isSafeInteger(offset) && offset >= 0);
+    while (newline >= 0 && newline < offset) {
+      starts.push(newline + 1);
+      newline = bytes.indexOf(10, newline + 1);
+    }
+    let low = 0, high = starts.length;
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (starts[mid] <= offset) low = mid;
+      else high = mid;
+    }
+    return { line: low + 1, column: bytes.toString("utf8", starts[low], offset).length + 1 };
+  };
+}
+
+interface Diagnostic extends Point { path: string; rule: string }
+interface MeasuredExample extends Target {
+  source: string;
+  rule: string;
+  command: string;
+  status: "ok";
+  diagnostics: Diagnostic[];
+}
+interface Diagnosis {
+  measured: {
+    issue: string;
+    rule: string;
+    existing: number;
+    prs: { pr: number; before: MeasuredExample; after: MeasuredExample }[];
+    valid: MeasuredExample[];
+  };
+  report: string;
+}
+
+function diagnose(root: string, plan: StaticPlan, read: IncidentReader): Diagnosis {
   const { count, items, severity, incidents, method, file } = plan;
   const { rule } = items;
   assert.equal(items.issue, plan.cause);
@@ -294,17 +351,17 @@ function diagnose(root: string, plan: Plan & Static) {
           assert.deepEqual(locations(before, "warning"), locations(diagnostics, severity));
         } else assert.equal(before.length, 0);
       }
+      if (!diagnostics.length) return [];
+      const locate = diagnosticLocator(code ?? "");
       return diagnostics.map(d => {
         assert.equal(d.severity, severity);
         const offset = lint ? d.labels[0].span.offset : d.range.byteOffset.start;
-        assert(Number.isSafeInteger(offset) && offset >= 0);
-        const lines = Buffer.from(code ?? "").subarray(0, offset).toString().split("\n");
-        return { path, rule, line: lines.length, column: lines.at(-1)!.length + 1 };
+        return { path, rule, ...locate(offset) };
       });
     };
     const existing = scan(root, ".").length;
     const examples = new Set<string>();
-    const measure = (target: Target, code: string, source: string) => {
+    const measure = (target: Target, code: string, source: string): MeasuredExample => {
       const { path, revision, start, end } = target;
       assert(nonEmpty(code) && pathOK(path) && !path.startsWith("-") && path.endsWith(".ts"));
       const lines = code.split("\n");
@@ -325,7 +382,7 @@ function diagnose(root: string, plan: Plan & Static) {
       const check = (key: "before" | "after") => {
         const { revision, path } = incident[key];
         assert(pair[key].revision === revision && pair[key].path === path);
-        return measure(pair[key], blob(root, revision, path), "#" + pair.pr);
+        return measure(pair[key], read(revision, path), "#" + pair.pr);
       };
       return { pr: pair.pr, before: check("before"), after: check("after") };
     });
@@ -348,14 +405,14 @@ function diagnose(root: string, plan: Plan & Static) {
   }
 }
 
-function receipt(root: string, plan: Plan) {
+function receipt(root: string, plan: Plan): string {
   const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root);
   assert(common);
   const key = sha256(JSON.stringify([publicationOrigin(root, plan), plan, sha256(readFileSync(import.meta.filename))]));
   return join(common, "tack-follow-ups", "measurements", key);
 }
 
-async function verify(root: string, plan: Plan) {
+async function verify(root: string, plan: Plan): Promise<Diagnosis | { runs: TrialRun[]; report: string }> {
   assert(plan.kind === "rule" && oid.test(plan.base) && oid.test(plan.tree) && /^[\w.-]+\/[\w.-]+$/.test(plan.repository));
   const path = receipt(root, plan);
   const { tree, base, file } = plan;
@@ -369,8 +426,9 @@ async function verify(root: string, plan: Plan) {
   assert("defaultBranch" in target);
   const upstream = remoteHeadOf(root, REMOTE, target.defaultBranch);
   assert("sha" in upstream && upstream.sha === base, "Reverify against the remote base");
-  const history = origins(root, plan, target.defaultBranch);
-  const result = plan.method === "codex" ? await compare(root, plan) : diagnose(root, plan);
+  const read = incidentReader(root);
+  const history = origins(root, plan, target.defaultBranch, read);
+  const result = plan.method === "codex" ? await compare(root, plan) : diagnose(root, plan, read);
   execFileSync("bun", ["run", "check:feedback"], { cwd: root, stdio: ["ignore", "inherit", "inherit"] });
   assert.equal(treeHash(root), tree);
   assert.equal(path, receipt(root, plan));
@@ -378,7 +436,7 @@ async function verify(root: string, plan: Plan) {
   return result;
 }
 
-export function ruleEvidence(root: string, plan: Plan, branch?: string) {
+export function ruleEvidence(root: string, plan: Plan, branch?: string): string {
   const { cause, alternative, sideEffects, cost, unknowns, base, tree, file } = plan;
   assert([cause, alternative, sideEffects, cost, unknowns, file].every(publicationLine));
   const path = receipt(root, plan);

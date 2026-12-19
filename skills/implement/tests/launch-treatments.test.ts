@@ -60,7 +60,7 @@ type Treated = { treatment: string; quote_valid: boolean; current: Record<string
 
 type Reviewed = {
   out: { verdict: string; required: Record<string, unknown>[]; reviews: Record<string, { treatments: Treated[] }> };
-  record: Record<string, unknown> & { required: Record<string, unknown>[]; self: { treatments: Treated[] }; independent: { treatments: Treated[] } };
+  record: { verdict: string; required: Record<string, unknown>[]; self: { treatments: Treated[] }; independent: { treatments: Treated[] } };
 };
 
 let reviewed: Reviewed | null = null;

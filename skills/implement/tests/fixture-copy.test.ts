@@ -4,11 +4,14 @@ import { readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { panelContext } from "../scripts/decisions.ts";
 import {
   type Fixture,
+  assertSucceeded,
+  run,
   reused,
+  replayStart,
   fixture,
   git,
   implemented,
@@ -103,8 +106,19 @@ test("fixture() called twice writes the same fake git and fake gh scripts", () =
   }
 });
 
-test("a copy replaces every root and preserves arbitrary bytes between roots", () => {
-  const chunks = fc.sample(fc.uint8Array({ maxLength: 256 }), { seed: 42, numRuns: 1000 });
+test("resume uses the fake remote only for remote -v", () => {
+  const f = fixture();
+  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const shim = join(f.bin, "remote", "git");
+  const script = readFileSync(shim, "utf8");
+  writeFileSync(shim, script.replace("#!/bin/sh", `#!/bin/sh
+[ "$3 $4" = "remote -v" ] || exit 1`));
+  const result = assertSucceeded(run(f, [...(plan.next as { args: string[] }).args, "--capture"]));
+  assert.equal(typeof result.capture_script, "string");
+});
+
+test("a copy replaces every root and preserves arbitrary bytes between roots", async () => {
+  const chunks = await fc.sample(fc.uint8Array({ maxLength: 256 }), { seed: 42, numRuns: 1000 });
   const render = (root: string) => Buffer.concat(chunks.flatMap(chunk => [chunk, Buffer.from(root)]));
   const arrange = reused("binary", () => {
     const f = fixture();
@@ -112,4 +126,19 @@ test("a copy replaces every root and preserves arbitrary bytes between roots", (
     return f;
   });
   for (const f of [arrange(), arrange()]) assert.deepEqual(readFileSync(join(f.logs, "binary")), render(f.root));
+});
+
+test("replaying start restores the same repository and isolates plan and file changes", () => {
+  const prepare = () => replayStart(["fixture-copy"], fixture);
+  const first = prepare();
+  const args = (first.plan.next as { args: string[] }).args;
+  const expected = [...args];
+  const path = join(first.repo, "README.md");
+  const original = readFileSync(path, "utf8");
+  args.length = 0;
+  writeFileSync(path, "changed");
+  const second = prepare();
+  assert.equal(second.repo, first.repo);
+  assert.deepEqual((second.plan.next as { args: string[] }).args, expected);
+  assert.equal(readFileSync(path, "utf8"), original);
 });

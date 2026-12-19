@@ -1,17 +1,15 @@
 /// <reference types="node" />
-import { spawn } from "node:child_process";
 import { lstatSync, mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { treeHash } from "../../_lib/gate_record.ts";
 import { isCaptureMedia } from "./media.ts";
-import { endGroup } from "./claude-child.ts";
-import { holding, implementedAt, isPositiveSafeInteger, lastOf, listOf, notDoneOf, worktreeStateOf, objectOf, type Prepared, type Problem, type Result, runQuiet, guide, resumeWith, stopped, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
+import { logTailOf, runInGroup, type CommandResult } from "./command-group.ts";
+import { implementedAt, isPositiveSafeInteger, lastOf, listOf, notDoneOf, worktreeStateOf, objectOf, type Prepared, type Problem, type Result, runQuiet, guide, resumeWith, stopped, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
 
 const showChanges = guide("ask", "撮影中に変わった worktree または撮影スクリプトの差分を示し、判断を待つ。");
 const retryCapture = (worktree: string) => resumeWith(worktree, "detail と、あれば last_capture.log_tail を読む。担当 AI が撮影スクリプトと tack の Chromium を確認し、原因解消後に再開する。");
 const ADAPTER = join(import.meta.dirname, "capture-runner.ts");
 const CAPTURE_TIMEOUT_MS = 570_000;
-const KILL_DELAY_MS = 2_000;
 const LONGEST_TIMER_MS = 2_147_483_647;
 
 type CaptureState =
@@ -44,16 +42,6 @@ const verifiedCapture = (dir: string, record: Record<string, unknown>) => {
   if (JSON.stringify(record.files) !== JSON.stringify(files)) throw Error("Captured files changed. Capture and review again.");
   return { output, data, names: files.map(file => file.name) };
 };
-
-interface Shot {
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  timedOut: boolean;
-  output: string;
-  stdout: string;
-}
-
-const runningGroups = new Set<number>();
 
 const captureTimeoutMs = (): number => {
   const text = process.env.LAUNCH_CAPTURE_TIMEOUT_MS ?? "";
@@ -100,62 +88,7 @@ export const nextCaptureNumber = (stored: Record<string, unknown>): number => {
   return n;
 };
 
-export const runInGroup = (
-  [file, ...args]: string[], cwd: string, timeoutMs: number,
-  { env, tail, keepStdout }: { env?: NodeJS.ProcessEnv; tail?: number; keepStdout?: boolean } = {},
-): Promise<Shot | { error: string }> =>
-  new Promise((done) => {
-    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
-    const pid = child.pid;
-    let output = "";
-    let stdout = "";
-    let timedOut = false;
-    const collect = (chunk: string) => {
-      output += chunk;
-      if (tail) output = output.slice(-tail);
-    };
-    child.stdout.setEncoding("utf8").on("data", collect);
-    child.stderr.setEncoding("utf8").on("data", collect);
-    if (keepStdout) child.stdout.on("data", chunk => { stdout += chunk; });
-    child.on("error", error => {
-      if (!pid) done({ error: error.message });
-    });
-    if (!pid) return;
-    try {
-      holding?.started(pid, true);
-    } catch (error) {
-      endGroup(pid, "SIGKILL");
-      return done({ error: String(error) });
-    }
-    runningGroups.add(pid);
-    const finish = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (!runningGroups.delete(pid)) return;
-      clearTimeout(timer);
-      child.stdout.destroy();
-      child.stderr.destroy();
-      holding?.ended();
-      done({ code, signal, timedOut, output, stdout });
-    };
-    let timer = setTimeout(() => {
-      timedOut = true;
-      endGroup(pid, "SIGTERM");
-      timer = setTimeout(() => {
-        endGroup(pid, "SIGKILL");
-        timer = setTimeout(() => finish(null, null), KILL_DELAY_MS);
-      }, KILL_DELAY_MS);
-    }, timeoutMs);
-    child.once("exit", (code, signal) => {
-      if (!runningGroups.has(pid)) return;
-      clearTimeout(timer);
-      endGroup(pid, "SIGKILL");
-      timer = setTimeout(() => finish(code, signal), KILL_DELAY_MS);
-    });
-    child.once("close", finish);
-  });
-
-export const logTailOf = (text: string): string => text.replace(/\n+$/, "").split("\n").slice(-80).join("\n").slice(-6000);
-
-const shotOutcomeOf = (worktree: string, shot: Shot, tree: string, after: string | null, timeoutMs: number): { outcome: string; stop: Problem | null } => {
+const shotOutcomeOf = (worktree: string, shot: CommandResult, tree: string, after: string | null, timeoutMs: number): { outcome: string; stop: Problem | null } => {
   if (shot.timedOut) {
     return { outcome: "timed_out", stop: { reason: "capture-timeout", next: retryCapture(worktree), detail: `The capture did not end within ${timeoutMs} ms.` } };
   }
@@ -221,8 +154,4 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   }
   record("passed", { files, log_tail: "" });
   return { ...result, n, output, files };
-};
-
-export const endCommands = () => {
-  for (const pid of runningGroups) endGroup(pid, "SIGKILL");
 };

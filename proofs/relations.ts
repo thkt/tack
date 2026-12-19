@@ -45,7 +45,13 @@ function panelOf(cases: Report[], choices: Partial<Vote>[], monitored: Report[])
   return { context: "d", lines: [finding.quote], scope: {}, stages, monitored };
 }
 
-function start(mask: number, before: string, edges: number[][], transition?: string) {
+interface Scenario {
+  history: Record<string, unknown>[];
+  replay: Record<string, unknown>[];
+  next: ReturnType<typeof tracked>;
+}
+
+function start(mask: number, before: string, edges: number[][], transition?: string): Scenario {
   const cases = keys.map((key, i): Report => ({
     key,
     side: "self",
@@ -86,7 +92,7 @@ function start(mask: number, before: string, edges: number[][], transition?: str
   return { history, replay: JSON.parse(JSON.stringify(history)) as typeof history, next: tracked(history.at(-1)!, "d", history) };
 }
 
-function verify(before: string, after: string) {
+function verify(before: string, after: string): number {
   let checked = 0;
   for (let mask = 0; mask < 64; mask++) {
     let bit = 0;

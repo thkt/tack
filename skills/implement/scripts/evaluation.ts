@@ -20,7 +20,22 @@ function wrapped(value: unknown) {
     .join("\n");
 }
 
-export function prepareEvaluation(dir: string, side: Side, context: string, round: number, stage: number, input: Input) {
+interface Evaluation {
+  reference: {
+    dir: string;
+    side: Side;
+    round: number;
+    stage: number;
+    phase: string;
+    common: Record<string, string>;
+    index: string;
+    count: number;
+  };
+  answers: (output: unknown) => Vote[];
+  verify: () => void;
+}
+
+export function prepareEvaluation(dir: string, side: Side, context: string, round: number, stage: number, input: Input): Evaluation {
   const { phase, original, cases, ...shared } = input;
   const label = [side, round, stage, phase].join(" ");
   if (phase !== "reconsider" && (shared.exchange !== undefined || shared.initial_reasons !== undefined)) throw Error(label + ": unexpected exchange");

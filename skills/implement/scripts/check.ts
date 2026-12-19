@@ -2,12 +2,12 @@
 import { StageTiming } from "./stage-timing.ts";
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
 import { treeHash } from "../../_lib/gate_record.ts";
-import { logTailOf, runInGroup } from "./capture.ts";
+import { logTailOf, runInGroup } from "./command-group.ts";
 import { recoverWith, resumeWith, objectOf, lastOf, listOf, nonEmpty, type Problem } from "./launch-state.ts";
 
 const CHECK_TIMEOUT_MS = 600_000;
 
-type CheckRecord = Record<string, unknown> & { n: number; outcome: string; exit_code: number | null; log_tail: string };
+interface CheckRecord extends Record<string, unknown> { n: number; outcome: string; exit_code: number | null; log_tail: string }
 
 export const PASSED_CHECK = `launch.ts: \`${CHECK_SCRIPT}\` passed for the reviewed tree (exit code 0).`;
 

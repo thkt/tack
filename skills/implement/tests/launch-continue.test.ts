@@ -64,7 +64,7 @@ test("continue gives claude the base commit that launch.json records, not HEAD o
 
 test("continue reports ok, appends round 1 to continues with done true, and passes --model when the child commits the change", () => {
   const f = unfinished();
-  const before = launchRecord(worktreeOf(f)) as Record<string, unknown> & { implement: Record<string, unknown> };
+  const before = launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> };
   fakeContinuer(f, EDIT_FILE + SESSION_CHANGE + CONTINUE_REPLY);
   const result = continueWork(f, { model: "sonnet" });
   assert.equal(result.status, 0, result.stderr);

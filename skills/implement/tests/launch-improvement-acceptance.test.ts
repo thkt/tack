@@ -7,7 +7,7 @@ import {
   assertStopped, assertSucceeded, callCount, CLEAN, commitFile, decideFinding, fakeClaude, fakeGh,
   fakeRepairer, fakeReviewer, type Fixture, fixture, git, headOf, implementAt, ISSUE_REPLY, lastReview,
   logLines, NO_PROOF, prepare, publishable, repair, REPAIR_REPLY, reviewOut, runLaunch, SESSION_REPLY,
-  fakeRounds, roundCalls, signalWhileCommandWaits, launchFile, outputOf, shaped, testProof, useLaunchFixture, worktreeOf,
+  fakeRounds, replayFixture, reused, roundCalls, signalWhileCommandWaits, launchFile, outputOf, shaped, testProof, useLaunchFixture, worktreeOf,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -59,7 +59,7 @@ function compare(f: Fixture, self: string, independent: string, findings: Record
   assert.equal((saved.independent as { verified: string }).verified, independent);
 }
 
-function start(findings: Record<string, unknown>[], source = fixed, guard = false) {
+const preparedImprovement = reused("improvement-base", (guard: boolean) => {
   const f = fixture();
   fakeGh(f, { ...ISSUE_REPLY, body: "## 範囲\n- " + quote });
   if (guard) commitFile(f.repo, "products.test.ts", products.content);
@@ -76,13 +76,34 @@ exec '${process.execPath}' "$@"
   commitFile(f.repo, "calc.ts", "export const double = (n: number) => n * 2;\n");
   git(f.repo, "push", "-q", "origin", "main");
   assertSucceeded(prepare(f));
+  return f;
+});
+
+const implementedImprovement = reused("improvement-implementation", (source: string, guard: boolean) => {
+  const f = preparedImprovement(guard);
   fakeClaude(f, edit(source) + SESSION_REPLY);
   assertSucceeded(implementAt(f));
+  return f;
+});
+
+function start(findings: Record<string, unknown>[], source = fixed, guard = false) {
+  const f = implementedImprovement(source, guard);
   nominate(f, findings);
   fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", findings) } });
   reviewOut(f);
   return f;
 }
+
+const reviewedImprovement = reused("reviewed-improvement", () => start([improvement]));
+const reviewedRegression = reused("reviewed-regression-and-improvement", () => start([regression, improvement], broken));
+
+const reviewedAfterRepair = replayFixture(() => {
+  const f = reviewedRegression();
+  dispatch(f, fixed);
+  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", [improvement]) } });
+  reviewOut(f);
+  return f;
+});
 
 function amend(f: Fixture) {
   const before = headOf(f);
@@ -109,9 +130,9 @@ function trialReply(session_id: string, structured_output: object = vote()) {
 
 function trialAgent(f: Fixture, source: string, self = vote(), independent = vote(), during = "") {
   const answer = (side: string, output: unknown) => JSON.stringify({ session_id: side, structured_output: output });
-  fakeClaude(f, `case "$*" in
-    *--json-schema*)
-      case "$*" in *--fork-session*) side=self;; *) side=independent;; esac
+  fakeClaude(f, `case "$TACK_LAUNCH_SIDE" in
+    self|independent)
+      side="$TACK_LAUNCH_SIDE"
       cp "$prompt_file" "$LOGS/trial-$side"
       if [ "$side" = self ]; then
         cat <<'JSON'
@@ -229,7 +250,7 @@ test("a mandatory change removing the duplicate leaves no stale improvement afte
 });
 
 test("mandatory work precedes comparison and survives a rejected improvement and same-tree amend", () => {
-  const f = start([regression, improvement], broken);
+  const f = reviewedRegression();
   const first = dispatch(f, fixed);
   assert.ok(first.includes(regression.condition));
   const worktree = worktreeOf(f);
@@ -260,7 +281,7 @@ for (const [name, self, independent] of [
   ["complexity moved", "Guard moved to helper, no net reduction", "Same number of guards across two functions"],
 ]) {
   test("discard without retry for " + name, () => {
-    const f = start([improvement]);
+    const f = reviewedImprovement();
     const baseline = headOf(f, "HEAD^{tree}");
     const moved = simpler.replace("return n * 2;", "return times(n);") + "\nfunction times(n: number) { return n === 0 ? 0 : n * 2; }";
     dispatch(f, name === "complexity moved" ? moved : simpler, vote(self, self === confirmed), vote(independent, independent === confirmed));
@@ -275,7 +296,7 @@ for (const [name, self, independent] of [
 }
 
 test("an unrelated edit cannot establish removal of the guard", () => {
-  const f = start([improvement]);
+  const f = reviewedImprovement();
   const tree = headOf(f, "HEAD^{tree}");
   fakeRepairer(f, "echo unrelated > unrelated.txt\n" + REPAIR_REPLY);
   assertSucceeded(repair(f));
@@ -294,7 +315,7 @@ test("an unrelated edit cannot establish removal of the guard", () => {
 });
 
 test("a speed claim without measurement cannot justify a more complex branch", () => {
-  const f = start([improvement]);
+  const f = reviewedImprovement();
   const tree = headOf(f, "HEAD^{tree}");
 
   const claim = "Same behavior. The number of branches is unchanged, assumed faster for 1. No measurements.";
@@ -304,7 +325,7 @@ test("a speed claim without measurement cannot justify a more complex branch", (
 });
 
 test("a changed tree cannot reuse the old improvement after an amend", () => {
-  const f = start([improvement]);
+  const f = reviewedImprovement();
   const old = headOf(f, "HEAD^{tree}");
   const worktree = worktreeOf(f);
   writeFileSync(join(worktree, "calc.ts"), simpler + "\n");
@@ -321,7 +342,7 @@ test("a changed tree cannot reuse the old improvement after an amend", () => {
 });
 
 test("interrupted improvement with an overlapping peer edit stops without overwriting it", () => {
-  const f = start([improvement]);
+  const f = reviewedImprovement();
   fakeRepairer(f, edit(simpler) + "exit 3\n");
   assert.notEqual(runLaunch(f).status, 0);
   assert.equal(callCount(f, "repair"), 1);
@@ -338,7 +359,7 @@ test("interrupted improvement with an overlapping peer edit stops without overwr
 for (const mixed of [false, true]) {
   test("run completes improvement through ordinary repair, mandatory = " + mixed, async () => {
     const { fakeRounds, roundCalls } = await import("./_launch-fixture.ts");
-    const f = mixed ? start([regression, improvement], broken) : start([improvement]);
+    const f = mixed ? reviewedRegression() : reviewedImprovement();
     const turn = (source: string) => ({
       files: { "calc.ts": source + "\n" },
       reply: { session_id: "s-1", result: "repaired", total_cost_usd: 0.7, duration_ms: 900 },
@@ -369,7 +390,7 @@ for (const mixed of [false, true]) {
 
 for (const selfMissing of [true, false]) {
   test("both reviews must verify both properties, self missing reduction = " + selfMissing, () => {
-    const f = start([improvement]);
+    const f = reviewedImprovement();
     const baseline = headOf(f, "HEAD^{tree}");
     dispatch(f, simpler, selfMissing ? vote("Same behavior, reduction unverified", false) : vote(),
       selfMissing ? vote() : vote("One fewer guard, behavior unverified", false));
@@ -391,10 +412,7 @@ const peerAmend = (f: Fixture) => `(
 ) || exit 1`;
 
 test("rejection preserves a separate edit made after the improvement started", () => {
-  const f = start([regression, improvement], broken);
-  dispatch(f, fixed);
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", [improvement]) } });
-  reviewOut(f);
+  const f = reviewedAfterRepair();
   const worktree = worktreeOf(f);
   dispatch(f, simpler, vote(), vote("Reduction checked, behavior unverified", false), peerAmend(f));
 
@@ -405,7 +423,7 @@ test("rejection preserves a separate edit made after the improvement started", (
 
 test("failed independent review blocks publication until both reviews succeed", async () => {
   const { review } = await import("./_launch-fixture.ts");
-  const f = start([improvement]);
+  const f = reviewedImprovement();
   dispatch(f, simpler);
   fakeReviewer(f, {
     self: { reply: { ...shaped("self"), structured_output: { findings: [], verified: confirmed } } },
@@ -525,7 +543,7 @@ for (const unresolved of [true, false]) {
 }
 
 test("a failed check on restoration blocks acceptance until checked again", async () => {
-  const f = start([improvement]);
+  const f = reviewedImprovement();
   const baseline = headOf(f, "HEAD:calc.ts");
   trialAgent(f, simpler, vote(), vote("No reduction verified", false));
   const file = join(f.bin, "bun");
@@ -645,10 +663,7 @@ for (const comparable of [true, false]) {
 
 test("both reviewers receive the functional base and the post-repair comparison", async () => {
   const { baseOf } = await import("./_launch-fixture.ts");
-  const f = start([regression, improvement], broken);
-  dispatch(f, fixed);
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", [improvement]) } });
-  reviewOut(f);
+  const f = reviewedAfterRepair();
   const baseline = [headOf(f), headOf(f, "HEAD^{tree}"), headOf(f, "HEAD:calc.ts"), fixed, JSON.stringify(fixed).slice(1, -1)];
   dispatch(f, simpler);
   compare(f, confirmed, confirmed);
@@ -663,8 +678,8 @@ test("both reviewers receive the functional base and the post-repair comparison"
 });
 
 async function interruptReview(f: Fixture, source: string) {
-  fakeClaude(f, `case "$*" in
-    *--json-schema*) echo $$ >> "$LOGS/trial-waiting"; exec sleep 60;;
+  fakeClaude(f, `case "$TACK_LAUNCH_SIDE" in
+    self|independent) echo $$ >> "$LOGS/trial-waiting"; exec sleep 60;;
     *) echo call >> "$LOGS/repair-calls"
     ${edit(source)}
     ${REPAIR_REPLY} ;;
@@ -682,7 +697,7 @@ async function interruptReview(f: Fixture, source: string) {
 for (const conflict of [false, true]) {
   test("resume an interrupted edit through run, overlapping change = " + conflict, async () => {
     const { fakeRounds, roundCalls, launchFile } = await import("./_launch-fixture.ts");
-    const f = start([improvement]);
+    const f = reviewedImprovement();
     const file = join(worktreeOf(f), "calc.ts");
     const baseline = headOf(f, "HEAD^{tree}");
     const before = launchFile(f);
@@ -767,10 +782,7 @@ test("reopening distinguishes retained and reverted changes to the same function
 for (const interrupted of [false, true]) {
   test("post-mandatory comparison survives amend and restart, interrupted = " + interrupted, async () => {
     const { fakeRounds, roundCalls, baseOf } = await import("./_launch-fixture.ts");
-    const f = start([regression, improvement], broken);
-    dispatch(f, fixed);
-    fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", [improvement]) } });
-    reviewOut(f);
+    const f = reviewedAfterRepair();
     const baseline = headOf(f, "HEAD^{tree}");
     assert.equal(lastReview(f).tree, baseline);
     const commit = headOf(f);
@@ -829,7 +841,7 @@ test("signed evidence detects the actual broken tree and passes after mandatory 
 for (const includeProposal of [false, true]) {
   test(includeProposal ? "new behavior evidence permits reassessment after an inconclusive comparison" :
     "a signed result on the restored baseline alone does not verify the rejected proposal", () => {
-    const f = start([improvement]);
+    const f = reviewedImprovement();
     const baseline = headOf(f, "HEAD^{tree}");
     dispatch(f, simpler, vote(), vote("Negative path unverified", false));
     const previous = JSON.parse(launchFile(f)).repairs.at(-1).trial;
@@ -930,10 +942,7 @@ for (const split of [false, true]) {
 }
 
 test("publication waits for checks and both reviews of the restored tree including the peer edit", () => {
-  const f = start([regression, improvement], broken);
-  dispatch(f, fixed);
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", [improvement]) } });
-  reviewOut(f);
+  const f = reviewedAfterRepair();
   const dir = worktreeOf(f);
   const bun = join(f.bin, "bun");
   const original = readFileSync(bun, "utf8");
@@ -964,7 +973,7 @@ ${original}`);
 });
 
 function reconsiderGuardRemoval(split: boolean, withProof = false) {
-  const f = start([improvement]);
+  const f = reviewedImprovement();
   const baseline = headOf(f, "HEAD^{tree}");
   const objection = { ...regression, location: "calc.ts:3", proof: withProof ? regression.proof : NO_PROOF };
   const reject = { ...vote("One guard removed but double(-1) yields 2 instead of -2.", false), findings: [objection] };

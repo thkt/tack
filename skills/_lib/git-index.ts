@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-export function indexEntries(path: string): Map<string, string> | null {
+export function indexEntries(path: string, paths?: string[]): Map<string, string> | null {
   try {
     const data = readFileSync(path);
     if (data.length < 32 || data.toString("ascii", 0, 4) !== "DIRC") return null;
@@ -31,8 +31,9 @@ export function indexEntries(path: string): Map<string, string> | null {
       const path = data.subarray(nameAt, nul);
       if (previous && Buffer.compare(previous, path) >= 0) return null;
       previous = path;
-      const name = path.toString("hex");
-      entries.set(name, data.subarray(start + 24, start + 28).toString("hex") + data.subarray(start + 40, flagsAt).toString("hex"));
+      paths?.push(path.toString("utf8"));
+      const name = path.toHex();
+      entries.set(name, data.subarray(start + 24, start + 28).toHex() + data.subarray(start + 40, flagsAt).toHex());
       offset = start + Math.ceil((nul + 1 - start) / 8) * 8;
       if (offset > end) return null;
     }
@@ -48,9 +49,12 @@ export function indexEntries(path: string): Map<string, string> | null {
 }
 
 export function sameIndexEntries(before: Map<string, string>, after: Map<string, string> | null, excluded = new Set<string>()): boolean {
-  if (!after) return false;
-  const retained = (entries: Map<string, string>) => new Map([...entries].filter(([name]) => !excluded.has(name)));
-  const expected = retained(before);
-  const actual = retained(after);
-  return expected.size === actual.size && [...expected].every(([name, value]) => actual.get(name) === value);
+  if (!after || (!excluded.size && before.size !== after.size)) return false;
+  for (const [name, value] of before) {
+    if (after.get(name) !== value && !excluded.has(name)) return false;
+  }
+  if (excluded.size) {
+    for (const name of after.keys()) if (!before.has(name) && !excluded.has(name)) return false;
+  }
+  return true;
 }

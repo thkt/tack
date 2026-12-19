@@ -1,13 +1,17 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { reviewTotalReader, usageOf } from "../scripts/usage.ts";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
   agreedAfterChange,
   assertStopped,
   type Fixture,
+  type StepOutput,
+  type ReviewOutput,
   testProviderHolders,
   implementRecordOf,
   launchPathOf,
@@ -64,8 +68,9 @@ function fakeCodex(f: Fixture, plan: CodexPlan): void {
   fakeProvider(f, "codex", plan, `
 const stdin = fs.readFileSync(0, "utf8");
 const schema = args.includes("--output-schema");
-const role = args[1] === "fork" ? "self" : args[1] === "resume" ? (schema ? "again" : "resume") : schema ? "independent" : "implement";
-if (schema && !stdin.includes("EVALUATION_INPUT")) fs.copyFileSync(args[args.indexOf("--output-schema") + 1], logs + "/codex-schema-" + role + ".json");
+const phase = process.env.TACK_LAUNCH_ROLE;
+const role = ["self", "independent", "again"].includes(phase) ? phase : args[1] === "resume" ? "resume" : "implement";
+if (schema && !["evaluation", "evaluation-retry"].includes(phase)) fs.copyFileSync(args[args.indexOf("--output-schema") + 1], logs + "/codex-schema-" + role + ".json");
 `, `
 const parent = args[1] === "fork" || args[1] === "resume" ? args[2] : null;
 const thread = args[1] === "resume" ? args[2] : turn.thread;
@@ -148,6 +153,17 @@ test("a --provider value other than claude, codex, or agy prints the usage and e
   }
 });
 
+test("codex saves report fields separately and shows the work summary", () => {
+  const f = prepared();
+  const report = { outside: "実装済み", cannot_reach: "なし", better_approach: "別案" };
+  fakeCodex(f, { implement: [{ ...IMPLEMENTED, message: report }] });
+  const result = implementAt(f, { provider: "codex" });
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(JSON.parse(result.stdout).result, report.outside);
+  assert.equal(implementRecordOf(f).reply, report.outside);
+  assert.deepEqual(implementRecordOf(f).report, report);
+});
+
 test("implement records thread_id as implement.session_id, its provider, and the last agent_message as the reply", () => {
   const f = codexImplemented();
   const stored = launchRecord(worktreeOf(f));
@@ -228,7 +244,7 @@ test("review reads findings from the last agent_message JSON, and asks a review 
     again: [{ thread: "t-self", message: findingsOf([]) }],
     independent: [{ thread: "t-ind", message: findingsOf([SELF_REQUIRED]) }],
   });
-  const out = assertSucceeded(run(f, { action: "review", worktree: worktreeOf(f) })) as Record<string, unknown> & { reviews: Record<string, Record<string, unknown>>; required: Record<string, unknown>[] };
+  const out = assertSucceeded(run(f, { action: "review", worktree: worktreeOf(f) })) as ReviewOutput;
   assert.equal(out.verdict, "rejected");
   assert.deepEqual(out.required.map(({ key }) => key), ["1-independent-1"]);
   const calls = codexCalls(f);
@@ -288,7 +304,7 @@ test("run on a worktree implemented with codex keeps using codex without a flag 
     ],
     resume: [{ thread: "t-impl", change: true, message: "repaired" }],
   });
-  const out = assertSucceeded(run(f, { action: "run", worktree: worktreeOf(f) })) as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const out = assertSucceeded(run(f, { action: "run", worktree: worktreeOf(f) })) as StepOutput;
   assert.equal(callCount(f, "claude"), 0);
   assert.deepEqual(out.steps.map(({ action }) => action), ["review", "repair", "review"]);
   assert.equal(out.verdict, "accepted");
@@ -334,7 +350,7 @@ test("a codex run that implements, reviews, repairs, and reviews again totals ex
     resume: [{ thread: "t-impl", change: true, message: "repaired" }],
   });
   const result = run(f, { action: "run", worktree: worktreeOf(f), provider: "codex" });
-  const out = assertSucceeded(result) as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const out = assertSucceeded(result) as StepOutput;
   assert.deepEqual(out.steps.map(({ action }) => action), ["implement", "review", "repair", "review"]);
   const calls = codexCalls(f);
   assert.equal(calls.length, 6);
@@ -358,7 +374,7 @@ test("a self review that forks the implementing thread counts only its own call,
     independent: [{ thread: "t-ind", message: "prose, not JSON" }],
     again: [{ thread: "t-ind", message: findingsOf([]) }],
   });
-  const out = assertSucceeded(run(f, { action: "review", worktree: worktreeOf(f) })) as Record<string, unknown> & { reviews: Record<string, Record<string, unknown>> };
+  const out = assertSucceeded(run(f, { action: "review", worktree: worktreeOf(f) })) as ReviewOutput;
   const calls = codexCalls(f);
   const self = calls.find(({ role }) => role === "self") as CodexCall;
   const independent = calls.find(({ role }) => role === "independent") as CodexCall;
@@ -375,7 +391,7 @@ test("a review whose self side is readable and whose independent side is not sho
     self: [{ thread: "t-self", message: findingsOf([]) }],
     independent: [{ thread: "t-ind", exit: 3 }],
   });
-  const out = assertStopped(run(f, { action: "run", worktree: worktreeOf(f) }), "review-failed") as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const out = assertStopped(run(f, { action: "run", worktree: worktreeOf(f) }), "review-failed") as StepOutput;
   const self = codexCalls(f).find(({ role }) => role === "self") as CodexCall;
   assert.deepEqual(out.steps.map(({ action }) => action), ["review"]);
   assert.deepEqual(out.steps[0].usage, self.own);
@@ -429,14 +445,14 @@ test("after a reread stops with commit-failed, the reread of the next run counts
   fakeCodex(f, { resume: [{ thread: "t-impl", change: true, message: "reread once" }] });
   const hook = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit"], { cwd: worktreeOf(f), encoding: "utf8" }).stdout.trim();
   writeFileSync(hook, "#!/bin/sh\necho rejected by the hook >&2\nexit 1\n", { mode: 0o755 });
-  const first = assertStopped(run(f, { action: "run", worktree: worktreeOf(f) }), "commit-failed") as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const first = assertStopped(run(f, { action: "run", worktree: worktreeOf(f) }), "commit-failed") as StepOutput;
   assert.deepEqual(first.steps.map(({ action }) => action), ["reread"]);
   assert.ok(!("rereads" in launchRecord(worktreeOf(f))));
   rmSync(hook);
   fakeCodex(f, { resume: [{ thread: "t-impl", change: true, message: "reread twice" }], self: [{ thread: "t-self", message: findingsOf([]) }], independent: [{ thread: "t-ind", message: findingsOf([]) }] });
   rmSync(join(f.logs, "codex-calls"));
   const second = run(f, { action: "run", worktree: worktreeOf(f) });
-  const out = outputOf(second) as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const out = outputOf(second) as StepOutput;
   assert.equal(out.steps[0].action, "reread", second.stdout);
   const rereadCall = codexCalls(f).find(({ role }) => role === "resume") as CodexCall;
   assert.deepEqual(out.steps[0].usage, rereadCall.own);
@@ -542,6 +558,25 @@ for (const grandchild of [false, true]) {
     });
   });
 }
+
+test("incremental review totals match fresh reads after appends, edits and truncation", t => {
+  const root = mkdtempSync(join(tmpdir(), "review-usage-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const total = reviewTotalReader();
+  const path = join(root, "usage.jsonl");
+  assert.equal(total(root), null);
+  const row = (action: string, output_tokens: number) =>
+    JSON.stringify({ action, provider: "codex", session_id: "same", output_tokens, baseline: 5 });
+  const first = row("implement", 10) + "\n";
+  const review = row("review", 32);
+  const next = row("repair", 40);
+  for (const text of [first, first + review + "\n", first + review + "\n" + next, first + review + "\n" + next + "\n",
+    first + review + "\n" + row("repair", 42) + "\n", review + "\n" + next + "\n" + next + "\n", "", review.slice(0, -1), review]) {
+    writeFileSync(path, text);
+    assert.equal(total(root), usageOf(root).review_output_tokens);
+    assert.equal(total(root), reviewTotalReader()(root));
+  }
+});
 
 test("review usage crosses 150000 without stopping, including after SIGTERM during repair", async () => {
   const previous = [{ key: "1-independent-1", state: "fixed", reason: "seen fixed" }];

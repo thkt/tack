@@ -17,12 +17,22 @@ const INSTALL_BY_LOCKFILE: [string, string, string[]][] = [
   ["package-lock.json", "npm", ["ci", "--ignore-scripts"]],
 ];
 
-export const runnerOf = (worktree: string, base?: string): { file: string; install: string[] } | null => {
-  const listed = base ? git(["ls-tree", "--full-tree", "--name-only", "-z", base], worktree) : undefined;
-  if (listed === null) throw new Error(`Cannot list files of ${base}.`);
-  const files = listed?.split("\0");
-  const found = INSTALL_BY_LOCKFILE.find(([lockfile]) => files ? files.includes(lockfile) : existsSync(join(worktree, lockfile)));
+export const lockfiles = INSTALL_BY_LOCKFILE.map(([name]) => name);
+
+function runnerFor(has: (name: string) => boolean) {
+  const found = INSTALL_BY_LOCKFILE.find(([lockfile]) => has(lockfile));
   return found === undefined ? null : { file: found[1], install: found[2] };
+}
+
+function checkFiles(worktree: string, base: string) {
+  const listed = git(["ls-tree", "--full-tree", "--name-only", "-z", base, "--", "package.json", ...lockfiles], worktree);
+  if (listed === null) throw new Error(`Cannot list files of ${base}.`);
+  return listed.split("\0");
+}
+
+export const runnerOf = (worktree: string, base?: string): { file: string; install: string[] } | null => {
+  const files = base ? checkFiles(worktree, base) : undefined;
+  return runnerFor(lockfile => files ? files.includes(lockfile) : existsSync(join(worktree, lockfile)));
 };
 
 export const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -95,17 +105,26 @@ export const repositoryInfoOf = (repository: string, repo: string): { viewerPerm
 export const CHECK_SCRIPT = "check:feedback";
 
 export const checkDetailsOf = (worktree: string, base?: string) => {
-  const runner = runnerOf(worktree, base);
-  if (!runner && !base) return { command: null, script: null };
-  const manifest = base
-    ? parseObject(git(["show", `${base}:package.json`], worktree) ?? "")
-    : objectOf(readJson(join(worktree, "package.json")));
+  if (base) {
+    const files = checkFiles(worktree, base);
+    const manifest = files.includes("package.json") ? git(["show", `${base}:package.json`], worktree) : null;
+    return checkDetails(runnerFor(name => files.includes(name)), parseObject(manifest ?? ""));
+  }
+  const runner = runnerOf(worktree);
+  return checkDetails(runner, runner && objectOf(readJson(join(worktree, "package.json"))));
+};
+
+export function checkDetailsFromTree(files: ReadonlyMap<string, string>, manifest: string | undefined) {
+  return checkDetails(runnerFor(name => files.has(name)), parseObject(manifest ?? ""));
+}
+
+function checkDetails(runner: ReturnType<typeof runnerFor>, manifest: Record<string, unknown> | null) {
   const script = objectOf(manifest?.scripts)?.[CHECK_SCRIPT];
   return {
     command: runner && typeof script === "string" ? [runner.file, "run", CHECK_SCRIPT] : null,
     script: typeof script === "string" ? script : null,
   };
-};
+}
 
 export const fetchBase = (repo: string, branch: string) => {
   const ref = `refs/remotes/${REMOTE}/${branch}`;

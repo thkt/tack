@@ -1,9 +1,9 @@
 import { mkdtempSync, writeFileSync, readFileSync, statSync, rmSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { StageTiming } from "../skills/implement/scripts/stage-timing.ts";
+import { StageTiming, type Stage, type Variant } from "../skills/implement/scripts/stage-timing.ts";
 const dir = mkdtempSync(join(tmpdir(), "tack-stage-cost-"));
-const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const median = (values: number[]) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
 try {
   const results = [];
   for (const count of [2, 1000]) {
@@ -11,7 +11,7 @@ try {
     for (const path of paths) writeFileSync(path, 'test("same input", () => {});\n');
     const work = async (recorded: boolean) => {
       const timing = recorded ? new StageTiming(dir) : null;
-      const run = async (name: Parameters<StageTiming["run"]>[0], fn: () => Promise<boolean>, variant?: Parameters<StageTiming["run"]>[3]) => timing ? timing.run(name, fn, Boolean, variant) : fn();
+      const run = async (name: Stage, fn: () => Promise<boolean>, variant?: Variant) => timing ? timing.run(name, fn, Boolean, variant) : fn();
       await run("integration", async () => {
         for (const name of ["independent", "implementation", "joined"] as const) {
           await run("copy", async () => true, name);

@@ -2,7 +2,7 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LAUNCH_FILE, readJson } from "../../_lib/gate_record.ts";
-import { isProvider, objectOf, placeJson } from "./launch-state.ts";
+import { errorMessage, isProvider, objectOf, placeJson } from "./launch-state.ts";
 
 const HOLDERS_DIR = "launch-holders";
 const RECORD_NAME = /^[1-9][0-9]*\.json$/;
@@ -39,11 +39,11 @@ const removeFile = (path: string): void => {
 
 const STOP_ORDER = ["busy", "child-left-running", "holder-unreadable"] as const;
 type Held = { file: string; pid: number; action: string; at: string };
-type Judged = { n: number } & (
-  | { kind: "holder-unreadable"; holder: { file: string } }
-  | { kind: "busy"; holder: Held }
-  | { kind: "child-left-running"; holder: Held & { children: number[]; command?: unknown } }
-);
+interface RunningHolder extends Held, Record<string, unknown> { children: number[]; command?: unknown }
+type Judged =
+  | { n: number; kind: "holder-unreadable"; holder: { file: string } }
+  | { n: number; kind: "busy"; holder: Held }
+  | { n: number; kind: "child-left-running"; holder: RunningHolder };
 
 const judge = (dir: string, name: string): Judged | null => {
   const n = Number(name.slice(0, -".json".length));
@@ -115,7 +115,7 @@ export const hold = (gateDir: string, action: string, worktree: string): Holding
     placeJson(recordFile, owner);
   } catch (error) {
     release();
-    return { reason: "holder-write-failed", detail: `launch.ts could not write its record under ${dir}: ${(error as Error).message}` };
+    return { reason: "holder-write-failed", detail: `launch.ts could not write its record under ${dir}: ${errorMessage(error)}` };
   }
   let first: Judged | null = null;
   for (const name of readdirSync(dir)) {

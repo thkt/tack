@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approved, candidates, trialProblem } from "../scripts/improvements.ts";
-import { prepareFollowUp } from "../scripts/follow-up.ts";
+import { prepareFollowUp, type DesignPlan } from "../scripts/follow-up.ts";
 import { nextOf } from "../scripts/rounds.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { ISSUE_REPLY, launchEnv, REPO_REPLY, type Fixture, assertStopped, decideFinding, NEGATIVE_INPUT, QUOTED, rewriteLaunch, assertSucceeded, CLEAN, fakeClaude, fakeReviewer, FINDING, git, launchFile, proofImplemented, repair, reviewOut, runLaunch, SESSION_REPLY, shaped, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
@@ -140,7 +140,7 @@ test("a concurrent edit stops transfer and resume uses the sealed decision", () 
   assertStopped(runLaunch(f), "review-inconsistent");
 });
 
-function publishAfterMerge(f: Fixture, plan: Extract<Parameters<typeof prepareFollowUp>[1], { kind: "design" }>) {
+function publishAfterMerge(f: Fixture, plan: DesignPlan) {
   const root = worktreeOf(f);
   const head = plan.base;
   const tree = git(root, "rev-parse", "HEAD^{tree}");

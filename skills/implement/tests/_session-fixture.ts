@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { type ChildRun, endAll, runClaudeOnce } from "../scripts/claude-child.ts";
 import { runCodexOnce } from "../scripts/codex-child.ts";
 import { runAgyOnce } from "../scripts/agy-child.ts";
-import { type Fixture, implementRecordOf, isRunning as isAlive, killPids, pidsIn, spawnLaunch, waitFor, worktreeOf } from "./_launch-fixture.ts";
+import { type Fixture, bunInterpreter, implementRecordOf, isRunning as isAlive, killPids, pidsIn, spawnLaunch, waitFor, worktreeOf } from "./_launch-fixture.ts";
 
 export function checkSessionCleanup() {
   let previous: string | undefined;
@@ -49,7 +49,7 @@ export const withProvider = async <T>(command: Command, script: string, body: (d
   const dir = realpathSync(mkdtempSync(join(tmpdir(), `${command}-`)));
   const before = process.env.PATH;
   try {
-    writeFileSync(join(dir, command), `#!/usr/bin/env bun\nconst fs = require("node:fs");\n${script}`, { mode: 0o755 });
+    writeFileSync(join(dir, command), `#!${bunInterpreter}\nconst fs = require("node:fs");\n${script}`, { mode: 0o755 });
     process.env.PATH = `${dir}:${before}`;
     return await body(dir);
   } finally {
@@ -58,16 +58,21 @@ export const withProvider = async <T>(command: Command, script: string, body: (d
   }
 };
 
+export const childRun = (extra: ChildOverrides): ChildRun => ({
+  prompt: "the prompt", model: undefined, effort: undefined, schema: undefined, cwd: "/work", timeoutMs: 60_000, ...extra,
+});
+
 type Call = { argv: string[]; stdin: string; cwd: string; schema: unknown; dir: string };
 
-export const callsFor = (command: Command) => (extra: Partial<ChildRun>): Promise<Call> =>
+export type ChildOverrides = Partial<ChildRun>;
+export const callsFor = (command: Command) => (extra: ChildOverrides): Promise<Call> =>
   withProvider(command, `
 const argv = process.argv.slice(2);
 const at = argv.indexOf("--output-schema");
 const schema = at < 0 ? null : JSON.parse(fs.readFileSync(argv[at + 1], "utf8"));
 fs.writeFileSync("call.json", JSON.stringify({ argv, stdin: fs.readFileSync(0, "utf8"), cwd: process.cwd(), schema }));
 `, async dir => {
-    const outcome = await providers[command]({ prompt: "the prompt", model: undefined, effort: undefined, schema: undefined, cwd: dir, timeoutMs: 60_000, ...extra });
+    const outcome = await providers[command](childRun({ cwd: dir, ...extra }));
     assert.equal(outcome.code, 0, outcome.stderr);
     return { ...JSON.parse(readFileSync(join(dir, "call.json"), "utf8")), dir };
   });
@@ -160,12 +165,12 @@ export const checkSessionStop = async (context: TestContext, command: "claude" |
   let pid: number | undefined;
   const before = process.env.PATH;
   try {
-    writeFileSync(join(dir, command), "#!/usr/bin/env bun\n" + spawnGrandchild(file) + "setTimeout(() => {}, 30000);", { mode: 0o755 });
+    writeFileSync(join(dir, command), `#!${bunInterpreter}\n` + spawnGrandchild(file) + "setTimeout(() => {}, 30000);", { mode: 0o755 });
     process.env.PATH = `${dir}:${before}`;
     const run = { claude: runClaudeOnce, ...providers }[command];
     const result = run({
       prompt: "p", model: undefined, effort: undefined, schema: undefined, cwd: dir,
-      timeoutMs: stop === "timeout" ? 1000 : 30000,
+      timeoutMs: stop === "timeout" ? 2000 : 30000,
       onStart: (child) => { pid = child; },
     });
     if (stop === "endAll") {

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { createTempDir, removeTempDir } from "./sweep-temp-dirs.ts";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { indexEntries, sameIndexEntries } from "./git-index.ts";
 
@@ -27,7 +27,7 @@ export function gateLocation(cwd: string): GateLocation | null {
   return root && dir ? { root, dir } : null;
 }
 
-export function treeHash(root: string): string | null {
+export function treeHash(root: string, paths?: string[]): string | null {
   const scratch = createTempDir("done-gate-index-");
   try {
     const trackedButIgnored = git(["ls-files", "-z", "-ci", "--exclude-standard"], root);
@@ -36,19 +36,23 @@ export function treeHash(root: string): string | null {
     const privateGit = (args: string[], input?: string) => git([
       "-c", "index.skipHash=false", "-c", "core.splitIndex=false", "-c", "index.sparse=false", ...args,
     ], root, env, input);
-    if (trackedButIgnored === null || privateGit(["read-tree", "--empty"]) === null ||
-        indexEntries(index)?.size !== 0 || privateGit(["add", "-A"]) === null) return null;
+    if (trackedButIgnored === null || privateGit(["add", "-A"]) === null) return null;
     let entries = indexEntries(index);
-    if (!entries) return null;
+    if (!entries) {
+      if (existsSync(index) || privateGit(["read-tree", "--empty"]) === null ||
+          indexEntries(index)?.size !== 0 || privateGit(["add", "-A"]) === null) return null;
+      entries = indexEntries(index);
+      if (entries?.size !== 0) return null;
+    }
     if (trackedButIgnored) {
       if (privateGit(["update-index", "--add", "--remove", "-z", "--stdin"], trackedButIgnored) === null) return null;
       const updated = indexEntries(index);
-      const ignored = new Set(trackedButIgnored.split("\0").filter(Boolean).map(path => Buffer.from(path).toString("hex")));
+      const ignored = new Set(trackedButIgnored.split("\0").filter(Boolean).map(path => Buffer.from(path).toHex()));
       if (!sameIndexEntries(entries, updated, ignored)) return null;
       entries = updated!;
     }
     const tree = privateGit(["write-tree", "--ignore-cache-tree"]) || null;
-    return tree && sameIndexEntries(entries, indexEntries(index)) ? tree : null;
+    return tree && sameIndexEntries(entries, indexEntries(index, paths)) ? tree : null;
   } finally {
     removeTempDir(scratch);
   }

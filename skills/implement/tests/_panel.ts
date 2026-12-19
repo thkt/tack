@@ -2,9 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import type { Report, Vote } from "../scripts/evidence.ts";
 import type { waiversOf } from "../scripts/decisions.ts";
 
+interface TokenizedReport extends Report { token: string }
+
 interface Input {
+  exchange?: Record<string, Vote[]>;
   lines: string[];
-  cases: (Report & { token: string })[];
+  cases: TokenizedReport[];
   waivers: ReturnType<typeof waiversOf>;
   confirmations: { key: string }[];
   verified: string[];
@@ -14,7 +17,7 @@ interface Input {
 
 export const emptyProof = { kind: "none", path: "", content: "", rule: "" };
 
-export function answer(report: Report & { token: string }, choice: Partial<Vote> = {}): Vote {
+export function answer(report: TokenizedReport, choice: Partial<Vote> = {}): Vote {
   const { key, token, check, finding } = report;
   return {
     key,
@@ -51,7 +54,7 @@ export function scriptedVotes(input: Input) {
     if (!report.check.quote_valid) vote.quote = "";
     const regression = finding.proof.kind === "test" && vote.current === "fails" && vote.base === "passes";
     const open = previous.some((item) => item.key === key && item.state === "open");
-    const exchanged = (input as Input & { exchange?: Record<string, Vote[]> }).exchange;
+    const exchanged = input.exchange;
     const retained = open || (exchanged && Object.values(exchanged).some((side) => side[i].priority === "required"));
     const document = claim?.occurrence === "README.md";
     const explicit = claim?.occurrence === "issue" || claim?.occurrence === "contract.txt";

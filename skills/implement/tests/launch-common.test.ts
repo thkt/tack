@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { hold } from "../scripts/holders.ts";
 import { writeLaunch } from "../scripts/launch-state.ts";
 import {
@@ -324,7 +324,7 @@ test("an earlier finding that only independent judges open stays required under 
   assert.deepEqual(out.required, expected);
   assert.deepEqual(Object.keys(out.required[0]), REQUIRED_FIELDS);
   assert.equal(out.verdict, "rejected");
-  const record = lastReview(f) as Record<string, unknown> & { required: unknown[]; self: { previous: unknown[] }; independent: { previous: unknown[] } };
+  const record = lastReview(f) as { verdict: string; required: unknown[]; self: { previous: unknown[] }; independent: { previous: unknown[] } };
   assert.deepEqual(record.required, expected);
   assert.equal(record.verdict, "rejected");
   assert.deepEqual(record.self.previous, (judging("self-2", allStates("fixed")).structured_output as { previous: unknown[] }).previous);
@@ -397,7 +397,7 @@ test("invalid recovery choices cannot reset a session", () => {
   assert.ok(run(f, []).stderr.includes("--recover "));
 });
 
-test("a second hold by the same process preserves the active owner and children until release", () => {
+test("a second hold by the same process preserves the active owner and children until release", async () => {
   const { root } = fixture();
   const first = hold(root, "implement", root);
   assert.ok("release" in first);
@@ -413,7 +413,7 @@ test("a second hold by the same process preserves the active owner and children 
   assert.ok("release" in next);
   const later = snapshot();
   const stale = { release: first.release, started: () => first.started(process.pid, true), ended: first.ended };
-  fc.assert(fc.property(fc.array(fc.constantFrom("release", "started", "ended")), actions => {
+  await fc.assert(fc.property(fc.array(fc.constantFrom("release", "started", "ended")), actions => {
     for (const action of actions) {
       stale[action]();
       assert.deepEqual(snapshot(), later);

@@ -10,12 +10,13 @@ import { mock } from "bun:test";
 import * as gate from "../gate_record.ts";
 import { createTempDir, removeTempDir } from "../sweep-temp-dirs.ts";
 import { candidate } from "./tree-hash-candidates.ts";
-import { integrationScenario } from "../../implement/tests/_tree-hash-integration.ts";
+import { integrationScenario, legacyInventory } from "../../implement/tests/_tree-hash-integration.ts";
 
 let current = candidate(false);
 let trace: (string | null)[] = [];
-mock.module("../gate_record.ts", () => ({ ...gate, treeHash: (root: string) => {
+mock.module("../gate_record.ts", () => ({ ...gate, treeHash: (root: string, paths?: string[]) => {
   const tree = current.hash(root);
+  if (tree && paths) legacyInventory(root, tree, paths);
   trace.push(tree);
   return tree;
 } }));

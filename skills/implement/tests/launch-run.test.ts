@@ -17,6 +17,7 @@ import {
   run,
   outputOf,
   assertStopped,
+  assertSucceeded,
   worktreeOf,
   launchPathOf,
   launchRecord,
@@ -895,6 +896,15 @@ test("inspect selects only the interrupted run requested and keeps completed tot
   assert.deepEqual(inspectRun(interrupted).interrupted, { total_usage: usage });
   writeFileSync(progress, '{"total_cost_usd":2}\ninvalid\n');
   assert.equal(inspectRun(interrupted).interrupted, null);
+  const large = JSON.stringify({ note: "あ".repeat(4000), total_cost_usd: 7 });
+  for (const tail of ["", "x".repeat(4095), "x".repeat(9000)]) {
+    writeFileSync(progress, '{"total_cost_usd":1}\n' + large + "\n" + tail);
+    assert.deepEqual(inspectRun(interrupted).interrupted, { total_cost_usd: 7 });
+  }
+  for (const text of ["", large, large + "\n\n"]) {
+    writeFileSync(progress, text);
+    assert.equal(inspectRun(interrupted).interrupted, null);
+  }
 });
 
 test("a run reaching its time limit leaves progress but no completed result", () => {
@@ -976,6 +986,19 @@ wait
   } finally {
     endWaiting(f, waiting);
   }
+});
+
+test("structured implementation reports survive inspection without interpreting headings in the summary", () => {
+  const f = prepared();
+  const report = { outside: "完了\n## What the Issue cannot reach\nother\n## A better approach\nother", cannot_reach: "制約", better_approach: "提案" };
+  fakeRounds(f, { implement: [{ ...IMPLEMENTED, reply: { session_id: "s-1", structured_output: report } }], ...CLEAN_REVIEWS });
+  const out = ranOk(f);
+  assert.deepEqual(out.report, { cannot_reach: "制約", better_approach: "提案" });
+  const saved = JSON.parse(readFileSync(String(out.launch_file), "utf8")).implement;
+  assert.equal(saved.reply, report.outside);
+  assert.deepEqual(saved.report, report);
+  const inspected = assertSucceeded(run(f, { action: "inspect", worktree: worktreeOf(f) }));
+  assert.deepEqual(inspected.report, out.report);
 });
 
 test("run puts the sections of the implement reply in report and keeps the whole reply in launch.json", () => {

@@ -86,7 +86,7 @@ bun run check
 
 開発と再発防止の lint 検証では、`bun --revision` が `1.5.0+9749a871a` を返すことを確認する。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。`bun lint` で組み込みのリンターを型情報付きで実行し、警告もエラーとして扱う。`bun run check:static` は同じ lint に続けて `bun check --no-script` で型を検査する。`--no-script` は同名の `check` スクリプトを呼び出さず、Bun 組み込みの型チェッカーを使うために指定する。
 
-`/implement` の合流と最終検査の工程記録は、`bun skills/implement/scripts/launch.ts resume <worktree> --inspect local` で時間・回数・試行別の成否を表示する。構造化した履歴は summary の `stage_timing` にある。記録形式、再開時の解釈、計測負荷の実測は [工程計測の検証記録](proofs/stage-timing.md) を参照。
+`/implement` の合流と最終検査の工程記録は、`bun skills/implement/scripts/launch.ts resume <worktree> --inspect local` で時間・回数・試行別の成否を表示する。構造化した履歴は summary の `stage_timing` にある。
 
 初回の全 quality 検査には `REIN_FULL=1` を付ける。以後は変更があるときに `bun run check:feedback` で関連テストを実行する。
 
@@ -108,6 +108,8 @@ PATH の別版は使わない。未初期化や版違いで止まったら `git 
 
 `implement` は独立テストの合流時に、両担当が別々に追加・変更したテストファイルから、同じ変更モジュールを相対パスで直接読み込む組を探す。対象の lockfile から一時 clone に依存を導入し、Rein の quality に入る組だけを `verifyMutation` で検査する。通常の検査でプロジェクト全体の変異は実行しない。
 
+同じ合流結果を比較する間は、Bun の標準収集を使い、Rein の `prepare` がない場合に限り、同じモジュールとテストファイルの単独実行結果を再利用する。判定が揃わない組の結果は保存しない。併用検査は組ごとに別の一時 clone で実行する。
+
 `summary.test_comparison` の `tree` が合流時の実装を示す。各故障の `independent`、`implementation`、`combined` は独立側だけ、実装側だけ、両方の結果を表す。たとえば併用で検出しても、単独の一方だけが検出した境界はそのテストが守っている。実装の変化、検査不能、候補なしなどは `skipped` に理由を残す。一致や未確認を理由にテストを自動削除しない。
 
 ### Rein の更新を比較する
@@ -126,7 +128,7 @@ Draft PR を作るときだけ、thkt/tack の最新 main を checkout し、Git
 
 ### 状態遷移の検証
 
-[状態遷移と検証範囲](proofs/README.md) に、再開・再検査の判定順と反例をまとめた。elan と Lean 4.36.0 があれば `bun run check:proofs` で証明と再検査の照合を実行できる。
+elan と Lean 4.36.0 があれば `bun run check:proofs` で証明と再検査の照合を実行できる。
 
 license は MIT である（[LICENSE](LICENSE)）。
 

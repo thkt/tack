@@ -4,9 +4,10 @@ import { STATES } from "./prompts.ts";
 import { isDeepStrictEqual } from "node:util";
 import { basisOf, type Finding, type Treated } from "./treatments.ts";
 import { validMeasurement, consistentRecheck, type Recheck, rerunByProof } from "./rechecks.ts";
-import { duplicateDecision, differentOutcome, type Vote, checkVotes, consensus, exchangeNeeded, needsProposalExchange, revisionOf, evidenceSeal, type Report, type Stage } from "./evidence.ts";
+import { duplicateDecision, differentOutcome, type Vote, type Assessment, checkVotes, consensus, exchangeNeeded, needsProposalExchange, revisionOf, evidenceSeal, type Report, type Stage } from "./evidence.ts";
 import { readJson, treeHash } from "../../_lib/gate_record.ts";
 import { SIDES, type Side, agreedIssueOf, guide, lastOf, listOf, nonEmpty, objectOf, type Prepared, type Problem, type Result, resumeWith, sha256, stopped, writeLaunch } from "./launch-state.ts";
+import type { Judgment } from "./proof.ts";
 
 type Item = Record<string, unknown>;
 const items = (record: Item, name: string) => listOf(record, name).map(item => objectOf(item) ?? {});
@@ -68,7 +69,15 @@ function sharesDecision(record: Item, group = groupOf(record)) {
   };
 }
 
-export function effective(record: Item) {
+export interface EffectiveReview {
+  required: Item[];
+  unverified: Item[];
+  repairable: Item[];
+  pending: Item[];
+  waived: Map<unknown, Item>;
+}
+
+export function effective(record: Item): EffectiveReview {
   const required = items(record, "required");
   const pending = items(record, "pending");
   const waived = new Map<unknown, Item>();
@@ -137,14 +146,32 @@ export function decisionTarget(worktree: string, stored: Item, record: Item) {
   return digest(scopeOf(worktree, stored, record), record, ...(stored.trial ? [stored.trial_seal] : []));
 }
 
-export function targetOf(key: string, side: Side, finding: Finding, check: Treated, assessment: Item) {
+interface ReviewTarget extends Item {
+  key: string;
+  side: Side;
+  location: string;
+  condition: string;
+  problem: string;
+  action: string;
+  reopened: { side: string; reason: unknown }[];
+  basis: string;
+  quote: unknown;
+  proof: Finding["proof"];
+  current: Judgment | null;
+  base: Judgment | null;
+  in_scope?: Treated["in_scope"];
+  out_of_scope?: Treated["out_of_scope"];
+  question?: unknown;
+}
+
+export function targetOf(key: string, side: Side, finding: Finding, check: Treated, assessment: Item): ReviewTarget {
   const { location, condition, problem, action, proof } = finding;
   const { current, base, treatment, in_scope, out_of_scope } = check;
   const quote = assessment.specification || (check.quote_valid ? finding.quote : "");
   const observed = assessment.priority === "required" && items(assessment, "confirmed").some(v => v.support === "regression");
   const basis = treatment === "in-scope" ? treatment : quote ? "quoted" : basisOf(treatment) ?? (observed ? "observed" : "human");
-  const scoped = basis === "in-scope" ? { in_scope, out_of_scope } : {};
-  const pending = assessment.priority === "pending" ? { question: assessment.question } : {};
+  const scoped: Pick<Treated, "in_scope" | "out_of_scope"> = basis === "in-scope" ? { in_scope, out_of_scope } : {};
+  const pending: { question?: unknown } = assessment.priority === "pending" ? { question: assessment.question } : {};
   return { key, side, location, condition, problem, action, reopened: [], basis, quote, proof, current, base, ...scoped, ...pending };
 }
 
@@ -404,7 +431,7 @@ export function decide({ gate, launch, launchPath, stored }: Prepared, target: s
     return { action: "decide", ok: true, next: resumeWith(gate.root, "判断を記録した。両者の確認が揃わなかった案を見送り、元の状態を再検査する。") };
   }
   const updated = { ...record, decisions: [...items(record, "decisions"), decision] };
-  const reviews = [...listOf(stored, "reviews").slice(0, -1), updated];
+  const reviews = listOf(stored, "reviews").with(-1, updated);
   writeLaunch(launchPath, { ...stored, reviews });
   const active = effective(updated);
   const remaining = active.repairable.length || active.unverified.length ? null : pendingProblem(active.pending);
@@ -449,10 +476,20 @@ export function agreementPeriod(history: unknown[], issue: unknown): Item[] {
   return history.slice(history.findLastIndex(value => objectOf(value)?.issue_digest !== issue) + 1) as Item[];
 }
 
-export function confirmationsOf(history: unknown[], issue: string) {
+export interface Confirmation {
+  round: number;
+  key: string;
+  selected: string;
+  reason: string;
+  target: Item;
+}
+
+export function confirmationsOf(history: unknown[], issue: string): Confirmation[] {
   const period = agreementPeriod(history, issue);
+  const confirmed = period.filter(record => listOf(record, "decisions").some(value => objectOf(value)?.judgment === "require"));
+  if (!confirmed.length) return [];
   const waived = new Set(period.flatMap(record => [...effective(record).waived.keys()]));
-  return period.flatMap(record => {
+  return confirmed.flatMap(record => {
     const shares = sharesDecision(record);
     return items(record, "decisions").flatMap(({ judgment, key, reason }) => {
       if (judgment !== "require" || !nonEmpty(key) || !nonEmpty(reason)) return [];
@@ -476,13 +513,30 @@ export function waiversOf(history: unknown[], issue: string) {
   });
 }
 
-export function tracked(last: Item | null, issue: string, history: unknown[] = []) {
+interface TrackedFinding {
+  key: string;
+  side: Side;
+  finding: Finding;
+  prior_duplicate?: Report["prior_duplicate"];
+  prior_dependencies?: string[];
+}
+interface WatchedFinding extends TrackedFinding { origin: "watch"; passed: boolean }
+interface ActiveFinding extends TrackedFinding {
+  origin: "required" | "pending";
+  pending_corrections?: Report["pending_corrections"];
+  pending_faults?: Report["pending_faults"];
+  prior_candidates?: string[];
+  needs_correction?: boolean;
+}
+
+export function tracked(last: Item | null, issue: string, history: unknown[] = []): (ActiveFinding | WatchedFinding)[] {
   if (!last) return [];
   const previous = effective(last);
   const same = last.issue_digest === issue;
   const panel = last.panel as Panel | undefined;
   const stage = panel?.stages.at(-1);
-  const reports = stage?.cases ?? [];
+  const reports = Map.groupBy<unknown, Report>(stage?.cases ?? [], report => report.key);
+  const assessments = Map.groupBy(assessmentsOf(last), entry => entry.key);
   const entries = [...previous.required, ...(same ? previous.pending : [])];
   const { links, group } = relationsOf(last);
   const dependenciesOf = (key: unknown) => same
@@ -502,12 +556,14 @@ export function tracked(last: Item | null, issue: string, history: unknown[] = [
   const targets = entries.map((item, index) => {
     const prior_duplicate = duplicateOf(String(item.key));
     const prior_dependencies = dependenciesOf(item.key);
-    const prior = reports.find(report => report.key === item.key);
+    const prior = reports.get(item.key)?.[0];
     const finding = prior?.finding ?? item as unknown as Finding;
-    const origin = previous.required.includes(item) ? "required" as const : "pending" as const;
-    const evidence = assessmentsOf(last).find(entry => entry.key === item.key);
-    const prior_candidates = same && evidence ? entries.slice(0, index)
-      .filter(other => listOf(evidence, "possible_duplicates").some(key => group(key) === group(other.key)))
+    const origin = index < previous.required.length ? "required" as const : "pending" as const;
+    const evidence = assessments.get(item.key)?.[0];
+    const duplicates = same && evidence ? listOf(evidence, "possible_duplicates") : [];
+    const groups = new Set(duplicates.map(group));
+    const prior_candidates = groups.size ? entries.slice(0, index)
+      .filter(other => groups.has(group(other.key)))
       .map(other => String(other.key)) : [];
     const pending_corrections = evidence?.pending_corrections as Report["pending_corrections"];
     const pending_faults = evidence?.pending_faults as Report["pending_faults"];
@@ -515,7 +571,7 @@ export function tracked(last: Item | null, issue: string, history: unknown[] = [
       finding.proof.kind !== "none" && items(evidence, "confirmed").some(vote => vote.valid === false));
     return { key: String(item.key), side: item.side as Side, finding, origin, ...(pending_corrections ? { pending_corrections } : {}), ...(pending_faults ? { pending_faults } : {}), ...(prior_candidates.length ? { prior_candidates } : {}), ...(prior_duplicate ? { prior_duplicate } : {}), ...(prior_dependencies.length ? { prior_dependencies } : {}), ...(needsCorrection ? { needs_correction: true } : {}) };
   });
-  const watches = new Map<string, { key: string; side: Side; finding: Finding; origin: "watch"; passed: boolean }>();
+  const watches = new Map<string, WatchedFinding>();
   if (!same) return targets;
   const watch = (key: string, side: Side, finding: Finding, passed: boolean) => {
     if (finding.proof?.kind === "test" || finding.proof?.kind === "ast-grep") watches.set(key, { key, side, finding, origin: "watch", passed });
@@ -580,7 +636,21 @@ function checkMeasurements({ finding, check, fault, key, recheck }: Report) {
     (fault && (!fault.result || !validMeasurement(kind, fault.result)))) throw Error("Missing or contradictory measurement " + key);
 }
 
-export function project(panel: Panel, history: unknown[], record: Item) {
+type DependencyLink = { key: unknown; depends_on: string[]; identity?: unknown };
+
+type WatchResult = { key: string; state: "watch"; current: Judgment };
+type Projection =
+  | { dependency_links?: DependencyLink[]; required: never[]; rechecks: WatchResult[]; verdict: "accepted" }
+  | {
+      dependency_links?: DependencyLink[];
+      evidence: Assessment[];
+      required: ReviewTarget[];
+      pending: ReviewTarget[];
+      rechecks: (Recheck | WatchResult)[];
+      verdict: "accepted" | "rejected";
+    };
+
+export function project(panel: Panel, history: unknown[], record: Item): Projection {
   const { stages, lines, context } = panel;
   const issue = String(record.issue_digest);
   const waivers = waiversOf(history, issue);
@@ -613,7 +683,7 @@ export function project(panel: Panel, history: unknown[], record: Item) {
     origin === "watch" && check.current ? [{ key, state: "watch" as const, current: check.current }] : []) : [];
   const previous = objectOf(history.at(-1));
   const present = new Set(trackedCases.map(item => item.key));
-  const links = [];
+  const links: DependencyLink[] = [];
   if (previous?.issue_digest === issue) {
     const prior = relationsOf(previous);
     const leaders = new Map<unknown, unknown>();
@@ -624,7 +694,7 @@ export function project(panel: Panel, history: unknown[], record: Item) {
       if (key !== identity || depends_on.length) links.push({ key, depends_on, ...(key !== identity ? { identity } : {}) });
     }
   }
-  const relations = links.length ? { dependency_links: links } : {};
+  const relations: { dependency_links?: DependencyLink[] } = links.length ? { dependency_links: links } : {};
   if (!expected.length && !stages.length && silent.size) return { ...relations, required: [], rechecks: watches, verdict: "accepted" };
   if (first.phase !== "initial" || expected.length !== first.cases.length ||
     expected.some(({ key, side, finding, origin }, i) => {

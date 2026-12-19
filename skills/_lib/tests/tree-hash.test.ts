@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { sameIndexEntries } from "../git-index.ts";
 import { git, treeHash } from "../gate_record.ts";
 import { candidate, userIndex } from "../benchmarks/tree-hash-candidates.ts";
 import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
@@ -15,6 +16,38 @@ const checkedGit = (root: string, ...args: string[]) => {
   assert.notEqual(result, null, args.join(" "));
   return result!;
 };
+
+test("index comparison ignores only excluded paths on either side", () => {
+  const before = new Map([["tracked", "a"], ["old", "b"]]);
+  const after = new Map([["new", "c"], ["tracked", "a"]]);
+  assert.equal(sameIndexEntries(before, after), false);
+  assert.equal(sameIndexEntries(before, after, new Set(["old"])), false);
+  assert.equal(sameIndexEntries(before, after, new Set(["new"])), false);
+  const excluded = new Set(["old", "new"]);
+  assert.equal(sameIndexEntries(before, after, excluded), true);
+  after.set("tracked", "changed");
+  assert.equal(sameIndexEntries(before, after, excluded), false);
+});
+
+test("tree paths match recursive Git inventory including ignored tracked and untracked files", () => {
+  withTempRepo(root => {
+    mkdirSync(join(root, "pkg"));
+    writeFileSync(join(root, "pkg", "改行\n.test.ts"), "test");
+    writeFileSync(join(root, "pkg.test.ts"), "sibling");
+    writeFileSync(join(root, "tracked.test.ts"), "tracked");
+    checkedGit(root, "add", "tracked.test.ts");
+    writeFileSync(join(root, ".gitignore"), "tracked.test.ts\nignored.test.ts\n");
+    writeFileSync(join(root, "ignored.test.ts"), "ignored");
+    symlinkSync("pkg.test.ts", join(root, "link.test.ts"));
+    const paths: string[] = [];
+    const tree = treeHash(root, paths);
+    assert.ok(tree);
+    const listed = checkedGit(root, "ls-tree", "-rz", "--name-only", tree);
+    assert.deepEqual(paths, listed.split("\0").filter(Boolean));
+    assert.ok(paths.includes("tracked.test.ts"));
+    assert.ok(!paths.includes("ignored.test.ts"));
+  });
+});
 
 test("fresh and tree-seeded indexes agree across working tree transitions without changing the user index", () => {
   withTempRepo(root => {
@@ -182,6 +215,11 @@ for op do
   case "$op" in ls-files|read-tree|add|update-index|write-tree) break ;; esac
 done
 if [ "$op" = "$FAIL_GIT" ]; then exit 1; fi
+if [ "$op" = add ] && [ -n "$DROP_ONCE" ] && [ ! -e "$DROP_ONCE" ]; then
+  ${quote(realGit)} "$@" || exit 1
+  mv "$GIT_INDEX_FILE" "$DROP_ONCE"
+  exit $?
+fi
 if [ "$op" = write-tree ] && [ -n "$CORRUPT_INDEX" ]; then printf corrupt > "$GIT_INDEX_FILE"; fi
 exec ${quote(realGit)} "$@"
 `, { mode: 0o755 });
@@ -199,6 +237,8 @@ exec ${quote(realGit)} "$@"
       assert.equal(invoke({ FAIL_GIT: stage }), null, stage);
       assert.equal(invoke({}), expected, stage + " recovery");
     }
+    assert.equal(invoke({ FAIL_GIT: "read-tree" }), expected);
+    assert.equal(invoke({ DROP_ONCE: join(bin, "lost-index") }), null);
     assert.equal(invoke({ CORRUPT_INDEX: "1" }), null);
     assert.equal(invoke({}), expected);
   });

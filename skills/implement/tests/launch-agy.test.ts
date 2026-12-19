@@ -8,6 +8,8 @@ import {
   agreedAfterChange,
   assertStopped,
   type Fixture,
+  type StepOutput,
+  type ReviewOutput,
   testProviderHolders,
   implementRecordOf,
   launchPathOf,
@@ -67,7 +69,8 @@ const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : nul
 const prompt = JSON.parse(fs.readFileSync(0, "utf8").trim()).message.content;
 const resumed = flag("--conversation");
 const schema = flag("--json-schema");
-const role = resumed === null ? (schema === null ? "implement" : "independent") : schema === null ? "resume" : prompt.startsWith("Your ") ? "again:" + resumed : "self";
+const phase = process.env.TACK_LAUNCH_ROLE;
+const role = phase === "again" ? "again:" + resumed : phase === "independent" || phase === "self" ? phase : resumed ? "resume" : "implement";
 `, `
 const conv = resumed ?? turn.conv;
 const lost = turn.notFound !== undefined;
@@ -115,14 +118,14 @@ const agyImplemented = reused("agyImplemented", (): Fixture => {
   return f;
 });
 
-type Stored = Record<string, unknown> & {
+interface Stored extends Record<string, unknown> {
   implement: Record<string, unknown>;
   thread_usage: Record<string, Usage>;
   reviews: Record<string, Record<string, unknown>>[];
   repairs: Record<string, unknown>[];
   continues: Record<string, unknown>[];
   rereads: Record<string, unknown>[];
-};
+}
 
 const storedOf = (f: Fixture): Stored => launchRecord(worktreeOf(f)) as Stored;
 
@@ -131,6 +134,17 @@ const editLaunch = (f: Fixture, edit: (stored: Stored) => void): void => {
   edit(stored);
   writeFileSync(launchPathOf(f), JSON.stringify(stored));
 };
+
+test("agy saves report fields separately and shows the work summary", () => {
+  const f = prepared();
+  const report = { outside: "実装済み", cannot_reach: "なし", better_approach: "別案" };
+  fakeAgy(f, { implement: [{ ...IMPLEMENTED, response: report }] });
+  const result = implementAt(f, { provider: "agy" });
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(JSON.parse(result.stdout).result, report.outside);
+  assert.equal(implementRecordOf(f).reply, report.outside);
+  assert.deepEqual(implementRecordOf(f).report, report);
+});
 
 test("implement starts agy when ANTIGRAVITY_CONVERSATION_ID is set and no --provider is given, records agy, and passes the parent ANTIGRAVITY_* variables through", () => {
   const f = prepared();
@@ -217,7 +231,7 @@ test("a run that implements, reviews, repairs, and reviews again with agy totals
     resume: [{ change: true, response: "repaired" }],
   });
   const result = run(f, { action: "run", worktree: worktreeOf(f) }, AGY_ENV);
-  const out = assertSucceeded(result) as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const out = assertSucceeded(result) as StepOutput;
   assert.deepEqual(out.steps.map(({ action }) => action), ["implement", "review", "repair", "review"]);
   assert.equal(out.verdict, "accepted");
   assert.equal(out.provider, "agy");
@@ -266,7 +280,7 @@ test("a self review and an independent review asked once more each count both of
     "again:c-ind": [{ response: findingsOf([SELF_REQUIRED]) }],
     resume: [{ change: true, response: "repaired" }],
   });
-  const out = assertSucceeded(run(f, { action: "review", worktree: worktreeOf(f) })) as Record<string, unknown> & { reviews: Record<string, Record<string, unknown>> };
+  const out = assertSucceeded(run(f, { action: "review", worktree: worktreeOf(f) })) as ReviewOutput;
   assert.equal(out.verdict, "rejected");
   const [self] = callsAs(f, "self");
   const [selfAgain] = callsAs(f, "again:c-impl");
@@ -293,7 +307,7 @@ test("a run whose review has a readable self side and an agy independent side th
     self: [{ response: findingsOf([]) }],
     independent: [{ conv: "c-ind", status: "ERROR", error: "quota exhausted" }],
   });
-  const out = assertStopped(run(f, { action: "run", worktree: worktreeOf(f) }), "review-failed") as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const out = assertStopped(run(f, { action: "run", worktree: worktreeOf(f) }), "review-failed") as StepOutput;
   assert.match(String(out.detail), /agy/);
   assert.match(String(out.detail), /quota exhausted/);
   const [self] = callsAs(f, "self");
@@ -343,14 +357,14 @@ test("after an agy reread stops with commit-failed, the reread of the next run c
   fakeAgy(f, { resume: [{ change: true, response: "reread once" }] });
   const hook = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit"], { cwd: worktreeOf(f), encoding: "utf8" }).stdout.trim();
   writeFileSync(hook, "#!/bin/sh\necho rejected by the hook >&2\nexit 1\n", { mode: 0o755 });
-  const first = assertStopped(run(f, { action: "run", worktree: worktreeOf(f) }), "commit-failed") as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const first = assertStopped(run(f, { action: "run", worktree: worktreeOf(f) }), "commit-failed") as StepOutput;
   assert.deepEqual(first.steps.map(({ action }) => action), ["reread"]);
   assert.ok(!("rereads" in storedOf(f)));
   rmSync(hook);
   fakeAgy(f, { resume: [{ change: true, response: "reread twice" }], self: [{ response: findingsOf([]) }], independent: [{ conv: "c-ind", response: findingsOf([]) }] });
   rmSync(join(f.logs, "agy-calls"));
   const second = run(f, { action: "run", worktree: worktreeOf(f) });
-  const out = outputOf(second) as Record<string, unknown> & { steps: Record<string, unknown>[] };
+  const out = outputOf(second) as StepOutput;
   assert.equal(out.steps[0].action, "reread", second.stdout);
   const [rereadCall] = callsAs(f, "resume");
   assert.deepEqual(out.steps[0].usage, rereadCall.own);

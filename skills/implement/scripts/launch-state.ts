@@ -39,7 +39,7 @@ export type Side = (typeof SIDES)[number];
 type Action = "start" | "resume" | "ask" | "retry" | "scoping" | "report" | "verify";
 export const guide = (action: Action, instruction: string, args?: string[]) => ({ action, instruction, args });
 export type Problem = { reason: string; detail: string; next?: ReturnType<typeof guide> };
-export type Result = Record<string, unknown> & { ok: boolean; next?: Problem["next"] };
+export interface Result extends Record<string, unknown> { ok: boolean; next?: Problem["next"] }
 export const resumeWith = (worktree: string, instruction = "同じ worktree で再開する。", ...args: string[]) =>
   guide("resume", instruction, ["resume", worktree, ...args]);
 export type Recovery = "review" | "repair" | "continue" | "capture" | "fresh" | "published";
@@ -223,12 +223,15 @@ export const uncommittedOf = (worktree: string): string | { unreadable: string }
 };
 
 export const commitAll = (worktree: string, onto: string, message: string, expectedTree: string): Problem | null => {
-  const head = runQuiet("git", ["rev-parse", "HEAD"], worktree);
-  if (head.status !== 0) return { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(head) };
-  const commit = head.stdout.trim() === onto ? ["commit", "-m", message] : ["commit", "--amend", "--no-edit"];
-  const index = git(["rev-parse", "--path-format=absolute", "--git-path", "index"], worktree);
   const failed = (detail: string): Problem => ({ reason: "commit-failed", next: retryCommit(worktree), detail });
+  const resolved = runQuiet("git", ["rev-parse", "HEAD", "--path-format=absolute", "--git-path", "index"], worktree);
+  if (resolved.status !== 0) return failed(outputOf(resolved));
+  const newline = resolved.stdout.indexOf("\n");
+  if (newline <= 0) return failed("Cannot locate the worktree index.");
+  const head = resolved.stdout.slice(0, newline);
+  const index = resolved.stdout.slice(newline + 1).replace(/\n$/, "");
   if (!index) return failed("Cannot locate the worktree index.");
+  const commit = head === onto ? ["commit", "-m", message] : ["commit", "--amend", "--no-edit"];
   const lock = index + ".lock";
   let locked = false;
   try {
@@ -240,7 +243,7 @@ export const commitAll = (worktree: string, onto: string, message: string, expec
     const env = { ...process.env, GIT_INDEX_FILE: lock };
     const staged = spawnSync("git", ["add", "-A"], { cwd: worktree, encoding: "utf8", env });
     if (staged.status !== 0) return failed(outputOf(staged));
-    const prior = runQuiet("git", ["diff", "--cached", "--quiet", "--ignore-submodules=none", head.stdout.trim(), "--"], worktree);
+    const prior = runQuiet("git", ["diff", "--cached", "--quiet", "--ignore-submodules=none", head, "--"], worktree);
     if (prior.status !== 0 && prior.status !== 1) return failed(outputOf(prior));
     const alreadyStaged = prior.status === 1 &&
       runQuiet("git", ["diff", "--cached", "--quiet", "--ignore-submodules=none", expectedTree, "--"], worktree).status === 0;
@@ -266,7 +269,7 @@ export const commitAll = (worktree: string, onto: string, message: string, expec
   return null;
 };
 
-export type WorktreeState = { done: true; head: string } | { done: false; unreadable: boolean; detail: string; restackOnto?: string };
+export type WorktreeState = { done: true; head: string; tree: string } | { done: false; unreadable: boolean; detail: string; restackOnto?: string };
 
 const unreadableOf = (worktree: string, output: string): WorktreeState => ({
   done: false,
@@ -278,17 +281,15 @@ export const worktreeStateOf = (worktree: string, stored: Record<string, unknown
   const uncommitted = uncommittedOf(worktree);
   if (typeof uncommitted !== "string") return unreadableOf(worktree, uncommitted.unreadable);
   if (uncommitted !== "") {
-    const short = runQuiet("git", ["status", "--short"], worktree);
-    const shown = short.status === 0 ? oneLine(short.stdout) : oneLine(uncommitted);
-    return { done: false, unreadable: false, detail: `The worktree ${worktree} has uncommitted changes: ${shown}` };
+    return { done: false, unreadable: false, detail: `The worktree ${worktree} has uncommitted changes: ${oneLine(uncommitted)}` };
   }
-  const listed = runQuiet("git", ["rev-list", "--parents", "-n", "1", "HEAD"], worktree);
+  const listed = runQuiet("git", ["rev-list", "-n", "1", "--no-commit-header", "--format=%H %T %P", "HEAD"], worktree);
   if (listed.status !== 0) return unreadableOf(worktree, outputOf(listed));
-  const [head, ...parents] = listed.stdout.trim().split(/\s+/);
-  if (!head) return unreadableOf(worktree, `git rev-list printed no commit for HEAD: ${outputOf(listed)}`);
+  const [head, tree, ...parents] = listed.stdout.trim().split(/\s+/);
+  if (!head || !tree) return unreadableOf(worktree, `git rev-list printed no commit or tree for HEAD: ${outputOf(listed)}`);
   const published = publishedCommitOf(stored);
   const onto = published ?? launch.base;
-  if (head === published || (parents.length === 1 && parents[0] === onto)) return { done: true, head };
+  if (head === published || (parents.length === 1 && parents[0] === onto)) return { done: true, head, tree };
   const detail =
     head === onto
       ? `HEAD of the worktree ${worktree} is ${head}, the commit to stack the change on, so the change is not committed.`
@@ -351,7 +352,9 @@ export interface WorktreeCall {
   provider?: Provider;
 }
 
-export type ChildCall = WorktreeCall & { provider: Provider };
+export interface ChildCall extends WorktreeCall {
+  provider: Provider;
+}
 
 export interface Prepared {
   gate: GateLocation;
@@ -408,7 +411,9 @@ export const providerOf = (call: WorktreeCall, stored: Record<string, unknown>):
   return { reason: "provider-mismatch", next: recoverWith(call.worktree, "fresh", "通常は記録と異なる --provider を外して再開する。人が記録破棄と provider 変更を選んだ場合だけ next.args を使う。", "ask", "--provider", call.provider), detail };
 };
 
-export const implementedAt = (worktree: string): (Prepared & { implemented: string }) | Problem => {
+interface Implemented extends Prepared { implemented: string }
+
+export const implementedAt = (worktree: string): Implemented | Problem => {
   const prepared = preparedAt(worktree);
   if (prepared === null) return notPrepared(worktree);
   const implemented = finishedSessionOf(prepared.stored);
@@ -421,5 +426,11 @@ export let holding: Holding | null = null;
 export const setHolding = (held: Holding | null): void => {
   holding = held;
 };
+
+export function errorMessage(error: unknown): string {
+  if (Error.isError(error)) return error.message;
+  const message = objectOf(error)?.message;
+  return typeof message === "string" ? message : String(error);
+}
 
 export const isPositiveSafeInteger = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;

@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "target": "ESNext",
     "verbatimModuleSyntax": true,
     "noUnusedParameters": true,
     "noEmit": true,

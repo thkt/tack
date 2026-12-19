@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "bun@1.5.0",
   "scripts": {
-    "typecheck": "tsc",
+    "typecheck": "bun check --no-script",
     "lint": "bun lint --no-script --type-aware --max-warnings=0 bin hooks proofs skills",
     "check:static": "bun run lint && bun run typecheck",
     "test": "bun test --parallel=4 --timings=./test-timings.json ./skills ./hooks",
@@ -21,8 +21,7 @@
     "@ast-grep/cli": "0.51.3",
     "@mizchi/mutator": "0.5.8",
     "@types/node": "24.19.4",
-    "fast-check": "4.11.0",
-    "typescript": "7.1.2"
+    "fast-check": "4.11.0"
   },
   "dependencies": {
     "playwright": "1.65.1"

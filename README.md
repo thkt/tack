@@ -84,7 +84,7 @@ REIN_FULL=1 bun run check:feedback
 bun run check
 ```
 
-開発と再発防止の lint 検証では、`bun --revision` が `1.5.0+9749a871a` を返すことを確認する。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。`bun lint` で組み込みのリンターを型情報付きで実行し、警告もエラーとして扱う。`bun run check:static` は同じ lint に続けて TypeScript 7.1.2 の `tsc` で型を検査する。
+開発と再発防止の lint 検証では、`bun --revision` が `1.5.0+9749a871a` を返すことを確認する。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。`bun lint` で組み込みのリンターを型情報付きで実行し、警告もエラーとして扱う。`bun run check:static` は同じ lint に続けて `bun check --no-script` で型を検査する。`--no-script` は同名の `check` スクリプトを呼び出さず、Bun 組み込みの型チェッカーを使うために指定する。
 
 `/implement` の合流と最終検査の工程記録は、`bun skills/implement/scripts/launch.ts resume <worktree> --inspect local` で時間・回数・試行別の成否を表示する。構造化した履歴は summary の `stage_timing` にある。記録形式、再開時の解釈、計測負荷の実測は [工程計測の検証記録](proofs/stage-timing.md) を参照。
 

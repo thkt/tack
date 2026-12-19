@@ -50,12 +50,18 @@ const runCheck = async (command: string[], worktree: string, tree: string | null
   return { n, tree, outcome, exit_code: exitCode, log_tail: logTailOf(`${ran.output}${ended}`), at };
 };
 
-export const checkTurn = async (worktree: string, root: string, stored: Record<string, unknown>, force = false, timingDir?: string): Promise<CheckRecord | null> => {
+export const checkTurn = async (
+  worktree: string, root: string, stored: Record<string, unknown>, force = false, timingDir?: string, startTree?: string,
+): Promise<CheckRecord | null> => {
   const command = checkCommandOf(worktree);
   if (command === null) return null;
-  const tree = treeHash(root);
+  const tree = startTree ?? treeHash(root);
   if (!force && passedCheckFor(lastOf(stored, "checks"), tree)) return null;
-  const run = () => runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
+  const run = async (): Promise<CheckRecord> => {
+    const checked = await runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
+    return tree && treeHash(root) === tree ? checked : { ...checked, outcome: "failed", changed: true,
+      log_tail: logTailOf(checked.log_tail + "\nThe working tree changed during the check; its result cannot authorize a commit or review.") };
+  };
   return timingDir ? new StageTiming(timingDir).run("final-check", run, value => value.outcome === "passed") : run();
 };
 

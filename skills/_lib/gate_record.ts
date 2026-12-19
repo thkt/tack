@@ -3,6 +3,7 @@ import { createTempDir, removeTempDir } from "./sweep-temp-dirs.ts";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { indexEntries, sameIndexEntries } from "./git-index.ts";
 
 const GATE_DIR_NAME = "agent-gate";
 export const LAUNCH_FILE = "launch.json";
@@ -30,10 +31,24 @@ export function treeHash(root: string): string | null {
   const scratch = createTempDir("done-gate-index-");
   try {
     const trackedButIgnored = git(["ls-files", "-z", "-ci", "--exclude-standard"], root);
-    const env = { ...process.env, GIT_INDEX_FILE: join(scratch, "index") };
-    if (trackedButIgnored === null || git(["add", "-A"], root, env) === null) return null;
-    if (trackedButIgnored && git(["update-index", "--add", "--remove", "-z", "--stdin"], root, env, trackedButIgnored) === null) return null;
-    return git(["write-tree"], root, env) || null;
+    const index = join(scratch, "index");
+    const env = { ...process.env, GIT_INDEX_FILE: index, GIT_INDEX_VERSION: "2" };
+    const privateGit = (args: string[], input?: string) => git([
+      "-c", "index.skipHash=false", "-c", "core.splitIndex=false", "-c", "index.sparse=false", ...args,
+    ], root, env, input);
+    if (trackedButIgnored === null || privateGit(["read-tree", "--empty"]) === null ||
+        indexEntries(index)?.size !== 0 || privateGit(["add", "-A"]) === null) return null;
+    let entries = indexEntries(index);
+    if (!entries) return null;
+    if (trackedButIgnored) {
+      if (privateGit(["update-index", "--add", "--remove", "-z", "--stdin"], trackedButIgnored) === null) return null;
+      const updated = indexEntries(index);
+      const ignored = new Set(trackedButIgnored.split("\0").filter(Boolean).map(path => Buffer.from(path).toString("hex")));
+      if (!sameIndexEntries(entries, updated, ignored)) return null;
+      entries = updated!;
+    }
+    const tree = privateGit(["write-tree", "--ignore-cache-tree"]) || null;
+    return tree && sameIndexEntries(entries, indexEntries(index)) ? tree : null;
   } finally {
     removeTempDir(scratch);
   }

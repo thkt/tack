@@ -1,12 +1,12 @@
 /// <reference types="node" />
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { hash, randomUUID } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, copyFileSync, existsSync, lstatSync, openSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDraftOf, viewIssue, type ViewedIssue } from "../../_lib/issue.ts";
 import { runnerOf, BRANCH_NAME, fixAccess, nonEmpty, objectOf, oneLine, outputOf, repositoryInfoOf, runQuiet } from "../../_lib/repository.ts";
 export { nonEmpty, objectOf, oneLine, outputOf, parseObject, REMOTE, remoteProblem, runQuiet } from "../../_lib/repository.ts";
-import { type GateLocation, gateLocation, LAUNCH_FILE, readJson } from "../../_lib/gate_record.ts";
+import { type GateLocation, gateLocation, git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { type Holding } from "./holders.ts";
 
 export const runShown = (file: string, args: string[], cwd: string): SpawnSyncReturns<Buffer> =>
@@ -217,18 +217,51 @@ const publishedCommitOf = (stored: Record<string, unknown>): string | null => {
 export const commitOntoOf = (stored: Record<string, unknown>, { base }: Launch): string => publishedCommitOf(stored) ?? base;
 
 export const uncommittedOf = (worktree: string): string | { unreadable: string } => {
-  const status = runQuiet("git", ["status", "--porcelain"], worktree);
+  const status = spawnSync("git", ["status", "--porcelain"], { cwd: worktree, encoding: "utf8", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
   if (status.status !== 0) return { unreadable: outputOf(status) };
   return status.stdout.trim();
 };
 
-export const commitAll = (worktree: string, onto: string, message: string): Problem | null => {
+export const commitAll = (worktree: string, onto: string, message: string, expectedTree: string): Problem | null => {
   const head = runQuiet("git", ["rev-parse", "HEAD"], worktree);
   if (head.status !== 0) return { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(head) };
   const commit = head.stdout.trim() === onto ? ["commit", "-m", message] : ["commit", "--amend", "--no-edit"];
-  for (const args of [["add", "-A"], commit]) {
-    const ran = runQuiet("git", args, worktree);
-    if (ran.status !== 0) return { reason: "commit-failed", next: retryCommit(worktree), detail: outputOf(ran) };
+  const index = git(["rev-parse", "--path-format=absolute", "--git-path", "index"], worktree);
+  const failed = (detail: string): Problem => ({ reason: "commit-failed", next: retryCommit(worktree), detail });
+  if (!index) return failed("Cannot locate the worktree index.");
+  const lock = index + ".lock";
+  let locked = false;
+  try {
+    closeSync(openSync(lock, "wx"));
+    locked = true;
+    copyFileSync(index, lock);
+    const { atime, mtimeMs } = statSync(index);
+    utimesSync(lock, atime, Math.floor(mtimeMs) / 1000);
+    const env = { ...process.env, GIT_INDEX_FILE: lock };
+    const staged = spawnSync("git", ["add", "-A"], { cwd: worktree, encoding: "utf8", env });
+    if (staged.status !== 0) return failed(outputOf(staged));
+    const prior = runQuiet("git", ["diff", "--cached", "--quiet", "--ignore-submodules=none", head.stdout.trim(), "--"], worktree);
+    if (prior.status !== 0 && prior.status !== 1) return failed(outputOf(prior));
+    const alreadyStaged = prior.status === 1 &&
+      runQuiet("git", ["diff", "--cached", "--quiet", "--ignore-submodules=none", expectedTree, "--"], worktree).status === 0;
+    if (git(["write-tree"], worktree, env) !== expectedTree || treeHash(worktree) !== expectedTree)
+      return { reason: "tree-changed", detail: "The working tree or staged tree changed before commit.", next: resumeWith(worktree) };
+    if (prior.status === 0 || alreadyStaged) {
+      renameSync(lock, index);
+      locked = false;
+    }
+    const ran = spawnSync("git", commit, { cwd: worktree, encoding: "utf8", env: locked ? env : process.env });
+    if (ran.status !== 0) return failed(outputOf(ran));
+    if (git(["rev-parse", "HEAD^{tree}"], worktree) !== expectedTree)
+      return { reason: "tree-changed", detail: "Committed tree differs from the checked tree.", next: resumeWith(worktree) };
+    if (locked) {
+      renameSync(lock, index);
+      locked = false;
+    }
+  } catch (error) {
+    return failed(String(error));
+  } finally {
+    if (locked) rmSync(lock, { force: true });
   }
   return null;
 };

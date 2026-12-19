@@ -19,7 +19,7 @@ jobs:
           submodules: true
 
       - &install-bun
-        name: Install pinned Bun canary
+        name: Install pinned Bun
         run: |
           version=$(node -p "require('./package.json').packageManager.slice(4)")
           npm install --prefix "$RUNNER_TEMP/bun" --ignore-scripts "@oven/bun-linux-x64@$version"

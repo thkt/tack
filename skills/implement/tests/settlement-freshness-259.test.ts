@@ -187,6 +187,8 @@ for (const partial of [false, true]) {
     const index = git(root, "rev-parse", "--path-format=absolute", "--git-path", "index");
     const head = git(root, "rev-parse", "HEAD");
     const second = Math.floor(Date.now() / 1000) - 2;
+    git(root, "config", "--local", "user.name", "launch-test");
+    git(root, "config", "--local", "user.email", "launch-test@example.invalid");
     git(root, "config", "--local", "core.trustctime", "false");
     writeFileSync(file, partial ? "mid" : "old");
     utimesSync(file, second, second);

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { hash, randomUUID } from "node:crypto";
-import { accessSync, closeSync, constants, copyFileSync, existsSync, lstatSync, openSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, copyFileSync, existsSync, lstatSync, openSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDraftOf, viewIssue, type ViewedIssue } from "../../_lib/issue.ts";
 import { runnerOf, BRANCH_NAME, fixAccess, nonEmpty, objectOf, oneLine, outputOf, repositoryInfoOf, runQuiet } from "../../_lib/repository.ts";
@@ -235,12 +235,11 @@ export const commitAll = (worktree: string, onto: string, message: string, expec
     closeSync(openSync(lock, "wx"));
     locked = true;
     copyFileSync(index, lock);
+    const { atime, mtimeMs } = statSync(index);
+    utimesSync(lock, atime, Math.floor(mtimeMs) / 1000);
     const env = { ...process.env, GIT_INDEX_FILE: lock };
     const staged = spawnSync("git", ["add", "-A"], { cwd: worktree, encoding: "utf8", env });
     if (staged.status !== 0) return failed(outputOf(staged));
-    // Publish before hooks only for a clean index or an already staged retry.
-    // A hook that clears GIT_INDEX_FILE must be able to lock the real index itself.
-    // Keep partial staging isolated until success, including on hook rejection.
     const prior = runQuiet("git", ["diff", "--cached", "--quiet", "--ignore-submodules=none", head.stdout.trim(), "--"], worktree);
     if (prior.status !== 0 && prior.status !== 1) return failed(outputOf(prior));
     const alreadyStaged = prior.status === 1 &&

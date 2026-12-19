@@ -6,7 +6,8 @@ import test from "node:test";
 import { assertStopped, assertSucceeded, commitToBase, fakeClaude, fixture, git, implementAt, interceptGit, launchRecord, prepare, run, SESSION_CHANGE, SESSION_REPLY, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
 import { stageTimingOf } from "../scripts/stage-timing.ts";
-import { preparedAt } from "../scripts/launch-state.ts";
+import { treeHash } from "../../_lib/gate_record.ts";
+import { commitAll, preparedAt } from "../scripts/launch-state.ts";
 import { nextOf } from "../scripts/rounds.ts";
 
 useLaunchFixture();
@@ -138,7 +139,6 @@ git add CHANGE.md
 echo ran > "$LOGS/hook-ran"
 `, { mode: 0o755 });
     if (mode === "cleared on staged retry") {
-      // Retry the same bytes. Appending the session change again would create partial staging.
       fakeClaude(f, SESSION_REPLY);
       const resumed = run(f, ["resume", root]);
       assert.notEqual(JSON.parse(resumed.stdout).reason, "commit-failed", resumed.stdout);
@@ -174,5 +174,33 @@ git add CHANGE.md
       if (scenario === "existing lock") assert.deepEqual(readFileSync(index), before);
     }
     assert.ok(!launchRecord(root).reviews);
+  });
+}
+
+for (const partial of [false, true]) {
+  test(`commitAll rechecks a same-second same-size edit after copying the index, partial = ${partial}`, () => {
+    const f = fixture();
+    commitToBase(f, { "tracked.txt": "old" });
+    assert.equal(prepare(f).status, 0);
+    const root = worktreeOf(f);
+    const file = join(root, "tracked.txt");
+    const index = git(root, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    const head = git(root, "rev-parse", "HEAD");
+    const second = Math.floor(Date.now() / 1000) - 2;
+    git(root, "config", "--local", "core.trustctime", "false");
+    writeFileSync(file, partial ? "mid" : "old");
+    utimesSync(file, second, second);
+    git(root, "add", "tracked.txt");
+    utimesSync(index, second, second);
+    writeFileSync(file, "new");
+    utimesSync(file, second, second);
+    assert.equal(statSync(file).mtimeMs, statSync(index).mtimeMs);
+    assert.equal(git(root, "show", ":tracked.txt"), partial ? "mid" : "old");
+    const tree = treeHash(root);
+    assert.ok(tree);
+    assert.equal(commitAll(root, head, "same-second edit", tree), null);
+    assert.equal(git(root, "show", "HEAD:tracked.txt"), "new");
+    assert.equal(git(root, "rev-parse", "HEAD^{tree}"), tree);
+    assert.equal(git(root, "status", "--porcelain"), "");
   });
 }

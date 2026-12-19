@@ -6,7 +6,8 @@ import { type Report, type Vote, tokenFor } from "../scripts/evidence.ts";
 import { answer } from "./_panel.ts";
 import { finding, missing, optional, required } from "./_evidence.ts";
 test("a failed optional proof promoted after a new caller counts at its first round", () => {
-  const history: (Record<string, unknown> & { required: unknown[] })[] = [],
+  interface Round extends Record<string, unknown> { required: unknown[] }
+  const history: Round[] = [],
     bad = missing.self.treatments[0],
     good = { ...bad, current: { verdict: "passes" as const, output: "ok" }, treatment: "not-shown" as const };
   const fresh = (key: string, check: Report["check"] = bad) => ({

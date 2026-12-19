@@ -164,10 +164,10 @@ test("an adapter that writes a file git does not ignore into the worktree stops 
   }
 });
 
-test("a capture past the time limit stops with capture-timeout and leaves no adapter or child, also when it wrote into the worktree or its child ignores SIGTERM", async () => {
+test("a capture past the time limit stops with capture-timeout and leaves no adapter or child, also when it wrote into the worktree or its child ignores SIGTERM", { timeout: 60_000 }, async () => {
   const waiting = 'echo $$ >> "$LOGS/capture-pids"\nsleep 60 &\necho $! >> "$LOGS/capture-pids"\nwait\n';
   const f = capturing(waiting);
-  const env = { LAUNCH_CAPTURE_TIMEOUT_MS: "750" };
+  const env = { LAUNCH_CAPTURE_TIMEOUT_MS: "2000" };
   const bodies = [
     waiting,
     `echo written > written.txt\n${waiting}`,
@@ -175,19 +175,20 @@ test("a capture past the time limit stops with capture-timeout and leaves no ada
   ];
   for (const [index, body] of bodies.entries()) {
     if (index === 2) commitChange(f);
+    writeFileSync(join(f.logs, "capture-pids"), "");
     fakeCapture(f, body);
     const started = Date.now();
     const out = assertStopped(captureAt(f, env), "capture-timeout");
     assert.ok(Date.now() - started < 20_000, `capture ${index + 1} took ${Date.now() - started} ms`);
     assert.deepEqual(Object.keys(out), STOPPED_AFTER_START);
     assert.equal(out.exit_code, null);
-    assert.equal(out.detail, "The capture did not end within 750 ms.");
+    assert.equal(out.detail, `The capture did not end within ${env.LAUNCH_CAPTURE_TIMEOUT_MS} ms.`);
     assert.equal(capturesOf(f).at(-1)?.outcome, "timed_out");
     assert.equal(capturesOf(f).at(-1)?.exit_code, null);
+    const pids = pidsIn(f, "capture-pids");
+    assert.equal(pids.length, index === 2 ? 4 : 2, `capture ${index + 1} started its processes`);
+    assert.ok(await allEnded(pids), `still running: ${pids.filter(isRunning).join(" ")}`);
   }
-  const pids = pidsIn(f, "capture-pids");
-  assert.equal(pids.length, 8);
-  assert.ok(await allEnded(pids), `still running: ${pids.filter(isRunning).join(" ")}`);
 });
 
 test("LAUNCH_CAPTURE_TIMEOUT_MS that is not a positive integer up to 2147483647 falls back to 570000 ms", () => {

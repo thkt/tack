@@ -15,14 +15,14 @@ const settingsOf = (reviewing: boolean): Record<string, unknown> => ({
   permissions: { allow: ["read_file(*)"], deny: reviewing ? ["write_file(*)", ...DENIED] : DENIED },
 });
 
-const agyArgv = (run: ChildRun): string[] => [
+export const agyArgv = (run: ChildRun): string[] => [
   "--input-format", "stream-json", "--output-format", "stream-json", "--sandbox", "--disable-slash-commands",
   ...(run.evidenceDir ? ["--add-dir", run.evidenceDir] : []),
   ...(run.resume ? ["--conversation", run.resume] : []),
   ...(run.model === undefined ? [] : ["--model", run.model]),
   ...(run.effort === undefined ? [] : ["--effort", run.effort]),
   ...(run.schema === undefined ? [] : ["--json-schema", JSON.stringify(run.schema)]),
-  "--settings", JSON.stringify(settingsOf(run.schema !== undefined)),
+  "--settings", JSON.stringify(settingsOf(run.schema !== undefined && !run.writeReport)),
 ];
 
 const agyInputOf = (prompt: string): string => `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`;

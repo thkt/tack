@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { preparedAt, worktreeStateOf } from "../scripts/launch-state.ts";
 import {
   agreedAfterChange,
   assertStopped,
@@ -44,6 +45,20 @@ const assertOneCommitOn = (f: Fixture, onto: string, files: string[]): void => {
   assert.equal(git(worktreeOf(f), "status", "--porcelain"), "");
   assert.deepEqual(git(worktreeOf(f), "diff", "--name-only", onto, "HEAD").split("\n"), files);
 };
+
+test("worktree state reports the committed tree and rejects a merge with the same tree", () => {
+  const f = prepared();
+  const root = worktreeOf(f);
+  const { launch, stored } = preparedAt(root)!;
+  const tree = headOf(f, "HEAD^{tree}");
+  const commit = git(root, "commit-tree", tree, "-p", launch.base, "-m", "one");
+  git(root, "update-ref", "HEAD", commit);
+  assert.deepEqual(worktreeStateOf(root, stored, launch), { done: true, head: commit, tree });
+  const merge = git(root, "commit-tree", tree, "-p", launch.base, "-p", commit, "-m", "merge");
+  git(root, "update-ref", "HEAD", merge);
+  const state = worktreeStateOf(root, stored, launch);
+  assert.ok(!state.done && state.restackOnto === launch.base);
+});
 
 test("implement commits what the session leaves uncommitted, untracked files included, as one commit with the Issue title on the base", () => {
   const f = prepared();

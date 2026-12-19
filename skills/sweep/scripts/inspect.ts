@@ -38,21 +38,26 @@ function entries(repo: string, args: string[], index?: string) {
 
 type Exclusion = { path: string; index?: string; head?: string; flag?: string };
 
-function inspect() {
+function inspect(): { root: string; files: string[]; excluded: Exclusion[] } {
   const override = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"].find(key => process.env[key] !== undefined);
   if (override) throw new Error(`Unset ${override} before inspection`);
   process.env.GIT_NO_REPLACE_OBJECTS = "1";
-  const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]).slice(0, -1);
+  const cwd = process.cwd();
+  const locations = git(cwd, ["rev-parse", "--show-toplevel", "--absolute-git-dir"]).slice(0, -1).split("\n");
+  const [root, gitDir] = locations.length === 2 ? locations : [
+    git(cwd, ["rev-parse", "--show-toplevel"]).slice(0, -1),
+    git(cwd, ["rev-parse", "--absolute-git-dir"]).slice(0, -1),
+  ];
   let scope = target === undefined ? "" : relative(root, resolve(target));
   if (scope.startsWith("../")) scope = relative(root, realpathSync(target));
   if (target === "" || scope === ".." || scope.startsWith("../")) throw new Error("Expected a path inside the repository");
   const inScope = (path: string) => !scope || path === scope || path.startsWith(scope + "/");
+  const relevant = (path: string) => inScope(path) || scope.startsWith(path + "/");
   const files: string[] = [];
-  const gitDir = git(root, ["rev-parse", "--absolute-git-dir"]).slice(0, -1);
   const temp = mkdtempSync(join(gitDir, "sweep-status-"));
   const excluded = new Map<string, Exclusion>();
   function record(path: string, state: Partial<Exclusion>) {
-    if (!inScope(path) && !scope.startsWith(path + "/")) return;
+    if (!relevant(path)) return;
     excluded.set(path, { path, ...excluded.get(path), ...state });
   }
 
@@ -77,6 +82,7 @@ function inspect() {
         record(full, { flag: "symlink" });
         continue;
       }
+      if (!relevant(full)) continue;
       const nested = join(repo, path);
       if (!lstatSync(nested, { throwIfNoEntry: false })?.isDirectory()) continue;
       if (existsSync(join(nested, ".git"))) compareHead(nested, full);
@@ -93,7 +99,7 @@ function inspect() {
       return path !== "." && (excluded.has(path) || blocked(dirname(path)));
     }
     if (scope && !files.length && !excluded.size) throw new Error("No matching Git paths");
-    return { root, files: files.filter(path => !blocked(path)), excluded: [...excluded.values()] };
+    return { root, files: excluded.size ? files.filter(path => !blocked(path)) : files, excluded: [...excluded.values()] };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

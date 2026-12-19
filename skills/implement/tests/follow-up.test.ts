@@ -3,14 +3,14 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { prepareFollowUp } from "../scripts/follow-up.ts";
+import { diagnosticLocator } from "../scripts/recurrence.ts";
+import { prepareFollowUp, type FollowUpPlan } from "../scripts/follow-up.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import { fixture, git, launchEnv, REPO_REPLY, useLaunchFixture } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 const common = { repository: "owner/repo", source: 40, trigger: "empty input", impact: "duplicate work", scope: "parse", evidence: "returns [] in both versions" };
 const investigation = { ...common, kind: "investigation", category: "existing", options: "cache or remove" } as const;
-type Plan = Parameters<typeof prepareFollowUp>[1];
 
 function setup() {
   const f = fixture();
@@ -47,7 +47,7 @@ else if (kind === "api") {
 } else if (kind === "pr" && action === "view") show({...entries.at(-1),state:"OPEN"});
 else { writeFileSync(file,"unexpected action"); process.exit(1); }
 `);
-  const run = (plan: Plan, mode = "", grant?: string) => {
+  const run = (plan: FollowUpPlan, mode = "", grant?: string) => {
     const { permission, digest } = prepareFollowUp(f.repo, plan);
     const file = join(f.logs, "plan");
     writeFileSync(file, JSON.stringify(plan));
@@ -131,7 +131,7 @@ test("investigations need explicit issue scope and wait for a decision", () => {
 
 test("require final test coverage, the same injected fault, no prior detection and preserved checks", () => {
   const { f, plan, fault } = setup();
-  const prepare = (p: Plan) => prepareFollowUp(f.repo, p);
+  const prepare = (p: FollowUpPlan) => prepareFollowUp(f.repo, p);
   const changed = structuredClone(fault);
   changed.final[0].request.faults[0].to = "different";
   const detected = structuredClone(fault);
@@ -236,7 +236,7 @@ function recurrence(existing = false, reverted = false, violation = "throw failu
   const lint = { ...plan, file, tree: config("error"), method: "lint" as const, severity: "error" as const, count, items: { issue: cause, rule, prs, valid } };
   const invoke = (args: string[], extra = {}) => spawnSync(process.execPath, [join(import.meta.dirname, "../scripts/recurrence.ts"), ...args],
     { cwd: f.repo, encoding: "utf8", env: launchEnv(f, extra) });
-  const verify = (candidate: Plan, ok: boolean, extra = {}) => {
+  const verify = (candidate: FollowUpPlan, ok: boolean, extra = {}) => {
     const path = join(f.logs, "candidate");
     writeFileSync(path, JSON.stringify(candidate));
     const result = invoke(["verify", path], extra);
@@ -467,4 +467,18 @@ for (const event of [{type:"thread.started",thread_id:run.session},{type:"item.c
   assert.throws(() => prepareFollowUp(f.repo, { ...candidate, trial: { ...trial, prompt: "other" } }));
   assert.throws(() => prepareFollowUp(f.repo, forged));
   verify(candidate, false, { FAIL_FEEDBACK: "1" });
+});
+
+test("diagnostic byte offsets retain one-based UTF-16 columns in any order", () => {
+  for (const code of ["", "abc\n", "あ🌱b\r\n\n文末", "🌱\n🌱\n"]) {
+    const bytes = Buffer.from(code);
+    const locate = diagnosticLocator(code);
+    const offsets = Array.from({ length: bytes.length + 3 }, (_, i) => i);
+    for (const offset of Iterator.concat(offsets, offsets.toReversed())) {
+      const lines = bytes.subarray(0, offset).toString().split("\n");
+      assert.deepEqual(locate(offset), { line: lines.length, column: lines.at(-1)!.length + 1 });
+    }
+    assert.throws(() => locate(-1));
+    assert.throws(() => locate(0.5));
+  }
 });

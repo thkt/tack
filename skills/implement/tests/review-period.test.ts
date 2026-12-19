@@ -45,6 +45,14 @@ test("a restored text does not restore old decisions or counts", () => {
   assert.equal(stop([round(1), round(2, item("b")), other, round(4, item("c"))]), null);
   assert.deepEqual(confirmationsOf([first, { ...round(2), decisions: [{ key: "p", judgment: "waive" }] }], "d"), []);
 });
+test("confirmations respect inherited waivers in rounds without decisions", () => {
+  const pending = [{ key: "p" }];
+  const first = { ...round(1), pending, decisions: [{ key: "p", judgment: "require", reason: "confirmed" }] };
+  const inherited = { ...round(3), evidence: [{ key: "p", inherited: { round: 2 } }] };
+  assert.deepEqual(confirmationsOf([round(1), round(2)], "d"), []);
+  assert.deepEqual(confirmationsOf([first, round(2)], "d").map(ref => ref.key), ["p"]);
+  assert.deepEqual(confirmationsOf([first, round(2), inherited], "d"), []);
+});
 test("legacy refreshed measurements become watches", () => {
   const record = {
     round: 2,

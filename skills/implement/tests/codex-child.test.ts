@@ -1,9 +1,9 @@
 /// <reference types="node" />
-import { callsFor, checkSessionId, checkSessionCleanup, checkSessionStop } from "./_session-fixture.ts";
+import { callsFor, type ChildOverrides, checkSessionId, childRun, checkSessionCleanup, checkSessionStop } from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { codexReplyOf } from "../scripts/codex-child.ts";
+import { codexArgv, codexReplyOf } from "../scripts/codex-child.ts";
 
 checkSessionCleanup();
 
@@ -14,8 +14,8 @@ const COMMON = ["-c", 'approval_policy="never"', "-c", 'shell_environment_policy
 
 const schemaFileOf = (argv: string[]): string => argv[argv.indexOf("--output-schema") + 1];
 
-async function callOf(extra: Parameters<typeof invoke>[0]) {
-  const given = (await invoke({ ...extra, model: "gpt-5.5", effort: "high" })).argv;
+function callOf(extra: ChildOverrides) {
+  const given = codexArgv(childRun({ ...extra, model: "gpt-5.5", effort: "high" }), extra.schema ? "schema.json" : null);
   const at = given.indexOf("-m");
   assert.deepEqual(given.slice(at, at + 4), ["-m", "gpt-5.5", "-c", 'model_reasoning_effort="high"']);
   assert.equal(given.at(-1), "-");
@@ -24,6 +24,15 @@ async function callOf(extra: Parameters<typeof invoke>[0]) {
   }
   return invoke(extra);
 }
+
+test("report schemas preserve implementation access on initial and resumed turns", async () => {
+  for (const resume of [undefined, "worker"]) {
+    const call = await invoke({ schema: SCHEMA, writeReport: true, resume });
+    assert.deepEqual(call.schema, SCHEMA);
+    assert.ok(call.argv.includes(resume ? 'sandbox_mode="workspace-write"' : "workspace-write"));
+    assert.ok(!existsSync(schemaFileOf(call.argv)));
+  }
+});
 
 test("a new implementing session runs codex exec --json -s workspace-write -C <cwd>, the common settings, and - with the prompt on stdin in cwd", async () => {
   const call = await callOf({});

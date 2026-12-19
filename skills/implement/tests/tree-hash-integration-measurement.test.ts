@@ -3,9 +3,17 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { assertSucceeded, commitToBase, fixture, git, interceptGit, launchEnv, launchRecord, prepare, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import { assertSucceeded, commitToBase, fixture, git, interceptGit, launchEnv, launchRecord, prepare, reused, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
+
+const measurementFixture = reused("tree-hash-measurement", () => {
+  const f = fixture();
+  const files = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`tracked-${i}`, `${i}${"a".repeat(1024)}\n`]));
+  commitToBase(f, files);
+  assertSucceeded(prepare(f));
+  return f;
+});
 
 const scenarios: { change: "unchanged" | "small" | "bulk"; driftAt?: number; edit?: "addition" | "deletion" | "same mtime" }[] = [
   { change: "unchanged" }, { change: "small" }, { change: "bulk" },
@@ -15,12 +23,9 @@ const scenarios: { change: "unchanged" | "small" | "bulk"; driftAt?: number; edi
 for (const { change, driftAt, edit } of scenarios) {
   const title = driftAt ? `real integration rejects original drift ${edit} during ${driftAt === 1 ? "independent execution" : driftAt === 2 ? "joined execution" : "original application"}` : `real integration measures treeHash calls, cumulative time and temporary indexes: ${change}`;
   test(title, () => {
-    const f = fixture();
-    const files = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`tracked-${i}`, `${i}${"a".repeat(1024)}\n`]));
-    commitToBase(f, files);
+    const f = measurementFixture();
     const edits = Object.fromEntries(Array.from({ length: change === "bulk" ? 100 : change === "small" ? 1 : 0 }, (_, i) => [`tracked-${i}`, `${i}${"b".repeat(1024)}\n`]));
     const untracked = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`new-${i}`, `${i}${"u".repeat(1024)}\n`]));
-    assertSucceeded(prepare(f));
     const gateDir = git(worktreeOf(f), "rev-parse", "--path-format=absolute", "--git-path", "agent-gate");
     const preload = join(f.logs, "observe.ts");
     const module = resolve(import.meta.dirname, "../../_lib/gate_record.ts");
@@ -30,8 +35,8 @@ import {join} from "node:path";
 import * as gate from ${JSON.stringify(module)};
 const original={...gate};
 const bytes=path=>{const s=lstatSync(path);return s.isDirectory()?readdirSync(path).reduce((n,name)=>n+bytes(join(path,name)),0):s.size;};
-mock.module(${JSON.stringify(module)},()=>({...original,treeHash(root){
-const start=performance.now(); const tree=original.treeHash(root);
+mock.module(${JSON.stringify(module)},()=>({...original,treeHash(root,paths){
+const start=performance.now(); const tree=original.treeHash(root,paths);
 const ms=performance.now()-start;
 appendFileSync(process.env.LOGS+"/hash-measurements",JSON.stringify({root,tree,ms,gateBytes:bytes(${JSON.stringify(gateDir)})})+"\\n"); return tree;
 }}));`);
@@ -43,6 +48,14 @@ writeFileSync(${JSON.stringify(join(f.logs, "application-edit-observed"))},"yes"
     interceptGit(f, `${driftAt === 3 ? `if [ "$PWD" = "${worktreeOf(f)}" ] && [ "$1" = apply ] && [ "$2" = --whitespace=nowarn ]; then
 '${process.execPath}' '${applicationEditor}' || exit 92
 fi` : ""}
+if [ -f "$LOGS/integration-started" ]; then
+  if [ "$1" = fetch ]; then echo "$PWD" >> "$LOGS/fetches"; fi
+  if [ "$1" = checkout ]; then
+    [ ! -e .git/checkout-marker ] && [ ! -e tracked-0 ] || exit 93
+    echo "$PWD" > .git/checkout-marker
+    echo "$PWD" >> "$LOGS/checkouts"
+  fi
+fi
 if echo " $* " | grep -q " write-tree " && [ -n "$GIT_INDEX_FILE" ]; then
 bytes=$(wc -c < "$GIT_INDEX_FILE") || exit 91
 printf '%s\\t%s\\n' "$bytes" "$GIT_INDEX_FILE" >> "$LOGS/index-measurements"
@@ -84,6 +97,16 @@ console.log(JSON.stringify({ok:true}));`);
       env: launchEnv(f), encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
     });
     assertSucceeded(result);
+    const locations = (name: string) => readFileSync(join(f.logs, name), "utf8").trimEnd().split("\n");
+    const seeds = locations("fetches");
+    assert.equal(seeds.length, 1);
+    assert.equal(existsSync(seeds[0]), false);
+    const copies = locations("checkouts");
+    assert.equal(new Set(copies).size, 3);
+    for (const dir of copies) {
+      assert.equal(readFileSync(join(dir, ".git", "checkout-marker"), "utf8"), dir + "\n");
+      assert.equal(existsSync(join(dir, ".git", "objects", "info", "alternates")), false);
+    }
     if (driftAt) {
       assert.equal(launchRecord(worktreeOf(f)).integration, undefined);
       return;
@@ -100,29 +123,24 @@ console.log(JSON.stringify({ok:true}));`);
     assert.ok(hashes.every(item => /^[0-9a-f]{40,64}$/.test(item.tree) && item.ms >= 0));
     assert.ok(indexes.length > 0 && indexes.every(item => item.bytes > 0));
     const retainedIndexBytes = [...new Set(indexes.map(item => item.path))].reduce((n, path) => n + (existsSync(path) ? statSync(path).size : 0), 0);
-    console.log(JSON.stringify({ change, calls: hashes.length, cumulativeMs: hashes.reduce((n, h) => n + h.ms, 0),
+    const { independentDir, branchDir } = JSON.parse(readFileSync(join(receipt.dir, ".git", "original.json"), "utf8"));
+    assert.equal(hashes.filter(h => h.root === independentDir).length, 2);
+    assert.equal(hashes.filter(h => h.root === branchDir).length, 1);
+    const joined = hashes.filter(h => h.root === receipt.dir);
+    const row = { change, calls: hashes.length, cumulativeMs: hashes.reduce((n, h) => n + h.ms, 0),
       temporaryIndexSamples: indexes.length, cumulativeIndexBytes: indexes.reduce((n, h) => n + h.bytes, 0),
       maxIndexBytes: Math.max(0, ...indexes.map(h => h.bytes)), retainedIndexBytes,
       sampledMaxGateBytes: Math.max(0, ...hashes.map(h => h.gateBytes)), lastSampleGateBytes: hashes.at(-1)?.gateBytes,
-      joinedCalls: hashes.filter(h => h.root === receipt.dir).length,
-      joinedMs: hashes.filter(h => h.root === receipt.dir).reduce((n,h)=>n+h.ms,0) }));
+      joinedCalls: joined.length, joinedMs: joined.reduce((n, h) => n + h.ms, 0) };
+    assert.ok(hashes.some(h => h.root === worktreeOf(f)) && joined.length > 0, JSON.stringify(row));
+    assert.ok(Number.isFinite(row.cumulativeMs) && row.cumulativeMs >= 0);
+    assert.ok(Number.isFinite(row.joinedMs) && row.joinedMs >= 0);
+    console.log(JSON.stringify(row));
+    console.log(JSON.stringify({ observationCompleteness: row }));
   });
 }
 
-test("integration measurement observations include exercised original and joined copies for all inputs", () => {
-  const ran = spawnSync(process.execPath, [
-    "test", "--timeout", "300000", import.meta.filename,
-    "--test-name-pattern", "^real integration measures treeHash calls, cumulative time and temporary indexes:",
-  ], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  assert.equal(ran.status, 0, ran.stdout + "\n" + ran.stderr);
-  const observations = (ran.stdout + "\n" + ran.stderr).split("\n")
-    .filter(line => line.startsWith('{"change":'))
-    .map(line => JSON.parse(line) as { change: string; calls: number; joinedCalls: number; cumulativeMs: number; joinedMs: number });
-  assert.deepEqual(observations.map(row => row.change).sort(), ["bulk", "small", "unchanged"]);
-  for (const row of observations) {
-    assert.ok(row.calls > row.joinedCalls && row.joinedCalls > 0, JSON.stringify(row));
-    assert.ok(Number.isFinite(row.cumulativeMs) && row.cumulativeMs >= 0);
-    assert.ok(Number.isFinite(row.joinedMs) && row.joinedMs >= 0);
-    console.log(JSON.stringify({ observationCompleteness: row }));
-  }
+test("integration measurement covers all input sizes", () => {
+  const inputs = scenarios.filter(s => !s.driftAt).map(s => s.change);
+  assert.deepEqual(inputs.toSorted(), ["bulk", "small", "unchanged"]);
 });

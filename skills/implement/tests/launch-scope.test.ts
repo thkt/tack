@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import { type Judgment, type Match, runProof, scanTree } from "../scripts/proof.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
-import { scopeOf } from "../scripts/scope.ts";
+import { scopeOf, splitByScope } from "../scripts/scope.ts";
 import { basisOf, type Finding, treat, type Treated } from "../scripts/treatments.ts";
 import { CLEAN, commitFile, fakeClaude, fakeReviewer, fixture, git, lastReview, prepare, reviewOut, run, SESSION_REPLY, shaped, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
@@ -431,4 +431,17 @@ test("the recheck of an in-scope finding whose proof now passes is fixed with an
     return scopeOf(repo, base, repaired);
   });
   assert.deepEqual([recheck.state, recheck.out_of_scope, asked], ["fixed", [], 0]);
+});
+
+test("merged scope includes both endpoints and overlapping spans in match order", () => {
+  const ranges = Array.from({ length: 64 }, (_, i) => ({ line: i * 5 + 2, end_line: i * 5 + 3 }));
+  const scope = new Map([["a.ts", ranges], ["empty.ts", []]]);
+  const matches = Array.from({ length: 330 }, (_, i) => ({
+    file: "a.ts", text: String(i), line: i + 1, end_line: i + 1 + (i % 7),
+  })).toReversed();
+  for (const file of ["missing.ts", "empty.ts"]) matches.push({ file, text: "", line: 1, end_line: 330 });
+  const inside = (m: Match) => scope.get(m.file)?.some(r => r.line <= m.end_line && r.end_line >= m.line);
+  assert.deepEqual(splitByScope(scope, matches), {
+    in_scope: matches.filter(inside), out_of_scope: matches.filter(m => !inside(m)),
+  });
 });

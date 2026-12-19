@@ -19,8 +19,8 @@ const commonOf = ({ model, effort }: ChildRun): string[] => [
   "-",
 ];
 
-const codexArgv = (run: ChildRun, schemaFile: string | null): string[] => {
-  const sandbox = run.schema === undefined ? WRITES : READS;
+export const codexArgv = (run: ChildRun, schemaFile: string | null): string[] => {
+  const sandbox = run.schema === undefined || run.writeReport ? WRITES : READS;
   const output = schemaFile === null ? [] : ["--output-schema", schemaFile];
   if (run.resume) {
     const subcommand = run.fork ? "fork" : "resume";

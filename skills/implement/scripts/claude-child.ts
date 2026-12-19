@@ -2,7 +2,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { objectOf, parseObject } from "./launch-state.ts";
+import { endGroup } from "./command-group.ts";
+import { errorMessage, objectOf, parseObject } from "./launch-state.ts";
 
 const CHILD_TOOLS = process.env.CLAUDE_RUN_TOOLS || "Read,Write,Edit,MultiEdit,Glob,Grep,LS";
 const CHILD_DENIED = "Agent,Workflow";
@@ -11,6 +12,9 @@ export const GIVE_REPLY =
 
 export interface ChildRun {
   prompt: string;
+  role?: string;
+  side?: "self" | "independent";
+  writeReport?: boolean;
   model: string | undefined;
   effort: string | undefined;
   schema: Record<string, unknown> | undefined;
@@ -36,13 +40,6 @@ export interface ChildOutcome {
 }
 
 const runningChildren = new Set<number>();
-export const endGroup = (pid: number, name: NodeJS.Signals) => {
-  if (!Number.isSafeInteger(pid) || pid <= 1) return;
-  try {
-    process.kill(-pid, name);
-  } catch {
-  }
-};
 export const sessionGroups = (listing: string, roots: Iterable<number>, launcherPid: number): Set<number> => {
   const groups = new Set(roots);
   const pending = new Set(groups);
@@ -94,15 +91,22 @@ const givenSettingsOf = (cwd: string): Record<string, unknown> | string => {
   try {
     text = readFileSync(path, "utf8");
   } catch (err) {
-    return `CLAUDE_RUN_SETTINGS names a file that could not be read: ${(err as Error).message}`;
+    return `CLAUDE_RUN_SETTINGS names a file that could not be read: ${errorMessage(err)}`;
   }
   return parseObject(text) ?? `CLAUDE_RUN_SETTINGS names ${path}, which does not hold a JSON object.`;
 };
 
+function deniedDomainsOf(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.length) return [...GITHUB_HOSTS];
+  const denied = new Set<string>();
+  for (const host of value) if (typeof host === "string") denied.add(host);
+  for (const host of GITHUB_HOSTS) denied.add(host);
+  return [...denied];
+}
+
 const sandboxedSettingsOf = (given: Record<string, unknown>): Record<string, unknown> => {
   const sandbox = objectOf(given.sandbox) ?? {};
   const network = objectOf(sandbox.network) ?? {};
-  const denied = Array.isArray(network.deniedDomains) ? network.deniedDomains.filter((host) => typeof host === "string") : [];
   return {
     ...given,
     sandbox: {
@@ -110,14 +114,12 @@ const sandboxedSettingsOf = (given: Record<string, unknown>): Record<string, unk
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
-      network: { ...network, strictAllowlist: true, deniedDomains: [...new Set(Iterator.concat(denied, GITHUB_HOSTS))] },
+      network: { ...network, strictAllowlist: true, deniedDomains: deniedDomainsOf(network.deniedDomains) },
     },
   };
 };
 
-const claudeArgv = ({ model, effort, schema, resume, fork, tools, evidenceDir, sessionId, everyTurn, cwd }: ChildRun): string[] | string => {
-  const given = givenSettingsOf(cwd);
-  if (typeof given === "string") return given;
+export const claudeArgv = ({ model, effort, schema, resume, fork, tools, evidenceDir, sessionId, everyTurn }: ChildRun, given: Record<string, unknown>): string[] => {
   const format = everyTurn ? ["stream-json", "--verbose"] : ["json"];
   const argv = ["-p", "--model", model ?? "opus", "--output-format", ...format, "--allowedTools", tools ?? CHILD_TOOLS];
   argv.push("--disallowedTools", CHILD_DENIED);
@@ -140,7 +142,8 @@ export const runOnce = (command: string, argv: string[], run: ChildRun, session?
   new Promise((done) => {
     const { prompt, cwd, timeoutMs } = run;
     const startedAt = Date.now();
-    const child = spawn(command, argv, { cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const env = run.role ? { ...process.env, TACK_LAUNCH_ROLE: run.role, TACK_LAUNCH_SIDE: run.side } : process.env;
+    const child = spawn(command, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     const pid = child.pid ?? 0;
     if (pid) runningChildren.add(pid);
     if (pid) run.onStart?.(pid);
@@ -171,7 +174,7 @@ export const runOnce = (command: string, argv: string[], run: ChildRun, session?
         try {
           onSession(id);
         } catch (err) {
-          sessionError = `launch.ts could not write the ${session.noun} ${id} to launch.json: ${(err as Error).message}`;
+          sessionError = `launch.ts could not write the ${session.noun} ${id} to launch.json: ${errorMessage(err)}`;
           if (pid) endSessions([pid], "SIGKILL");
         }
         onSession = undefined;
@@ -192,9 +195,9 @@ export const runOnce = (command: string, argv: string[], run: ChildRun, session?
   });
 
 export const runClaudeOnce = (run: ChildRun): Promise<ChildOutcome> => {
-  const argv = claudeArgv(run);
-  if (typeof argv === "string") {
-    return Promise.resolve({ code: 1, launchFailed: true, stdout: "", stderr: `claude was not started: ${argv}`, timedOut: false, durationMs: 0 });
+  const given = givenSettingsOf(run.cwd);
+  if (typeof given === "string") {
+    return Promise.resolve({ code: 1, launchFailed: true, stdout: "", stderr: `claude was not started: ${given}`, timedOut: false, durationMs: 0 });
   }
-  return runOnce("claude", argv, run);
+  return runOnce("claude", claudeArgv(run, given), run);
 };

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { execFileSync } from "node:child_process";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { nextCaptureNumber } from "../scripts/capture.ts";
 import { addUsage, maxUsage, NO_USAGE, usageSince } from "../scripts/codex-child.ts";
 import { failedCheckOf, passedCheckFor } from "../scripts/check.ts";
@@ -45,12 +45,12 @@ test("review / consecutive matches leave the later line", () => {
   assert.deepEqual(introducedMatches([SAME_TEXT_FIRST], current).map(m => m.line), [5]);
 });
 
-test("review / each base occurrence consumes the earliest remaining match of the same file and text", () => {
+test("review / each base occurrence consumes the earliest remaining match of the same file and text", async () => {
   const lists = listsUpTo(3);
   for (const base of lists) for (const current of lists) checkDifference(base, current);
   const part = fc.constantFrom("", "a", "b", "a\nb", "b\nc", "c", "\0", "日本語");
   const matches = fc.array(fc.record({ file: part, text: part, line: fc.nat() }).map(m => ({ ...m, end_line: m.line })));
-  fc.assert(fc.property(matches, matches, checkDifference), { seed: 144, numRuns: 2000 });
+  await fc.assert(fc.property(matches, matches, checkDifference), { seed: 144, numRuns: 2000 });
 });
 
 const fails = (matches: Match[]): Judgment => ({ verdict: "fails", output: "", matches });
@@ -257,9 +257,9 @@ test("session / the session state and resumable id agree for every combination o
   }
 });
 
-test("check / only the last check can fail the turn or certify the requested tree", () => {
+test("check / only the last check can fail the turn or certify the requested tree", async () => {
   const check = fc.record({ tree: fc.constantFrom("", "a", "b"), outcome: fc.constantFrom("passed", "failed"), exit_code: fc.constantFrom(0, 1, null) });
-  fc.assert(fc.property(fc.array(fc.option(check)), checks => {
+  await fc.assert(fc.property(fc.array(fc.option(check)), checks => {
     const last = checks.at(-1);
     assert.equal(failedCheckOf({ checks }), last?.outcome === "failed" ? last : null);
     for (const tree of ["", "a", "b"]) {
@@ -269,7 +269,7 @@ test("check / only the last check can fail the turn or certify the requested tre
   }), { seed: 145, numRuns: 1000 });
 });
 
-test("usage / usage deltas count each token once even if a later reading drops", () => {
+test("usage / usage deltas count each token once even if a later reading drops", async () => {
   const reading = fc.record({ input_tokens: fc.nat(), cached_input_tokens: fc.nat(), output_tokens: fc.nat() });
   const total = (readings: (typeof NO_USAGE)[]) => {
     let baseline = NO_USAGE;
@@ -289,7 +289,7 @@ test("usage / usage deltas count each token once even if a later reading drops",
     }
     assert.equal(rows.length, 0);
   }
-  fc.assert(fc.property(fc.array(reading), readings => {
+  await fc.assert(fc.property(fc.array(reading), readings => {
     const sum = total(readings);
     for (const key of Object.keys(sum) as (keyof typeof sum)[]) {
       assert.equal(sum[key], Math.max(0, ...readings.map(r => r[key])));
@@ -297,9 +297,9 @@ test("usage / usage deltas count each token once even if a later reading drops",
   }), { seed: 146, numRuns: 1000 });
 });
 
-test("capture / a capture receives a fresh positive safe number across both histories", () => {
+test("capture / a capture receives a fresh positive safe number across both histories", async () => {
   const ids = fc.array(fc.oneof(fc.integer({ min: 1, max: 12 }), fc.constantFrom(null, "1", 0, -1, 1.5, Number.MAX_SAFE_INTEGER, 2 ** 53)));
-  fc.assert(fc.property(ids, ids, (shots, reviews) => {
+  await fc.assert(fc.property(ids, ids, (shots, reviews) => {
     const n = nextCaptureNumber({ captures: shots.map(n => ({ n })), reviews: reviews.map(capture => ({ capture })) });
     assert.ok(Number.isSafeInteger(n) && n > 0);
     assert.ok(!shots.includes(n) && !reviews.includes(n));

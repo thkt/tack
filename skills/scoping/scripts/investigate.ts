@@ -2,7 +2,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { readJson } from "../../_lib/gate_record.ts";
-import { checkDetailsOf, BRANCH_NAME, fetchBase, objectOf, remoteRepository, repositoryInfoOf } from "../../_lib/repository.ts";
+import { readBlobs } from "../../_lib/git-blobs.ts";
+import { checkDetailsFromTree, lockfiles, BRANCH_NAME, fetchBase, objectOf, remoteRepository, repositoryInfoOf } from "../../_lib/repository.ts";
 
 declare const Bun: { YAML: { parse(input: string): unknown } };
 
@@ -20,9 +21,9 @@ function defaultBase() {
   return base;
 }
 
-function triggersOf(base: string, file: string) {
+function triggersOf(content: string) {
   try {
-    const workflow = objectOf(Bun.YAML.parse(git("show", `${base}:${file}`)));
+    const workflow = objectOf(Bun.YAML.parse(content.trimEnd()));
     if (!workflow?.on) return { error: "Missing workflow trigger." };
     const conditions: Record<string, unknown> = {};
     for (const [name, job] of Object.entries(objectOf(workflow.jobs) ?? {})) {
@@ -37,25 +38,45 @@ function triggersOf(base: string, file: string) {
 
 export function check(ref?: string) {
   const base = ref ? git("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`) : defaultBase();
-  const workflows = git("ls-tree", "--full-tree", "-z", "--name-only", base, "--", ".github/workflows/")
-    .split("\0").filter(file => /\.ya?ml$/.test(file));
-  const triggers = Object.fromEntries(workflows.map(file => [file, triggersOf(base, file)]));
-  return { base, workflows, triggers, ...checkDetailsOf(process.cwd(), base) };
+  const listed = git("ls-tree", "--full-tree", "-z", base, "--", ".github/workflows/", "package.json", ...lockfiles);
+  const files = new Map<string, string>();
+  for (const entry of listed.split("\0")) {
+    if (!entry) continue;
+    const tab = entry.indexOf("\t");
+    const [, type, id] = entry.slice(0, tab).split(" ");
+    if (type === "blob") files.set(entry.slice(tab + 1), id);
+  }
+  const workflows = files.entries().filter(([file]) => file.startsWith(".github/workflows/") && /\.ya?ml$/.test(file)).toArray();
+  const manifest = files.get("package.json");
+  const ids = new Set(workflows.map(([, id]) => id));
+  if (manifest) ids.add(manifest);
+  const blobs = readBlobs(process.cwd(), ids);
+  const triggers = Object.fromEntries(workflows.map(([file, id]) => [file, triggersOf(blobs.get(id)!)]));
+  return { base, workflows: workflows.map(([file]) => file), triggers, ...checkDetailsFromTree(files, manifest && blobs.get(manifest)) };
 }
 
-export function trace(path: string, term: string) {
+interface Trace {
+  commit: string | null;
+  added: string[];
+  references: string[];
+  gap?: string;
+  pulls?: { number: unknown; url: unknown; body: unknown; issues?: unknown[]; gap?: string }[];
+}
+
+export function trace(path: string, term: string): Trace {
   const commit = git("--literal-pathspecs", "log", "--follow", "--diff-filter=A", "-1", "--format=%H", "--", path);
   const added = commit ? git("diff-tree", "--root", "--no-commit-id", "--diff-filter=A", "-r", "--name-only", "-z", commit).split("\0").filter(Boolean) : [];
   const grep = ["--literal-pathspecs", "grep", "-I", "--untracked"];
-  const matches = spawnSync("git", [...grep, "-n", "-F", "-e", term, "--"], { encoding: "utf8" });
+  const matches = spawnSync("git", [...grep, "--threads=4", "-n", "-F", "-e", term, "--"], { encoding: "utf8" });
   if (matches.status !== 0 && matches.status !== 1) throw new Error(matches.error?.message || matches.stderr);
   const references = matches.stdout.split("\n").filter(Boolean);
   const facts = { commit: commit || null, added, references };
   let gap: string | undefined;
   if (!references.length) {
-    const sample = spawnSync("git", [...grep, "-h", "-m1", "-e", "[^[:space:]]", "--", path], { encoding: "utf8" });
+    const probe = [...grep, "--threads=1"];
+    const sample = spawnSync("git", [...probe, "-h", "-m1", "-e", "[^[:space:]]", "--", path], { encoding: "utf8" });
     const known = sample.stdout?.trim().slice(0, 120);
-    if (!known || sample.status !== 0 || spawnSync("git", [...grep, "-q", "-F", "-e", known, "--", path]).status !== 0) {
+    if (!known || sample.status !== 0 || spawnSync("git", [...probe, "-q", "-F", "-e", known, "--", path]).status !== 0) {
       gap = "Empty reference search could not be verified against a known match.";
     }
   }

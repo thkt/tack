@@ -1,5 +1,7 @@
 {
   "runner": "bun",
+  "bunWorkers": 7,
+  "testArgs": ["--timings=./test-timings.json"],
   "testGlobs": ["skills/**/*.test.ts", "hooks/**/*.test.ts"],
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
   "dependencies": [

@@ -1,4 +1,4 @@
-import { execute, gateDirOf, preflight, prepare, runLogged, withLock } from "../scripts/launch.ts";
+import { execute, gateDirOf, preflight, prepare, type PrepareCall, runLogged, withLock } from "../scripts/launch.ts";
 import type { Result, WorktreeCall } from "../scripts/launch-state.ts";
 import { implement, review, repair, reread, continueWork, inspect, runRounds } from "../scripts/rounds.ts";
 import { agree, body, publish, publishable, published, ready } from "../scripts/publish.ts";
@@ -9,10 +9,10 @@ const steps = {
   agree, body, publish, publishable, published, ready, capture,
 } satisfies Record<string, (call: WorktreeCall) => Result | Promise<Result>>;
 
-export type PrepareOptions = Partial<Parameters<typeof prepare>[0]>;
-export type WorktreeStep = { action: keyof typeof steps; worktree: string } & Partial<WorktreeCall>;
-export type LaunchStep = WorktreeStep | { action: "preflight"; repo: string }
-  | ({ action: "prepare"; repo: string; issue: number } & PrepareOptions);
+export type PrepareOptions = Partial<PrepareCall>;
+export interface WorktreeStep extends Partial<WorktreeCall> { action: keyof typeof steps; worktree: string }
+interface PrepareStep extends PrepareCall { action: "prepare" }
+export type LaunchStep = WorktreeStep | { action: "preflight"; repo: string } | PrepareStep;
 
 export function exercise(input: LaunchStep) {
   return execute(async () => {

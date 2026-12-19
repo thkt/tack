@@ -104,11 +104,15 @@ test("ignores replacement commits when comparing staged edits with HEAD", t => {
 });
 
 test("checks ignored submodules, hidden edits and files in a deinitialized checkout", t => {
-  const { root, git, write, inspect } = setup(t);
+  const { root, git, write, inspect, run } = setup(t);
   git("-c", "protocol.file.allow=always", "submodule", "add", "-q", root, "nested");
   git("commit", "-qm", "submodule");
   git("config", "submodule.nested.ignore", "all");
   assert.deepEqual(inspect(), []);
+  const trace = join(root, "../trace");
+  assert.deepEqual(run(["tests", "chosen"], 0, root, { GIT_TRACE: trace }).files, ["chosen"]);
+  assert.equal(readFileSync(trace, "utf8").match(/read-tree HEAD/g)?.length, 1);
+  assert.deepEqual(run(["tests", "nested/chosen"]).files, ["nested/chosen"]);
   write("nested/chosen", "edited");
   assert.equal(inspect().find(row => row.path === "nested")?.index, " M");
   git("-C", "nested", "update-index", "--assume-unchanged", "chosen");

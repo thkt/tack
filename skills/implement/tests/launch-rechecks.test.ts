@@ -71,7 +71,7 @@ const CONSOLE_ONE = astGrepProof("console.log(1)");
 const FIXED_CALC = "printf 'export const double = (n: number): number => n * 2;\\n' > calc.ts\n";
 const UNRELATED_EDIT = "echo unrelated >> README.md\n";
 
-type Recheck = { key: string; state: string; current: Record<string, unknown>; reason: string };
+type Recheck = { key: string; state: string; current: Record<string, unknown>; reason: string; out_of_scope?: unknown };
 type Out = { verdict: string; required: Record<string, unknown>[]; rechecks: Recheck[] };
 
 const finding = (quote: string, proof: Record<string, unknown>, condition = "c") => ({
@@ -465,7 +465,7 @@ test("a repair that adds a line above an out-of-scope match records the match at
   const f = proofImplemented();
   firstRound(f, [finding("", SCOPED)]);
   repaired(f, "printf 'export const double = (n: number): number => n + n;\\n' > calc.ts\nprintf 'const z = 0;\\nconsole.log(1);\\n' > a.ts\n");
-  const out = nextRound(f) as Out & { rechecks: (Recheck & { out_of_scope?: unknown })[] };
+  const out = nextRound(f);
   assert.equal(out.rechecks[0].state, "fixed");
   assert.deepEqual(out.rechecks[0].out_of_scope, [{ ...A_MATCH, line: 2, end_line: 2 }]);
   assert.deepEqual(lastReview(f).rechecks, out.rechecks);

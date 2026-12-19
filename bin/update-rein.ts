@@ -13,7 +13,13 @@ function commands(cwd: string) {
 
 type Mutant = { mutatorName: string; replacement: string; status: string };
 
-export function probe(home: string, target: string, sha: string) {
+interface ProbeResult {
+  classification: { all: string[]; quality: string[]; assurance: string[] };
+  selected: string[];
+  mutation: string[][];
+}
+
+export function probe(home: string, target: string, sha: string): ProbeResult {
   const run = commands(home);
   assert.equal(run("git", "rev-parse", ":rein"), sha);
   assert.equal(run("git", "-C", "rein", "rev-parse", "HEAD"), sha);
@@ -76,7 +82,7 @@ function publish(home: string, remote: string, base: string, before: string, aft
   return gh("create", "--draft", "--head", branch, "--base", "main", "--title", title, "--body", body);
 }
 
-function update(after: string, option?: string) {
+function update(after: string, option?: string): void {
   assert(/^[0-9a-f]{40}$/.test(after) && (!option || option === "--draft") && process.argv.length <= 4,
     "bun run update:rein <full SHA> [--draft]");
   const local = commands(process.cwd());

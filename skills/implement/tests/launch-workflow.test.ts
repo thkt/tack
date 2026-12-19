@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { assertSucceeded, fakeReviewer, logLines, rewriteLaunch, shaped, committed, publishedReady, PR_URL, headOf, IMPLEMENTED, ISSUE_REPLY, assertStopped, fakeGh, fakePublishGh, fakeRounds, fixture, refusing, ghCallsOf, launchRecord, originBranchOf, outputOf, run, useLaunchFixture, worktreeOf, withMedia, type Fixture } from "./_launch-fixture.ts";
 
@@ -45,6 +46,26 @@ test("start shows comments before preparation and refuses another repository or 
   assert.equal(existsSync(worktreeOf(f)), false);
   fakeGh(f, { ...ISSUE_REPLY, comments: [{ body: "revised" }] });
   assertStopped(run(f, args(plan)), "confirmation-mismatch");
+  assert.equal(existsSync(worktreeOf(f)), false);
+});
+
+test("agreement reads the Issue once per command and rechecks permission before creating a worktree", () => {
+  const f = fresh();
+  const plan = start(f);
+  const gh = join(f.bin, "gh");
+  const original = readFileSync(gh, "utf8");
+  writeFileSync(gh, `#!/bin/sh
+echo "$1 $2" >> "$LOGS/approval-reads"
+if [ "$1" = repo ]; then
+  if [ -f "$LOGS/checked" ]; then
+    echo '{"nameWithOwner":"owner/repo","viewerPermission":"READ","defaultBranchRef":{"name":"main"}}'
+    exit 0
+  fi
+  touch "$LOGS/checked"
+fi
+${original}`);
+  assertStopped(run(f, args(plan)), "no-permission");
+  assert.deepEqual(logLines(f, "approval-reads"), ["repo view", "issue view", "repo view"]);
   assert.equal(existsSync(worktreeOf(f)), false);
 });
 

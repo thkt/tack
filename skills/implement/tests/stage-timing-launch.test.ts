@@ -185,7 +185,7 @@ exec '${process.execPath}' "$@"
   assertStopped(run(f, ["resume", root]), "verification-technical");
   const directory = gateLocation(root)!.dir;
   const failed = stageTimingOf(directory).stage_timing;
-  const install = failed.history.filter(row => row.stage === "install").at(-1)!;
+  const install = failed.history.findLast(row => row.stage === "install")!;
   assert.equal(install.status, "failed");
   assert.equal(install.variant, "independent");
   assert.ok(install.duration_ms! > 0);

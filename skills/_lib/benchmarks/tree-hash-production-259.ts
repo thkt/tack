@@ -11,7 +11,7 @@ import { mock } from "bun:test";
 import * as gate from "../gate_record.ts";
 import { legacyTreeHash } from "./legacy-tree-hash-259.ts";
 import { createTempDir, removeTempDir } from "../sweep-temp-dirs.ts";
-import { integrationScenario } from "../../implement/tests/_tree-hash-integration.ts";
+import { integrationScenario, legacyInventory } from "../../implement/tests/_tree-hash-integration.ts";
 
 const production = gate.treeHash;
 const execute = spawnSync;
@@ -25,15 +25,16 @@ mock.module("node:child_process", () => ({ ...childModule, spawnSync: (...args: 
   if (active && index) active.bytes = statSync(index, { throwIfNoEntry: false })?.size ?? 0;
   return result;
 } }));
-let implementation = legacyTreeHash;
+let implementation: typeof production = legacyTreeHash;
 let samples: Sample[] = [];
 let trace: (string | null)[] = [];
-function measured(root: string) {
+function measured(root: string, paths?: string[]) {
   const sample = { ms: 0, calls: 0, bytes: 0 };
   active = sample;
   const start = performance.now();
   try {
-    const tree = implementation(root);
+    const tree = implementation(root, paths);
+    if (implementation === legacyTreeHash && tree && paths) legacyInventory(root, tree, paths);
     trace.push(tree);
     return tree;
   } finally {

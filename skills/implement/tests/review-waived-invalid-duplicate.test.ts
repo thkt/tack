@@ -23,7 +23,8 @@ test("an invalid proof for a waived conflicting outcome cannot block the confirm
   const panel = { context: "d", lines: [finding.quote], scope: {}, stages, monitored: [] };
   const source = { ...missing, self: { findings: cases.map((c) => c.finding), treatments: cases.map((c) => c.check) } };
   const r = { ...source, panel, ...project(panel, [], source) };
-  const saved: Record<string, unknown> & { decisions?: unknown[] } = { ...r, panel_seal: sealPanel(".", {}, r) };
+  interface SavedReview extends Record<string, unknown> { decisions?: unknown[] }
+  const saved: SavedReview = { ...r, panel_seal: sealPanel(".", {}, r) };
   for (const [i, judgment] of ["require", "waive"].entries()) {
     const key = cases[i].key,
       reason = "only 2 is agreed",

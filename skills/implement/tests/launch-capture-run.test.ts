@@ -83,14 +83,13 @@ function recordingRounds(f: Fixture, script: Script): void {
   fakeRounds(f, script);
   const rounds = join(f.bin, "claude-rounds");
   renameSync(join(f.bin, "claude"), rounds);
-  writeFileSync(join(f.bin, "claude"), `#!/bin/sh\ncat > "$LOGS/prompt-$$"\nexec '${rounds}' "$@" < "$LOGS/prompt-$$"\n`, { mode: 0o755 });
+  writeFileSync(join(f.bin, "claude"), `#!/bin/sh\ncat > "$LOGS/prompt-$TACK_LAUNCH_ROLE-$$"\nexec '${rounds}' "$@" < "$LOGS/prompt-$TACK_LAUNCH_ROLE-$$"\n`, { mode: 0o755 });
 }
 
 const continuePromptsOf = (f: Fixture): string[] =>
   readdirSync(f.logs)
-    .filter((name) => name.startsWith("prompt-"))
-    .map((name) => readFileSync(join(f.logs, name), "utf8"))
-    .filter((text) => text.includes("judged it not done") || text.includes("CAPTURE_OUTPUT_BEGIN"));
+    .filter((name) => name.startsWith("prompt-continue-"))
+    .map((name) => readFileSync(join(f.logs, name), "utf8"));
 
 test("with a screen change, run implements, captures, and reviews in that order, completes accepted, and the capture step has action, ok, decision, and n", () => {
   const f = capturedFixture(WRITE_PNG);

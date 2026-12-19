@@ -1,13 +1,34 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
-import { joinTests, verify } from "../scripts/verification.ts";
-import { assertSucceeded, assertStopped, commitToBase, fakeRounds, fakeGh, fixture, git, ISSUE_REPLY, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import { comparisonCopies, joinTests, verify } from "../scripts/verification.ts";
+import { assertSucceeded, assertStopped, commitToBase, fakeRounds, fakeGh, fixture, git, ISSUE_REPLY, replayFixture, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
+
+test("verification fetches the base once and isolates each checkout and its Git metadata", () => {
+  const f = fixture();
+  const base = git(f.repo, "rev-parse", "HEAD");
+  const source = join(f.root, "source-link");
+  symlinkSync(f.repo, source);
+  using copies = comparisonCopies(source, f.root, base);
+  const first = copies.checkout();
+  assert.ok(typeof first === "string");
+  unlinkSync(source);
+  writeFileSync(join(first, "extra"), "private");
+  writeFileSync(join(first, ".git", "index"), "damaged");
+  git(first, "remote", "add", "private", f.repo);
+  const second = copies.checkout();
+  assert.ok(typeof second === "string");
+  assert.notEqual(first, second);
+  assert.equal(git(second, "rev-parse", "HEAD"), base);
+  assert.equal(git(second, "status", "--porcelain"), "");
+  assert.equal(git(second, "remote"), "");
+  assert.ok(!existsSync(join(second, "extra")));
+});
 
 const agreement = "同じ合意が連続する期間内で同じ行の新しい反例を3巡数えると停止する。比較元失敗と実行不能は別集計し、成功は除く。初めて検証済みかつ修正可能になった時点で初出巡に計上する。";
 const summary = "連続する3巡に反例があると停止する。";
@@ -17,15 +38,22 @@ import { stops } from "./settling";
 assert.equal(stops(["fails", "fails", "passes", "fails"]), ${stop});
 `;
 
-const setup = (rule = agreement) => {
+const interruptedDraft = (body: string) => {
   const f = fixture();
   commitToBase(f, { "settling.ts": 'export const stops = (rounds: string[]) => rounds.filter(r => r === "fails").length >= 3;\n' });
-  const body = "## 範囲\n\n- " + rule;
   fakeGh(f, { ...ISSUE_REPLY, body });
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
   fakeRounds(f, { verify: [{ exit: 1 }] });
   assertStopped(run(f, (plan.next as { args: string[] }).args), "verification-failed");
-  const root = worktreeOf(f);
+  return f;
+};
+
+const agreedBody = "## 範囲\n\n- " + agreement;
+const replayDraft = replayFixture(() => interruptedDraft(agreedBody));
+
+const setup = (rule?: string) => {
+  const body = rule === undefined ? agreedBody : "## 範囲\n\n- " + rule;
+  const root = worktreeOf(rule === undefined ? replayDraft() : interruptedDraft(body));
   const state = () => {
     const prepared = preparedAt(root);
     assert.ok(prepared);

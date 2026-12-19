@@ -5,6 +5,7 @@ import { PASSED_CHECK } from "../scripts/check.ts";
 import { designCriteria } from "../../_lib/design.ts";
 import {
   PUBLISHED_FIELDS,
+  publicationSchema,
   publicationPrompt,
   captureFailedPrompt,
   checkFailedPrompt,
@@ -15,7 +16,9 @@ import {
   repairPrompt,
   rereadPrompt,
   resumePrompt,
+  reportSchema,
   reportOf,
+  legacyReportOf,
   reviewPrompts,
 } from "../scripts/prompts.ts";
 
@@ -68,45 +71,41 @@ test("implementation and both reviews check the agreed outcome and counterexampl
   }
 });
 
-const REPORT_SECTIONS =
-  "End the reply with two sections, under the exact headings `## What the Issue cannot reach` and `## A better approach`. The first holds what you found that the Issue as written cannot reach. The second holds an approach that serves the Issue's purpose better than the method the Issue names. Before you put an item in either section, ask whether resolving it requires rewriting the Issue's purpose, premise, scope, completion conditions, or method. If it does, write the item: name the part of the Issue it concerns, and what you observed during this work that shows it. Leave out what you only suspect. If it can be decided inside the Issue, it does not belong in these sections; list it with the decisions the Issue does not state. Write anything of this kind only in these two sections, nowhere else in the reply. When a section has no item, write `none` under it. `none` is the usual answer.";
-
-const EARLIER_ITEMS = "Include the items from your earlier turns that still hold.";
-
-test("the implement and resume prompts ask for the two report sections without the earlier-turn sentence", () => {
-  for (const prompt of [promptFor(ISSUE, "o/r", TEXT), resumePrompt(ISSUE, "o/r", TEXT, BASE)]) {
-    assert.ok(prompt.includes(REPORT_SECTIONS), prompt);
-    assert.ok(!prompt.includes(EARLIER_ITEMS), prompt);
+test("implementation reports use three required string fields independently of headings", () => {
+  const report = { outside: "完了", cannot_reach: "該当なし", better_approach: "別案" };
+  assert.deepEqual(reportSchema.required.toSorted(), Object.keys(report).sort());
+  assert.equal(reportSchema.additionalProperties, false);
+  assert.deepEqual(reportOf(report), report);
+  assert.deepEqual(reportOf(JSON.stringify(report)), report);
+  for (const malformed of [null, {}, { ...report, outside: 1 }, { ...report, extra: true }, { ...report, better_approach: null }])
+    assert.equal(reportOf(malformed), null);
+  for (const [name, prompt] of changingPrompts) {
+    assert.ok(!prompt.includes("## What the Issue cannot reach"));
+    assert.equal(prompt.includes("Keep earlier decisions"), !name.startsWith("implement") && name !== "resume", name);
   }
 });
 
-test("the repair, reread, continue, capture, and check prompts ask for the two report sections followed by the earlier-turn sentence", () => {
-  for (const [name, prompt] of changingPrompts.filter(([name]) => !name.startsWith("implement") && name !== "resume")) {
-    assert.ok(prompt.includes(`${REPORT_SECTIONS} ${EARLIER_ITEMS}`), name);
-  }
-});
-
-test("reportOf reads the sections under the last pair of headings and the text before the first heading", () => {
+test("legacyReportOf reads the sections under the last pair of headings and the text before the first heading", () => {
   const none = { cannot_reach: "none", better_approach: "none", outside: "done" };
-  assert.deepEqual(reportOf("done\n\n## What the Issue cannot reach\nnone\n\n## A better approach\nnone"), none);
-  assert.deepEqual(reportOf("done\r\n\r\n  ## What the Issue cannot reach  \r\nnone\r\n## A better approach\t\r\nnone\r\n"), none);
+  assert.deepEqual(legacyReportOf("done\n\n## What the Issue cannot reach\nnone\n\n## A better approach\nnone"), none);
+  assert.deepEqual(legacyReportOf("done\r\n\r\n  ## What the Issue cannot reach  \r\nnone\r\n## A better approach\t\r\nnone\r\n"), none);
   assert.deepEqual(
-    reportOf(
+    legacyReportOf(
       "first\n\n## What the Issue cannot reach\nold limit\n\n## A better approach\nold idea\n\nsecond\n\n## What the Issue cannot reach\nnew limit\n\n## A better approach\nnew idea\n\nlater turn",
     ),
     { cannot_reach: "new limit", better_approach: "new idea\n\nlater turn", outside: "first" },
   );
-  assert.equal(reportOf("## What the Issue cannot reach\na\n\n## A better approach\nb")?.outside, "");
+  assert.equal(legacyReportOf("## What the Issue cannot reach\na\n\n## A better approach\nb")?.outside, "");
 });
 
-test("reportOf returns null when a heading is missing or the headings are in the wrong order", () => {
+test("legacyReportOf returns null when a heading is missing or the headings are in the wrong order", () => {
   for (const reply of [
     "## A better approach\nb\n\n## What the Issue cannot reach\na",
     "done\n\n## What the Issue cannot reach\na",
     "done\n\n## A better approach\nb",
     "done",
   ]) {
-    assert.equal(reportOf(reply), null, reply);
+    assert.equal(legacyReportOf(reply), null, reply);
   }
 });
 
@@ -179,10 +178,11 @@ test("capture setup belongs to the coordinating agent", () => {
 });
 
 
-test("the published fields tell the review which document paths are accepted", () => {
-  const sentence =
-    "`path` is relative to the repository root, written as `git ls-files` prints it, and must be a regular file of this repository in this worktree. A directory, a symlink, a file reached through a symlinked directory, a file git ignores, and a file outside this repository are rejected. List each path once. Name a rejected file you consulted in `assessments.documentation` instead.";
-  assert.ok(PUBLISHED_FIELDS.includes(sentence));
+test("publication defines the document contract in its schema", () => {
+  const documents = publicationSchema.properties.documents.items;
+  assert.deepEqual(documents.required, ["path", "role", "reason"]);
+  assert.deepEqual(documents.properties.role.enum, ["current", "historical", "proposal"]);
+  assert.match(documents.properties.path.description, /git ls-files.*regular/);
   assert.ok(!independent.prompt.includes("must be a regular file in this worktree"));
 });
 

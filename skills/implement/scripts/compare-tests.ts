@@ -1,11 +1,13 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { readBlobs } from "../../_lib/git-blobs.ts";
 import { git } from "../../_lib/gate_record.ts";
 import { runnerOf } from "../../_lib/repository.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
+import { treeChanges } from "./tree-changes.ts";
 import { isProofPath } from "./proof.ts";
 
 declare const Bun: { Transpiler: new (options: { loader: string }) => { scanImports(source: string): { path: string }[] } };
@@ -14,84 +16,86 @@ const home = join(import.meta.dirname, "../../..");
 type Pair = { module: string; independent: string; implementation: string };
 type Mutant = { id: string; status: string; location: unknown; replacement: string; mutatorName: string };
 
-function changedObjects(root: string, base: string, tree: string) {
-  const diff = spawnSync("git", ["diff", "--no-renames", "--diff-filter=AM", "--raw", "--no-abbrev", "-z", base, tree], {
-    cwd: root,
-    maxBuffer: Infinity,
-  });
-  assert(diff.status === 0 && !diff.error, "Cannot list joined changes");
-  const records = new TextDecoder("utf-8", { fatal: true }).decode(diff.stdout).split("\0");
-  assert(records.pop() === "", "Invalid joined changes");
-  const changed = new Map<string, string>();
-  for (let i = 0; i < records.length; i += 2) {
-    const entry = /^:\d{6} \d{6} [0-9a-f]+ ([0-9a-f]+) [AM]$/.exec(records[i]);
-    assert(entry && records[i + 1], "Invalid joined changes");
-    changed.set(records[i + 1], entry[1]);
-  }
-  return changed;
+interface Observation { readonly verdict: string | undefined; readonly status: string }
+type Observations = Map<string, Observation>;
+interface MutationResult extends Omit<Mutant, "status"> {
+  independent: Observation | undefined;
+  implementation: Observation | undefined;
+  combined: Observation | undefined;
+  skipped?: string;
 }
+type Measurement = { skipped: string; mutations?: never } | { mutations: MutationResult[]; skipped?: never };
+interface SkippedPair extends Pair { skipped: string; mutations?: never }
+interface MeasuredPair extends Pair { mutations: MutationResult[]; skipped?: never }
+type Comparison =
+  | { tree: string; comparisons: (MeasuredPair | SkippedPair)[]; skipped?: never }
+  | { tree: string | null; skipped: string; comparisons?: never };
+type ComparisonCache = {
+  selection?: string;
+  singles: Map<string, Observations>;
+  assurance: Set<string>;
+};
+
+const missingLockfile = "Missing supported lockfile";
+const outsideQuality = "Both files must be quality tests";
 
 export function candidates(root: string, base: string, tree: string, paths: string[]) {
-  const changed = changedObjects(root, base, tree);
+  const changed = new Map(treeChanges(root, base, tree, "AM").map(change => [change.path, change.after!]));
+  if (!paths.some(path => changed.has(path))) return [];
+  const independentPaths = new Set(paths);
   const tests = [...changed.keys()].filter(isProofPath);
-  const implementations = tests.filter(path => !paths.includes(path));
-  if (!implementations.length || !paths.some(path => changed.has(path))) return [];
-  const batch = spawnSync("git", ["cat-file", "--batch"], {
-    cwd: root,
-    input: tests.map(path => changed.get(path) + "\n").join(""),
-    maxBuffer: Infinity,
-  });
-  assert(batch.status === 0 && !batch.error, "Cannot read joined tests");
-  const output = batch.stdout;
-  let offset = 0;
-  const imports = new Map(tests.map(path => {
-    const end = output.indexOf(10, offset);
-    assert(end >= offset, "Invalid joined test batch header");
-    const header = /^([0-9a-f]+) blob (\d+)$/.exec(output.toString("ascii", offset, end));
-    assert(header && header[1] === changed.get(path), "Invalid joined test batch object");
-    const size = Number(header[2]);
-    const start = end + 1;
-    assert(Number.isSafeInteger(size) && size >= 0 && size < output.length - start && output[start + size] === 10,
-      "Invalid joined test batch body");
-    const source = output.toString("utf8", start, start + size);
-    offset = start + size + 1;
+  if (tests.every(path => independentPaths.has(path))) return [];
+  const blobs = readBlobs(root, new Set(tests.map(path => changed.get(path)!)));
+  const imports = new Map<string, Set<string>>();
+  const byModule = new Map<string, string[]>();
+  const parsers = new Map<string, InstanceType<typeof Bun.Transpiler>>();
+  for (const path of tests) {
+    const source = blobs.get(changed.get(path)!)!;
     const modules = new Set<string>();
-    const parser = new Bun.Transpiler({ loader: path.endsWith("x") ? "tsx" : "ts" });
+    const parser = parsers.getOrInsertComputed(path.endsWith("x") ? "tsx" : "ts", loader => new Bun.Transpiler({ loader }));
     for (const { path: specifier } of parser.scanImports(source)) {
       if (!specifier.startsWith("./") && !specifier.startsWith("../")) continue;
       const stem = join(dirname(path), specifier);
       const module = [stem, stem + ".ts", stem + ".tsx", stem + ".js", join(stem, "index.ts")].find(file => changed.has(file));
       if (module && !isProofPath(module)) modules.add(module);
     }
-    return [path, modules] as const;
-  }));
-  assert(offset === output.length, "Invalid joined test batch trailing output");
+    if (independentPaths.has(path)) imports.set(path, modules);
+    else for (const module of modules) byModule.getOrInsertComputed(module, () => []).push(path);
+  }
   const pairs: Pair[] = [];
   for (const independent of paths) {
     for (const module of imports.get(independent) ?? []) {
-      for (const implementation of implementations) {
-        if (imports.get(implementation)?.has(module)) pairs.push({ module, independent, implementation });
-      }
+      for (const implementation of byModule.get(module) ?? []) pairs.push({ module, independent, implementation });
     }
   }
   return pairs;
 }
 
-async function measure(root: string, tree: string, pair: Pair, all: string[]) {
+async function measure(root: string, tree: string, pair: Pair, { all, quality }: { all: string[]; quality: string[] }, cache?: ComparisonCache): Promise<Measurement> {
   const { module, independent, implementation } = pair;
+  const file = join(root, ".rein.json");
+  assert(lstatSync(file).isFile(), "Expected regular Rein configuration");
+  const original = readFileSync(file, "utf8");
+  const config = JSON.parse(original);
+  const reusable = config.runner === "bun" && !config.prepare?.length && !config.collect;
+  if (cache && reusable) {
+    const selection = JSON.stringify([original, all]);
+    if (cache.selection !== selection) {
+      cache.selection = selection;
+      cache.singles.clear();
+      cache.assurance = new Set(config.assurance);
+    }
+  }
+  if (!quality.includes(pair.independent) || !quality.includes(pair.implementation)) return { skipped: outsideQuality };
   const api = join(home, "rein/src/index.ts");
   const { verifyMutation }: {
     verifyMutation(this: void, target: { root: string; module: string }): Promise<Record<"survived" | "uncovered", { key: string; childProcess?: boolean }[]>>;
     verifyMutation(this: void, target: { root: string; module: string; key: string }): Promise<{ verdict: string; unobserved?: string }>;
   } = await import(api);
-  const file = join(root, ".rein.json");
-  assert(lstatSync(file).isFile(), "Expected regular Rein configuration");
-  const original = readFileSync(file, "utf8");
-  const config = JSON.parse(original);
   assert(config.mutation !== false, "Mutation testing disabled");
   const source = readFileSync(join(root, module), "utf8");
+  const unchanged = () => git(["diff", "--quiet", "--no-ext-diff", tree, "--"], root) === "";
   const run = async (tests: string[]) => {
-    assert.equal(git(["diff", "--name-only", tree], root), "", "Implementation differs from joined tree");
     const selected = JSON.stringify({ ...config, assurance: all.filter(path => !tests.includes(path)) });
     writeFileSync(file, selected);
     const target = { root, module };
@@ -113,47 +117,62 @@ async function measure(root: string, tree: string, pair: Pair, all: string[]) {
     }
     assert.equal(readFileSync(file, "utf8"), selected, "Rein configuration changed");
     writeFileSync(file, original);
-    assert.equal(git(["diff", "--name-only", tree], root), "", "Implementation changed during verification");
-    return new Map((entry.mutants as Mutant[]).map(({ id, location, replacement, mutatorName, status }) =>
+    const observations = new Map((entry.mutants as Mutant[]).map(({ id, location, replacement, mutatorName, status }) =>
       [JSON.stringify({ id, location, replacement, mutatorName }), { verdict: results.get(id), status }] as const));
+    assert(unchanged(), "Implementation changed during verification");
+    return observations;
   };
-  const a = await run([independent]);
-  const b = await run([implementation]);
+  assert(unchanged(), "Implementation differs from joined tree");
+  const singles = reusable ? cache?.singles : undefined;
+  const keyFor = (path: string) => JSON.stringify([module, path]);
+  const a = singles?.get(keyFor(independent)) ?? await run([independent]);
+  const b = singles?.get(keyFor(implementation)) ?? await run([implementation]);
   const both = await run([independent, implementation]);
-  return [...new Set([...a.keys(), ...b.keys(), ...both.keys()])].map(key => {
+  const keys = new Set(a.keys());
+  for (const key of b.keys()) keys.add(key);
+  for (const key of both.keys()) keys.add(key);
+  const rows = Array.from(keys, key => {
     const observations = { independent: a.get(key), implementation: b.get(key), combined: both.get(key) };
     const skipped = Object.values(observations).some(result => !result?.verdict);
     const mutation: Omit<Mutant, "status"> = JSON.parse(key);
     return { ...mutation, ...observations, ...(skipped ? { skipped: "Missing or unconfirmed verdict" } : {}) };
   });
+  if (singles && rows.every(row => !row.skipped)) {
+    singles.set(keyFor(independent), a);
+    singles.set(keyFor(implementation), b);
+  }
+  return { mutations: rows };
 }
 
-export async function compareTests(root: string, base: string, tree: string | null, paths: string[]) {
+export async function compareTests(root: string, base: string, tree: string | null, paths: string[]): Promise<Comparison> {
   try {
     assert(tree, "Missing joined tree");
     const pairs = candidates(root, base, tree, paths);
     if (!pairs.length) return { tree, skipped: "No separate changed tests directly import the same changed module" };
+    const cache: ComparisonCache | undefined = pairs.length > 1 ? { singles: new Map(), assurance: new Set() } : undefined;
+    const missingLock = cache && !runnerOf(root, tree);
     const comparisons = [];
-    for (const pair of pairs) comparisons.push({ ...pair, ...await comparePair(root, tree, pair) });
+    for (const pair of pairs) {
+      const result = missingLock ? { skipped: missingLockfile } : await comparePair(root, tree, pair, cache);
+      comparisons.push({ ...pair, ...result });
+    }
     return { tree, comparisons };
   } catch (error) {
     return { tree, skipped: String(error) };
   }
 }
 
-async function comparePair(root: string, tree: string, pair: Pair) {
+async function comparePair(root: string, tree: string, pair: Pair, cache?: ComparisonCache): Promise<Measurement> {
+  if (cache?.assurance.has(pair.independent) || cache?.assurance.has(pair.implementation)) return { skipped: outsideQuality };
   const scratch = createTempDir("joined-tests-");
   try {
     assert(git(["clone", "--quiet", "--local", "--no-checkout", root, scratch], root) !== null, "Cannot copy repository");
     assert(git(["read-tree", "--reset", "-u", tree], scratch) !== null, "Cannot materialize joined tree");
     const runner = runnerOf(scratch);
-    assert(runner, "Missing supported lockfile");
+    if (!runner) return { skipped: missingLockfile };
     execFileSync(runner.file, runner.install, { cwd: scratch, timeout: 300000 });
     const { all, quality } = JSON.parse(execFileSync("./bin/rein", ["--repo", scratch, "classification", "--json"], { cwd: home, encoding: "utf8" }));
-    if (![pair.independent, pair.implementation].every(path => quality.includes(path))) {
-      return { skipped: "Both files must be quality tests" };
-    }
-    return { mutations: await measure(scratch, tree, pair, all) };
+    return await measure(scratch, tree, pair, { all, quality }, cache);
   } catch (error) {
     return { skipped: String(error) };
   } finally {

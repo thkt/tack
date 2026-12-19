@@ -1,11 +1,12 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { candidates } from "../scripts/compare-tests.ts";
+import { correctionScope } from "../scripts/verification.ts";
 
 function fixture(run: (root: string, git: (...args: string[]) => string, write: (path: string, source: string) => void) => void) {
   const root = createTempDir("compare-candidates-");
@@ -31,7 +32,7 @@ test("candidate modules and pair order come only from the requested tree, includ
     write("empty.test.ts", "");
     write(independent[0], 'import "../other"; import "./value"; import "../value.ts"; import "../explicit.js";');
     write(independent[1], 'import "./value"; import "./other";');
-    const shared = 'import "./value"; import "./other";';
+    const shared = 'import "./value"; import "./other"; import "./value.ts";';
     const nested = "日本語/copy.test.ts";
     write(nested, shared);
     for (const path of implementation.slice(0, 2)) write(path, shared);
@@ -119,7 +120,7 @@ test("large raw diffs still exit normally without any changed tests", () => {
   });
 });
 
-function intercepted(root: string, tree: string, paths: string[], mode: string, compare = false) {
+function intercepted(root: string, tree: string, paths: string[], mode: string, compare: boolean | "correction" = false) {
   const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
@@ -153,7 +154,10 @@ if (args[0] !== "cat-file") {
 }
 `, { mode: 0o755 });
   const api = join(import.meta.dirname, "../scripts/compare-tests.ts");
-  const script = `import { candidates, compareTests } from ${JSON.stringify(api)};
+  const script = compare === "correction"
+    ? `import { correctionScope } from ${JSON.stringify(join(import.meta.dirname, "../scripts/verification.ts"))};
+console.log(JSON.stringify(correctionScope(${JSON.stringify(root)}, {before:"HEAD",paths:[],findings:[]}, ${JSON.stringify(tree)})));`
+    : `import { candidates, compareTests } from ${JSON.stringify(api)};
 const result = ${compare ? "await compareTests" : "candidates"}(${JSON.stringify(root)}, "HEAD", ${JSON.stringify(tree)}, ${JSON.stringify(paths)});
 console.log(JSON.stringify(result));`;
   const output = execFileSync(process.execPath, ["-e", script], { encoding: "utf8", env: { ...process.env, PATH: bin + ":" + process.env.PATH } });
@@ -191,7 +195,112 @@ for (const mode of ["failure", "missing", "identity", "header", "body", "record"
       const { result, calls } = intercepted(root, git("write-tree"), ["a.test.ts"], mode, true);
       assert.deepEqual(calls.map(args => args[0]), ["diff", "cat-file"]);
       assert.equal(result.comparisons, undefined);
-      assert.match(result.skipped, /Cannot read joined tests|Invalid joined test batch/);
+      assert.match(result.skipped, /Cannot read Git blobs|Invalid Git blob batch/);
     });
   });
 }
+
+test("correction scope reads both trees and rejects deletions, links and directory replacements", () => {
+  fixture((root, git, write) => {
+    const path = "日本語/line\n:one.test.ts";
+    const other = "new file.test.ts";
+    write(path, "original\n");
+    git("add", ".");
+    const before = git("write-tree");
+    const plan = { before, paths: [path], findings: [{ kind: "technical", clause: "", example: "", reason: "", remaining: "" }] };
+    const scope = () => {
+      git("add", "-A");
+      return correctionScope(root, plan, git("write-tree"));
+    };
+    write(path, "original\n追加\n");
+    write(other, "original\n追加\n");
+    git("add", "-A");
+    const tree = git("write-tree");
+    write(path, "working copy differs\n");
+    assert.deepEqual(correctionScope(root, plan, tree), { kept: [other, path] });
+    assert.match(JSON.stringify(scope()), /Invalid correction scope/);
+    unlinkSync(join(root, path));
+    assert.match(JSON.stringify(scope()), /Invalid correction scope/);
+    symlinkSync(other, join(root, path));
+    assert.match(JSON.stringify(scope()), /Invalid correction scope/);
+    unlinkSync(join(root, path));
+    write(path + "/nested.test.ts", "added\n");
+    assert.equal(scope(), "Cannot inspect correction.");
+  });
+});
+
+test("correction scope batches added tests and rejects incomplete batch output", () => {
+  fixture((root, git, write) => {
+    const paths = Array.from({ length: 10 }, (_, i) => i + ".test.ts");
+    for (const path of paths) write(path, path + "\n");
+    git("add", ".");
+    const tree = git("write-tree");
+    const { result, calls } = intercepted(root, tree, [], "ok", "correction");
+    assert.deepEqual(result, { kept: paths });
+    assert.deepEqual(calls.map(args => args[0]), ["diff", "cat-file"]);
+    assert.equal(intercepted(root, tree, [], "body", "correction").result, "Cannot inspect correction.");
+  });
+});
+
+test("multiple pairs without a lockfile retain their skip reasons without cloning", () => {
+  fixture((root, git, write) => {
+    write("value.ts", "export const value = 1;");
+    for (const name of ["a", "b", "c"]) write(name + ".test.ts", 'import "./value";');
+    git("add", ".");
+    const { result, calls } = intercepted(root, git("write-tree"), ["a.test.ts"], "ok", true);
+    assert.deepEqual(calls.map(args => args[0]), ["diff", "cat-file", "ls-tree"]);
+    assert.deepEqual(result.comparisons.map((pair: { implementation: string }) => pair.implementation), ["b.test.ts", "c.test.ts"]);
+    for (const pair of result.comparisons) assert.match(pair.skipped, /Missing supported lockfile/);
+  });
+});
+
+test("only confirmed single-test observations are shared within one comparison", { timeout: 60000 }, () => {
+  fixture((root, git, write) => {
+    write("package.json", '{"name":"example","workspaces":["dep"]}');
+    write("dep/package.json", '{"name":"dep","version":"1.0.0"}');
+    execFileSync(process.execPath, ["install", "--lockfile-only", "--ignore-scripts"], { cwd: root });
+    write("value.ts", "export const value = 1;");
+    const tests = ["a.test.ts", "b.test.ts", "c.test.ts"];
+    for (const path of tests) write(path, 'import "./value";');
+    const api = join(import.meta.dirname, "../../../rein/src/index.ts");
+    const compare = join(import.meta.dirname, "../scripts/compare-tests.ts");
+    const script = `
+import { mock } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { compareTests } from ${JSON.stringify(compare)};
+const calls = [];
+mock.module(${JSON.stringify(api)}, () => ({ async verifyMutation({ root, module }) {
+  const { assurance } = JSON.parse(readFileSync(join(root, ".rein.json"), "utf8"));
+  calls.push(${JSON.stringify(tests)}.filter(path => !assurance.includes(path)).join(","));
+  const dir = join(root, ".rein-records/mutator/report");
+  mkdirSync(dir, { recursive: true });
+  const source = readFileSync(join(root, module), "utf8");
+  if (process.argv[2] === "drift" && calls.length === 2) writeFileSync(join(root, "package.json"), "{}");
+  const status = calls.length === 1 && process.argv[2] === "unknown" ? "Error" : "Killed";
+  const files = { [module]: { source, mutants: [{ id: "one", status }] } };
+  writeFileSync(join(dir, "mutation.json"), JSON.stringify({ files }));
+  return { survived: [], uncovered: [] };
+} }));
+const result = await compareTests(${JSON.stringify(root)}, "HEAD", process.argv[1], ["a.test.ts"]);
+console.log(JSON.stringify({ calls, result }));`;
+    for (const mode of ["confirmed", "unknown", "prepare", "drift"]) {
+      write(".rein.json", JSON.stringify({ runner: "bun", testGlobs: ["*.test.ts"], ...(mode === "prepare" && { prepare: ["true"] }) }));
+      git("add", ".");
+      const { calls, result } = JSON.parse(execFileSync(process.execPath, ["-e", script, git("write-tree"), mode], { encoding: "utf8" }));
+      if (mode === "drift") {
+        assert.match(result.comparisons[0].skipped, /Implementation changed during verification/);
+        assert.deepEqual(calls, ["a.test.ts", "b.test.ts", "a.test.ts", "c.test.ts", "a.test.ts,c.test.ts"]);
+        assert.equal(result.comparisons[1].mutations[0].combined.verdict, "killed");
+        continue;
+      }
+      assert.deepEqual(calls, [
+        "a.test.ts", "b.test.ts", "a.test.ts,b.test.ts",
+        ...(mode === "confirmed" ? [] : ["a.test.ts"]), "c.test.ts", "a.test.ts,c.test.ts",
+      ], JSON.stringify(result));
+      const [first, second] = result.comparisons;
+      assert.equal(!!first.mutations[0].skipped, mode === "unknown");
+      assert.equal(second.mutations[0].independent.verdict, "killed");
+    }
+  });
+});

@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import type { LaunchStep, PrepareOptions, WorktreeStep } from "./_launch-step.ts";
+import { reportSchema } from "../scripts/prompts.ts";
 import { panelContext, sealPanel } from "../scripts/decisions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -92,12 +93,15 @@ export interface Fixture {
 const createdRoots: string[] = [];
 
 const templates = new Map<string, () => Fixture>();
+export interface PlannedFixture extends Fixture { plan: Record<string, unknown> }
+const planned = new Map<string, () => PlannedFixture>();
 
 export function useLaunchFixture(): void {
   setDefaultTimeout(300_000);
   afterAll(() => {
     for (const root of createdRoots.splice(0)) rmSync(root, { recursive: true, force: true });
     templates.clear();
+    planned.clear();
   });
 }
 
@@ -114,6 +118,35 @@ const layoutOf = (root: string): Fixture => ({
   bin: join(root, "bin"),
   logs: join(root, "logs"),
 });
+
+export function replayFixture<T extends Fixture>(build: () => T): () => T {
+  let saved: { fixture: T; backup: string } | undefined;
+  return () => {
+    if (!saved) {
+      const fixture = build();
+      const backup = newRoot();
+      cpSync(fixture.root, backup, { recursive: true, verbatimSymlinks: true });
+      saved = { fixture, backup };
+    } else {
+      rmSync(saved.fixture.root, { recursive: true, force: true });
+      cpSync(saved.backup, saved.fixture.root, { recursive: true, verbatimSymlinks: true });
+    }
+    return { ...saved.fixture };
+  };
+}
+
+export function plannedFixture(f: Fixture): PlannedFixture {
+  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  return { ...f, plan };
+}
+
+export function replayStart(inputs: unknown[], build: () => Fixture): PlannedFixture {
+  const key = JSON.stringify([tmpdir(), ...inputs]);
+  const restore = planned.getOrInsertComputed(key, () => replayFixture(() => plannedFixture(build())));
+  const f = restore();
+  f.plan = structuredClone(f.plan);
+  return f;
+}
 
 function copierOf(template: Fixture): () => Fixture {
   const from = Buffer.from(template.root);
@@ -250,7 +283,7 @@ const shellClaude = (prefix: string) => (f: Fixture, body: string): void => {
 ${call}pwd -P > "$LOGS/${prefix}cwd"
 printf '%s\\n' "$@" > "$LOGS/${prefix}args"
 prompt_file="$LOGS/${prefix}stdin"
-if test -f "$LOGS/improvement-votes"; then case "$*" in *--json-schema*) prompt_file="$prompt_file-$$";; esac; fi
+if test -f "$LOGS/improvement-votes" && test -n "$TACK_LAUNCH_SIDE"; then prompt_file="$prompt_file-$$"; fi
 cat > "$prompt_file"
 ${body}`);
 };
@@ -280,12 +313,18 @@ type Options = Omit<WorktreeStep, "action" | "worktree">;
 export const stepArgs = (args: LaunchStep) => ["-e", `import { exercise } from ${JSON.stringify(join(HERE, "_launch-step.ts"))}; process.exitCode = await exercise(JSON.parse(process.argv[1]));`, JSON.stringify(args)];
 
 export function run(f: Fixture, args: LaunchStep | string[], env: Record<string, string> = {}): SpawnSyncReturns<string> {
-  const cli = Array.isArray(args);
-  return spawnSync(cli ? SCRIPT : process.execPath, cli ? args : stepArgs(args), {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    env: launchEnv(f, env, cli || "repo" in args || ["body", "publish", "publishable", "published", "ready"].includes(args.action)),
-  });
+  const options = { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 } as const;
+  if (!Array.isArray(args)) {
+    const remote = "repo" in args || ["body", "publish", "publishable", "published", "ready"].includes(args.action);
+    return spawnSync(process.execPath, stepArgs(args), { ...options, env: launchEnv(f, env, remote) });
+  }
+  if ((args[0] === "start" || args[0] === "resume") && !existsSync(join(f.bin, "git"))) {
+    const remote = join(f.bin, "remote", "git");
+    return spawnSync("bun", ["--preload", join(HERE, "_remote-preload.ts"), SCRIPT, ...args], {
+      ...options, env: launchEnv(f, { ...env, LAUNCH_TEST_REMOTE_GIT: remote }, false),
+    });
+  }
+  return spawnSync(SCRIPT, args, { ...options, env: launchEnv(f, env) });
 }
 
 export function replaceAfterPreparation(f: Fixture, action: "run" | "body", replacement: Record<string, unknown>): SpawnSyncReturns<string> {
@@ -431,10 +470,10 @@ export const shaped = (session: string, findings: Record<string, unknown>[] = []
 
 export const CLEAN = { self: { reply: shaped("self-1") }, independent: { reply: shaped("ind-1") } };
 
-const bun = /\s/.test(process.execPath) || Buffer.byteLength(process.execPath) > 125 ? "/usr/bin/env bun" : process.execPath;
+export const bunInterpreter = /\s/.test(process.execPath) || Buffer.byteLength(process.execPath) > 125 ? "/usr/bin/env bun" : process.execPath;
 
 function bunCommand(f: Fixture, name: string, script: string): void {
-  executable(f, name, `#!${bun}
+  executable(f, name, `#!${bunInterpreter}
 const fs = require("node:fs");
 const logs = process.env.LOGS;
 const args = process.argv.slice(2);
@@ -442,13 +481,13 @@ ${script}`);
 }
 
 const assessmentScript = (prompt: string, provider: string) => `
-if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
+if (["evaluation", "evaluation-retry"].includes(process.env.TACK_LAUNCH_ROLE)) {
   const { readEvaluation } = require(${JSON.stringify(join(HERE, "_evaluation.ts"))});
   const descriptor = JSON.parse(${prompt}.split("EVALUATION_INPUT\\n").at(-1).split("\\n")[0]);
   const input = readEvaluation(descriptor);
   const { scriptedVotes } = require(${JSON.stringify(join(HERE, "_panel.ts"))});
   const votes = scriptedVotes(input);
-  const side = ${prompt}.includes("You are the self reviewer.") ? "self" : "independent";
+  const side = process.env.TACK_LAUNCH_SIDE;
   if (fs.existsSync(logs + "/improvement-votes")) {
     const choices = JSON.parse(fs.readFileSync(logs + "/improvement-votes", "utf8"));
     for (const [i, report] of input.cases.entries()) {
@@ -471,7 +510,7 @@ if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
       const files = fs.readdirSync(descriptor.dir).map(file => fs.readFileSync(descriptor.dir + "/" + file, "utf8"));
       if (fs.existsSync(checkpoint) || [${prompt}, ...files].some(text => text.includes("private rationale"))) process.exit(5);
     }
-    const correcting = ${prompt}.includes("Your draft failed validation");
+    const correcting = process.env.TACK_LAUNCH_ROLE === "evaluation-retry";
     if (correcting && fs.existsSync(logs + "/correct-once")) {
       const retry = JSON.parse(fs.readFileSync(logs + "/correct-once", "utf8") || "null");
       fs.appendFileSync(logs + "/corrections", side + " " + args[args.indexOf("--resume") + 1] + "\\n");
@@ -500,7 +539,7 @@ if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
 }
 `;
 
-const scriptedClaude = (f: Fixture, script: string) => bunCommand(f, "claude", `const stdin = fs.readFileSync(0, "utf8");\nif (stdin.startsWith("Prepare publication")) {
+const scriptedClaude = (f: Fixture, script: string) => bunCommand(f, "claude", `const stdin = fs.readFileSync(0, "utf8");\nif (process.env.TACK_LAUNCH_ROLE === "body") {
   fs.appendFileSync(logs + "/body-inputs", JSON.stringify(stdin) + "\\n");
   const file = logs + "/body-reply";
   const structured_output = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : ${JSON.stringify(PUBLISHED)};
@@ -513,7 +552,7 @@ export function fakeReviewer(f: Fixture, plan: Record<string, Step>): void {
   writeFileSync(join(f.logs, "plan.json"), JSON.stringify(plan));
   scriptedClaude(f, `
 const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : null;
-const name = resumed === null ? "independent" : args.includes("--fork-session") ? "self" : "again-" + resumed;
+const name = process.env.TACK_LAUNCH_ROLE === "again" ? "again-" + resumed : process.env.TACK_LAUNCH_ROLE;
 fs.appendFileSync(logs + "/calls", name + "\\n");
 fs.writeFileSync(logs + "/" + name + ".json", JSON.stringify({ cwd: process.cwd(), args, stdin }));
 if (name === "self" || name === "independent") {
@@ -578,7 +617,7 @@ export function assertResumedSession(f: Fixture, action: "continue" | "repair" |
   assertStream(args);
   assert.equal(flagValue(args, "--resume"), "s-1");
   assert.ok(!args.includes("--fork-session"));
-  assert.ok(!args.includes("--json-schema"));
+  assert.deepEqual(JSON.parse(flagValue(args, "--json-schema")), reportSchema);
   assert.equal(flagValue(args, "--model"), "opus");
   return args;
 }
@@ -620,7 +659,7 @@ export const rejected = reused("rejected", (): Fixture => {
   return f;
 });
 
-export type Stored = Record<string, unknown> & { reviews: Record<string, unknown>[]; repairs: Record<string, unknown>[] };
+export interface Stored extends Record<string, unknown> { reviews: Record<string, unknown>[]; repairs: Record<string, unknown>[] }
 
 export const EARLIER_KEYS = ["1-self-1", "1-independent-1"];
 
@@ -691,9 +730,11 @@ export const reviewOut = (f: Fixture): ReviewOut => {
   return assertSucceeded(review(f)) as unknown as ReviewOut;
 };
 
-export const lastReview = (f: Fixture): Record<string, unknown> & { required: Record<string, unknown>[] } => {
+interface ReviewRecord extends Record<string, unknown> { required: Record<string, unknown>[] }
+
+export const lastReview = (f: Fixture): ReviewRecord => {
   const reviews = (launchRecord(worktreeOf(f)) as Stored).reviews;
-  return reviews.at(-1) as Record<string, unknown> & { required: Record<string, unknown>[] };
+  return reviews.at(-1) as ReviewRecord;
 };
 
 export const REQUIRED_FIELDS = ["key", "side", "location", "condition", "problem", "action", "reopened", "basis", "quote", "proof", "current", "base"];
@@ -713,20 +754,25 @@ export type Script = Partial<Record<"resolve" | "verify" | "compare" | "implemen
 
 export const CLEAN_REVIEWS = { self: [CLEAN.self], independent: [CLEAN.independent] };
 
-export type RunOut = Record<string, unknown> & {
+export interface StepOutput extends Record<string, unknown> { steps: Record<string, unknown>[] }
+export interface ReviewOutput extends Record<string, unknown> {
+  reviews: Record<string, Record<string, unknown>>;
+  required: Record<string, unknown>[];
+}
+
+export interface RunOut extends StepOutput {
   action: string;
   ok: boolean;
   verdict: string | null;
   required: Record<string, unknown>[];
   report: Record<string, string> | null;
   rounds: number;
-  steps: Record<string, unknown>[];
   provider: string;
   cost_usd: number;
   launch_file: string | null;
   reason?: string;
   detail?: string;
-};
+}
 
 export const runOut = (result: SpawnSyncReturns<string>): RunOut => outputOf(result) as RunOut;
 
@@ -747,7 +793,7 @@ export function fakeRounds(f: Fixture, script: Script): void {
     ...script,
   }));
   scriptedClaude(f, `
-if (stdin.startsWith("Map joined checks")) {
+if (process.env.TACK_LAUNCH_ROLE === "mapping") {
   const data = JSON.parse(stdin.split("\\n").at(-1));
   fs.writeFileSync(logs+"/mapping-input",JSON.stringify(data));
   while (fs.existsSync(logs+"/pause-mapping")) Bun.sleepSync(20);
@@ -769,7 +815,7 @@ if (stdin.startsWith("Map joined checks")) {
   process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({targets, reductionReviews, effective, evidence:"fixture", findings:[]})}));
   process.exit(0);
 }
-if (stdin.startsWith("Resolve test conflict")) {
+if (process.env.TACK_LAUNCH_ROLE === "resolve") {
   const solution = JSON.parse(fs.readFileSync(logs + "/script.json", "utf8")).resolve;
   if (!solution) process.exit(1);
 
@@ -777,18 +823,8 @@ if (stdin.startsWith("Resolve test conflict")) {
   process.exit(0);
 }
 function roleOf() {
-  if (stdin.startsWith("Repair only the listed optional")) return "repair";
-  if (stdin.startsWith("Independent acceptance verification") || stdin.startsWith("Reconsider once")) return "verify";
-  if (stdin.startsWith("Compare independent tests")) return "compare";
-  const resumed = args.includes("--resume");
-  if (args.includes("--json-schema")) {
-    if (!resumed) return "independent";
-    return args.includes("--fork-session") ? "self" : "again";
-  }
-  if (stdin.includes("changed after you last read it")) return "reread";
-  if (stdin.includes("judged it not done") || stdin.includes("CAPTURE_OUTPUT_BEGIN") || stdin.includes("CHECK_OUTPUT_BEGIN")) return "continue";
-  if (stdin.includes("was interrupted")) return "implement";
-  return resumed ? "repair" : "implement";
+  const phase = process.env.TACK_LAUNCH_ROLE;
+  return { draft: "verify", correction: "verify", comparison: "compare", recheck: "compare" }[phase] ?? phase;
 }
 const role = roleOf();
 const log = logs + "/run-calls";
@@ -975,7 +1011,7 @@ export function indexBroken(f: Fixture): void {
   assert.notEqual(status.status, 0, status.stdout);
 }
 
-export type Continued = Record<string, unknown> & { continues: Record<string, unknown>[] };
+export interface Continued extends Record<string, unknown> { continues: Record<string, unknown>[] }
 
 export interface ImplementTurn {
   exit?: number;
@@ -1373,6 +1409,7 @@ export interface PublishGh {
   pr?: { number: number; body: string } | null;
   pulls?: PullsReply[];
   view?: { stdout: string; status?: number };
+  rollup?: { stdout: string; status?: number };
   checks?: { stdout: string; stderr?: string; status?: number };
   failReady?: boolean;
   failCreate?: number[];
@@ -1467,8 +1504,9 @@ if (call === "issue") {
   process.stdout.write(JSON.stringify(pulls));
 } else if (call === "view" || call === "checks") {
   record(null);
-  const reply = plan[call];
-  const value = call === "view"
+  const rollup = call === "view" && flag("--json") === "statusCheckRollup";
+  const reply = rollup ? plan.rollup : plan[call];
+  const value = rollup ? { statusCheckRollup: [] } : call === "view"
     ? { closingIssuesReferences: [{ number: s.issueNumber, repository: { owner: { login: "owner" }, name: "repo" } }] }
     : [{ name: "check", state: "SUCCESS", bucket: "pass" }];
   process.stdout.write(reply?.stdout ?? JSON.stringify(value));

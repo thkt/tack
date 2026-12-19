@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { denyReason } from "../rm-to-trash.ts";
 
 test("rm is denied with a reason that points to trash", () => {
@@ -89,7 +89,7 @@ test("shell -c and eval forms that only mention deletion stay allowed", () => {
   }
 });
 
-test("a shell comment ends at the next newline, including in a script argument", { timeout: 60_000 }, () => {
+test("a shell comment ends at the next newline, including in a script argument", { timeout: 60_000 }, async () => {
   const joinLine = "\\\n";
   for (const command of [`echo ${joinLine}# ; rm x`, "echo hello # ; rm example", "# find . -delete", "true;# eval rm x", "find . # -delete", "bash -c 'echo hello # ; rm x'", "eval 'echo ok # ; rm x'"]) {
     assert.equal(denyReason(command), null, command);
@@ -99,7 +99,7 @@ test("a shell comment ends at the next newline, including in a script argument",
   }
   const prefix = fc.constantFrom("", "echo hi ", "echo x;", "true\n", "echo '#tag' ", "find . ");
   const body = fc.array(fc.constantFrom("'", '"', "#", "\\", "; rm file", "find . -delete", " && ", "$(text)", "\t", "あ"), { maxLength: 10 });
-  fc.assert(fc.property(prefix, body, (head, parts) => {
+  await fc.assert(fc.property(prefix, body, (head, parts) => {
     const line = head + "#" + parts.join("");
     assert.equal(denyReason(line), null);
     assert.match(denyReason(line + "\nrm example") ?? "", /trash <path>/);

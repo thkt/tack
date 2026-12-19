@@ -131,11 +131,17 @@ test("check reads the selected commit even when local scripts or lockfiles diffe
     mkdirSync(join(home, ".github/workflows"), { recursive: true });
     for (const file of ["draft.yaml", "check.yml", "notes.md"]) writeFileSync(join(home, ".github/workflows", file), "");
     writeFileSync(join(home, ".github/workflows/check.yml"), "on:\n  pull_request:\n    branches-ignore: [docs]\njobs:\n  test:\n    if: \"!github.event.pull_request.draft\"\n");
+    writeFileSync(join(home, ".github/workflows/broken.yml"), "on: [");
+    writeFileSync(join(home, ".github/workflows/同名.yaml"), "on: push");
+    writeFileSync(join(home, ".github/workflows/copy.yaml"), "on: push");
     const npm = snapshot();
+    assert.ok(npm.triggers[".github/workflows/broken.yml"].error);
+    assert.deepEqual(npm.triggers[".github/workflows/同名.yaml"], { on: "push", conditions: {} });
+    assert.deepEqual(npm.triggers[".github/workflows/copy.yaml"], npm.triggers[".github/workflows/同名.yaml"]);
     assert.deepEqual(npm.triggers[".github/workflows/check.yml"], {
       on: { pull_request: { "branches-ignore": ["docs"] } }, conditions: { test: "!github.event.pull_request.draft" },
     });
-    assert.deepEqual(npm.workflows, [".github/workflows/check.yml", ".github/workflows/draft.yaml"]);
+    assert.deepEqual(npm.workflows, ["broken.yml", "check.yml", "copy.yaml", "draft.yaml", "同名.yaml"].map(name => ".github/workflows/" + name));
     writeFileSync(join(home, ".github/workflows/local.yml"), "");
     assert.deepEqual(npm.command, ["npm", "run", "check:feedback"]);
     assert.equal(npm.script, "bun test");

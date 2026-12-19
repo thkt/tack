@@ -136,7 +136,7 @@ test("review returns accepted round 1 and appends its record to launch.json when
       },
     },
   });
-  const after = launchRecord(worktreeOf(f)) as Record<string, unknown> & { reviews: Record<string, unknown>[] };
+  const after = launchRecord(worktreeOf(f)) as { reviews: Record<string, unknown>[] };
   const { reviews, ...rest } = after;
   assert.deepEqual(rest, before);
   assert.equal(reviews.length, 1);

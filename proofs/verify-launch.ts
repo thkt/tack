@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 // @ts-expect-error
 // oxlint-disable-next-line no-restricted-imports
 import { mock } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { hold } from "../skills/implement/scripts/holders.ts";
 import * as gate from "../skills/_lib/gate_record.ts";
 import * as state from "../skills/implement/scripts/launch-state.ts";
@@ -129,7 +129,7 @@ const dir = createTempDir("launch-evidence-", tmpdir());
 try {
   if (enabled("holders")) {
     const pids = fc.uniqueArray(fc.integer({ min: 2, max: 99999 }).filter(pid => pid !== process.pid), { minLength: 2, maxLength: 12 });
-    fc.assert(fc.property(pids, ids => {
+    await fc.assert(fc.property(pids, ids => {
       const root = mkdtempSync(join(dir, "order-"));
       const records = join(root, "launch-holders");
       mkdirSync(records);

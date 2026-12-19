@@ -5,7 +5,7 @@ import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
-  assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeGh, fakeProvider, fakeRounds, providerCalls, fixture, IMPLEMENTED,
+  assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeGh, fakeProvider, fakeRounds, providerCalls, replayStart, fixture, IMPLEMENTED,
   ISSUE_REPLY, launchRecord, roundCalls, run, sampleTest, useLaunchFixture, worktreeOf, type Turn,
 } from "./_launch-fixture.ts";
 
@@ -21,10 +21,9 @@ const correction = { session_id: "v2", result: JSON.stringify({ expected: "fixed
 const recheck = { session_id: "c2", result: JSON.stringify({ reason: "resolved", findings: [] }) };
 
 function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
-  const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
+  const f = replayStart(["no-response"], fixture);
   fakeRounds(f, { verify: verifyTurns, compare: compareTurns, implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const { plan } = f;
   const root = worktreeOf(f);
   const roles = () => roundCalls(f).map(call => call.role).filter(role => role !== "implement");
   const start = () => run(f, (plan.next as { args: string[] }).args);
@@ -181,8 +180,7 @@ for (const provider of ["codex", "agy"] as const) for (const stage of ["correcti
     }, `
 const stdin = fs.readFileSync(0, "utf8");
 const prompt = ${provider === "codex" ? "stdin" : "JSON.parse(stdin).message.content"};
-const role = prompt.startsWith("Independent acceptance") ? "draft" : prompt.startsWith("Reconsider") ? "correction" :
-  prompt.startsWith("Compare independent") ? (prompt.includes("Recheck once") ? "recheck" : "comparison") : "implement";
+const role = process.env.TACK_LAUNCH_ROLE;
 `, `
 fs.appendFileSync(log, role + " {}\\n");
 for (const [path, content] of Object.entries(turn.files ?? {})) fs.writeFileSync(path, content);

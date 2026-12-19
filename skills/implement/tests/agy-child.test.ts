@@ -1,9 +1,9 @@
 /// <reference types="node" />
-import { callsFor, checkSessionId, checkSessionCleanup, checkSessionStop, withProvider } from "./_session-fixture.ts";
+import { callsFor, type ChildOverrides, checkSessionId, childRun, checkSessionCleanup, checkSessionStop, withProvider } from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ChildOutcome } from "../scripts/claude-child.ts";
-import { agyConversationLost, agyReplyOf, runAgyOnce } from "../scripts/agy-child.ts";
+import { agyArgv, agyConversationLost, agyReplyOf, runAgyOnce } from "../scripts/agy-child.ts";
 
 checkSessionCleanup();
 
@@ -32,17 +32,25 @@ const REVIEWING_SETTINGS = {
 
 const settingsArgs = (settings: Record<string, unknown>) => ["--settings", JSON.stringify(settings)];
 
-async function callOf(extra: Parameters<typeof invoke>[0]) {
-  const given = (await invoke({ ...extra, model: "gemini-3-pro" })).argv;
+function callOf(extra: ChildOverrides) {
+  const given = agyArgv(childRun({ ...extra, model: "gemini-3-pro" }));
   assert.equal(given[given.indexOf("--model") + 1], "gemini-3-pro");
   assert.ok(!given.includes("--effort"));
-  const both = (await invoke({ ...extra, model: "gemini-3-pro", effort: "high" })).argv;
+  const both = agyArgv(childRun({ ...extra, model: "gemini-3-pro", effort: "high" }));
   const at = both.indexOf("--model");
   assert.deepEqual(both.slice(at, at + 4), ["--model", "gemini-3-pro", "--effort", "high"]);
   assert.equal(both[both.length - 2], "--settings");
   for (const flag of ["--sandbox", "--disable-slash-commands"]) assert.ok(both.includes(flag), flag);
   return invoke(extra);
 }
+
+test("report schemas preserve implementation access on initial and resumed turns", async () => {
+  for (const resume of [undefined, "worker"]) {
+    const call = await invoke({ schema: SCHEMA, writeReport: true, resume });
+    assert.equal(call.argv[call.argv.indexOf("--json-schema") + 1], JSON.stringify(SCHEMA));
+    assert.deepEqual(call.argv.slice(-2), settingsArgs(IMPLEMENTING_SETTINGS));
+  }
+});
 
 test("a new implementing session runs agy with the common flags and the implementing settings, in cwd, with the prompt as one NDJSON user event on stdin", async () => {
   const call = await callOf({});

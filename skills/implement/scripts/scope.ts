@@ -95,7 +95,7 @@ export const scopeOf = async (repo: string, base: string, tree: string, scan = s
   const diff = diffOf(repo, base, tree);
   if (typeof diff !== "string") return diff;
   const changed = changedIn(diff);
-  const sources = changed.keys().filter((path) => FUNCTION_SOURCE.test(path)).toArray();
+  const sources = [...changed.keys()].filter(path => FUNCTION_SOURCE.test(path));
   const scanned = sources.length === 0 ? null : await scan(repo, tree, FUNCTION_RULE, sources);
   if (scanned?.verdict === "unrunnable") {
     return { failed: `ast-grep scan of the functions in ${tree} could not run (${scanned.reason}): ${scanned.output}` };
@@ -114,11 +114,22 @@ export const scopeOf = async (repo: string, base: string, tree: string, scan = s
   return { scope };
 };
 
+function intersectsMergedRanges(ranges: Lines[], match: Match) {
+  let low = 0, high = ranges.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (ranges[mid].end_line < match.line) low = mid + 1;
+    else high = mid;
+  }
+  return low < ranges.length && ranges[low].line <= match.end_line;
+}
+
 export const splitByScope = (scope: Scope, matches: Match[]) => {
   const in_scope: Match[] = [];
   const out_of_scope: Match[] = [];
   for (const match of matches) {
-    if (scope.get(match.file)?.some(({ line, end_line }) => line <= match.end_line && match.line <= end_line)) in_scope.push(match);
+    const ranges = scope.get(match.file);
+    if (ranges && intersectsMergedRanges(ranges, match)) in_scope.push(match);
     else out_of_scope.push(match);
   }
   return { in_scope, out_of_scope };

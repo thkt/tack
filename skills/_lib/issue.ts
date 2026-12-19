@@ -93,7 +93,7 @@ export const quoteValidIn = (body: string, quote: string): boolean => {
   return requirementsOf(body).citable_lines.some((line) => citedTextOf(line) === (isTableLine(line) ? quote.trim() : plain));
 };
 
-export type ViewedIssue = Record<string, unknown> & { title: string; state: string };
+export interface ViewedIssue extends Record<string, unknown> { title: string; state: string }
 
 const issueFields = {
   implementation: "number,title,body,state,url",

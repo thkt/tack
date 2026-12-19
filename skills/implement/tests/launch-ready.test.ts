@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checksOf } from "../scripts/publish.ts";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   BRANCH,
   CLEAN,
@@ -92,7 +92,7 @@ test("ready skips closing issues, checks and switching for a ready PR", () => {
 const checks = (...buckets: string[]) => JSON.stringify(buckets.map(bucket => ({ name: bucket, bucket })));
 
 for (const [stdout, status, stderr, reason] of [
-  ["", 1, "no checks reported on the 'x' branch", "no-checks"],
+  ["", 1, "検査の報告はありません", "no-checks"],
   [checks("pass"), 1, "", "pulls-unreadable"],
   [checks("pending"), 8, "", "checks-pending"],
   [checks("pending", "fail"), 8, "", "checks-failed"],
@@ -102,9 +102,16 @@ for (const [stdout, status, stderr, reason] of [
   });
 }
 
-test("only a nonempty list of passing checks with exit zero can switch a draft", () => {
+test("empty checks require an empty rollup and never rely on the CLI language", () => {
+  const checks = { stdout: "", status: 1, stderr: "no checks reported" };
+  for (const rollup of [{ stdout: "{}" }, { stdout: '{"statusCheckRollup":[{}]}' }, { stdout: '{"statusCheckRollup":[]}', status: 1 }]) {
+    blocked(draft({ checks, rollup }), "pulls-unreadable");
+  }
+});
+
+test("only a nonempty list of passing checks with exit zero can switch a draft", async () => {
   const bucket = fc.constantFrom("pass", "pending", "fail", "cancel", "skipping", "unknown", "");
-  fc.assert(fc.property(fc.array(bucket), fc.constantFrom(0, 1, 8, null), (items, status) => {
+  await fc.assert(fc.property(fc.array(bucket), fc.constantFrom(0, 1, 8, null), (items, status) => {
     const result = checksOf(".", { stdout: checks(...items), status, stderr: "" });
     const expected = !items.length ? "no-checks" : items.some(b => !b || b === "unknown") ? "pulls-unreadable"
       : items.some(b => ["fail", "cancel", "skipping"].includes(b)) ? "checks-failed"

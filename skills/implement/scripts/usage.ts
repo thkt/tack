@@ -18,23 +18,24 @@ const warn = (error: unknown) => process.stderr.write(JSON.stringify({ warning: 
 
 const historyOf = (path: string) => {
   try {
-    return existsSync(path) ? readFileSync(path, "utf8").split("\n") : [];
+    return existsSync(path) ? readFileSync(path, "utf8") : "";
   } catch (error) {
     warn(error);
-    return [];
+    return "";
   }
 };
 
-export const usageOf = (root: string) => {
-  const sessions = new Map<string, number>();
-  let reviewing = false;
-  let total: number | null = null;
+const initialUsage = () => ({ sessions: new Map<string, number>(), reviewing: false, total: null as number | null });
+
+function accumulate(state: ReturnType<typeof initialUsage>, text: string, includeHistory: boolean) {
+  const { sessions } = state;
   const usage_history = [];
-  for (const line of historyOf(fileOf(root))) {
+  for (const line of text.split("\n")) {
+    if (!line) continue;
     const row = parseObject(line);
     if (!row) continue;
     const { provider, action, round, side, session_id, duration_ms, cost_usd } = row;
-    if (action === "review") reviewing = true;
+    if (action === "review") state.reviewing = true;
     let output_tokens = measured(row.output_tokens);
     if (typeof provider === "string" && provider !== "claude" && output_tokens !== null && typeof session_id === "string") {
       const key = `${provider}:${session_id}`;
@@ -42,11 +43,29 @@ export const usageOf = (root: string) => {
       sessions.set(key, Math.max(prior, output_tokens));
       output_tokens = Math.max(0, output_tokens - prior);
     }
-    if (reviewing && output_tokens !== null) total = (total ?? 0) + output_tokens;
-    usage_history.push({ provider, action, round, side, duration_ms, cost_usd, output_tokens });
+    if (state.reviewing && output_tokens !== null) state.total = (state.total ?? 0) + output_tokens;
+    if (includeHistory) usage_history.push({ provider, action, round, side, duration_ms, cost_usd, output_tokens });
   }
-  return { usage_history, review_output_tokens: total };
-};
+  return { usage_history, review_output_tokens: state.total };
+}
+
+export const usageOf = (root: string) => accumulate(initialUsage(), historyOf(fileOf(root)), true);
+
+export function reviewTotalReader() {
+  let previous = "";
+  let state = initialUsage();
+  return (root: string) => {
+    const text = historyOf(fileOf(root));
+    if (text === previous) return state.total;
+    if (!previous.endsWith("\n") || !text.startsWith(previous)) {
+      state = initialUsage();
+      previous = "";
+    }
+    accumulate(state, text.slice(previous.length), false);
+    previous = text;
+    return state.total;
+  };
+}
 
 export const warningOf = (total: number | null) =>
   total !== null && total >= LIMIT ? `警告 初回レビュー以降の出力が暫定目安の ${LIMIT} トークンに達しました（取得分 ${total}）。` : null;

@@ -5,8 +5,8 @@ import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
-import { runInGroup } from "./capture.ts";
-import { msFromEnv, proofTimeoutMs } from "./launch-state.ts";
+import { runInGroup } from "./command-group.ts";
+import { errorMessage, msFromEnv, proofTimeoutMs } from "./launch-state.ts";
 
 export type Proof = { kind: "test"; path: string; content: string } | { kind: "ast-grep"; rule: string };
 
@@ -103,12 +103,22 @@ const xmlText = (value: string) => value.replaceAll("&#10;", "\n").replaceAll("&
   .replaceAll("&quot;", '"').replaceAll("&apos;", "'")
   .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
-export const junitReport = (xml: string, path?: string) => {
-  const entries = Array.from(xml.matchAll(TESTCASE));
+export interface JUnitCase {
+  name: string;
+  suite?: string;
+  assertions?: string;
+  error?: boolean;
+  skipped: boolean;
+  failed: boolean;
+}
+
+export const junitReport = (xml: string, path?: string) => parseCases(Array.from(xml.matchAll(TESTCASE)), path);
+
+function parseCases(entries: RegExpMatchArray[], path?: string) {
   const outside = ([, attributes]: RegExpMatchArray) => attributes.includes(' name="(unhandled error)"') && !attributes.includes(' line="');
   const errors = entries.filter(outside);
   const inFile = (attributes: string) => xmlText(/ file="([^"]*)"/.exec(attributes)?.[1] ?? "") === path;
-  const cases = entries
+  const cases: JUnitCase[] = entries
     .filter(entry => !outside(entry) && (!path || inFile(entry[1])))
     .map(found => ({
       ...(path && { suite: xmlText(/ classname="([^"]*)"/.exec(found[1])?.[1] ?? ""), assertions: / assertions="([0-9]+)"/.exec(found[1])?.[1] }),
@@ -121,11 +131,11 @@ export const junitReport = (xml: string, path?: string) => {
     inFile(attributes) &&
     /<failure type="TypeError" message="[^"]*\bundefined\b/.test(body ?? ""));
   return { cases, unhandled: errors.length > 0, ...(path && { possibleMissingApi }) };
-};
+}
 
 const unrunnable = (reason: UnrunnableReason, output: string): Judgment => ({ verdict: "unrunnable", reason, output });
 
-const assertionFailures = (cases: string[], path: string): AssertionFailure[] => cases.flatMap(body => {
+const assertionFailures = (cases: RegExpMatchArray[], path: string): AssertionFailure[] => cases.flatMap(([body]) => {
   const failure = /<failure type="AssertionError" message="([^"]*)"(?:\s+[\w:-]+="[^"]*")*>([\s\S]*?)<\/failure>/.exec(body);
   if (!failure) return [];
   const decode = (text: string) => text.replaceAll("&#10;", "\n").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
@@ -156,7 +166,7 @@ const judgeTest = async (work: string, root: string, path: string, content: stri
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
   } catch (error) {
-    return unrunnable("path", tailOf((error as Error).message));
+    return unrunnable("path", tailOf(errorMessage(error)));
   }
   const xml = join(work, "junit.xml");
   const timeoutMs = proofTimeoutMs();
@@ -164,15 +174,18 @@ const judgeTest = async (work: string, root: string, path: string, content: stri
   if ("error" in ran) return unrunnable("no-testcase", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
-  const { cases, unhandled } = junitReport(report);
+  const entries = Array.from(report.matchAll(TESTCASE));
+  const { cases, unhandled } = parseCases(entries);
   if (unhandled) return unrunnable(cases.length ? "error" : "no-testcase", ran.output);
   const lcov = join(work, "lcov.info");
   const lines = existsSync(lcov) ? readFileSync(lcov, "utf8").split("\n").filter(line => /^(SF|DA):/.test(line)) : [];
   const coverage = lines.length ? { coverage: lines } : { coverage_reason: "Bun provided no line coverage" };
-  const failures = assertionFailures(report.match(TESTCASE) ?? [], path);
-  const position = failures.length ? { failures } : { failures, failure_reason: "JUnit provided no matching assertion frame" };
   if (cases.some(item => item.error)) return unrunnable("error", ran.output);
-  if (cases.some(item => item.failed)) return { verdict: "fails", output: ran.output, ...position, ...coverage };
+  if (cases.some(item => item.failed)) {
+    const failures = assertionFailures(entries, path);
+    const position = failures.length ? { failures } : { failures, failure_reason: "JUnit provided no matching assertion frame" };
+    return { verdict: "fails", output: ran.output, ...position, ...coverage };
+  }
   if (ran.code === 0 && cases.some(item => !item.skipped)) return { verdict: "passes", output: ran.output, ...coverage };
   return unrunnable("no-testcase", ran.output);
 };
@@ -241,14 +254,14 @@ const judgeInTree = async (repo: string, tree: string, judge: (work: string, roo
   try {
     work = createTempDir("launch-proof-", process.env.LAUNCH_PROOF_DIR || undefined);
   } catch (error) {
-    return unrunnable("expand", tailOf((error as Error).message));
+    return unrunnable("expand", tailOf(errorMessage(error)));
   }
   try {
     const failed = expandTree(repo, tree, work);
     if (failed !== null) return unrunnable("expand", failed);
     return await judge(work, join(work, "tree"));
   } catch (error) {
-    return unrunnable("error", tailOf((error as Error).message));
+    return unrunnable("error", tailOf(errorMessage(error)));
   } finally {
     try {
       removeTempDir(work);

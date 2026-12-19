@@ -19,22 +19,21 @@ test("a correction that deletes a test with an unsupported expectation reaches t
   assertStopped(run(f, (plan.next as { args: string[] }).args), "verification-failed");
   const root = worktreeOf(f);
   const roles: string[] = [];
-  const problem = await verify(preparedAt(root)!, ISSUE_REPLY.body, async (dir, prompt) => {
-    const role = prompt.startsWith("Independent") ? "draft" : prompt.startsWith("Reconsider") ? "correct" : prompt.includes("Recheck once") ? "recheck" : "compare";
+  const problem = await verify(preparedAt(root)!, ISSUE_REPLY.body, async (dir, _prompt, role) => {
     roles.push(role);
     if (role === "draft") {
       writeFileSync(join(dir, "known.test.ts"), passing);
       writeFileSync(join(dir, "extra.test.ts"), passing);
     }
-    if (role === "correct") unlinkSync(join(dir, "extra.test.ts"));
-    const findings = role !== "compare" ? [] : [{
+    if (role === "correction") unlinkSync(join(dir, "extra.test.ts"));
+    const findings = role !== "comparison" ? [] : [{
       kind: "test", targets: [{path:"extra.test.ts", name:"measured", id:editId("extra.test.ts",passing), replacement:null}], clause: "require", example: "extra.test.ts expects an outcome the agreement does not state",
       reason: "unsupported expectation", remaining: "remove it", paths: ["extra.test.ts"],
     }];
-    const result = role === "draft" || role === "correct" ? { expected: "agreed outcome", findings } : { reason: "clause by clause", findings };
+    const result = role === "draft" || role === "correction" ? { expected: "agreed outcome", findings } : { reason: "clause by clause", findings };
     return { session_id: role, result: JSON.stringify(result) };
   });
-  assert.deepEqual(roles, ["draft", "compare", "correct", "recheck"]);
+  assert.deepEqual(roles, ["draft", "comparison", "correction", "recheck"]);
   assert.equal(problem, null);
   const { stored } = preparedAt(root)!;
   assert.equal(pendingVerification(stored), false);

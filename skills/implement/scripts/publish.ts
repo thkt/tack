@@ -12,7 +12,7 @@ import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { PASSED_CHECK, passedCheckFor } from "./check.ts";
 import { captureStateOf } from "./capture.ts";
-import { currentReviewOf, nextOf, generatePublication, publishedUnaccepted, regularFileIn } from "./rounds.ts";
+import { currentReviewOf, nextOf, generatePublication, publishedUnaccepted } from "./rounds.ts";
 
 const parseArray = (text: string): unknown[] | null => {
   try {
@@ -130,12 +130,11 @@ const publishFactsOf = (worktree: string, inspect = false): PublishFacts | Probl
   }
   const state = worktreeStateOf(worktree, stored, launch);
   if (!state.done) return { reason: "not-done", detail: state.detail };
-  const { head } = state;
+  const { head, tree } = state;
   const last = lastPublicationOf(prepared);
   if (last !== null && "reason" in last) return last;
-  const tree = git(["rev-parse", "--verify", "--quiet", `${head}^{tree}`], worktree);
   const reviewed = currentReviewOf(stored)?.tree;
-  if (!tree || tree !== reviewed) {
+  if (tree !== reviewed) {
     const detail = `Commit ${head} in ${worktree} does not match the reviewed tree ${String(reviewed)}. Leave the worktree and history unchanged and ask the user how to proceed.`;
     return { reason: "commit-mismatch", detail };
   }
@@ -234,12 +233,13 @@ const recordedPullOf = (worktree: string, facts: PublishFacts, check: PullCheck)
   return { reason: "body-changed", detail };
 };
 
+const noChecks = (): Problem => ({ reason: "no-checks", next: guide("report", "検査報告がないことを伝え、draft のまま終える。"), detail: "No checks have been reported for this pull request." });
+
 export const checksOf = (worktree: string, result: Pick<SpawnSyncReturns<string>, "stdout" | "stderr" | "error" | "status">): { name: string; bucket: string }[] | Problem => {
-  const none = result.stdout === "" && result.stderr.includes("no checks reported");
-  const rows = none ? [] : parseArray(result.stdout);
+  const rows = parseArray(result.stdout);
   const unreadable = { reason: "pulls-unreadable", next: retryRead, detail: `gh could not read pull request checks: ${outputOf(result)}` };
   if (rows === null) return unreadable;
-  if (rows.length === 0) return { reason: "no-checks", next: guide("report", "検査報告がないことを伝え、draft のまま終える。"), detail: "No checks have been reported for this pull request." };
+  if (rows.length === 0) return noChecks();
   const checks = [];
   for (const row of rows) {
     const check = objectOf(row);
@@ -280,7 +280,13 @@ export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly
   if (refs.length !== 1 || ref?.number !== issue || objectOf(repo?.owner)?.login !== owner || repo?.name !== name) {
     return stop({ reason: "closes-mismatch", detail: `${last.url} must close only ${repository}#${issue}.` });
   }
-  const checks = checksOf(worktree, runQuiet("gh", ["pr", "checks", ...target, "--json", "name,state,bucket"], worktree));
+  const result = runQuiet("gh", ["pr", "checks", ...target, "--json", "name,state,bucket"], worktree);
+  if (!result.error && result.status === 1 && result.stdout === "") {
+    const fallback = runQuiet("gh", ["pr", "view", ...target, "--json", "statusCheckRollup"], worktree);
+    const rollup = fallback.status === 0 && !fallback.error ? parseObject(fallback.stdout)?.statusCheckRollup : null;
+    if (Array.isArray(rollup) && rollup.length === 0) return stop(noChecks());
+  }
+  const checks = checksOf(worktree, result);
   if ("reason" in checks) return stop(checks);
   const body = String(found.pull.body);
   const url = pullUrl(repository, number);
@@ -354,7 +360,7 @@ export const publishable = ({ worktree }: WorktreeCall): Result => {
 const publishedPullOf = (
   worktree: string,
   facts: PublishFacts,
-  sent?: { built: BuiltBody } & ({ phase: "attach"; created: number } | { phase: "record"; created?: number }),
+  sent?: { phase: "attach"; built: BuiltBody; created: number } | { phase: "record"; built: BuiltBody; created?: number },
 ): { pull: Record<string, unknown>; body: string } | Problem => {
   const found = selectedPullOf(worktree, facts, sent?.created);
   if ("reason" in found) return found;
@@ -648,7 +654,7 @@ const publicationFields = (facts: PublishFacts, key: string): BodyFields | null 
   const saved = objectOf(stored.publication_body);
   const output = saved?.key === key ? objectOf(saved.fields)
     : stored.publication_body === undefined ? objectOf(currentReviewOf(stored)?.independent) : null;
-  if (!output || publishedUnaccepted(output, path => regularFileIn(facts.prepared.gate.root, facts.tree, path))) return null;
+  if (!output || publishedUnaccepted(output, facts.prepared.gate.root, facts.tree)) return null;
   return output as unknown as BodyFields;
 };
 
@@ -698,7 +704,7 @@ export const body = async (call: WorktreeCall, inspect = true, generate = true):
     const result = await generatePublication(call, input.evidence, input.capturedText);
     if ("reason" in result) return stop(result);
     if (!result.output) return stop(missingBody(worktree, result.error ?? "Missing publication fields."));
-    const invalid = publishedUnaccepted(result.output, path => regularFileIn(worktree, input.evidence.tree, path));
+    const invalid = publishedUnaccepted(result.output, worktree, input.evidence.tree);
     if (invalid) return stop(missingBody(worktree, invalid));
     const current = publishFactsOf(worktree, inspect);
     if ("reason" in current) return stop(current);

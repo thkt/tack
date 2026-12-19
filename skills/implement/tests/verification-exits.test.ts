@@ -27,8 +27,9 @@ for (const [index, stage] of stages.entries()) for (const fault of faults) {
     const markers = new Set<string>();
     const dirs: string[] = [];
     const counts = [0, 0, 0, 0];
-    const attempt = async () => verify(state(), ISSUE_REPLY.body, async (dir, prompt) => {
-      const n = prompt.startsWith("Independent") ? 0 : prompt.startsWith("Reconsider") ? 2 : prompt.includes("Recheck once") ? 3 : 1;
+    const attempt = async () => verify(state(), ISSUE_REPLY.body, async (dir, _prompt, role) => {
+      const n = ["draft", "comparison", "correction", "recheck"].indexOf(role);
+      assert.notEqual(n, -1);
       counts[n]!++;
       const hit = n === index;
       if (hit) dirs.push(dir);

@@ -27,7 +27,7 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 | `xr` | `use-cli-scout` で X の投稿や記事を読むとき |
 | `recall` | `use-cli-recall` |
 
-`implement` の再発防止ルールの検証には、組み込みの `bun lint` が使える Bun 1.5.0-canary.1（npm 配布名 `bun@1.4.5-canary.20261214.1`）が必要。下の「Rein で検査する」の手順で固定版を `PATH` の先頭に置き、そのシェルから agent を起動する。
+`implement` の再発防止ルールの検証には、組み込みの `bun lint` が使える Bun 1.5.0 が必要。下の「Rein で検査する」の手順で固定版を `PATH` の先頭に置き、そのシェルから agent を起動する。
 
 画面を撮影する場合は tack のルートで `bun install --frozen-lockfile` と `bun run playwright install --only-shell chromium` を実行する。対象 repo には撮影用の依存を入れない。
 
@@ -84,7 +84,7 @@ REIN_FULL=1 bun run check:feedback
 bun run check
 ```
 
-開発と再発防止の lint 検証では、`bun --revision` が `1.5.0-canary.1+174554cc2` を返すことを確認する。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。`bun run check:static` は組み込みの `bun lint --type-aware --max-warnings=0` と TypeScript 7.1.2 の `tsc` で ES2026 のコードを検査する。
+開発と再発防止の lint 検証では、`bun --revision` が `1.5.0+9749a871a` を返すことを確認する。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。`bun lint` で組み込みのリンターを型情報付きで実行し、警告もエラーとして扱う。`bun run check:static` は同じ lint に続けて TypeScript 7.1.2 の `tsc` で型を検査する。
 
 `/implement` の合流と最終検査の工程記録は、`bun skills/implement/scripts/launch.ts resume <worktree> --inspect local` で時間・回数・試行別の成否を表示する。構造化した履歴は summary の `stage_timing` にある。記録形式、再開時の解釈、計測負荷の実測は [工程計測の検証記録](proofs/stage-timing.md) を参照。
 

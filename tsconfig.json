@@ -1,7 +1,5 @@
 {
   "compilerOptions": {
-    "target": "ES2026",
-    "module": "ES2022",
     "verbatimModuleSyntax": true,
     "noUnusedParameters": true,
     "noEmit": true,

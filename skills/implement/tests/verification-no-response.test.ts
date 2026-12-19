@@ -78,6 +78,18 @@ for (const stage of ["correction", "recheck"]) {
     });
   }
 
+  test(stage + " preflight preserves the exchange and completed implementation", () => {
+    const blocked = { session_id: "blocked", result: '{"preflight":"bun-lint"}' };
+    const { start, resume, roles, record, checkTree } = scenario([{ reply: blocked }]);
+    const stop = assertStopped(start(), "check-environment", "resume");
+    assert.match(String(stop.detail), new RegExp(stage + ".*bun-lint"));
+    assert.equal(record().history.attempts, undefined);
+    checkTree(false);
+    assertSucceeded(resume());
+    assert.deepEqual(roles().slice(0, 5), [...before, role, role, ...correcting ? ["compare"] : []]);
+    checkTree(true);
+  });
+
   const valid = correcting ? correction : recheck;
   for (const [fault, turn] of Object.entries<Turn>({
     malformed: { reply: { ...valid, result: "{" } },
@@ -216,3 +228,19 @@ if ("${provider}" === "codex") {
     assert.equal(count(), 3);
   });
 }
+
+test("a restored baseline cannot reopen a submitted recheck or clear unresolved evidence", () => {
+  const blocked = { session_id: "blocked", result: '{"preflight":"baseline"}' };
+  const remaining = [question, gap, { ...question, kind: "technical", example: "assertion failed" }];
+  const final = { ...recheck, result: JSON.stringify({ reason: "still open", findings: remaining }) };
+  const { start, resume, roles } = setup(
+    [{ files: original, reply: draft }, { files: extra, reply: correction }],
+    [{ reply: comparison }, { reply: blocked }, { reply: final }],
+  );
+  assertStopped(start(), "check-environment", "resume");
+  const stop = assertStopped(resume(), "verification-conflict", "ask");
+  assert.deepEqual(JSON.parse(String(stop.detail)).pending, remaining);
+  const completed = roles();
+  assertStopped(resume(), "verification-conflict", "ask");
+  assert.deepEqual(roles(), completed);
+});

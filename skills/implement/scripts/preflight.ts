@@ -1,0 +1,55 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmdirSync } from "node:fs";
+import { join } from "node:path";
+
+const conditions = ["executable", "version", "bun-lint", "bun-check", "baseline", "cache", "feature"];
+
+export const conditionOf = (value: unknown) =>
+  typeof value === "string" && conditions.includes(value) ? value : null;
+
+export const tackCommand = (script: string) => [process.execPath, script].map(path => "'" + path.replaceAll("'", "'\\''") + "'").join(" ");
+
+export const preflight = (implementation: boolean) =>
+  `Before any edits or checks identify only checks required here by the agreement and repo, including underlying scripts. In the exact shell, cwd and environment used for each, run ${tackCommand(import.meta.filename)} with one of these argument lists per prerequisite:
+executable NAME | version BUN_VERSION | bun-lint | bun-check | baseline GIT_REV | cache DIRECTORY.
+Use version with the pinned runtime version or full revision for Bun checks (resolve distribution aliases from project evidence). Check native Bun features separately. For other tools verify required versions and features directly. Only probe a required comparison ref already authorized here, never fetch history or consult other work. Probe the actual cache directory, or its nearest existing parent when the tool creates it. Use the supplied absolute runtime for Tack commands only. Repeat after environment changes. Do not change shared settings or reveal paths, secrets or environment output.
+If blocked, skip only dependent checks. Before submitting work return ONLY ${implementation ? 'the report with outside="preflight:CODE" and both other fields "none"' : '{"preflight":"CODE"}'} using the failed probe code (version for runtime mismatch, bun-lint or bun-check for missing native support) (feature for other missing capabilities). Never use this for test failures, gaps, missing specification evidence or questions. Preserve those in the normal response.\n`;
+
+const output = (command: string, args: string[], cwd?: string) => {
+  const result = spawnSync(command, args, { cwd, encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] });
+  return result.status === 0 ? result.stdout.trim() : "";
+};
+
+function available(kind: string, value: string) {
+  switch (kind) {
+    case "executable": return !!value && !!output("sh", ["-c", 'command -v "$1"', "probe", value]);
+    case "baseline": return !!value && !!output("git", ["rev-parse", "--verify", "--end-of-options", value + "^{commit}"]);
+    case "cache":
+      if (!value) return false;
+      try {
+        rmdirSync(mkdtempSync(join(value, ".tack-")));
+        return true;
+      } catch {
+        return false;
+      }
+    case "version": {
+      const revision = output("bun", ["--revision"]);
+      return !!value && (revision === value || revision.split("+")[0] === value);
+    }
+    case "bun-lint":
+    case "bun-check": {
+      const command = kind.slice(4);
+      const binary = output("bun", ["-e", "console.log(process.execPath)"]);
+      return binary.startsWith("/") && output(binary, [command, "--no-script", "--help"], "/").startsWith("Usage: bun " + command + " ");
+    }
+    default: return false;
+  }
+}
+
+if (import.meta.main) {
+  const [, , kind, value] = process.argv;
+  if (!available(kind, value)) {
+    console.log(conditionOf(kind) ?? "feature");
+    process.exitCode = 1;
+  }
+}

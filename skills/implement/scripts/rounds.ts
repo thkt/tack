@@ -746,7 +746,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       initial_reasons: exchange && stages.length > 1 ? stages[0].votes : undefined,
       confirmations, reconcile_proposals: phase === "reconsider" && stages.length === 1 && needsProposalExchange(stages[0]),
       cases: reports.map(report => ({ ...report, measurement: measurementNotes(report), token: tokenFor(context, phase, report) })) };
-    const votes = {} as Pair;
+    const votes: Pair = { self: [], independent: [] };
     const batch = progress.batches[stages.length] ??= {};
     const pending = [];
     const checks = [];

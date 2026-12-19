@@ -458,6 +458,14 @@ if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
   }
   const answers = logs + "/assessment.json";
   if (fs.existsSync(answers)) {
+    if (input.phase === "initial" && side === "self" && fs.existsSync(logs + "/independent-first")) {
+      const usage = fs.readFileSync(logs + "/independent-first", "utf8");
+      const until = Date.now() + 10000;
+      while (!fs.readFileSync(usage, "utf8").includes('"session_id":"assessment"')) {
+        if (Date.now() > until) process.exit(9);
+        Bun.sleepSync(10);
+      }
+    }
     if (fs.existsSync(logs + "/check-private")) {
       const checkpoint = fs.readFileSync(logs + "/check-private", "utf8");
       const files = fs.readdirSync(descriptor.dir).map(file => fs.readFileSync(descriptor.dir + "/" + file, "utf8"));

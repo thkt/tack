@@ -334,18 +334,29 @@ for (const change of ["answer", "tree"]) {
   });
 }
 
-test("resume only the missing reconsideration and retain the original exchange", () => {
-  const f = scenario({ initial: { independent: unresolved }, reconsider: { self: "failed" } });
-  assertStopped(review(f), "review-failed");
-  writeFileSync(join(f.logs, "assessment.json"), JSON.stringify({
-    initial: { self: "failed", independent: "failed" }, reconsider: { independent: "failed" },
-  }));
-  reviewOut(f);
-  const { stages } = panelOf(f);
-  assert.deepEqual(stages.map(stage => stage.phase), ["initial", "reconsider"]);
-  assert.equal(stages[0].votes.independent[0].priority, "pending");
-  assert.equal(stages[1].votes.independent[0].priority, "required");
-});
+for (const verify of [false, true]) {
+  test("resume reconsideration after independent finishes first, verification=" + verify, () => {
+    const correction = testProof("actual.test.ts", 'test("negative", () => expect(double(-1)).toBe(-2));');
+    const initial = verify ? { self: { correction, valid: false, ...unresolved } } : { independent: unresolved };
+    const finding = verify ? { ...FINDING, ...NEGATIVE_INPUT, quote: "", proof: testProof("old.test.ts", 'test("unrelated", () => expect(1).toBe(1));') } : undefined;
+    const f = scenario({ initial, reconsider: { self: "failed" } }, finding);
+    const gate = dirname(launchPathOf(f));
+    writeFileSync(join(f.logs, "independent-first"), join(gate, "usage.jsonl"));
+    assertStopped(review(f), "review-failed");
+    const { draft } = JSON.parse(readFileSync(join(gate, "evaluation.json"), "utf8"));
+    assert.deepEqual(Object.keys(draft.batches[0]), ["independent", "self"]);
+    assert.deepEqual(Object.keys(draft.batches.at(-1)), ["independent"]);
+    const blocked = { self: "failed", independent: "failed" };
+    writeFileSync(join(f.logs, "assessment.json"), JSON.stringify({
+      initial: blocked, verification: blocked, reconsider: { independent: "failed" },
+    }));
+    reviewOut(f);
+    const { stages } = panelOf(f);
+    assert.deepEqual(stages.map(stage => stage.phase), verify ? ["initial", "verification", "reconsider"] : ["initial", "reconsider"]);
+    assert.equal(stages[0].votes[verify ? "self" : "independent"][0].priority, "pending");
+    assert.equal(stages.at(-1)!.votes.independent[0].priority, "required");
+  });
+}
 
 for (const change of [{ depends_on: ["absent"] }, { duplicate: "absent" }]) {
   test("a correction still checks " + JSON.stringify(change) + " and stops once", () => {

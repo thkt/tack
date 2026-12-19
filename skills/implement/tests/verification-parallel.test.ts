@@ -562,6 +562,9 @@ if (role === "${late}" && index === ${lateIndex}) {
       for (const field of ["base", "agreement_generation", "implement", "verification", "reviews", "invalidated_verification_dirs"]) {
         assert.deepEqual(after[field], approved[field], field);
       }
+      const invalidated = after.invalidated_work as { reason: string; base: string; verification?: { session_id: string }; implement?: { tree: string } }[];
+      assert.ok(invalidated.some(item => item.reason === drift && item.base === previousBase &&
+        (archive ? item.verification?.session_id === "old-check" : item.implement?.tree === priorTree)));
       if (archive) {
         assert.equal(readFileSync(join(archive.dir, ".git", "verification.json"), "utf8"), archive.record);
         assert.equal(JSON.parse(archive.record).base, previousBase);
@@ -576,4 +579,76 @@ if (role === "${late}" && index === ${lateIndex}) {
       assert.equal(readFileSync(join(root, "result.test.ts"), "utf8"), sampleTest("new-check"));
     });
   }
+}
+
+const parallel = "verification-parallel.test.ts";
+const serial = "verification.test.ts";
+const concern = {
+  kind: "coverage", clause: "retain invalidation reasons", example: "late completion hides reason",
+  reason: "inject loss after join and inspect reason", remaining: "measure both files", paths: [parallel, serial],
+};
+const disposition = {
+  id: 0, clause: concern.clause, input: "late completion", expected: "reason survives",
+  evidence: "the base tests check the retained tree", resolution: "the tree assertion covers retention",
+  checks: [{ owner: "mapping", requires: "joined implementation", observation: "detect dropped reason" }],
+};
+const handoff = (routes: unknown, missing = false): Script => ({
+  verify: [
+    { files: { [parallel]: sampleTest("retained"), [serial]: sampleTest("ordered") }, reply: response("v", { expected: "retain", findings: [concern] }) },
+    { files: { [parallel]: sampleTest("retained") + 'test("reason", () => {});\n' }, reply: accepted("v2") },
+  ],
+  compare: [
+    { reply: response("c", { reason: "retention", assessments: routes, findings: missing ? [{ ...concern, paths: [parallel] }] : [] }) },
+    assessment("c2"),
+  ],
+});
+
+for (const waiting of ["implement", "verify"]) {
+  test("joined measurement survives interruption with delayed " + waiting, () => {
+    const { start, root, roles, f } = launch(handoff([disposition]));
+    blockWorker(f, waiting);
+    const path = join(f.bin, "claude");
+    const script = readFileSync(path, "utf8");
+    const supply = (mode: string) => writeFileSync(path, script.replace("JSON.stringify({targets, reductionReviews", () =>
+      'JSON.stringify({probes:data.checks.map(({ticket})=>({ticket:' + (mode === "stale" ? '"old"' : 'ticket') +
+      ',source:' + JSON.stringify('import {test,expect} from "bun:test"; import {existsSync} from "node:fs"; test' + (mode === "skip" ? ".skip" : "") +
+        '("measurement",()=>expect(existsSync("CHANGE.md") && existsSync("verification.test.ts")).toBe(' + (mode === "fail" ? "false" : "true") + '));') + '})),targets, reductionReviews'));
+    assert.notEqual(start().status, 0);
+    assert.ok(existsSync(join(f.logs, "mapping-input")));
+    for (const mode of ["stale", "skip", "fail"]) {
+      supply(mode);
+      assert.notEqual(run(f, ["resume", root]).status, 0);
+      assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
+    }
+    supply("pass");
+    assertSucceeded(run(f, ["resume", root]));
+    assert.deepEqual(roles().sort(), ["compare", "implement", "independent", "self", "verify"]);
+    assert.match(JSON.stringify(launchRecord(root).integration), /detect dropped reason/);
+  });
+}
+
+test("mixed measurement and missing reason require only the designated addition", () => {
+  const { start, root, roles, f } = launch(handoff([{ ...disposition, resolution: undefined, findings: [0] }], true));
+  assert.notEqual(start().status, 0);
+  assert.match(readLog(f, "mapping-input"), /detect dropped reason/);
+  assert.deepEqual(roles().sort(), ["compare", "compare", "implement", "verify", "verify"]);
+  assert.match(JSON.stringify(launchRecord(root).verification), /"phase":"rechecked"/);
+});
+
+test("a joined check cannot substitute for an omitted correction", () => {
+  const script = handoff([{ ...disposition, resolution: undefined, findings: [0] }], true);
+  script.verify![1] = { reply: accepted("v2") };
+  const { start, roles, root } = launch(script);
+  assert.notEqual(start().status, 0);
+  assert.match(JSON.stringify(launchRecord(root).verification), /No new independent case: verification-parallel.test.ts/);
+  assert.deepEqual(roles().sort(), ["compare", "implement", "verify", "verify"]);
+});
+
+for (const routes of [undefined, [{ ...disposition, evidence: "" }], [{ ...disposition, resolution: undefined }]]) {
+  test("a draft gap cannot disappear or be deferred without accounting " + JSON.stringify(routes), () => {
+    const { start, roles, root } = launch(handoff(routes));
+    assert.notEqual(start().status, 0);
+    assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
+    assert.match(JSON.stringify(launchRecord(root).verification), /late completion hides reason/);
+  });
 }

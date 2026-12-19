@@ -667,12 +667,12 @@ theorem late_work_rejected (base agreement verification : Bool) :
     matchingWork base agreement false verification = false := by
   simp [matchingWork]
 
-def joinedOutcome (fresh covered executed passed : Bool) : String :=
-  if !fresh then "stale" else if !covered then "verification" else if !executed then "unexecuted" else if !passed then "repair" else "review"
+def joinedOutcome (fresh covered executed passed confirmed : Bool) : String :=
+  if !fresh then "stale" else if !covered then "verification" else if !executed || !confirmed then "unexecuted" else if !passed then "repair" else "review"
 
-theorem review_iff (fresh covered executed passed : Bool) :
-    joinedOutcome fresh covered executed passed = "review" ↔ fresh ∧ covered ∧ executed ∧ passed := by
-  cases fresh <;> cases covered <;> cases executed <;> cases passed <;> decide
+theorem review_iff (fresh covered executed passed confirmed : Bool) :
+    joinedOutcome fresh covered executed passed confirmed = "review" ↔ fresh ∧ covered ∧ executed ∧ passed ∧ confirmed := by
+  cases fresh <;> cases covered <;> cases executed <;> cases passed <;> cases confirmed <;> decide
 
 def projectCheck (joined passed zero same : Bool) : Bool :=
   !joined && passed && zero && same
@@ -708,8 +708,8 @@ def main (models : List String) : IO Unit := do
     for mask in [:16] do
       IO.println (Verification.projectCheck (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
     IO.println "[joined]"
-    for mask in [:16] do
-      IO.println (Verification.joinedOutcome (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
+    for mask in [:32] do
+      IO.println (Verification.joinedOutcome (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3) (mask.testBit 4))
     IO.println "[missingReply]"
     for mask in [:4] do
       IO.println (Verification.missingReply (mask.testBit 0) (mask.testBit 1))

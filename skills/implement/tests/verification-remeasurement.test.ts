@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { editId, sampleTest, assertStopped, assertSucceeded, commitToBase, IMPLEMENTED, interceptGit, launchRecord, roundCalls, run, useLaunchFixture } from "./_launch-fixture.ts";
-import { setup, verified, finding, draft, comparison, twoCorrections, passing, legacyMatch } from "./_verification.ts";
+import { setup, verified, finding, draft, comparison, resolved, twoCorrections, passing, legacyMatch } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -77,7 +77,7 @@ test("mixed notice retains both assessments and resumes once", () => {
       },
       { reply: draft("v2", "resolved") },
     ],
-    compare: [comparison("c", missing), comparison("c2")],
+    compare: [comparison("c", missing), resolved("c2", "V1", "save")],
   });
   const stop = assertStopped(start(), "verification-non-test", "resume");
   for (const text of [question.example, missing.example, missing.remaining, "product.ts"])
@@ -132,7 +132,7 @@ for (const replace of [true, false]) {
         },
         { files: { "known.test.ts": changed }, reply: draft("v2", "resolved") },
       ],
-      compare: [comparison("c"), comparison("c2")],
+      compare: [comparison("c"), resolved("c2", "ten", "ten is included")],
     });
     if (replace)
       assert.match(

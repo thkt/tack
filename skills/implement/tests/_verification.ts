@@ -67,6 +67,10 @@ export const draft = (session_id: string, expected: string, findings: unknown[] 
   ({ session_id, result: JSON.stringify({ expected, findings }) });
 export const comparison = (session_id: string, ...findings: unknown[]) =>
   ({ reply: { session_id, result: JSON.stringify({ reason: "checked the gap against the assertion", findings }) } });
+export const resolved = (session_id: string, input: string, expected: string) =>
+  ({ reply: { session_id, result: JSON.stringify({ reason: expected, findings: [], assessments: [
+    { id: 0, clause: "same agreement", input, expected, evidence: "checked the corrected assertion", resolution: expected },
+  ] }) } });
 export const summary = finding("summary", "only the agreement must be continuous");
 export const twoCorrections = (first: string, second: string, objections: unknown[] = []) => setup({
   verify: [

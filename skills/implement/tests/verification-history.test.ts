@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeGh, IMPLEMENTED, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
-import { completedVerification, setup, finding, draft, comparison, passing, legacyMatch } from "./_verification.ts";
+import { completedVerification, setup, finding, draft, comparison, resolved, passing, legacyMatch } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -42,7 +42,7 @@ test("a refused draft retains valid evidence and test bytes for a reasoned recov
       { reply: draft("new", "known") },
       { reply: draft("fixed", "ten is included by the inclusive bound") },
     ],
-    compare: [comparison("c"), comparison("again")],
+    compare: [comparison("c"), resolved("again", "ten", "inclusive bound")],
   });
   assertStopped(start(), "verification-conflict");
   assertSucceeded(resume());

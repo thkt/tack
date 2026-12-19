@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { pendingVerification } from "../scripts/verification.ts";
 import { sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeGh, IMPLEMENTED, ISSUE_REPLY, launchRecord, rewriteLaunch, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
-import { completedVerification, setup, verified, finding, draft, comparison, summary, passing } from "./_verification.ts";
+import { completedVerification, setup, verified, finding, draft, comparison, resolved, summary, passing } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -91,7 +91,7 @@ for (const replace of [false, true]) {
         },
         { files: { "known.test.ts": changed }, reply: draft("v2", "both") },
       ],
-      compare: [comparison("c"), comparison("c2")],
+      compare: [comparison("c"), resolved("c2", "two", "both checked")],
     });
     if (replace) assertStopped(start(), "verification-conflict");
     else {

@@ -24,7 +24,7 @@ import { citedTextOf, investigationsOf, requirementsOf } from "../../_lib/issue.
 import { type Finding, findingsOf, proofOf, proofUnaccepted, treat, type Treated } from "./treatments.ts";
 import { type Recheck, recheckAll, recheckOf, rerunByProof, suppressionOf } from "./rechecks.ts";
 import { runProof } from "./proof.ts";
-import { checkAssessment, checkVotes, exchangeNeeded, needsProposalExchange, measurementNotes, revisionOf, tokenFor, type Report, type Stage, type Pair } from "./evidence.ts";
+import { faultWithoutProof, checkAssessment, checkVotes, exchangeNeeded, needsProposalExchange, measurementNotes, revisionOf, tokenFor, type Report, type Stage, type Pair } from "./evidence.ts";
 import { reviewHistory, agreementPeriod, previousMatches, tracked, groupOf, confirmationsOf, waiversOf, panelContext, project, sealPanel, decisionHistory, needsReview, decisionProblem, decisionTarget, effective, findingKey, pendingProblem, reviewRoute } from "./decisions.ts";
 
 const CHILD_TIMEOUT_MS = 3_600_000;
@@ -437,7 +437,7 @@ interface EvaluationDraft {
   reviews: Record<Side, TreatedReview>;
   carried: (Report & { passed?: boolean })[];
   revised?: Report[];
-  batches: Partial<Record<Side, { output: unknown; usage?: unknown; cost_usd?: unknown }>>[];
+  batches: Partial<Record<Side, { output: unknown; resume?: string; usage?: unknown; cost_usd?: unknown }>>[];
   detail?: string;
 }
 
@@ -748,51 +748,63 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       cases: reports.map(report => ({ ...report, measurement: measurementNotes(report), token: tokenFor(context, phase, report) })) };
     const votes: Pair = { self: [], independent: [] };
     const batch = progress.batches[stages.length] ??= {};
-    const pending = [];
-    const checks = [];
-    for (const side of SIDES) {
+    const stage = { phase, cases: reports, votes };
+    const proposals = stages.length === 1 ? stages[0] : undefined;
+    const evaluators = SIDES.map(side => {
       const dir = directories.get(side) ?? createTempDir("launch-evaluation-");
       directories.set(side, dir);
       const prepared = prepareEvaluation(dir, side, context, round, stages.length, { ...input, previous: reviews[side].previous });
-      checks.push(prepared.verify);
       const validate = (output: unknown) => {
         const answers = prepared.answers(output);
-        checkAssessment(side, answers, { phase, cases: reports }, context, lines, waivers, confirmations, stages.length === 1 ? stages[0] : undefined);
-        return answers;
+        checkAssessment(side, answers, stage, context, lines, waivers, confirmations, proposals);
+        votes[side] = answers;
       };
-      if (batch[side]) votes[side] = validate(batch[side].output);
-      else pending.push({ side, dir, prepared, validate });
-    }
+      if (batch[side]) validate(batch[side].output);
+      const prompt = evaluationPrompt(side, prepared.reference);
+      const ask = async (retry?: { error: unknown; resume: string }): Promise<void> => {
+        if (retry) {
+          prepared.verify();
+          const stale = headMoved() ?? treeChanged("evaluation draft") ?? issueChange(launch, worktree);
+          if (stale) throw Error(stale.detail);
+        }
+        const run = { ...common, prompt: retry ? correctionPrompt(retry.error, prompt) : prompt,
+          resume: retry?.resume, schema: evaluationSchema, evidenceDir: dir };
+        const result = replyOf(await runChild(provider, run, launchPath, { action: "review", round, side }));
+        if (typeof result === "string") throw Error(side + ": " + result);
+        if (retry && result.session_id !== retry.resume) throw Error(side + ": evaluation session changed during correction");
+        const resume = !retry && nonEmpty(result.session_id) ? result.session_id : undefined;
+        try {
+          validate(result.structured_output);
+        } catch (error) {
+          if (!resume || nonEmpty(objectOf(result.structured_output)?.read_error)) throw error;
+          return ask({ error, resume });
+        }
+        batch[side] = { output: result.structured_output, resume, ...spentOf(provider, result) };
+      };
+      return { side, ask, verify: prepared.verify };
+    });
+    const pending = evaluators.filter(({ side }) => !batch[side]);
     if (restoring && pending.length) {
       if (pending.length !== 1 || progress.batches.length !== stages.length + 1) throw Error("Inconsistent saved evaluation stage");
       unlinkSync(draftPath);
       restoring = false;
     }
-    const results = await Promise.allSettled(pending.map(async ({ side, dir, prepared, validate }) => {
-      const prompt = evaluationPrompt(side, prepared.reference);
-      const run = { ...common, prompt, schema: evaluationSchema, evidenceDir: dir };
-      const call = async (request: ChildRun) => {
-        const result = replyOf(await runChild(provider, request, launchPath, { action: "review", round, side }));
-        if (typeof result === "string") throw Error(side + ": " + result);
-        return result;
-      };
-      let result = await call(run);
-      try {
-        votes[side] = validate(result.structured_output);
-      } catch (error) {
-        prepared.verify();
-        const stale = headMoved() ?? treeChanged("evaluation draft") ?? issueChange(launch, worktree);
-        if (stale) throw Error(stale.detail);
-        if (!nonEmpty(result.session_id) || nonEmpty(objectOf(result.structured_output)?.read_error)) throw error;
-        const resume = result.session_id;
-        result = await call({ ...run, resume, prompt: correctionPrompt(error, prompt) });
-        if (result.session_id !== resume) throw Error(side + ": evaluation session changed during correction");
-        votes[side] = validate(result.structured_output);
-      }
-      batch[side] = { output: result.structured_output, ...spentOf(provider, result) };
-    }));
+    let results = await Promise.allSettled(pending.map(({ ask }) => ask()));
+    while (results.every(result => result.status === "fulfilled")) {
+      const unsupported = evaluators.flatMap(({ side, ask }) => {
+        const error = faultWithoutProof(side, stage, proposals);
+        return error ? [{ side, ask, error }] : [];
+      });
+      if (!unsupported.length) break;
+      results = await Promise.allSettled(unsupported.map(async ({ side, ask, error }) => {
+        const resume = batch[side]?.resume;
+        delete batch[side];
+        if (!resume) throw Error(error);
+        await ask({ error, resume });
+      }));
+    }
     const failures = results.filter(result => result.status === "rejected");
-    for (const verify of checks) verify();
+    for (const evaluator of evaluators) evaluator.verify();
     for (const side of SIDES) {
       const review = reviews[side];
       const reply = batch[side];
@@ -811,8 +823,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       }
       throw Error(detail);
     }
-    const stage = { phase, cases: reports, votes };
-    checkVotes(stage, context, lines, waivers, confirmations, stages.length === 1 ? stages[0] : undefined);
+    checkVotes(stage, context, lines, waivers, confirmations, proposals);
     stages.push(stage);
     return stage;
   };

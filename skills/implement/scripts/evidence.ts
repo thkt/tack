@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { citedTextOf } from "../../_lib/issue.ts";
 import { nonEmpty, sha256, SIDES, type Side } from "./launch-state.ts";
 import type { Fault, Judgment } from "./proof.ts";
-import type { Finding, ProofField, Treated } from "./treatments.ts";
+import { proofUnaccepted, type Finding, type ProofField, type Treated } from "./treatments.ts";
 import type { Recheck } from "./rechecks.ts";
 
 export interface Report {
@@ -69,7 +69,24 @@ export const tokenFor = (context: string, phase: string, report: Report) =>
   sha256(JSON.stringify([context, phase, report]));
 
 export function checkVotes(stage: Stage, context: string, lines: string[], waivers: Reference[], confirmations: Reference[] = [], proposals?: Stage) {
-  return SIDES.flatMap(side => checkAssessment(side, stage.votes[side], stage, context, lines, waivers, confirmations, proposals));
+  const requests = SIDES.flatMap(side => checkAssessment(side, stage.votes[side], stage, context, lines, waivers, confirmations, proposals));
+  for (const side of SIDES) {
+    const problem = faultWithoutProof(side, stage, proposals);
+    if (problem) throw Error(problem);
+  }
+  return requests;
+}
+
+const canRevise = (phase: Stage["phase"], proposals: Stage | undefined, i: number) =>
+  phase === "initial" || (phase === "reconsider" && proposals && competing(proposals.votes, i));
+
+export function faultWithoutProof(side: Side, stage: Stage, proposals?: Stage) {
+  for (const [i, report] of stage.cases.entries()) {
+    if (report.finding.proof.kind !== "none" || !stage.votes[side][i].fault.path) continue;
+    if (!canRevise(stage.phase, proposals, i)) continue;
+    if (SIDES.every(role => stage.votes[role][i].correction.kind === "none"))
+      return side + " " + report.key + ": a targeted fault requires a proof for this case";
+  }
 }
 
 export function checkAssessment(side: Side, answers: Vote[], { cases, phase }: Pick<Stage, "cases" | "phase">, context: string, lines: string[], waivers: Reference[], confirmations: Reference[], proposals?: Stage) {
@@ -118,8 +135,10 @@ export function checkAssessment(side: Side, answers: Vote[], { cases, phase }: P
     if (vote.duplicate !== "" && !keys.slice(0, i).includes(vote.duplicate)) reject("unknown duplicate");
     if (!Array.isArray(vote.depends_on) || vote.depends_on.some(k => k === key || (!keys.includes(k) && !report.prior_dependencies?.includes(k)))) reject("unknown dependency");
     if (![vote.fault?.path, vote.fault?.before, vote.fault?.after, vote.correction?.kind, vote.correction?.path, vote.correction?.content, vote.correction?.rule].every(v => typeof v === "string")) reject("invalid verification request");
-    if (phase !== "initial" && !(phase === "reconsider" && proposals && competing(proposals.votes, i)) &&
-      (vote.fault.path || vote.correction.kind !== "none")) unexecuted.push([i, vote]);
+    if (canRevise(phase, proposals, i)) {
+      const problem = proofUnaccepted(vote.correction);
+      if (problem) reject("invalid correction: " + problem);
+    } else if (vote.fault.path || vote.correction.kind !== "none") unexecuted.push([i, vote]);
   }
   return unexecuted;
 }

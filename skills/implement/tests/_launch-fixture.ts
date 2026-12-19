@@ -473,9 +473,10 @@ if (${prompt}.includes("\\nEVALUATION_INPUT\\n")) {
     }
     const correcting = ${prompt}.includes("Your draft failed validation");
     if (correcting && fs.existsSync(logs + "/correct-once")) {
-      const retry = fs.readFileSync(logs + "/correct-once", "utf8");
-      if (retry) Object.assign(votes.at(-1), JSON.parse(retry));
+      const retry = JSON.parse(fs.readFileSync(logs + "/correct-once", "utf8") || "null");
       fs.appendFileSync(logs + "/corrections", side + " " + args[args.indexOf("--resume") + 1] + "\\n");
+      if (retry === "failed") process.exit(3);
+      if (retry) Object.assign(votes.at(-1), retry);
     }
     const change = correcting && fs.existsSync(logs + "/correct-once") ? null : JSON.parse(fs.readFileSync(answers, "utf8"))[input.phase]?.[side];
     if (change === "failed") process.exit(3);

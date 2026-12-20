@@ -241,8 +241,9 @@ for (const mode of ["error", "assertion", "unexplained", "explained"]) {
       verify: [{ files: { [limitPath]: ordinaryLimit }, reply: verified },
         { files: { [limitPath]: ordinaryLimit + first + '\ntest("added",()=>expect(1).toBe(1));' }, reply: draft("v2", "limit") }],
       compare: [limitCoverage, { reply: { session_id: "c2", result: JSON.stringify({
-        reason: "base lacks limit", assessments: assessments(), findings: [],
-        outsideEvidence: mode === "unexplained" ? [] : limitEvidence(limitPath).slice(0, 1),
+        reason: "base lacks limit", assessments: assessments(),
+        findings: mode === "error" ? [finding("technical", "broken fixture is unrelated to limit", [limitPath])] : [],
+        outsideEvidence: mode === "unexplained" || mode === "error" ? [] : limitEvidence(limitPath).slice(0, 1),
       }) } }],
       implement: [{ ...IMPLEMENTED, files: { "value.ts": "export const allowed=()=>true; export const limit=()=>10;" } }],
     }, true, "Allow ten and add a limit function returning 10.");
@@ -252,7 +253,7 @@ for (const mode of ["error", "assertion", "unexplained", "explained"]) {
     const result = resume();
     if (mode === "explained") { assertSucceeded(result); return; }
     const stop = assertStopped(result, "verification-technical");
-    assert.match(String(stop.detail), mode === "error" ? /Earlier execution failed/ :
+    assert.match(String(stop.detail), mode === "error" ? /broken fixture is unrelated to limit/ :
       mode === "assertion" ? /Unexplained earlier assertion/ : /Unexplained outside error: limit.test.ts#1.1/);
     assert.ok(!roles().includes("self"));
   });

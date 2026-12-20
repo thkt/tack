@@ -258,3 +258,47 @@ test("interruption just after applying the resolution does not apply it twice", 
   assertSucceeded(resume());
   assert.equal(read(path), merged);
 });
+
+for (const mode of ["module", "superclass", "typo", "dependency", "unexplained", "reused", "still missing"]) {
+  test("zero cases before integration: " + mode, () => {
+    const path = "limit.test.ts";
+    const superclass = mode === "superclass";
+    const specifier = mode === "typo" ? "./limti" : mode === "dependency" ? "missing-package" : "./limit";
+    const source = superclass ?
+      'import {test,expect} from "bun:test"; import * as v from "./value"; class X extends v.Limit {} test("limit",()=>expect(new X().max).toBe(10));' :
+      boundary.replace("./value", specifier);
+    const clause = superclass ? "Add Limit with max 10 to value.ts" : "Create limit.ts exporting limit equal to 10";
+    const invalid = mode === "typo" || mode === "dependency";
+    const evidence = [1, 2].map(attempt => ({
+      id: path + "#" + (mode === "reused" ? 1 : attempt) + ".1", clause,
+      baseApi: superclass ? "value.ts only exports allowed" : "limit.ts is absent on base",
+      site: superclass ? "class X extends v.Limit requires the missing constructor" : "import {limit} from ./limit cannot resolve the required new file",
+    }));
+    const { start, resume, worktree, roles } = setup({
+      verify: [{ files: { [path]: "wrong" }, reply: verified }, {
+        files: { [path]: source }, reply: { session_id: "v2", result: JSON.stringify({ expected: "limit is ten", findings: [] }) },
+      }],
+      compare: [comparison("c", finding("test", "limit", [path])), { reply: { session_id: "c2", result: JSON.stringify({
+        reason: invalid ? "wrong import" : clause, assessments: assessments(),
+        findings: invalid ? [finding("technical", "unexpected import " + specifier, [path])] : [],
+        outsideEvidence: invalid ? [] : mode === "unexplained" ? evidence.slice(1) : evidence,
+      }) } }],
+      implement: [{ ...IMPLEMENTED, files: superclass ? { "value.ts": limitSource + "export class Limit { max = 10 }" } :
+        { [mode === "still missing" ? "other.ts" : "limit.ts"]: "export const limit = 10;" } }],
+    }, true, clause);
+    const first = assertStopped(start(), "verification-technical");
+    assert.match(String(first.detail), superclass ? /superclass is not a constructor/ : /Cannot find (module|package)/);
+    const result = resume();
+    if (superclass || mode === "module") {
+      assertSucceeded(result);
+      const { files } = launchRecord(worktree).integration as { files: { path: string; cases: { name: string; assertions: string }[] }[] };
+      const cases = files.find(file => file.path === path)?.cases;
+      assert.deepEqual(cases?.map(item => [item.name, item.assertions]), [["limit", "1"]]);
+      return;
+    }
+    const stopped = assertStopped(result, "verification-technical");
+    assert.match(String(stopped.detail), invalid ? /unexpected import/ : mode === "reused" ? /duplicate outside error/ :
+      mode === "unexplained" ? /Unexplained outside error: limit.test.ts#1.1/ : /Missing, duplicate or unexecuted/);
+    assert.ok(!roles().includes("self"));
+  });
+}

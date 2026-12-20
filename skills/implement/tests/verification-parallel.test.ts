@@ -599,7 +599,9 @@ const handoff = (routes: unknown, missing = false): Script => ({
   ],
   compare: [
     { reply: response("c", { reason: "retention", assessments: routes, findings: missing ? [{ ...concern, paths: [parallel] }] : [] }) },
-    assessment("c2"),
+    { reply: response("c2", { reason: "reason now asserted", findings: [], assessments: [
+      { ...disposition, checks: undefined, resolution: "the appended case checks the reason" },
+    ] }) },
   ],
 });
 
@@ -748,3 +750,59 @@ test("environment recovery retains the draft concern and joined check across bot
   assert.equal((launchRecord(root).integration as { measurements: { passed: boolean }[] }).measurements[0].passed, true);
   assert.deepEqual(roles().sort(), ["compare", "compare", "compare", "implement", "independent", "self", "verify", "verify", "verify"]);
 });
+
+for (const defect of ["implementation", "probe"]) {
+  test("a thrown exception before the first assertion reaches " + defect + " correction once", () => {
+    const implementation = (body: string) => ({ ...IMPLEMENTED, files: { "value.ts": "export function limit() {" + body + "}" } });
+    const good = implementation("return 10;");
+    const { f, root, start, roles } = launch({
+      ...handoff([disposition]), implement: [defect === "implementation" ? implementation('throw Error("bug");') : good],
+      continue: [good],
+    });
+    const source = limitProbe.replace("expect(limit)", "expect(limit())");
+    supplyMeasurement(f, defect === "implementation" ? source : source.replace("limit()", "limit.missing()"));
+    writeFileSync(join(f.logs, "judgment"), JSON.stringify({
+      verdict: defect, evidence: defect === "implementation" ? "limit throws instead of returning ten" : "call limit directly",
+      ...(defect === "probe" && { source }),
+    }));
+    assertSucceeded(start());
+    const failure = JSON.parse(readLog(f, "judgments"));
+    assert.equal(failure.cases[0].assertions, "0");
+    assert.equal(failure.cases[0].failed, true);
+    const final = (launchRecord(root).integration as { measurements: { passed: boolean; ticket: string }[] }).measurements[0];
+    assert.equal(final.passed, true);
+    assert.equal(final.ticket !== failure.ticket, defect === "implementation");
+    assert.deepEqual(roles().sort(), ["compare", ...defect === "implementation" ? ["continue"] : [], "implement", "independent", "self", "verify"]);
+  });
+}
+
+for (const mode of ["omitted", "unmapped", "empty evidence", "partial", "remaining", "resolved"]) {
+  test("recheck accounts for open technical findings after initial assessments: " + mode, () => {
+    const item = { ...concern, kind: "technical" };
+    const { checks: _, ...resolved } = disposition;
+    const findings = mode === "partial" ? [item, { ...item, remaining: "inspect the archive" }] : [item];
+    const script = handoff([]);
+    script.verify![0].reply = response("v", { expected: "retain", findings: [concern, item] });
+    script.verify![1] = { reply: accepted("v2") };
+    script.compare = [
+      { reply: response("c", { reason: "archive pending", findings, assessments: [
+        resolved, { ...resolved, id: 1, resolution: undefined, findings: findings.map((_, index) => index) },
+      ] }) },
+      { reply: response("c2", { reason: "ok", findings: mode === "remaining" || mode === "unmapped" ? [item] : [],
+        assessments: mode === "omitted" || mode === "unmapped" ? undefined : mode === "remaining" ? [{ ...resolved, resolution: undefined, findings: [0] }] :
+          [{ ...resolved, evidence: mode === "empty evidence" ? "" : "the existing archive test checks the saved reason" }],
+      }) },
+    ];
+    const { start, f, root, roles } = launch(script);
+    const result = start();
+    if (mode === "resolved") assertSucceeded(result);
+    else {
+      assert.notEqual(result.status, 0);
+      assert.ok(!roles().includes("self") && !roles().includes("independent"));
+      const stored = launchRecord(root).verification as { history: { phase: string } };
+      if (mode === "remaining") assert.equal(stored.history.phase, "rechecked");
+      else assert.match(String(result.stdout), /Account for every concern/);
+    }
+    assert.deepEqual(JSON.parse(readLog(f, "compare-1-stdin").trim().split("\n").at(-1)!).concerns, findings);
+  });
+}

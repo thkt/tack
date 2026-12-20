@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, readFileSync, realpathSync, mkdtempSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { assertionImports, caseKey, destinationsOf, rangesOf, sitesOf, type Identity, type Target } from "./correction-sites.ts";
 import { patchBetween, treeChanges } from "./tree-changes.ts";
@@ -718,8 +719,13 @@ const executionFindings = (execution?: Execution, findings: Finding[] = [], expe
   return pending;
 };
 
-const concernsOf = (draft: Draft, prior?: Corrected) =>
-  prior?.comparison.assessments ? prior.comparison.findings : assessmentFindings(prior?.original ?? draft);
+const concernsOf = (draft: Draft, prior?: Corrected) => {
+  if (!prior) return assessmentFindings(draft);
+  const { comparison, original } = prior;
+  if (comparison.assessments) return comparison.findings;
+  const initial = assessmentFindings(original);
+  return [...initial, ...comparison.findings.filter(item => !initial.some(other => isDeepStrictEqual(item, other)))];
+};
 
 function invalidAssessments(concerns: Finding[], value: unknown, findings: Finding[], required = false) {
   if (value === undefined && !required && !concerns.some(f => f.kind === "coverage" || f.kind === "test")) return;
@@ -798,8 +804,7 @@ const compare = async (checkout: Checkout, base: string, body: string, draft: Dr
   const observed = snapshot(dir, base);
   if (!nonEmpty(result?.reason) || !findings || observed?.tree !== tree || observed.patch !== draft.patch)
     return rejectReply(dir, reply, result, "Invalid comparison or edited tests.", observed?.patch);
-  const required = !!prior && concerns.length > 0 &&
-    (!!prior.comparison.assessments || !findings.length && !assessmentFindings(draft).length);
+  const required = !!prior && concerns.length > 0;
   const invalid = invalidAssessments(concerns, result.assessments, findings, required) ??
     (!prior && invalidTargets(dir, tree, findings));
   if (invalid) return rejectReply(dir, reply, result, invalid, observed.patch);

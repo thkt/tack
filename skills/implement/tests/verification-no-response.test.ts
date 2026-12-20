@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { assessments } from "./_verification.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
@@ -18,7 +19,7 @@ const extra = { "extra.test.ts": sampleTest("extra") };
 const draft = { session_id: "v", result: JSON.stringify({ expected: "known", findings: [] }) };
 const comparison = { session_id: "c", result: JSON.stringify({ reason: "gap", findings: [question, gap] }) };
 const correction = { session_id: "v2", result: JSON.stringify({ expected: "fixed", findings: [] }) };
-const recheck = { session_id: "c2", result: JSON.stringify({ reason: "resolved", findings: [] }) };
+const recheck = { session_id: "c2", result: JSON.stringify({ reason: "resolved", findings: [], assessments: assessments(2) }) };
 
 function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
   const f = replayStart(["no-response"], fixture);
@@ -232,7 +233,7 @@ if ("${provider}" === "codex") {
 test("a restored baseline cannot reopen a submitted recheck or clear unresolved evidence", () => {
   const blocked = { session_id: "blocked", result: '{"preflight":"baseline"}' };
   const remaining = [question, gap, { ...question, kind: "technical", example: "assertion failed" }];
-  const final = { ...recheck, result: JSON.stringify({ reason: "still open", findings: remaining }) };
+  const final = { ...recheck, result: JSON.stringify({ reason: "still open", findings: remaining, assessments: assessments(2, 2) }) };
   const { start, resume, roles } = setup(
     [{ files: original, reply: draft }, { files: extra, reply: correction }],
     [{ reply: comparison }, { reply: blocked }, { reply: final }],

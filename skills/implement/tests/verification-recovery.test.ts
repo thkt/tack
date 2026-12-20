@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { pendingVerification } from "../scripts/verification.ts";
 import { sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeGh, IMPLEMENTED, ISSUE_REPLY, launchRecord, rewriteLaunch, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
-import { completedVerification, setup, verified, finding, draft, comparison, resolved, summary, passing } from "./_verification.ts";
+import { rechecked, completedVerification, setup, verified, finding, draft, comparison, resolved, summary, passing } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -19,7 +19,7 @@ for (const kind of ["question", "coverage"]) {
           { files: { "known.test.ts": original }, reply: verified },
           { files: { "known.test.ts": added }, reply: draft("v2", "both") },
         ],
-        compare: [comparison("c", finding(kind, "ten", ["known.test.ts"])), comparison("c2")],
+        compare: [comparison("c", finding(kind, "ten", ["known.test.ts"])), rechecked("c2")],
       });
       assertSucceeded(start());
       assert.equal(read("known.test.ts"), added);

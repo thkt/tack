@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { assessments } from "./_verification.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { pendingVerification, verify } from "../scripts/verification.ts";
 import { editId, assertStopped, assertSucceeded, fakeGh, fakeRounds, fixture, ISSUE_REPLY, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
@@ -30,7 +31,7 @@ test("a correction that deletes a test with an unsupported expectation reaches t
       kind: "test", targets: [{path:"extra.test.ts", name:"measured", id:editId("extra.test.ts",passing), replacement:null}], clause: "require", example: "extra.test.ts expects an outcome the agreement does not state",
       reason: "unsupported expectation", remaining: "remove it", paths: ["extra.test.ts"],
     }];
-    const result = role === "draft" || role === "correction" ? { expected: "agreed outcome", findings } : { reason: "clause by clause", findings };
+    const result = role === "draft" || role === "correction" ? { expected: "agreed outcome", findings } : { reason: "clause by clause", findings, assessments: role === "recheck" ? assessments() : undefined };
     return { session_id: role, result: JSON.stringify(result) };
   });
   assert.deepEqual(roles, ["draft", "comparison", "correction", "recheck"]);

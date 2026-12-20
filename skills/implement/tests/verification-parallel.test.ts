@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { assessments, rechecked } from "./_verification.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
@@ -179,7 +180,7 @@ test("gap", () => expect(stops(["fails","fails","passes","fails"])).toBe(${stop}
       ],
       compare: [
         answer("comparison", { reason: issue.reason, findings: [issue] }),
-        answer("recheck", { reason: "1,2,4 stop", findings: [] }),
+        answer("recheck", { reason: "1,2,4 stop", findings: [], assessments: assessments() }),
       ],
     });
     const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
@@ -221,7 +222,7 @@ test("verification retry and summary reconsideration remain isolated from comple
     implement: [{ files: { "private.ts": "export const delta = 'patch-secret';" },
       reply: { session_id: "private", result: "plan-secret reading-secret" } }],
     verify: [{ exit: 1 }, { files, reply: accepted("draft") }, { reply: accepted("revision") }],
-    compare: [assessment("first", [clarification]), assessment("second")],
+    compare: [assessment("first", [clarification]), rechecked("second")],
   });
   blockWorker(f, "verify");
   observe(f, `
@@ -252,7 +253,7 @@ test("equal rules remain a question after exchange without a patch and on resume
   fakeRounds(f, {
     implement: [IMPLEMENTED], ...CLEAN_REVIEWS,
     verify: ["first", "second"].map(id => ({ reply: response(id, { expected: "", findings: [question] }) })),
-    compare: [assessment("c1", [question]), assessment("c2", [question])],
+    compare: [assessment("c1", [question]), rechecked("c2", 1, question)],
   });
   const args = planFor(f);
   const root = worktreeOf(f);
@@ -333,7 +334,7 @@ for (const bothWrong of [false, true]) {
         { files: { [path]: gap(!bothWrong) }, reply: response("v", { expected: "three consecutive failures", findings: [] }) },
         { files: bothWrong ? { [path]: gap(true) } : {}, reply: response("revision", { expected: roundsBody, findings: [] }) },
       ],
-      compare: [assessment("first", [issue]), assessment("second")],
+      compare: [assessment("first", [issue]), rechecked("second")],
       continue: [{ exit: 1 }],
     });
     observe(f, 'if (role === "compare" && fs.existsSync("gap.test.ts")) fs.writeFileSync(logs + "/seen-" + index, fs.readFileSync("gap.test.ts"));');
@@ -804,5 +805,33 @@ for (const mode of ["omitted", "unmapped", "empty evidence", "partial", "remaini
       else assert.match(String(result.stdout), /Account for every concern/);
     }
     assert.deepEqual(JSON.parse(readLog(f, "compare-1-stdin").trim().split("\n").at(-1)!).concerns, findings);
+  });
+}
+
+for (const mode of ["omitted", "explicit", "unmapped", "partial", "resolved"]) {
+  test("recheck retains findings added without draft assessments: " + mode, () => {
+    const first = { ...concern, kind: "technical" };
+    const other = { ...first, clause: "check deletion", remaining: "verify deletion" };
+    const both = mode === "partial" || mode === "resolved";
+    const script = handoff([]);
+    script.verify![0].reply = response("v", { expected: "retain", findings: both ? [first] : [] });
+    script.verify![1] = { reply: accepted("v2") };
+    const { checks: _, ...resolved } = disposition;
+    script.compare = [
+      { reply: response("c", { reason: "pending", assessments: mode === "explicit" ? [] : undefined,
+        findings: mode === "partial" ? [first, other] : [other] }) },
+      { reply: response("c2", { reason: "ok", findings: mode === "unmapped" ? [first] : [],
+        assessments: mode === "resolved" ? [resolved, { ...resolved, id: 1, evidence: "deletion is asserted" }] :
+          both ? [resolved] : undefined }) },
+    ];
+    const { start, roles, f } = launch(script);
+    const result = start();
+    if (mode === "resolved") assertSucceeded(result);
+    else {
+      assert.notEqual(result.status, 0);
+      assert.match(String(result.stdout), /Account for every concern/);
+      assert.ok(!roles().includes("self") && !roles().includes("independent"));
+    }
+    assert.deepEqual(JSON.parse(readLog(f, "compare-1-stdin").trim().split("\n").at(-1)!).concerns, both ? [first, other] : [other]);
   });
 }

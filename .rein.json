@@ -51,7 +51,7 @@
       "tests": ["skills/sweep/tests/inspect.test.ts"]
     },
     {
-      "inputs": ["README.md"],
+      "inputs": ["README.md", "AGENTS.md", "CLAUDE.md", ".agents/skills", ".claude/skills", ".gitignore"],
       "tests": ["skills/_lib/tests/install.test.ts"]
     }
   ]

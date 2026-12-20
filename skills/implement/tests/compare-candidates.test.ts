@@ -284,8 +284,12 @@ mock.module(${JSON.stringify(api)}, () => ({ async verifyMutation({ root, module
 } }));
 const result = await compareTests(${JSON.stringify(root)}, "HEAD", process.argv[1], ["a.test.ts"]);
 console.log(JSON.stringify({ calls, result }));`;
-    for (const mode of ["confirmed", "unknown", "prepare", "drift"]) {
-      write(".rein.json", JSON.stringify({ runner: "bun", testGlobs: ["*.test.ts"], ...(mode === "prepare" && { prepare: ["true"] }) }));
+    for (const mode of ["confirmed", "unknown", "prepare", "collect", "drift"]) {
+      write(".rein.json", JSON.stringify({
+        runner: "bun", testGlobs: ["*.test.ts"],
+        ...(mode === "prepare" && { prepare: ["true"] }),
+        ...(mode === "collect" && { collect: [process.execPath, "-e", `console.log(JSON.stringify(${JSON.stringify(tests)}))`] }),
+      }));
       git("add", ".");
       const { calls, result } = JSON.parse(execFileSync(process.execPath, ["-e", script, git("write-tree"), mode], { encoding: "utf8" }));
       if (mode === "drift") {
@@ -302,5 +306,72 @@ console.log(JSON.stringify({ calls, result }));`;
       assert.equal(!!first.mutations[0].skipped, mode === "unknown");
       assert.equal(second.mutations[0].independent.verdict, "killed");
     }
+  });
+});
+
+test("sharing preserves ordered fault verdicts, interference and missing observations", { timeout: 60000 }, () => {
+  fixture((root, git, write) => {
+    write("package.json", '{"name":"example","workspaces":["dep"]}');
+    write("dep/package.json", '{"name":"dep","version":"1.0.0"}');
+    execFileSync(process.execPath, ["install", "--lockfile-only", "--ignore-scripts"], { cwd: root });
+    const tests = ["a.test.ts", "b.test.ts", "c.test.ts", "d.test.ts"];
+    for (const path of tests) write(path, 'import "./value"; import "./other";');
+    write("value.ts", "export const value = 1;");
+    write("other.ts", "export const value = 2;");
+    const tree = (prepare: boolean) => {
+      write(".rein.json", JSON.stringify({ runner: "bun", testGlobs: ["*.test.ts"], ...(prepare && { prepare: ["true"] }) }));
+      git("add", ".");
+      return git("write-tree");
+    };
+    const shared = tree(false);
+    const control = tree(true);
+    write("value.ts", "export const value = 3;");
+    write("a.test.ts", 'import "./value"; import "./other"; // changed');
+    const changed = tree(false);
+    const api = join(import.meta.dirname, "../../../rein/src/index.ts");
+    const compare = join(import.meta.dirname, "../scripts/compare-tests.ts");
+    const script = `
+import assert from "node:assert/strict";
+import { mock } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { compareTests } from ${JSON.stringify(compare)};
+const tests = ${JSON.stringify(tests)};
+mock.module(${JSON.stringify(api)}, () => ({ async verifyMutation({ root, module }) {
+  const { assurance } = JSON.parse(readFileSync(join(root, ".rein.json"), "utf8"));
+  const selected = tests.filter(path => !assurance.includes(path));
+  const both = selected.length === 2;
+  const source = readFileSync(join(root, module), "utf8");
+  const mutants = [
+    { id: "joint", status: both ? "Killed" : "Survived" },
+    { id: "interference", status: both ? "Survived" : "Killed" },
+    { id: "specific", status: selected.includes("a.test.ts") && source.includes("1") && !process.env.TACK_TEST_FLIP ? "Killed" : "Survived" },
+    { id: "missing", status: both && selected.includes("d.test.ts") ? "Error" : "Killed" },
+  ];
+  const dir = join(root, ".rein-records/mutator/report");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "mutation.json"), JSON.stringify({ files: { [module]: { source, mutants } } }));
+  return { survived: mutants.filter(m => m.status === "Survived").map(m => ({ key: m.id })), uncovered: [] };
+} }));
+const run = async tree => (await compareTests(${JSON.stringify(root)}, "HEAD", tree, tests.slice(0, 2))).comparisons;
+delete process.env.TACK_TEST_FLIP;
+const result = await run(process.argv[1]);
+assert.deepEqual(result, await run(process.argv[2]));
+assert.equal(result.length, 8);
+const verdicts = row => [row.independent.verdict, row.implementation.verdict, row.combined.verdict];
+for (const [i, pair] of result.entries()) {
+  assert.equal(pair.independent, tests[Math.floor(i / 4)]);
+  assert.equal(pair.module, i % 4 < 2 ? "value.ts" : "other.ts");
+  assert.equal(pair.implementation, tests[2 + i % 2]);
+  const [joint, interference, specific, missing] = pair.mutations;
+  assert.deepEqual(verdicts(joint), ["survived", "survived", "killed"]);
+  assert.deepEqual(verdicts(interference), ["killed", "killed", "survived"]);
+  assert.equal(specific.independent.verdict, i < 2 ? "killed" : "survived");
+  assert.equal(missing.skipped, i % 2 ? "Missing or unconfirmed verdict" : undefined);
+}
+assert.equal((await run(process.argv[3]))[0].mutations[2].independent.verdict, "survived");
+process.env.TACK_TEST_FLIP = "1";
+assert.equal((await run(process.argv[1]))[0].mutations[2].independent.verdict, "survived");`;
+    execFileSync(process.execPath, ["-e", script, shared, control, changed], { stdio: "inherit" });
   });
 });

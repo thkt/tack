@@ -47,7 +47,7 @@ const runCheck = async (command: string[], worktree: string, tree: string | null
   const ended = ran.timedOut ? `\nlaunch.ts ended ${command.join(" ")} at its ${CHECK_TIMEOUT_MS} ms limit.` : "";
   const exitCode = ran.timedOut ? null : ran.code;
   const outcome = exitCode === 0 ? "passed" : "failed";
-  return { n, tree, outcome, exit_code: exitCode, log_tail: logTailOf(`${ran.output}${ended}`), at };
+  return { n, tree, outcome, ...(ran.timedOut && { timed_out: true }), exit_code: exitCode, log_tail: logTailOf(`${ran.output}${ended}`), at };
 };
 
 export const checkTurn = async (

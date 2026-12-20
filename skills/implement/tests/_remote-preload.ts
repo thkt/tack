@@ -31,3 +31,12 @@ if (process.env.TEST_CHILD_LIMITS) {
     },
   });
 }
+
+if (process.env.TEST_FINAL_LIMIT) {
+  globalThis.setTimeout = new Proxy(globalThis.setTimeout, {
+    apply(timer, receiver, args) {
+      if (args[1] === 600_000) args[1] = process.env.TEST_FINAL_LIMIT === "incremental" ? 2000 : 300;
+      return Reflect.apply(timer, receiver, args);
+    },
+  });
+}

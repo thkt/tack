@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { assertStopped, assertSucceeded, fakeGh, ISSUE_REPLY, git, launchRecord, run, useLaunchFixture } from "./_launch-fixture.ts";
@@ -8,20 +8,36 @@ import { setup } from "./_verification.ts";
 
 useLaunchFixture();
 
-const timeout = () => {
-  const { f, start, worktree, roles, resume } = setup({ continue: [{ reply: { session_id: "s-1", result: "unchanged" } }] }, true, ISSUE_REPLY.body, { ".gitignore": "node_modules\n" });
+const timeout = (output = "") => {
+  const { f, start, worktree, roles, resume } = setup({ continue: [{ reply: { session_id: "s-1", result: "unchanged" } }] }, true, ISSUE_REPLY.body, {
+    ".gitignore": "node_modules\n/tsconfig.bun-check.tsbuildinfo\n",
+    "tsconfig.json": JSON.stringify({ compilerOptions: { noEmit: true }, files: ["value.ts"] }),
+  });
   const bun = join(f.bin, "bun");
   writeFileSync(bun, readFileSync(bun, "utf8").replace("exec ", `if [ "$1" = run ] && [ "$2" = check:feedback ]; then
   echo final >> "$LOGS/starts"
-  case "$(cat "$LOGS/outcome")" in wait) sleep 10;; fail) exit 1;; esac
+  result=$(cat "$LOGS/outcome")
+  if [ "$result" = "${output}" ]; then
+    "$NODE" check --no-script --incremental || exit 2
+  fi
+  if [ "${output}" = "records-$result" ]; then
+    mkdir -p .rein-records
+    echo '*' > .rein-records/.gitignore
+    echo '{}' > .rein-records/records.json
+  fi
+  if [ "${output}" = leftover ] && [ "$result" = wait ]; then echo mine > leftover.tmp; fi
+  if [ "${output}" = invalid ] && [ "$result" = pass ]; then
+    printf 'bun check\\000truncated' > tsconfig.bun-check.tsbuildinfo
+  fi
+  case "$result" in wait) sleep 10;; fail) exit 1;; esac
   exit 0
 fi
 if [ "$1" = test ]; then echo "$PWD $2" >> "$LOGS/starts"; fi
 exec `));
   const outcome = (value: string) => writeFileSync(join(f.logs, "outcome"), value);
   outcome("wait");
-  const env = { TEST_FINAL_LIMIT: "1" };
-  assertStopped(start(env), "check-failed");
+  const env = { TEST_FINAL_LIMIT: output === "wait" || output === "pass" ? "incremental" : "1" };
+  assertStopped(start(env), output === "leftover" ? "tree-changed" : "check-failed");
   const retry = (extra = {}) => run(f, ["resume", worktree, "--recover", "continue"], { ...env, ...extra });
   const starts = () => readFileSync(join(f.logs, "starts"), "utf8").trim().split("\n");
   return { f, worktree, roles, resume, retry, starts, outcome };
@@ -94,3 +110,64 @@ test("returning to the same agreement after drift cannot resume the timed out ch
   assert.equal(launchRecord(worktree).agreement_generation, 1);
   assert.deepEqual(starts(), before);
 });
+
+test("a timeout with leftover edits requires restoration and fresh integration", () => {
+  const { worktree, roles, retry, starts, outcome } = timeout("leftover");
+  const path = join(worktree, "leftover.tmp");
+  const before = starts();
+  outcome("pass");
+  assertStopped(retry(), "tree-changed");
+  assert.equal(readFileSync(path, "utf8"), "mine\n");
+  assert.deepEqual(starts(), before);
+  unlinkSync(path);
+  assertSucceeded(retry());
+  assert.deepEqual(roles().filter(role => role === "continue"), ["continue"]);
+  assert.ok(starts().length > before.length + 1);
+  assert.equal(starts().filter(stage => stage === "final").length, 2);
+});
+
+for (const stage of ["wait", "pass"]) {
+  test("incremental Bun output during " + stage + " preserves the final-only retry", () => {
+    const { worktree, roles, retry, starts, outcome } = timeout(stage);
+    const before = starts();
+    outcome("pass");
+    assertSucceeded(retry());
+    assert.equal(readFileSync(join(worktree, "tsconfig.bun-check.tsbuildinfo")).subarray(0, 10).toString(), "bun check\0");
+    assert.deepEqual(starts(), [...before, "final"]);
+    assert.ok(!roles().includes("continue"));
+    assert.equal(git(worktree, "rev-parse", "HEAD^{tree}"), (launchRecord(worktree).integration as {tree:string}).tree);
+  });
+}
+
+test("removing incremental output between attempts requires fresh integration", () => {
+  const { worktree, roles, retry, outcome } = timeout("wait");
+  unlinkSync(join(worktree, "tsconfig.bun-check.tsbuildinfo"));
+  outcome("pass");
+  assertSucceeded(retry());
+  assert.ok(roles().includes("continue"));
+});
+
+test("an unrecognized ignored file at the build info path cannot authorize a commit", () => {
+  const { worktree, retry, outcome } = timeout("invalid");
+  const head = git(worktree, "rev-parse", "HEAD");
+  outcome("pass");
+  assertStopped(retry(), "tree-changed");
+  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+});
+
+for (const stage of ["wait", "pass"]) {
+  test("changed ignored test selection records during " + stage + " require fresh integration", () => {
+    const { worktree, retry, outcome, roles, starts } = timeout("records-" + stage);
+    const head = git(worktree, "rev-parse", "HEAD");
+    const before = starts();
+    outcome("pass");
+    if (stage === "pass") {
+      assertStopped(retry(), "tree-changed");
+      assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+      assert.deepEqual(starts(), [...before, "final"]);
+    }
+    assertSucceeded(retry());
+    assert.deepEqual(roles().filter(role => role === "continue"), ["continue"]);
+    assert.equal(starts().filter(s => s === "final").length, stage === "pass" ? 3 : 2);
+  });
+}

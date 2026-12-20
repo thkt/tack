@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { retryDigest } from "./retry.ts";
+import { retrySnapshot } from "./retry.ts";
 import { stageTimingOf } from "./stage-timing.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { correctionPrompt, prepareEvaluation } from "./evaluation.ts";
@@ -74,7 +74,7 @@ const retryHandoff = (prepared: Prepared) => {
 
 const settleTurn = async (
   worktree: string, prepared: Prepared, title: string, action: "implement" | "integrate" | ResumedRound["action"],
-  retry?: string,
+  retry?: NonNullable<ReturnType<typeof retrySnapshot>>,
 ): Promise<Settled> => {
   const { gate, stored, launch } = prepared;
   const tree = treeHash(gate.root);
@@ -84,15 +84,17 @@ const settleTurn = async (
     return { tree, checks: {}, problem: { reason: "check-failed", detail: previous.log_tail, next: resumeWith(worktree) } };
   }
   if (!tree) return { tree, checks: {}, problem: changed() };
-  const digest = retry ?? (stored.integration ? retryDigest(prepared, tree) : null);
+  const before = retry ?? (stored.integration ? retrySnapshot(prepared, tree) : null);
   const check = await checkTurn(worktree, gate.root, stored, !!stored.trial || !!retry, gate.dir, tree);
-  if (check?.timed_out && digest) check.retry_digest = digest;
+  const afterCheck = before && (retry || check?.timed_out) ? retrySnapshot(prepared, tree) : null;
+  const stable = afterCheck && afterCheck.inputs === before?.inputs && (!before.hasOutput || afterCheck.hasOutput);
+  if (check?.timed_out && stable) check.retry_digest = afterCheck.digest;
   if (check?.outcome === "failed") check.action = action;
   const checks = check === null ? {} : { checks: [...listOf(stored, "checks"), check] };
   if (check?.changed) return { tree: treeHash(gate.root), checks, problem: changed() };
   const latest = check ?? previous;
   if (latest?.outcome === "failed") return { tree, checks, problem: checkFailure(worktree, latest, !latest.timed_out && action !== "continue" && check !== null && checkCommandOf(worktree) !== null) };
-  if (retry && (!check || !retryHandoff(prepared) || retryDigest(prepared, tree) !== retry || issueChange(launch, worktree) ||
+  if (retry && (!check || !retryHandoff(prepared) || !stable || issueChange(launch, worktree) ||
       reviewTree(prepared, objectOf(stored.implement)?.session_id).problem))
     return { tree, checks: {}, problem: changed() };
   const changes = uncommittedOf(worktree);
@@ -1270,17 +1272,20 @@ export const continueWork = async (call: WorktreeCall, source: "direct" | "run" 
     const issue = agreedTextOf(launch, worktree);
     if ("reason" in issue) return stop(issue);
     const { tree, problem } = reviewTree(prepared, prepared.implemented);
-    if (!tree || tree !== timeout.tree || timeout.changed)
+    if (!tree || tree !== timeout.tree)
       return stop({ reason: "tree-changed", detail: "Inspect edits since the timed out check.", next: resumeWith(worktree) });
-    if (!problem && timeout.exit_code === null && nonEmpty(timeout.retry_digest) &&
+    if (!problem && !timeout.changed && timeout.exit_code === null && nonEmpty(timeout.retry_digest) &&
         !stored.pending_implementation && !stored.pending_turn && !stored.pending_reread && !stored.test_conflict &&
-        !stored.trial && readDigestOf(stored) === launch.issue_digest && retryDigest(prepared, tree) === timeout.retry_digest) {
-      const result = await settleTurn(worktree, prepared, issue.title, "continue", timeout.retry_digest);
-      const current = retryHandoff(prepared);
-      if (!current)
-        return stop({ reason: "verification-failed", detail: "Handoff changed during final check." });
-      writeLaunch(prepared.launchPath, { ...current, ...result.checks });
-      return result.problem ? stop(result.problem) : { action: "continue", ok: true, tree, changed: false };
+        !stored.trial && readDigestOf(stored) === launch.issue_digest) {
+      const snapshot = retrySnapshot(prepared, tree);
+      if (snapshot?.digest === timeout.retry_digest) {
+        const result = await settleTurn(worktree, prepared, issue.title, "continue", snapshot);
+        const current = retryHandoff(prepared);
+        if (!current)
+          return stop({ reason: "verification-failed", detail: "Handoff changed during final check." });
+        writeLaunch(prepared.launchPath, { ...current, ...result.checks });
+        return result.problem ? stop(result.problem) : { action: "continue", ok: true, tree, changed: false };
+      }
     }
   }
   const state = restack(worktree, stored, launch);

@@ -14,8 +14,8 @@ function insert(anchor, replacement) {
   assert.equal(code.split(anchor).length, 2, anchor);
   code = code.replace(anchor, replacement);
 }
-insert("const scratch = createTempDir", "const start = performance.now(); const scratch = createTempDir");
-insert("return await measure(", 'record("prepare", start); return await measure(');
+insert('assert(git(["clone"', 'const start = performance.now(); assert(git(["clone"');
+insert("return { dir, original,", 'record("prepare", start); return { dir, original,');
 insert("const singles = reusable ?", "const singles = shared && reusable ?");
 insert("const report = await verifyMutation(target);", `
   const start = performance.now();
@@ -87,29 +87,28 @@ test("check", () => {
         for (const pair of result.comparisons) {
           assert.ok(pair.mutations?.length, pair.skipped);
           assert.ok(pair.mutations.every(row => !row.skipped));
+          assert.equal(pair.mutations.length, 5);
+          if (!untracked) {
+            const verdicts = pair.mutations.map(row => [row.independent, row.implementation, row.combined]
+              .map(observation => observation.verdict[0]).join(""));
+            assert.deepEqual(verdicts, ["kkk", "ksk", "skk", pair.independent === "a0.test.ts" ? "ksk" : "sss", "kkk"]);
+          }
         }
-        assert.equal(stats.prepare[0], left * right);
+        assert.equal(stats.prepare[0], stats.single[0] + stats.combined[0]);
         assert.equal(stats.single[0], shared ? left + right : 2 * left * right);
         assert.equal(stats.combined[0], left * right);
         if (!shared) reference = result;
-        else if (!untracked) assert.deepEqual(result, reference);
-        else {
-          // Reproduce the discrepancy on #273. This is not a correctness oracle.
+        else assert.deepEqual(result, reference);
+        if (untracked) {
           const rows = run => run.comparisons.map(pair => {
             const fault = pair.mutations.find(row => row.replacement === "false");
             return [pair.independent, pair.implementation, fault.independent.verdict,
               fault.implementation.verdict, fault.combined.verdict];
           });
-          assert.deepEqual(rows(reference), [
-            ["a0.test.ts", "b0.test.ts", "survived", "killed", "killed"],
-            ["a0.test.ts", "b1.test.ts", "survived", "killed", "killed"],
-            ["a1.test.ts", "b0.test.ts", "survived", "uncovered", "survived"],
-            ["a1.test.ts", "b1.test.ts", "survived", "uncovered", "survived"],
-          ]);
           assert.deepEqual(rows(result), [
-            ["a0.test.ts", "b0.test.ts", "survived", "killed", "killed"],
+            ["a0.test.ts", "b0.test.ts", "survived", "uncovered", "killed"],
             ["a0.test.ts", "b1.test.ts", "survived", "uncovered", "killed"],
-            ["a1.test.ts", "b0.test.ts", "survived", "killed", "survived"],
+            ["a1.test.ts", "b0.test.ts", "survived", "uncovered", "survived"],
             ["a1.test.ts", "b1.test.ts", "survived", "uncovered", "survived"],
           ]);
         }

@@ -169,9 +169,10 @@ export const invalidateWork = (stored: Record<string, unknown>, reason: "agreeme
     reason, base: prior?.base ?? stored.base, issue_digest: stored.issue_digest,
     agreement_generation: stored.agreement_generation, implement: stored.implement,
     verification: prior, integration: stored.integration,
+    ...(Array.isArray(stored.parallel_runs) ? { parallel_runs: stored.parallel_runs } : {}),
   };
   return {
-    verification, invalidated_verification_dirs: invalidatedVerificationDirs(stored),
+    verification, parallel_runs: undefined, invalidated_verification_dirs: invalidatedVerificationDirs(stored),
     invalidated_work: [...listOf(stored, "invalidated_work"), history],
     agreement_generation: Number(stored.agreement_generation ?? 0) + 1,
     previous_implementation: applied.tree,

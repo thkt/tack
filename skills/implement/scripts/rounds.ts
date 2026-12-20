@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { checkDetailsOf, runnerOf } from "../../_lib/repository.ts";
 import { integrateCopy } from "./integration.ts";
 import { compareTests } from "./compare-tests.ts";
+import { parallelFields, parallelRun } from "./parallel.ts";
 import { type Ask, currentHandoff, reviewTree, pendingVerification, reservedTests, verify } from "./verification.ts";
 import { randomUUID } from "node:crypto";
 import { type Phase, recordUsage, reviewTotalReader, usageOf, warningOf } from "./usage.ts";
@@ -303,9 +304,9 @@ const applyImplementation = (root: string, current: string, tree: string) => {
 
 export const implement = async (given: WorktreeCall): Promise<Result> => {
   const { worktree, fresh } = given;
-  const stop = stopped.bind(null, "implement");
-
   const prepared = preparedAt(worktree);
+  const stop = (problem: Problem, extra?: Record<string, unknown>) =>
+    stopped("implement", problem, { ...(prepared && parallelFields(prepared.stored)), ...extra });
   if (prepared === null) return stop(notPrepared(worktree));
   const { gate, launchPath, launch } = prepared;
   let { stored } = prepared;
@@ -350,6 +351,18 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const install = installDependencies(directory);
     if (install) return stop({ reason: "install-failed", detail: install });
   }
+  const prior = objectOf(lastOf(stored, "parallel_runs")?.implementation);
+  const partialTree = prior?.dir === directory ? prior.partial : earlierWork?.partial;
+  if (parallel && !fresh && !stored.pending_implementation && nonEmpty(partialTree) &&
+      treeHash(directory) !== partialTree)
+    return stop({ reason: "verification-failed", detail: "Unsubmitted implementation changed in " + directory });
+  const attempt = parallel ? parallelRun(prepared, directory) : null;
+  const answered = (reply: Record<string, unknown>) =>
+    nonEmpty(reply.session_id) && (nonEmpty(reply.result) || !!reportOf(reply.structured_output));
+  const savedReply = stored.pending_implementation ?? earlierWork?.pending;
+  if (attempt && savedReply && !answered(objectOf(savedReply) ?? {}))
+    return stop({ reason: "child-failed", detail: "Missing saved implementation completion answer." });
+  if (attempt && !attempt.start()) return stop({ reason: "verification-failed", detail: "Stale implementation handoff." });
   const worker = { ...call, worktree: directory };
   const saveWork = (record: Record<string, unknown>, pending?: unknown) => {
     const current = currentHandoff(prepared);
@@ -380,15 +393,24 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     return noSessionOf(outcome, earlier.session_id as string) ? startNew() : { outcome, resumed: true, issueDigest: earlier.issue_digest, base: stored, baseline };
   };
   let blocked: Problem | undefined;
+  let termination = "child-failed";
+  let workerMs = 0;
   const complete = async () => {
     const earlier = objectOf(stored.implement);
-    const pending = objectOf(stored.pending_implementation ?? earlier?.pending);
+    const pending = objectOf(savedReply);
     if (!fresh && pending && earlier?.agreement_generation === stored.agreement_generation && earlier?.issue_digest === launch.issue_digest && nonEmpty(pending.session_id) && pending.session_id === earlier.session_id) {
+      termination = "reused";
       return { base: stored, resumed: true, issueDigest: earlier.issue_digest, reply: pending };
     }
+    const started = Date.now();
     const child = state === "unfinished" && !fresh ? await resume() : await startNew();
+    workerMs = Date.now() - started;
+    const { timedOut, launchFailed, code } = child.outcome;
+    termination = timedOut ? "timeout" : launchFailed ? "launch" : code === null ? "interrupt" : code !== 0 ? "exit" : "invalid-response";
     const replied = sessionReplyOf(child.outcome);
     if (typeof replied === "string") return replied;
+    if (parallel && !answered(replied))
+      return "Missing implementation session or completion answer.";
     for (const value of [replied.structured_output, replied.result]) {
       const outside = (typeof value === "string" ? parseObject(value) : objectOf(value))?.outside;
       const marker = "preflight:";
@@ -409,13 +431,25 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     }
     return { ...child, reply };
   };
+  const ask = verificationTurn(prepared, call);
+  let partial: string | null = null;
   const [child, verification] = await Promise.all([
-    complete(), verify(prepared, issueText.body, verificationTurn(prepared, call)),
+    complete().then(result => {
+      if (attempt && typeof result === "string") {
+        partial = treeHash(directory);
+        attempt.implemented(blocked?.reason ?? termination, workerMs, result, partial);
+      } else attempt?.implemented(termination === "reused" ? termination : "submitted", workerMs);
+      return result;
+    }),
+    verify(prepared, issueText.body, attempt?.track(ask) ?? ask, attempt?.checked).then(problem => {
+      attempt?.verified(problem);
+      return problem;
+    }),
   ]);
   if (parallel && !currentHandoff(prepared)) return stop(verification ?? { reason: "verification-failed", detail: "Stale implementation handoff." });
   if (blocked) return stop(issueChange(launch, worktree) ?? verification ?? blocked);
   const submitted = parallel ? treeHash(directory) : null;
-  if (parallel && typeof child !== "string" && submitted !== objectOf(stored.implement)?.tree)
+  if (parallel && submitted !== (typeof child === "string" ? partial : objectOf(stored.implement)?.tree))
     return stop({ reason: "verification-failed", detail: "Submitted implementation changed in " + directory });
   if (parallel && !stored.delivered_implementation) {
     const tree = submitted;
@@ -1777,6 +1811,7 @@ export const inspect = ({ worktree, runId }: WorktreeCall): Result => {
     verified: { self: objectOf(last?.self)?.verified ?? null, independent: objectOf(last?.independent)?.verified ?? null },
     ...(last?.evidence || last?.decisions ? { required: effective(last).required } : {}),
     reviews: stored.reviews ?? null, improvements: [...listOf(stored, "repairs").map(entry => objectOf(entry)?.trial), stored.trial].filter(Boolean), ...summary, ...decisionFields(worktree, stored),
+    ...parallelFields(stored),
     test_comparison: stored.test_comparison,
     implement_reply: objectOf(stored.implement)?.reply ?? null,
     latest_reply: reply?.reply ?? null,
@@ -1818,6 +1853,7 @@ export const runFields = (
     report: reportFieldOf(lastReplyOf(stored)),
     rounds: listOf(stored, "reviews").length,
     ...progress,
+    ...parallelFields(stored),
     launch_file: launchFileOf(call.worktree),
   };
 };

@@ -34,6 +34,10 @@ for (const skipped of [true, false]) {
     writeFileSync(bun, script.replace("exec ", '[ "$2" = ./b.test.ts ] && sleep 6\nexec '));
     const stopped = assertStopped(start({ LAUNCH_PROOF_TIMEOUT_MS: "1000" }), "verification-technical");
     assert.match(String(stopped.detail), /Timed out/);
+    const run = (stopped.parallel_runs as { verification: { stage: string; reason: string; check_ms: number } }[])[0]!;
+    assert.equal(run.verification.stage, "execution");
+    assert.equal(run.verification.reason, "test-timeout");
+    assert.ok(run.verification.check_ms >= 900);
     assert.match(String(stopped.detail), /b.test.ts/);
     if (skipped) assert.match(String(stopped.detail), /a.test.ts/);
     const files = () => (launchRecord(worktree).verification as { history: { execution: { files: unknown[] } } }).history.execution.files;

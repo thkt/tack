@@ -274,6 +274,19 @@ const localReport = (summary: Record<string, unknown>, runId?: string): string =
     `各巡の判定 ${Array.isArray(verdicts) && verdicts.length ? verdicts.map(value => value ?? "未確認").join(" → ") : "未確認"}`,
     `レビュー対象の検査 ${text(summary.review_check)}`,
   ];
+  if (summary.parallel_runs === null) lines.push("並行担当の終了理由は未確認");
+  if (Array.isArray(summary.parallel_runs)) {
+    for (const run of summary.parallel_runs) {
+      for (const side of ["implementation", "verification"]) {
+        const outcome = objectOf(objectOf(run)?.[side]);
+        const elapsed = typeof outcome?.elapsed_ms === "number" ? outcome.elapsed_ms : "未確認";
+        const wait = typeof outcome?.worker_ms === "number" ? `、担当待ち ${outcome.worker_ms} ms` : "";
+        const check = typeof outcome?.check_ms === "number" ? `、訂正後の検査 ${outcome.check_ms} ms` : "";
+        const recovery = typeof outcome?.recovery === "string" ? outcome.recovery : "";
+        lines.push(`第${typeof run?.attempt === "number" ? run.attempt : "?"}回 ${side} ${text(outcome?.stage)} ${text(outcome?.reason)}（${text(outcome?.checkpoint)}、${elapsed} ms${wait}${check}）${recovery}`);
+      }
+    }
+  }
   if (objectOf(summary.last_check)?.outcome === "failed") lines.push("直近のローカル検査は失敗");
   if (Array.isArray(recorded_runs)) {
     recorded_runs.forEach(({ provider, cost_usd, usage }, i) => lines.push(

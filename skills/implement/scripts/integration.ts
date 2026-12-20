@@ -57,7 +57,9 @@ export function mappingRuns(independent: Run[], implementation: Run[], joined: R
 
 function matchesRecord(path: string, expected: string) {
   try {
-    return lstatSync(path).isFile() && realpathSync(path) === path && readFileSync(path, "utf8") === expected;
+    const archive = dirname(path);
+    return lstatSync(dirname(archive)).isDirectory() && lstatSync(archive).isDirectory() &&
+      lstatSync(path).isFile() && readFileSync(path, "utf8") === expected;
   } catch {
     return false;
   }

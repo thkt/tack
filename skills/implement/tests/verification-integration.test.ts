@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { REJECTED, REPAIRED, judging, allStates, type Turn, sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeRounds, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, useLaunchFixture } from "./_launch-fixture.ts";
-import { limitEvidence, assessments, setup, verified, finding, comparison, boundary, limitSource } from "./_verification.ts";
+import { draft, limitEvidence, assessments, setup, verified, finding, comparison, boundary, limitSource } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -302,3 +302,30 @@ for (const mode of ["module", "superclass", "typo", "dependency", "unexplained",
     assert.ok(!roles().includes("self"));
   });
 }
+
+test("zero cases without an outside error cannot defer a nonzero exit to integration", () => {
+  const path = "limit.test.ts";
+  const source = `import {test, expect} from "bun:test";
+import * as v from "./value";
+if (!v.limit) process.exit(3);
+test("limit", () => expect(v.limit).toBe(10));`;
+  const { start, resume, roles } = setup({
+    verify: [{ files: { [path]: "wrong" }, reply: verified }, { files: { [path]: source }, reply: draft("v2", "limit is ten") }],
+    compare: [comparison("c", finding("test", "limit", [path])), { reply: { session_id: "c2", result: JSON.stringify({
+      reason: "base lacks limit", assessments: assessments(), findings: [], outsideEvidence: [],
+    }) } }],
+    implement: [{ ...IMPLEMENTED, files: { "value.ts": limitSource } }],
+  }, true, "Add a named export limit to value.ts with numeric value 10.");
+  assertStopped(start(), "verification-technical");
+  const stop = assertStopped(resume(), "verification-technical");
+  const { execution } = JSON.parse(String(stop.detail));
+  assert.equal(execution.discarded.length, 1);
+  assert.equal(execution.files.length, 1);
+  for (const attempt of [execution.discarded[0], execution.files[0]]) {
+    assert.equal(attempt.code, 3);
+    assert.deepEqual(attempt.cases, []);
+    assert.deepEqual(attempt.outsideErrors, []);
+  }
+  assert.match(String(stop.detail), /recheck is exhausted/);
+  assert.ok(!roles().some(role => role === "self" || role === "independent"));
+});

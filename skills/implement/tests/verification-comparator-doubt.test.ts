@@ -1,4 +1,5 @@
 import test from "node:test";
+import { rechecked } from "./_verification.ts";
 import {
   fixture,
   fakeGh,
@@ -44,7 +45,7 @@ test("a doubt raised by the comparator can be resolved with an additional indepe
         reply: draft("v2"),
       },
     ],
-    compare: [compare("c", [question]), compare("c2", [])],
+    compare: [compare("c", [question]), rechecked("c2")],
   });
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
   assertSucceeded(run(f, (plan.next as { args: string[] }).args));

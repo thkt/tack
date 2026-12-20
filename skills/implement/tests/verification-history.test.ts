@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeGh, IMPLEMENTED, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
-import { completedVerification, setup, finding, draft, comparison, passing, legacyMatch } from "./_verification.ts";
+import { rechecked, completedVerification, setup, finding, draft, comparison, resolved, passing, legacyMatch } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -42,7 +42,7 @@ test("a refused draft retains valid evidence and test bytes for a reasoned recov
       { reply: draft("new", "known") },
       { reply: draft("fixed", "ten is included by the inclusive bound") },
     ],
-    compare: [comparison("c"), comparison("again")],
+    compare: [comparison("c"), resolved("again", "ten", "inclusive bound")],
   });
   assertStopped(start(), "verification-conflict");
   assertSucceeded(resume());
@@ -133,7 +133,7 @@ test("drift preserves the rechecked conflict through implementation and a second
       { reply: draft("v2", "", [question]) },
       { files: { "known.test.ts": passing }, reply: draft("new", "known") },
     ],
-    compare: [comparison("c", question), comparison("c2"), comparison("fresh")],
+    compare: [comparison("c", question), rechecked("c2"), comparison("fresh")],
   });
   assertStopped(start(), "verification-conflict");
   const dirs: string[] = [];
@@ -182,7 +182,7 @@ test("direct agreement after scoping preserves the original and corrected verifi
       { reply: draft("v2", "", [change]) },
       { files: { "known.test.ts": passing }, reply: draft("new", "known") },
     ],
-    compare: [comparison("c", change), comparison("c2"), comparison("fresh")],
+    compare: [comparison("c", change), rechecked("c2"), comparison("fresh")],
   });
   assertStopped(start(), "verification-conflict", "scoping");
   const before = launchRecord(worktree).verification as HistoricalVerification;

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { editId, sampleTest, assertStopped, assertSucceeded, commitToBase, IMPLEMENTED, interceptGit, launchRecord, roundCalls, run, useLaunchFixture } from "./_launch-fixture.ts";
-import { setup, verified, finding, draft, comparison, twoCorrections, passing, legacyMatch } from "./_verification.ts";
+import { rechecked, setup, verified, finding, draft, comparison, resolved, twoCorrections, passing, legacyMatch } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -55,7 +55,7 @@ for (const conflict of [true, false]) {
     const path = "ten.test.ts";
     const { f, start, resume, read } = setup({
       verify: [{files:{[path]:sampleTest("old")},reply:verified},{files:{[path]:sampleTest("check")},reply:draft("v2","fixed")}],
-      compare: [comparison("c"), comparison("fresh",{ ...finding("test","ten",[path]), targets: [{path, name:"old", replacement:{name:"check"}, id:editId(path,sampleTest("old"),'"old"')}] }), comparison("again")],
+      compare: [comparison("c"), comparison("fresh",{ ...finding("test","ten",[path]), targets: [{path, name:"old", replacement:{name:"check"}, id:editId(path,sampleTest("old"),'"old"')}] }), rechecked("again")],
       reread: conflict ? [{...IMPLEMENTED, change:false}, {...IMPLEMENTED, change:false}] : [{exit:1},{exit:1}],
     });
     assertSucceeded(start());
@@ -77,7 +77,7 @@ test("mixed notice retains both assessments and resumes once", () => {
       },
       { reply: draft("v2", "resolved") },
     ],
-    compare: [comparison("c", missing), comparison("c2")],
+    compare: [comparison("c", missing), rechecked("c2", 2)],
   });
   const stop = assertStopped(start(), "verification-non-test", "resume");
   for (const text of [question.example, missing.example, missing.remaining, "product.ts"])
@@ -94,7 +94,7 @@ for (const result of ["failure", "error", "pass"]) {
         { files: { "check.test.ts": "wrong" }, reply: verified },
         { files: { "check.test.ts": passing }, reply: draft("v2", "correct") },
       ],
-      compare: [comparison("c", finding("test", "boundary", ["check.test.ts"])), comparison("c2")],
+      compare: [comparison("c", finding("test", "boundary", ["check.test.ts"])), rechecked("c2")],
       implement: [{ exit: 1 }],
     });
     const body = result === "pass" ? "" : "<" + result + "/>";
@@ -132,7 +132,7 @@ for (const replace of [true, false]) {
         },
         { files: { "known.test.ts": changed }, reply: draft("v2", "resolved") },
       ],
-      compare: [comparison("c"), comparison("c2")],
+      compare: [comparison("c"), resolved("c2", "ten", "ten is included")],
     });
     if (replace)
       assert.match(
@@ -176,7 +176,7 @@ test("without installation the first rerun uses one preflight tree after the cor
       { files: { "case.test.ts": "wrong" }, reply: verified },
       { files: { "case.test.ts": passing }, reply: draft("v2", "fixed") },
     ],
-    compare: [comparison("c", finding("test", "wrong", ["case.test.ts"])), comparison("c2")],
+    compare: [comparison("c", finding("test", "wrong", ["case.test.ts"])), rechecked("c2")],
   });
   interceptGit(
     f,

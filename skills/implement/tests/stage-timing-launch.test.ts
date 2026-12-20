@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { assessments } from "./_verification.ts";
 import { gateLocation } from "../../_lib/gate_record.ts";
 import { stageTimingOf } from "../scripts/stage-timing.ts";
 import { assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, holdersOf, IMPLEMENTED, ISSUE_REPLY, launchEnv, launchFile, launchRecord, prepare, readHolder, recordFilesOf, roundCalls, run, sampleTest, SCRIPT, useLaunchFixture, waitFor, worktreeOf } from "./_launch-fixture.ts";
@@ -125,7 +126,7 @@ test("deferred tests after conflict resolution record the additional measurement
     verify: [{ files: { [path]: keep }, reply: draft("v") }, { files: { [path]: keep + "\n" + extra }, reply: draft("v2") }],
     compare: [
       { reply: { session_id: "c", result: JSON.stringify({ reason: "limit missing", findings: [{ kind: "coverage", clause: "limit", example: "limit", reason: "missing", remaining: "add limit", paths: [path] }] }) } },
-      { reply: { session_id: "c2", result: JSON.stringify({ reason: "new API", expectedFailures: { [path]: "limit missing" }, findings: [] }) } },
+      { reply: { session_id: "c2", result: JSON.stringify({ reason: "new API", assessments: assessments(), expectedFailures: { [path]: "limit missing" }, findings: [] }) } },
     ],
     implement: [{ ...IMPLEMENTED, files: { "value.ts": "export const limit = () => 10;", [path]: keep + branch } }],
     resolve: [{ files: { [path]: keep + branch + extra } }],

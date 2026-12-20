@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, SCOPE_LINE, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
-import { setup, verified, finding, draft, comparison, summary } from "./_verification.ts";
+import { assessments, rechecked, setup, verified, finding, draft, comparison, summary } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -164,7 +164,7 @@ test("reconsideration keeps a correct test and resumes comparison without recrea
       { files: { "gap.test.ts": sampleTest("[1,2,4]") }, reply: draft("v", "continuous") },
       { reply: draft("v2", "continuous agreement only") },
     ],
-    compare: [{ exit: 1 }, comparison("c", summary), comparison("c2")],
+    compare: [{ exit: 1 }, comparison("c", summary), rechecked("c2")],
   });
   assertStopped(start(), "verification-failed");
   assertSucceeded(resume());
@@ -185,7 +185,7 @@ test("wrong assertions and missing checks are corrected together, executed and i
       { files: { "gap.test.ts": "wrong" }, reply: draft("v", "no stop") },
       { files: { "gap.test.ts": correct, "extra.test.ts": extra }, reply: draft("v2", "stop") },
     ],
-    compare: [comparison("c", finding("test", "gap", ["gap.test.ts"]), finding("coverage", "missing case", ["extra.test.ts"])), comparison("c2")],
+    compare: [comparison("c", finding("test", "gap", ["gap.test.ts"]), finding("coverage", "missing case", ["extra.test.ts"])), rechecked("c2", 2)],
   }, true);
   assertSucceeded(start());
   const { history } = launchRecord(worktree).verification as { history: { execution: { code: number; files: {path: string; verified: boolean}[] }; original: { patch: string } } };
@@ -201,7 +201,7 @@ test("pre-test ambiguity and missing inputs survive a split recheck and repeated
   const table = finding("technical", "missing V7–V10 mapping");
   const { start, resume, roles } = setup({
     verify: [{ reply: draft("v", "no repair", [v1, table]) }, { reply: draft("v2", "no repair", [v1]) }],
-    compare: [comparison("c", table), comparison("c2", table)],
+    compare: [comparison("c", table), rechecked("c2", 2, table)],
   });
   for (const result of [start(), resume(), resume()]) {
     const problem = assertStopped(result, "verification-conflict", "ask");
@@ -231,7 +231,7 @@ test("missing revisions stay technical while runnable tests are kept", () => {
       { files: { "available.test.ts": "available" }, reply: draft("v", "base only", [missing]) },
       { reply: draft("v2", "base only", [missing]) },
     ],
-    compare: [comparison("c", missing), comparison("c2", missing)],
+    compare: [comparison("c", missing), rechecked("c2", 1, missing)],
   });
   for (const reply of [start(), resume()]) assertStopped(reply, "verification-technical", "report");
   const record = launchRecord(worktree).verification as { history: { correction: { patch: string } } };
@@ -259,7 +259,7 @@ test("a changed agreement during reconsideration invalidates both judgments", ()
       { files: { "gap.test.ts": sampleTest("kept") }, reply: draft("v", "continuous") },
       { issue: { ...ISSUE_REPLY, body: "new agreement" }, reply: draft("v2", "continuous agreement only") },
     ],
-    compare: [comparison("c", summary), comparison("c2")],
+    compare: [comparison("c", summary), rechecked("c2")],
   });
   assertStopped(start(), "requirements-changed");
   assertStopped(resume(), "requirements-changed");
@@ -274,7 +274,7 @@ test("a missing agreed export can be explained only after remeasurement", () => 
       { files: { [path]: 'import {test,expect} from "bun:test"; import {limit} from "./value"; test("limit",()=>expect(limit).toBe(10));' }, reply: draft("v2", "limit is ten") },
     ],
     compare: [comparison("c", finding("test", "limit", [path])), { reply: { session_id: "c2", result: JSON.stringify({
-      reason: "new API", expectedFailures: { [path]: "value.ts lacks the agreed limit export" }, findings: [],
+      reason: "new API", assessments: assessments(), expectedFailures: { [path]: "value.ts lacks the agreed limit export" }, findings: [],
     }) } }],
     implement: [{ exit: 1 }, { exit: 1 }],
   }, true, "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.");
@@ -299,7 +299,7 @@ test("an unexplained failed rerun cannot be waived by a clean comparison", () =>
       { files: { "gap.test.ts": "wrong" }, reply: draft("v", "no stop") },
       { files: { "gap.test.ts": 'throw new Error("missing fixture");' }, reply: draft("v2", "stop") },
     ],
-    compare: [comparison("c", finding("test", "gap", ["gap.test.ts"])), comparison("c2")],
+    compare: [comparison("c", finding("test", "gap", ["gap.test.ts"])), rechecked("c2")],
   });
   const stopped = assertStopped(start(), "verification-technical", "report");
   assert.match(String(stopped.detail), /missing fixture/);
@@ -325,7 +325,7 @@ test("a pre-test conflict still requires reconsideration when the first comparis
       { files: { "known.test.ts": "determined" }, reply: { session_id: "v", result: JSON.stringify({ conflict: v9.example }) } },
       { reply: draft("v2", "known case only", [v9]) },
     ],
-    compare: [comparison("c"), comparison("c2")],
+    compare: [comparison("c"), rechecked("c2")],
   });
   for (const result of [start(), resume()]) {
     const stopped = assertStopped(result, "verification-conflict", "ask");
@@ -343,7 +343,7 @@ test("a failed installation records the remaining question and resumes only exec
       { files: { [path]: "wrong" }, reply: draft("v", "known") },
       { files: { [path]: 'import test from "node:test"; test("known",()=>{});' }, reply: draft("v2", "known", [question]) },
     ],
-    compare: [comparison("c", finding("test", "wrong", [path])), comparison("c2")],
+    compare: [comparison("c", finding("test", "wrong", [path])), rechecked("c2")],
   }, true);
   const bun = join(f.bin, "bun");
   const script = readFileSync(bun, "utf8");
@@ -408,7 +408,7 @@ test("a measured assertion failure on the base can be explained on recheck", () 
   const { start, roles } = setup({
     verify: [{files:{"acceptance.test.ts":"wrong"},reply:draft("v","deny")}, {acceptance:true,reply:draft("v2","allow")}],
     compare:[comparison("c",finding("test","ten",["acceptance.test.ts"])),{reply:{session_id:"c2",result:JSON.stringify({
-      reason:"boundary",expectedFailure:"base denies ten",findings:[],
+      reason:"boundary", assessments: assessments(),expectedFailure:"base denies ten",findings:[],
     })}}],
     implement:[{exit:1}],
   }, true);
@@ -422,7 +422,7 @@ test("checkout failure before recheck resumes without using another correction",
       { files: { "gap.test.ts": sampleTest("kept") }, reply: draft("v", "continuous") },
       { reply: draft("v2", "continuous agreement only") },
     ],
-    compare: [comparison("c", summary), comparison("c2")],
+    compare: [comparison("c", summary), rechecked("c2")],
   });
   interceptGit(f, 'if [ "$1" = fetch ] && [ -f "$LOGS/verify-1-stdin" ]; then exit 1; fi');
   assertStopped(start(), "verification-failed");
@@ -438,7 +438,7 @@ test("an entirely undecided agreement remains a question after the second assess
   const question = finding("question", "accept or reject input 7");
   const { start, resume, roles } = setup({
     verify: [{ reply: draft("v", "", [question]) }, { reply: draft("v2", "", [question]) }],
-    compare: [comparison("c", question), comparison("c2")],
+    compare: [comparison("c", question), rechecked("c2")],
   });
   for (const result of [start(), resume()]) {
     assert.match(String(assertStopped(result, "verification-conflict", "ask").detail), /input 7/);

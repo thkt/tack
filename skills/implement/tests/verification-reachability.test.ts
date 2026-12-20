@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { editId, assertStopped, assertSucceeded, IMPLEMENTED, ISSUE_REPLY, useLaunchFixture } from "./_launch-fixture.ts";
-import { setup, verified, finding, draft, comparison } from "./_verification.ts";
+import { assessments, setup, verified, finding, draft, comparison } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -40,7 +40,7 @@ test("ordinary",()=>${equal("value.allowed(9)", "true")});\n`;
       const { start, resume, roles } = setup({
         verify: [{ files: { [path]: original }, reply: verified }, { files: { [path]: corrected }, reply: draft("v2", "corrected") }],
         compare: [comparison("c", ...findings), { reply: { session_id: "c2", result: JSON.stringify({
-          reason: "base", findings: [], expectedFailures: { [path]: "base lacks agreed behavior" },
+          reason: "base", assessments: assessments(findings.length), findings: [], expectedFailures: { [path]: "base lacks agreed behavior" },
         }) } }],
         implement: [{ ...IMPLEMENTED, files: { "value.ts": repair ? broken : fixed,
           ...(conflict && { [path]: 'import {test,expect} from "bun:test";' + branch }) } }],

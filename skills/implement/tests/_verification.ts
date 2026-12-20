@@ -67,13 +67,24 @@ export const draft = (session_id: string, expected: string, findings: unknown[] 
   ({ session_id, result: JSON.stringify({ expected, findings }) });
 export const comparison = (session_id: string, ...findings: unknown[]) =>
   ({ reply: { session_id, result: JSON.stringify({ reason: "checked the gap against the assertion", findings }) } });
+export const assessments = (count = 1, remaining = 0) => Array.from({ length: count }, (_, id) => ({
+  id, clause: "same agreement", input: "reported case " + id, expected: "agreed outcome",
+  evidence: "checked the corrected case against the agreement",
+  ...(remaining ? { findings: [Math.min(id, remaining - 1)] } : { resolution: "the corrected assertion covers the case" }),
+}));
+export const rechecked = (session_id: string, count = 1, ...findings: unknown[]) =>
+  ({ reply: { session_id, result: JSON.stringify({ reason: "checked the gap against the assertion", findings, assessments: assessments(count, findings.length) }) } });
+export const resolved = (session_id: string, input: string, expected: string) =>
+  ({ reply: { session_id, result: JSON.stringify({ reason: expected, findings: [], assessments: [
+    { id: 0, clause: "same agreement", input, expected, evidence: "checked the corrected assertion", resolution: expected },
+  ] }) } });
 export const summary = finding("summary", "only the agreement must be continuous");
 export const twoCorrections = (first: string, second: string, objections: unknown[] = []) => setup({
   verify: [
     { files: { "a.test.ts": "wrong", "b.test.ts": "wrong" }, reply: verified },
     { files: { "a.test.ts": first, "b.test.ts": second }, reply: draft("v2", "fixed") },
   ],
-  compare: [comparison("c", finding("test", "both", ["a.test.ts", "b.test.ts"])), comparison("c2", ...objections)],
+  compare: [comparison("c", finding("test", "both", ["a.test.ts", "b.test.ts"])), rechecked("c2", 1, ...objections)],
 }, true);
 
 export const passing = 'import test from "node:test";test("check",()=>{});';

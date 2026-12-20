@@ -14,6 +14,7 @@ import {
   worktreeOf,
 } from "./_launch-fixture.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
+import { resolved } from "./_verification.ts";
 import { verify } from "../scripts/verification.ts";
 useLaunchFixture();
 test("a resolved pre-test doubt permits writing the first test", async () => {
@@ -26,6 +27,7 @@ test("a resolved pre-test doubt permits writing the first test", async () => {
   let n = 0;
   const result = await verify(p, ISSUE_REPLY.body, async (dir) => {
     n++;
+    if (n === 4) return resolved("4", "subshell", "blocked").reply;
     if (n === 3)
       writeFileSync(
         join(dir, "first.test.ts"),

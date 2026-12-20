@@ -9,7 +9,7 @@ import { junitReport } from "../scripts/proof.ts";
 import { rangesOf } from "../scripts/correction-sites.ts";
 import { deferredInventory, verify } from "../scripts/verification.ts";
 import { editId, fixture, ISSUE_REPLY, launchRecord, useLaunchFixture } from "./_launch-fixture.ts";
-import { verificationRetryWorktree, verified, finding, draft, comparison, numbersPath } from "./_verification.ts";
+import { rechecked, verificationRetryWorktree, verified, finding, draft, comparison, numbersPath } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -52,7 +52,7 @@ const roles=()=>["verify","compare","verify","compare"];
           assert.equal(run("compare",reply.result).status,0);
           return mode === "stale" ? report(editId(path,original + "\n",line)) : mode === "wrong case" ? report(sites[0].id) : reply;
         }
-        if (turn === 4) return comparison("again").reply;
+        if (turn === 4) return rechecked("again").reply;
         cases[index] = cases[index].replace(line,line === rolesLine ? line.replace("roles()", "roles().slice()") : line.replace("simpler", '"ok"'));
         if (mode === "delete neighbor") cases[1] = cases[1].replace(neighbor,"");
         if (mode === "append") cases.push("void 0;\n");
@@ -103,7 +103,7 @@ for (const n of [1,2]) test("item " + n, () => {
         } else assert.equal(preflight.status,0,preflight.stdout);
         return reply;
       }
-      if (turn === 4) return comparison("again").reply;
+      if (turn === 4) return rechecked("again").reply;
       writeFileSync(join(dir,path),original.replace("= 1;",mode === "disabled" ? "= 3;" : "= 2;"));
       if (mode === "disabled") {
         const preflight = spawnSync("bun",[check],{cwd:dir,encoding:"utf8"});
@@ -150,7 +150,7 @@ for (const mode of ["expression first", "title first", "conflict"]) {
         } else assert.equal(checkResult.status, 0, checkResult.stdout);
         return reply;
       }
-      if (turn === 4) return comparison("again").reply;
+      if (turn === 4) return rechecked("again").reply;
       writeFileSync(join(dir, numbersPath), renamedCase);
       return draft("v2", "renamed and fixed");
     });

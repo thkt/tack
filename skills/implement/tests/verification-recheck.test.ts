@@ -6,7 +6,7 @@ import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify, joinTests } from "../scripts/verification.ts";
 import { editId, sampleTest, assertStopped, assertSucceeded, IMPLEMENTED, ISSUE_REPLY, launchRecord, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
-import { setup, verified, finding, draft, comparison, summary, twoCorrections, passing, legacyMatch } from "./_verification.ts";
+import { rechecked, setup, verified, finding, draft, comparison, summary, twoCorrections, passing, legacyMatch } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -98,7 +98,7 @@ for (const target of ["ten & below", "other", "absent"]) {
         files: { [path]: file },
         reply: { session_id: "v2", result: JSON.stringify({ expected: "ten & below", findings: [], correctedCases: { [path]: [target] } }) },
       }],
-      compare: [comparison("c", finding("test", "ten & below", [path])), comparison("c2")],
+      compare: [comparison("c", finding("test", "ten & below", [path])), rechecked("c2")],
     });
     if (target === "ten & below") assertSucceeded(start());
     else assertStopped(start(), "verification-technical");
@@ -126,7 +126,7 @@ test("mixed draft stays out of all comparison and correction inputs", async () =
     assert.equal(readFileSync(join(dir, "ten.test.ts"), "utf8"), "independent");
     assert.doesNotMatch(prompt, /private edit|private change|product\.ts/);
     if (count === 2) return comparison("c", summary).reply;
-    return count === 3 ? draft("v2", "complete") : comparison("c2").reply;
+    return count === 3 ? draft("v2", "complete") : rechecked("c2").reply;
   });
   assert.equal((await assess())?.reason, "verification-non-test");
   assert.equal(await assess(), null);

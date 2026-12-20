@@ -1,4 +1,5 @@
 import test from "node:test";
+import { rechecked } from "./_verification.ts";
 import assert from "node:assert/strict";
 import {
   fixture, sampleTest,
@@ -41,9 +42,9 @@ test("a mixed patch cannot reset the reconsideration allowance", () => {
     ],
     compare: [
       compare("c", [summary]),
-      compare("c2", []),
+      rechecked("c2"),
       compare("c3", [summary]),
-      compare("c4", []),
+      rechecked("c4"),
     ],
     implement: [IMPLEMENTED],
     ...CLEAN_REVIEWS,

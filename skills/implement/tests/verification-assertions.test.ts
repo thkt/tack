@@ -8,7 +8,7 @@ import { preparedAt } from "../scripts/launch-state.ts";
 import { rangesOf } from "../scripts/correction-sites.ts";
 import { deferredInventory, verify } from "../scripts/verification.ts";
 import { editId, assertStopped, assertSucceeded, IMPLEMENTED, ISSUE_REPLY, launchRecord, useLaunchFixture } from "./_launch-fixture.ts";
-import { verificationRetryWorktree, setup, verified, finding, draft, comparison, limitSource, numbersPath } from "./_verification.ts";
+import { assessments, verificationRetryWorktree, setup, verified, finding, draft, comparison, limitSource, numbersPath } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -52,7 +52,7 @@ for (const n of [1,2]) test("item "+n,()=>{
         return verified;
       }
       if (turn === 2) return comparison("c", { ...finding("test", mode, [numbersPath]), targets }).reply;
-      if (turn === 4) return { session_id: "again", result: JSON.stringify({ reason: "checked", findings: [],
+      if (turn === 4) return { session_id: "again", result: JSON.stringify({ reason: "checked", assessments: assessments(), findings: [],
         ...(!shared && { expectedFailures: { [numbersPath]: throwing ? "base throws on empty input before assertion" : "base excludes ten" } }) }) };
       const check = JSON.parse(prompt.split("\n").at(-1)!).check;
       const preflight = (text: string) => {
@@ -103,7 +103,7 @@ test("empty",()=>{ if (allowed(11)) return; ${fragment}; });`;
     const { start, roles } = setup({
       verify: [{ files: { [path]: original }, reply: verified }, { files: { [path]: corrected }, reply: draft("v2", "empty") }],
       compare: [comparison("c", { ...finding("test", "empty", [path]), targets: [target] }),
-        { reply: { session_id: "c2", result: JSON.stringify({ reason: "empty", findings: [],
+        { reply: { session_id: "c2", result: JSON.stringify({ reason: "empty", assessments: assessments(), findings: [],
           ...(mode !== "unexplained" && { expectedFailures: { [path]: "base throws on empty input before equal" } }) }) } }],
       implement: [{ ...IMPLEMENTED, files: { "value.ts": mode === "returns" ? limitSource.replace("10", "11") : limitSource } }],
     }, true);
@@ -134,7 +134,7 @@ for (const mode of ["failing", "passing", "only suite", "missing evidence", "ski
         { files: { [limitPath]: ordinaryLimit + addition + suite }, reply: draft("v2", "limit") },
       ],
       compare: [limitCoverage, { reply: { session_id: "c2", result: JSON.stringify({
-        reason: "base lacks limit", findings: [], expectedFailure: "boundary fails",
+        reason: "base lacks limit", assessments: assessments(), findings: [], expectedFailure: "boundary fails",
         expectedFailures: mode === "missing evidence" ? {} : { [limitPath]: "value.ts lacks the agreed limit function" },
       }) } }],
       implement: [{ ...IMPLEMENTED, files: { "value.ts": "export const allowed=(n:number)=>n<=10; export const limit=()=>10;" } }],

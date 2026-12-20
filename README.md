@@ -33,41 +33,68 @@ tack は、thkt が coding agent と作業するための skill と harness を�
 
 ## 入れ方
 
-tack を clone し、repo のルートで使う agent を `agent=codex`、`agent=claude`、`agent=agy` のいずれかで指定してから、次を実行する。既存の設定は先に確認し、必要な内容を残す。リンク先はこの作業ツリーなので、編集や branch の切り替えはすぐに反映される。
+シンボリックリンクを使える環境で次を実行する。tack を Home Repo とし、毎回このルートから起動する。ユーザー領域への登録は不要。
 
 ```sh
-(
-  set -e
-  case "$agent" in
-    claude) skills=~/.claude/skills; rules=~/.claude/rules/global.md ;;
-    codex)  skills=~/.agents/skills; rules=~/.codex/AGENTS.md ;;
-    agy)    skills=~/.gemini/config/skills; rules=~/.gemini/AGENTS.md ;;
-    *) echo "agent=claude, agent=codex, agent=agy のいずれかを指定する" >&2; exit 1 ;;
-  esac
-  mkdir -p "$skills" "${rules%/*}"
-  for name in scoping implement use-cli-scout use-cli-recall sweep; do
-    ln -s "$PWD/skills/$name" "$skills/"
-  done
-  mkdir -p "$HOME/.local/bin"
-  verify="$HOME/.local/bin/tack-verify"
-  if ! [ "$verify" -ef "$PWD/bin/tack-verify.ts" ]; then
-    ln -s "$PWD/bin/tack-verify.ts" "$verify"
-  fi
-  ln -s "$PWD/global/AGENTS.md" "$rules"
-  if [ "$agent" = claude ]; then
-    ln -s "$PWD/global/settings.json" ~/.claude/
-    ln -s "$PWD/hooks" ~/.claude/
-  fi
-)
+git clone https://github.com/thkt/tack.git
+cd tack
+codex  # Claude Code なら claude、Antigravity CLI なら agy
 ```
+
+初回は利用する CLI の案内に従ってアカウントにログインする。clone の内容とリンク先を確認し、信頼できる場合だけプロジェクトを承認する。別 repo の読み書き、コマンド実行、sandbox 外の操作はホストの要求に応じて範囲を確認して許可する。GitHub 操作には別途 gh の認証が必要。
+
+| ホスト | 共通指示 | スキル |
+| --- | --- | --- |
+| Claude Code | CLAUDE.md | .claude/skills |
+| Codex・agy | AGENTS.md | .agents/skills |
+
+指示は [原本](global/AGENTS.md)、スキルは [skills](skills) にリンクしている。起動後、共通指示の git log の条件と scoping・implement・sweep の読み込み元を尋ね、上の経路またはこの clone 内の原本を指すか確認する。別 repo から直接起動した場合の継承は前提にしない。
+
+### 参照先を選ぶ
+
+依頼で対象を指定するか、任意でルートの `repos.local.md` に次のように書く。Git の対象外だが agent が読むため、秘密情報は書かない。
+
+| 役割 | 場所 | 最初に読む指示 |
+| --- | --- | --- |
+| 注文 API | /Users/me/src/orders | AGENTS.md、docs/api.md |
+| 管理画面 | /Users/me/src/admin | CONTRIBUTING.md |
+
+「注文 API の変更」のように役割を指定する。対象固有の指示と作業ディレクトリの規約も確認し、対象 repo で作業する。
+
+### 既存設定の確認・移行・復元
+
+旧手順を使った場合は tack 直下で次を実行する。表示された同名スキルは二重登録の候補。リンク先とプロジェクト側の原本を比較し、CLI のスキル一覧や読み込み元も照合する。通常ファイル内の追記や別名のリンクは個別に確認する。
+
+```sh
+for file in "$HOME/.claude/rules/global.md" "$HOME/.codex/AGENTS.md" "$HOME/.gemini/AGENTS.md"; do
+  if [ -e "$file" ] || [ -L "$file" ]; then ls -ld "$file"; fi
+done
+for dir in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.gemini/config/skills"; do
+  for source in skills/*/SKILL.md; do
+    name=${source%/SKILL.md}
+    file="$dir/${name##*/}"
+    if [ -e "$file" ] || [ -L "$file" ]; then ls -ld "$file"; fi
+  done
+done
+```
+
+他の repo でも必要なら旧設定を残し、重複に注意する。tack 限定に移す場合は agent を終了し、旧 tack へのリンクと確認できたものだけを、元のパスを記録して新しい退避先へ移す。個人ファイルや他の設定、hooks、settings.json には触れない。例えば次の 1 件を移す。
+
+```sh
+backup=$(mktemp -d "$HOME/tack-backup.XXXXXXXX") &&
+echo "$backup" &&
+mv "$HOME/.agents/skills/sweep" "$backup/sweep"
+```
+
+復元時は元の clone を残したまま、記録した退避先を `backup` に指定し、元の場所が空なら `mv -n "$backup/sweep" "$HOME/.agents/skills/sweep"` で戻す。移行・復元後は再起動して読み込み元を確認する。
 
 ## コミットを比較する
 
-Git と Bun を PATH に置き、対象 repo で同じ検査を版ごとに実行する。既存の導入先には上の `mkdir -p "$HOME/.local/bin"` から `fi` までを追加実行する。
+Git と Bun を PATH に置き、対象 repo で同じ検査を版ごとに実行する。例の /path/to/tack は clone の絶対パスに置き換える。
 
 ```sh
-~/.local/bin/tack-verify HEAD~1 -- bun test ./tests/example.test.ts > old.log 2>&1
-~/.local/bin/tack-verify HEAD -- bun test ./tests/example.test.ts > fix.log 2>&1
+/path/to/tack/bin/tack-verify.ts HEAD~1 -- bun test ./tests/example.test.ts > old.log 2>&1
+/path/to/tack/bin/tack-verify.ts HEAD -- bun test ./tests/example.test.ts > fix.log 2>&1
 ```
 
 元の依存を親ディレクトリから読み込むのを防ぐため、TMPDIR の実体が対象 repo のルートまたはその配下なら準備前に停止する。TMPDIR 自身またはその祖先に node_modules がある場合も停止する。共有の依存を探索しない repo 外のディレクトリを指定する。
@@ -78,7 +105,8 @@ Git と Bun を PATH に置き、対象 repo で同じ検査を版ごとに実�
 
 ## 確かめた範囲
 
-- 空のホームで 3 通りの手順を実行し、各リンクの読み先をテストしている。実際の agent が読み込むことを確かめたのは、macOS の Claude Code 2.1.334 と codex-cli 0.173.0 では `scoping` と `implement`、agy 1.5.25 では 5 つの skill と全体の指示である。
+- macOS の新規 clone で Claude Code 2.1.353（project 設定のみ）と codex-cli 0.179.0（認証のみの一時ホーム）を起動。上表の経路から git log の規則と 3 スキルを確認した。呼び出しは手順の読み込みまで。設定のない旧版と無関係な repo ではどちらも認識されなかった。
+- agy 1.6.1 はログイン要求まで。今回のプロジェクト指示とスキルの読み込みは未確認。
 - `implement` の `launch.ts` が起動する `agy` について、CLI のオプション、git worktree の中での sandbox、2 つのレビューを並列に起動できることは、macOS の agy 1.5.25 で確かめた。実物の `agy` で `launch.ts` を 1 巡させることは、確かめていない。
 - pi と Cantle は、確かめていない。
 

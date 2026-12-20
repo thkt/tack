@@ -2,3 +2,4 @@ node_modules/
 .rein-records/
 .DS_Store
 .yomiyasu/
+/repos.local.md

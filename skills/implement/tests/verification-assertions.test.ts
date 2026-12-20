@@ -8,7 +8,7 @@ import { preparedAt } from "../scripts/launch-state.ts";
 import { rangesOf } from "../scripts/correction-sites.ts";
 import { deferredInventory, verify } from "../scripts/verification.ts";
 import { editId, assertStopped, assertSucceeded, IMPLEMENTED, ISSUE_REPLY, launchRecord, useLaunchFixture } from "./_launch-fixture.ts";
-import { assessments, verificationRetryWorktree, setup, verified, finding, draft, comparison, limitSource, numbersPath } from "./_verification.ts";
+import { limitEvidence, assessments, verificationRetryWorktree, setup, verified, finding, draft, comparison, limitSource, numbersPath } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -122,11 +122,13 @@ const ordinaryLimit = 'import {describe,test,expect} from "bun:test"; import * a
 const limitSuite = 'describe("new API",()=>{const limit=value.limit();test("limit",()=>expect(limit).toBe(10));});';
 const limitCoverage = comparison("c", finding("coverage", "limit", [limitPath]));
 
-for (const mode of ["failing", "passing", "only suite", "missing evidence", "skip", "unrelated", "lost"]) {
+for (const mode of ["failing", "passing", "only suite", "missing evidence", "skip", "unrelated", "fixture", "one explained", "multiple", "lost"]) {
   test("partial correction on the base: " + mode, () => {
     const guard = mode === "lost" ? 'if (!process.env.HIDE) ' : "";
     const addition = mode === "only suite" ? "" : guard + 'test("eleven",()=>expect(value.allowed(' + (mode === "passing" || mode === "lost" ? 8 : 10) + ')).toBe(true));\n';
     const suite = mode === "unrelated" ? 'describe("setup",()=>{if (!value.limit) throw Error("broken fixture");});' + limitSuite :
+      mode === "multiple" ? limitSuite + 'describe("lower",()=>{const floor=value.floor();test("floor",()=>expect(floor).toBe(0));});' :
+      mode === "fixture" || mode === "one explained" ? 'describe("setup",()=>{if (!value.limit) console.log(({} as any).config.key);});' + limitSuite :
       mode === "skip" ? limitSuite.replace("test(", "test.skip(") : limitSuite;
     const { start, resume, worktree, roles, f } = setup({
       verify: [
@@ -134,11 +136,16 @@ for (const mode of ["failing", "passing", "only suite", "missing evidence", "ski
         { files: { [limitPath]: ordinaryLimit + addition + suite }, reply: draft("v2", "limit") },
       ],
       compare: [limitCoverage, { reply: { session_id: "c2", result: JSON.stringify({
-        reason: "base lacks limit", assessments: assessments(), findings: [], expectedFailure: "boundary fails",
+        reason: "base lacks limit", outsideEvidence: mode === "fixture" ? undefined :
+          mode === "one explained" ? limitEvidence(limitPath).map(row => ({ ...row, id: row.id.replace(".1", ".2") })) :
+          mode === "multiple" ? [...limitEvidence(limitPath), ...limitEvidence(limitPath).map(row => ({
+            ...row, id: row.id.replace(".1", ".2"), clause: "floor returns zero", site: "value.floor() in lower",
+          }))] : limitEvidence(limitPath), assessments: assessments(), findings: [], expectedFailure: "boundary fails",
         expectedFailures: mode === "missing evidence" ? {} : { [limitPath]: "value.ts lacks the agreed limit function" },
       }) } }],
-      implement: [{ ...IMPLEMENTED, files: { "value.ts": "export const allowed=(n:number)=>n<=10; export const limit=()=>10;" } }],
-    }, true, "Allow ten and add a limit function returning 10 to value.ts.");
+      implement: [{ ...IMPLEMENTED, files: { "value.ts": "export const allowed=(n:number)=>n<=10; export const limit=()=>10;" +
+        (mode === "multiple" ? "export const floor=()=>0;" : "") } }],
+    }, true, "Allow ten and add a limit function returning 10 to value.ts." + (mode === "multiple" ? " Add floor() returning zero." : ""));
     assertStopped(start(), "verification-technical");
     if (mode === "lost") {
       const bun = join(f.bin, "bun");
@@ -147,6 +154,8 @@ for (const mode of ["failing", "passing", "only suite", "missing evidence", "ski
     const result = resume();
     const rejection: Record<string, RegExp> = {
       unrelated: /broken fixture/,
+      fixture: /Unexplained outside error/,
+      "one explained": /Unexplained outside error: limit.test.ts#1.1, limit.test.ts#2.1/,
       lost: /Missing, duplicate or unexecuted original cases/,
       skip: /Unexecuted addition/,
       "missing evidence": /recheck is exhausted/,
@@ -154,6 +163,13 @@ for (const mode of ["failing", "passing", "only suite", "missing evidence", "ski
     if (rejection[mode]) {
       const stop = assertStopped(result, "verification-technical");
       assert.match(String(stop.detail), rejection[mode]);
+      if (mode === "one explained") {
+        const { execution } = JSON.parse(String(stop.detail));
+        assert.match(execution.discarded[0].outsideErrors[0].trace, /config.key/);
+        assert.match(execution.files[0].outsideErrors[1].trace, /limit/);
+        assertStopped(resume(), "verification-technical");
+        assert.equal(roles().filter(role => role === "compare").length, 2);
+      }
       assert.ok(!roles().includes("self"));
       return;
     }
@@ -164,7 +180,7 @@ for (const mode of ["failing", "passing", "only suite", "missing evidence", "ski
     const names = addition ? ["eleven", "ordinary"] : ["ordinary"];
     assert.deepEqual(execution.files[0].cases.map(c => c.name).sort(), names);
     const integration = record.integration as { files: { path: string; cases: { name: string }[] }[] };
-    assert.deepEqual(integration.files.find(f => f.path === limitPath)?.cases.map(c => c.name).sort(), [...names, "limit"].sort());
+    assert.deepEqual(integration.files.find(f => f.path === limitPath)?.cases.map(c => c.name).sort(), [...names, "limit", ...(mode === "multiple" ? ["floor"] : [])].sort());
     assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
   });
 }
@@ -186,3 +202,59 @@ test("partial correction on the base: self-check defers missing API execution", 
   });
   assert.equal(turn, 3);
 });
+
+for (const mode of ["missing", "renamed", "duplicate", "skipped", "empty", "residual", "preserved"]) {
+  test("joined case seen only on first attempt: " + mode, () => {
+    const first = 'test("first",()=>expect(true).toBe(true));';
+    const joined = {
+      missing: "", renamed: first.replace("first", "other"), duplicate: first + first,
+      skipped: first.replace("test(", "test.skip("), empty: 'test("first",()=>{});',
+      residual: first + 'describe("bad",()=>{throw Error("broken")});', preserved: first,
+    }[mode];
+    const source = mode === "preserved" ? ordinaryLimit + 'if(value.limit || !process.env.RETRY)' + first + limitSuite :
+      ordinaryLimit + 'if(value.limit){' + joined + '}else if(!process.env.RETRY){' + first + '}' + limitSuite;
+    const { start, resume, roles, f } = setup({
+      verify: [{ files: { [limitPath]: ordinaryLimit }, reply: verified },
+        { files: { [limitPath]: source }, reply: draft("v2", "limit") }],
+      compare: [limitCoverage, { reply: { session_id: "c2", result: JSON.stringify({
+        reason: "limit absent", assessments: assessments(), findings: [], outsideEvidence: limitEvidence(limitPath),
+      }) } }],
+      implement: [{ ...IMPLEMENTED, files: { "value.ts": "export const allowed=()=>true; export const limit=()=>10;" } }],
+    }, true, "Add limit() returning 10.");
+    assertStopped(start(), "verification-technical");
+    const bun = join(f.bin, "bun");
+    writeFileSync(bun, readFileSync(bun, "utf8").replace("exec ", "export RETRY=1\nexec "));
+    const result = resume();
+    if (mode === "preserved") { assertSucceeded(result); return; }
+    const stop = assertStopped(result, "verification-technical");
+    assert.match(String(stop.detail), mode === "residual" ? /Unhandled error/ : /Missing, duplicate or unexecuted/);
+    assert.ok(!roles().includes("self"));
+  });
+}
+
+for (const mode of ["error", "assertion", "unexplained", "explained"]) {
+  test("a clean retry retains the first " + mode + " observation", () => {
+    const first = mode === "error" ? 'if(!process.env.RETRY)throw Error("broken fixture");' :
+      (mode === "assertion" ? 'if(!process.env.RETRY)test("ten",()=>expect(value.allowed(10)).toBe(true));' : "") +
+      'if(!process.env.RETRY || value.limit)' + limitSuite;
+    const { start, resume, roles, f } = setup({
+      verify: [{ files: { [limitPath]: ordinaryLimit }, reply: verified },
+        { files: { [limitPath]: ordinaryLimit + first + '\ntest("added",()=>expect(1).toBe(1));' }, reply: draft("v2", "limit") }],
+      compare: [limitCoverage, { reply: { session_id: "c2", result: JSON.stringify({
+        reason: "base lacks limit", assessments: assessments(),
+        findings: mode === "error" ? [finding("technical", "broken fixture is unrelated to limit", [limitPath])] : [],
+        outsideEvidence: mode === "unexplained" || mode === "error" ? [] : limitEvidence(limitPath).slice(0, 1),
+      }) } }],
+      implement: [{ ...IMPLEMENTED, files: { "value.ts": "export const allowed=()=>true; export const limit=()=>10;" } }],
+    }, true, "Allow ten and add a limit function returning 10.");
+    assertStopped(start(), "verification-technical");
+    const bun = join(f.bin, "bun");
+    writeFileSync(bun, readFileSync(bun, "utf8").replace("exec ", "export RETRY=1\nexec "));
+    const result = resume();
+    if (mode === "explained") { assertSucceeded(result); return; }
+    const stop = assertStopped(result, "verification-technical");
+    assert.match(String(stop.detail), mode === "error" ? /broken fixture is unrelated to limit/ :
+      mode === "assertion" ? /Unexplained earlier assertion/ : /Unexplained outside error: limit.test.ts#1.1/);
+    assert.ok(!roles().includes("self"));
+  });
+}

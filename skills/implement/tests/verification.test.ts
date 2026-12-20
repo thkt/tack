@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, rewriteLaunch, roundCalls, run, SCOPE_LINE, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
-import { assessments, rechecked, setup, verified, finding, draft, comparison, summary } from "./_verification.ts";
+import { limitEvidence, assessments, rechecked, setup, verified, finding, draft, comparison, summary } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -274,7 +274,7 @@ test("a missing agreed export can be explained only after remeasurement", () => 
       { files: { [path]: 'import {test,expect} from "bun:test"; import {limit} from "./value"; test("limit",()=>expect(limit).toBe(10));' }, reply: draft("v2", "limit is ten") },
     ],
     compare: [comparison("c", finding("test", "limit", [path])), { reply: { session_id: "c2", result: JSON.stringify({
-      reason: "new API", assessments: assessments(), expectedFailures: { [path]: "value.ts lacks the agreed limit export" }, findings: [],
+      reason: "new API", outsideEvidence: limitEvidence(path), assessments: assessments(), expectedFailures: { [path]: "value.ts lacks the agreed limit export" }, findings: [],
     }) } }],
     implement: [{ exit: 1 }, { exit: 1 }],
   }, true, "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.");

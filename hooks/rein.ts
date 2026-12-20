@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const home = join(import.meta.dirname, "..");
+const cli = join(home, "bin/rein");
+const host = process.argv[2];
+assert(host === "claude" || host === "codex" || host === "agy", "Specify claude, codex or agy");
+execFileSync(cli, ["--doctor"], { cwd: home, stdio: ["ignore", 2, 2] });
+
+const user = homedir();
+const codex = process.env.CODEX_HOME || join(user, ".codex");
+const files = {
+  claude: [join(process.env.CLAUDE_CONFIG_DIR || join(user, ".claude"), "settings.json"),
+    join(home, ".claude/settings.json"), join(home, ".claude/settings.local.json")],
+  codex: [codex, join(home, ".codex")].flatMap(dir => [join(dir, "config.toml"), join(dir, "hooks.json")]),
+  agy: [join(user, ".gemini/config/hooks.json"), join(home, ".agents/hooks.json")],
+};
+for (const file of files[host]) {
+  if (existsSync(file) && /rein@rein|commit-hook\.ts|bin\/rein.*--hook|check:feedback/.test(readFileSync(file, "utf8"))) {
+    console.error(`重複候補: ${file} のプラグイン・hook を確認してください`);
+  }
+}
+
+const command = `'${cli.replaceAll("'", "'\\''")}' --hook || exit 2`;
+const events = ["PreToolUse", "PostToolUse"];
+if (host === "claude") events.push("PostToolUseFailure");
+const handler = { type: "command", command, timeout: 600, onFailure: host === "agy" ? undefined : "block" };
+const matcher = host === "agy" ? "run_command" : "Bash";
+const hooks = Object.fromEntries(events.map(event => [event, [{ matcher, hooks: [handler] }]]));
+console.log(JSON.stringify(host === "agy" ? { "tack-rein": hooks } : { hooks }, null, 2));

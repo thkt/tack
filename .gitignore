@@ -3,3 +3,6 @@ node_modules/
 .DS_Store
 .yomiyasu/
 /repos.local.md
+/.claude/settings.local.json
+/.codex/hooks.json
+/.agents/hooks.json

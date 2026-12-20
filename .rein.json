@@ -6,6 +6,10 @@
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
   "dependencies": [
     {
+      "inputs": ["bin/rein", "hooks/rein.ts", "hooks/commit.ts", "global/settings.json"],
+      "tests": ["hooks/tests/rein.test.ts", "skills/_lib/tests/rein.test.ts"]
+    },
+    {
       "inputs": ["bin/tack-verify.ts"],
       "tests": ["skills/_lib/tests/verify-revision.test.ts"]
     },

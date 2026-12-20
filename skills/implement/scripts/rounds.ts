@@ -389,9 +389,11 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const child = state === "unfinished" && !fresh ? await resume() : await startNew();
     const replied = sessionReplyOf(child.outcome);
     if (typeof replied === "string") return replied;
-    const report = reportOf(replied.structured_output) ?? reportOf(replied.result);
-    const condition = conditionOf(/^preflight:(.+)$/.exec(report?.outside ?? "")?.[1]);
-    if (condition && report?.cannot_reach === "none" && report.better_approach === "none") {
+    for (const value of [replied.structured_output, replied.result]) {
+      const outside = (typeof value === "string" ? parseObject(value) : objectOf(value))?.outside;
+      const marker = "preflight:";
+      if (typeof outside !== "string" || !outside.trimStart().startsWith(marker)) continue;
+      const condition = conditionOf(outside.trimStart().slice(marker.length).trim()) ?? "feature";
       blocked = { reason: "check-environment", detail: "implementation: " + condition,
         next: resumeWith(worktree, "実装担当のシェルで不足条件を直し、resume で検査の前提を再確認する。") };
       return blocked.detail;

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { assertStopped, assertSucceeded, IMPLEMENTED, useLaunchFixture } from "./_launch-fixture.ts";
+import { assertStopped, assertSucceeded, IMPLEMENTED, launchRecord, useLaunchFixture } from "./_launch-fixture.ts";
 import { setup } from "./_verification.ts";
 
 useLaunchFixture();
@@ -47,11 +47,31 @@ esac
   }
 });
 
-test("implementation can resume a cache block without rerunning accepted independent work", () => {
-  const result = JSON.stringify({ outside: "preflight:cache", cannot_reach: "none", better_approach: "none" });
-  const { start, resume, roles } = setup({ implement: [{ reply: { session_id: "s-1", result } }, IMPLEMENTED] });
-  const stop = assertStopped(start(), "check-environment", "resume");
-  assert.equal(stop.detail, "implementation: cache");
-  assertSucceeded(resume());
-  assert.deepEqual(roles().filter(role => role === "verify" || role === "compare"), ["verify", "compare"]);
-});
+for (const kind of ["bun-lint", "bun-check"]) {
+  test(kind + " accepts colored help from the project runtime", () => {
+    const probe = spawnSync(process.execPath, [join(import.meta.dirname, "../scripts/preflight.ts"), kind], {
+      env: { PATH: dirname(process.execPath) + ":/usr/bin:/bin", FORCE_COLOR: "1" }, encoding: "utf8",
+    });
+    assert.equal(probe.status, 0, probe.stdout + probe.stderr);
+  });
+}
+
+for (const [outside, condition, other] of [
+  ["preflight:cache", "cache", "none"],
+  ["preflight: cache", "cache", "none"],
+  ["  preflight: bun-lint  \n", "bun-lint", "None"],
+  ["preflight:baseline", "baseline", "N/A"],
+  ["preflight:private-value", "feature", "未確認"],
+  ["preflight:", "feature", "none"],
+]) {
+  test("implementation resumes without repeating accepted verification after " + JSON.stringify(outside), () => {
+    const result = JSON.stringify({ outside, cannot_reach: other, better_approach: other });
+    const reply = condition === "baseline" ? { session_id: "s-1", structured_output: result, result: "blocked" } : { session_id: "s-1", result };
+    const { start, resume, roles, worktree } = setup({ implement: [{ reply }, IMPLEMENTED] });
+    const stop = assertStopped(start(), "check-environment", "resume");
+    assert.equal(stop.detail, "implementation: " + condition);
+    assert.doesNotMatch(JSON.stringify([stop, launchRecord(worktree)]), /private-value/);
+    assertSucceeded(resume());
+    assert.deepEqual(roles().filter(role => role === "verify" || role === "compare"), ["verify", "compare"]);
+  });
+}

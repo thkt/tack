@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 const conditions = ["executable", "version", "bun-lint", "bun-check", "baseline", "cache", "feature"];
 
@@ -40,7 +41,7 @@ function available(kind: string, value: string) {
     case "bun-check": {
       const command = kind.slice(4);
       const binary = output("bun", ["-e", "console.log(process.execPath)"]);
-      return binary.startsWith("/") && output(binary, [command, "--no-script", "--help"], "/").startsWith("Usage: bun " + command + " ");
+      return binary.startsWith("/") && stripVTControlCharacters(output(binary, [command, "--no-script", "--help"], "/")).startsWith("Usage: bun " + command + " ");
     }
     default: return false;
   }

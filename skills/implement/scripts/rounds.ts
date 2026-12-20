@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { retrySnapshot } from "./retry.ts";
+import { retrySnapshot, stableRecords } from "./retry.ts";
 import { stageTimingOf } from "./stage-timing.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { correctionPrompt, prepareEvaluation } from "./evaluation.ts";
@@ -87,7 +87,8 @@ const settleTurn = async (
   const before = retry ?? (stored.integration ? retrySnapshot(prepared, tree) : null);
   const check = await checkTurn(worktree, gate.root, stored, !!stored.trial || !!retry, gate.dir, tree);
   const afterCheck = before && (retry || check?.timed_out) ? retrySnapshot(prepared, tree) : null;
-  const stable = afterCheck && afterCheck.inputs === before?.inputs && (!before.hasOutput || afterCheck.hasOutput);
+  const stable = afterCheck && afterCheck.inputs === before?.inputs && (!before.hasOutput || afterCheck.hasOutput) &&
+    stableRecords(before.records, afterCheck.records, check);
   if (check?.timed_out && stable) check.retry_digest = afterCheck.digest;
   if (check?.outcome === "failed") check.action = action;
   const checks = check === null ? {} : { checks: [...listOf(stored, "checks"), check] };

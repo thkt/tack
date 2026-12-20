@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { assertStopped, assertSucceeded, fakeGh, ISSUE_REPLY, git, launchRecord, run, useLaunchFixture } from "./_launch-fixture.ts";
@@ -9,14 +9,30 @@ import { setup } from "./_verification.ts";
 useLaunchFixture();
 
 const timeout = (output = "") => {
+  const rein = join(import.meta.dirname, "../../../rein/bin/rein");
   const { f, start, worktree, roles, resume } = setup({ continue: [{ reply: { session_id: "s-1", result: "unchanged" } }] }, true, ISSUE_REPLY.body, {
     ".gitignore": "node_modules\n/tsconfig.bun-check.tsbuildinfo\n",
+    ...(output.startsWith("rein") && {
+      ".gitignore": "node_modules\n.rein-records/\n",
+      ".rein.json": JSON.stringify({ runner: "bun", testGlobs: ["*.test.ts"] }),
+      "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": `"${rein}" affected --base HEAD` } }),
+      "implementation.test.ts": 'import {test,expect} from "bun:test"; test("below",()=>{if(process.env.SLOW) Bun.sleepSync(20000); expect(9).toBeLessThan(10)});',
+    }),
     "tsconfig.json": JSON.stringify({ compilerOptions: { noEmit: true }, files: ["value.ts"] }),
   });
   const bun = join(f.bin, "bun");
   writeFileSync(bun, readFileSync(bun, "utf8").replace("exec ", `if [ "$1" = run ] && [ "$2" = check:feedback ]; then
   echo final >> "$LOGS/starts"
   result=$(cat "$LOGS/outcome")
+  if [ "${output}" = rein-extra ] && [ "$result" = pass ]; then
+    mkdir -p .rein-records
+    echo mine > .rein-records/unrelated
+    exec "$NODE" "$@"
+  fi
+  if [ "${output}" = rein ] || { [ "${output}" = rein-pass ] && [ "$result" = pass ]; }; then
+    if [ "$result" = wait ]; then export SLOW=1; fi
+    exec "$NODE" "$@"
+  fi
   if [ "$result" = "${output}" ]; then
     "$NODE" check --no-script --incremental || exit 2
   fi
@@ -36,7 +52,7 @@ if [ "$1" = test ]; then echo "$PWD $2" >> "$LOGS/starts"; fi
 exec `));
   const outcome = (value: string) => writeFileSync(join(f.logs, "outcome"), value);
   outcome("wait");
-  const env = { TEST_FINAL_LIMIT: output === "wait" || output === "pass" ? "incremental" : "1" };
+  const env = { TEST_FINAL_LIMIT: output.startsWith("rein") || output === "wait" || output === "pass" ? "incremental" : "1" };
   assertStopped(start(env), output === "leftover" ? "tree-changed" : "check-failed");
   const retry = (extra = {}) => run(f, ["resume", worktree, "--recover", "continue"], { ...env, ...extra });
   const starts = () => readFileSync(join(f.logs, "starts"), "utf8").trim().split("\n");
@@ -156,7 +172,7 @@ test("an unrecognized ignored file at the build info path cannot authorize a com
 });
 
 for (const stage of ["wait", "pass"]) {
-  test("changed ignored test selection records during " + stage + " require fresh integration", () => {
+  test("malformed ignored test selection records during " + stage + " require fresh integration", () => {
     const { worktree, retry, outcome, roles, starts } = timeout("records-" + stage);
     const head = git(worktree, "rev-parse", "HEAD");
     const before = starts();
@@ -171,3 +187,39 @@ for (const stage of ["wait", "pass"]) {
     assert.equal(starts().filter(s => s === "final").length, stage === "pass" ? 3 : 2);
   });
 }
+
+for (const mode of ["rein", "rein-pass", "stopped"]) {
+  test("pinned rein affected after timeout: " + mode, () => {
+    const changed = mode === "stopped";
+    const { worktree, retry, outcome, roles, starts } = timeout(changed ? "rein-pass" : mode);
+    const path = join(worktree, ".rein-records", "records.json");
+    const last = (launchRecord(worktree).checks as { timed_out?: boolean; log_tail: string }[]).at(-1)!;
+    assert.equal(last.timed_out, true);
+    if (mode === "rein") assert.match(last.log_tail, /implementation.test.ts/);
+    if (mode === "rein" && existsSync(path)) assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { version: 4, tests: {} });
+    else assert.equal(existsSync(path), false);
+    const before = starts();
+    const dir = (launchRecord(worktree).integration as { dir: string }).dir;
+    if (changed) {
+      mkdirSync(join(worktree, ".rein-records"), { recursive: true });
+      writeFileSync(path, JSON.stringify({ version: 4, tests: {} }, null, 2) + "\n");
+    }
+    outcome("pass");
+    assertSucceeded(retry());
+    assert.ok(JSON.parse(readFileSync(path, "utf8")).tests["implementation.test.ts"]);
+    assert.equal(JSON.parse(readFileSync(join(worktree, ".rein-records/verified.json"), "utf8")).version, 1);
+    assert.equal(roles().filter(role => role === "continue").length, Number(changed));
+    assert.equal((launchRecord(worktree).integration as { dir: string }).dir !== dir, changed);
+    if (!changed) assert.deepEqual(starts(), [...before, "final"]);
+    assert.equal(git(worktree, "rev-parse", "HEAD^{tree}"), (launchRecord(worktree).integration as {tree:string}).tree);
+  });
+}
+
+test("pinned rein affected cannot hide an unrelated file beside its successful records", () => {
+  const { worktree, retry, outcome } = timeout("rein-extra");
+  const head = git(worktree, "rev-parse", "HEAD");
+  outcome("pass");
+  assertStopped(retry(), "tree-changed");
+  assert.equal(readFileSync(join(worktree, ".rein-records/unrelated"), "utf8"), "mine\n");
+  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+});

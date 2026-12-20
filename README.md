@@ -48,6 +48,11 @@ tack を clone し、repo のルートで使う agent を `agent=codex`、`agent
   for name in scoping implement use-cli-scout use-cli-recall sweep; do
     ln -s "$PWD/skills/$name" "$skills/"
   done
+  mkdir -p "$HOME/.local/bin"
+  verify="$HOME/.local/bin/tack-verify"
+  if ! [ "$verify" -ef "$PWD/bin/tack-verify.ts" ]; then
+    ln -s "$PWD/bin/tack-verify.ts" "$verify"
+  fi
   ln -s "$PWD/global/AGENTS.md" "$rules"
   if [ "$agent" = claude ]; then
     ln -s "$PWD/global/settings.json" ~/.claude/
@@ -55,6 +60,21 @@ tack を clone し、repo のルートで使う agent を `agent=codex`、`agent
   fi
 )
 ```
+
+## コミットを比較する
+
+Git と Bun を PATH に置き、対象 repo で同じ検査を版ごとに実行する。既存の導入先には上の `mkdir -p "$HOME/.local/bin"` から `fi` までを追加実行する。
+
+```sh
+~/.local/bin/tack-verify HEAD~1 -- bun test ./tests/example.test.ts > old.log 2>&1
+~/.local/bin/tack-verify HEAD -- bun test ./tests/example.test.ts > fix.log 2>&1
+```
+
+元の依存を親ディレクトリから読み込むのを防ぐため、TMPDIR の実体が対象 repo のルートまたはその配下なら準備前に停止する。TMPDIR 自身またはその祖先に node_modules がある場合も停止する。共有の依存を探索しない repo 外のディレクトリを指定する。
+
+各回で指定コミットだけを取得し、submodule を初期化する。相対 URL の基準には元の origin を使い、未設定なら元の repo を使う。upstream だけを設定していても相対 URL の解決には使わない。コピーには比較元のブランチや履歴がないため、比較元を必要とする rein affected が実行できない場合がある。ルートの bun.lock なら Bun、package-lock.json なら npm で install script を無効にして依存を準備する。どちらもなければインストールを省く。Bun のキャッシュも実行ごとに分けるため、依存の再取得にネットワークが必要な場合がある。作業中の差分は含めない。信頼する版とコマンドに限って使う。外部への書き込みを制限する sandbox ではない。
+
+検査の終了コードを返し、失敗時と INT・TERM・HUP での中断時も今回のコピーとその中の変更を削除する。保存する差分やログはコピー外に出す。中断時は実行中のプロセスグループに同じシグナルを送り、先頭のコマンドが終了した後もグループの後処理を待つ。中断から 3 秒後に残るグループは強制終了する。別グループの子の停止は検査コマンドに委ねる。親が強制終了（KILL）された場合や電源断では後処理を実行できず、子やコピーが残り得る。書き込み権限のないディレクトリなどで削除に失敗するとエラーで終了する。
 
 ## 確かめた範囲
 

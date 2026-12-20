@@ -266,25 +266,30 @@ test("only confirmed single-test observations are shared within one comparison",
     const compare = join(import.meta.dirname, "../scripts/compare-tests.ts");
     const script = `
 import { mock } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareTests } from ${JSON.stringify(compare)};
 const calls = [];
-mock.module(${JSON.stringify(api)}, () => ({ async verifyMutation({ root, module }) {
+mock.module(${JSON.stringify(api)}, () => ({ async verifyMutation({ root, module, key }) {
+  if (key) return { verdict: "uncovered", unobserved: "child failed" };
   const { assurance } = JSON.parse(readFileSync(join(root, ".rein.json"), "utf8"));
   calls.push(${JSON.stringify(tests)}.filter(path => !assurance.includes(path)).join(","));
   const dir = join(root, ".rein-records/mutator/report");
   mkdirSync(dir, { recursive: true });
   const source = readFileSync(join(root, module), "utf8");
   if (process.argv[2] === "drift" && calls.length === 2) writeFileSync(join(root, "package.json"), "{}");
-  const status = calls.length === 1 && process.argv[2] === "unknown" ? "Error" : "Killed";
+  const state = join(root, "state.tmp");
+  const contaminated = existsSync(state);
+  writeFileSync(state, "1");
+  const child = calls.length === 1 && process.argv[2] === "child";
+  const status = contaminated || child ? "NoCoverage" : calls.length === 1 && process.argv[2] === "unknown" ? "Error" : "Killed";
   const files = { [module]: { source, mutants: [{ id: "one", status }] } };
   writeFileSync(join(dir, "mutation.json"), JSON.stringify({ files }));
-  return { survived: [], uncovered: [] };
+  return { survived: [], uncovered: contaminated || child ? [{ key: "one", childProcess: child }] : [] };
 } }));
 const result = await compareTests(${JSON.stringify(root)}, "HEAD", process.argv[1], ["a.test.ts"]);
 console.log(JSON.stringify({ calls, result }));`;
-    for (const mode of ["confirmed", "unknown", "prepare", "collect", "drift"]) {
+    for (const mode of ["confirmed", "unknown", "child", "prepare", "collect", "drift"]) {
       write(".rein.json", JSON.stringify({
         runner: "bun", testGlobs: ["*.test.ts"],
         ...(mode === "prepare" && { prepare: ["true"] }),
@@ -303,7 +308,14 @@ console.log(JSON.stringify({ calls, result }));`;
         ...(mode === "confirmed" ? [] : ["a.test.ts"]), "c.test.ts", "a.test.ts,c.test.ts",
       ], JSON.stringify(result));
       const [first, second] = result.comparisons;
-      assert.equal(!!first.mutations[0].skipped, mode === "unknown");
+      for (const pair of [first, second]) {
+        assert.equal(pair.mutations[0].implementation.verdict, "killed");
+        assert.equal(pair.mutations[0].combined.verdict, "killed");
+      }
+      if (mode === "unknown" || mode === "child") {
+        assert.equal(first.mutations[0].skipped, "Missing or unconfirmed verdict");
+        assert.equal(first.mutations[0].independent.verdict, undefined);
+      } else assert.equal(first.mutations[0].skipped, undefined);
       assert.equal(second.mutations[0].independent.verdict, "killed");
     }
   });

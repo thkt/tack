@@ -71,12 +71,23 @@ export function candidates(root: string, base: string, tree: string, paths: stri
   return pairs;
 }
 
-async function measure(root: string, tree: string, pair: Pair, { all, quality }: { all: string[]; quality: string[] }, cache?: ComparisonCache): Promise<Measurement> {
-  const { module, independent, implementation } = pair;
-  const file = join(root, ".rein.json");
+function prepare(root: string, tree: string, dir: string) {
+  assert(git(["clone", "--quiet", "--local", "--no-checkout", root, dir], root) !== null, "Cannot copy repository");
+  assert(git(["read-tree", "--reset", "-u", tree], dir) !== null, "Cannot materialize joined tree");
+  const runner = runnerOf(dir);
+  assert(runner, missingLockfile);
+  execFileSync(runner.file, runner.install, { cwd: dir, timeout: 300000 });
+  const { all, quality } = JSON.parse(execFileSync("./bin/rein", ["--repo", dir, "classification", "--json"], { cwd: home, encoding: "utf8" }));
+  const file = join(dir, ".rein.json");
   assert(lstatSync(file).isFile(), "Expected regular Rein configuration");
   const original = readFileSync(file, "utf8");
   const config = JSON.parse(original);
+  return { dir, original, all: all as string[], quality: quality as string[], config };
+}
+
+async function measure(root: string, tree: string, pair: Pair, first: ReturnType<typeof prepare>, cache?: ComparisonCache): Promise<Measurement> {
+  const { module, independent, implementation } = pair;
+  const { original, all, quality, config } = first;
   const reusable = config.runner === "bun" && !config.prepare?.length && !config.collect;
   if (cache && reusable) {
     const selection = JSON.stringify([original, all]);
@@ -93,14 +104,16 @@ async function measure(root: string, tree: string, pair: Pair, { all, quality }:
     verifyMutation(this: void, target: { root: string; module: string; key: string }): Promise<{ verdict: string; unobserved?: string }>;
   } = await import(api);
   assert(config.mutation !== false, "Mutation testing disabled");
-  const source = readFileSync(join(root, module), "utf8");
-  const unchanged = () => git(["diff", "--quiet", "--no-ext-diff", tree, "--"], root) === "";
-  const run = async (tests: string[]) => {
+  const verify = async (dir: string, tests: string[]) => {
+    const file = join(dir, ".rein.json");
+    const source = readFileSync(join(dir, module), "utf8");
+    const unchanged = () => git(["diff", "--quiet", "--no-ext-diff", tree, "--"], dir) === "";
+    assert(unchanged(), "Implementation differs from joined tree");
     const selected = JSON.stringify({ ...config, assurance: all.filter(path => !tests.includes(path)) });
     writeFileSync(file, selected);
-    const target = { root, module };
+    const target = { root: dir, module };
     const report = await verifyMutation(target);
-    const entry = JSON.parse(readFileSync(join(root, ".rein-records/mutator/report/mutation.json"), "utf8")).files[module];
+    const entry = JSON.parse(readFileSync(join(dir, ".rein-records/mutator/report/mutation.json"), "utf8")).files[module];
     assert(entry?.source === source && entry.mutants.length, "Missing mutations or different implementation");
     const results = new Map<string, string>();
     for (const mutant of entry.mutants as Mutant[]) {
@@ -122,12 +135,23 @@ async function measure(root: string, tree: string, pair: Pair, { all, quality }:
     assert(unchanged(), "Implementation changed during verification");
     return observations;
   };
-  assert(unchanged(), "Implementation differs from joined tree");
+  const single = async (path: string) => {
+    const dir = createTempDir("joined-tests-");
+    try {
+      const next = prepare(root, tree, dir);
+      assert.equal(next.original, original, "Rein configuration differs between measurements");
+      assert.deepEqual(next.all, all, "Test selection differs between measurements");
+      assert.deepEqual(next.quality, quality, "Quality tests differ between measurements");
+      return await verify(dir, [path]);
+    } finally {
+      removeTempDir(dir);
+    }
+  };
   const singles = reusable ? cache?.singles : undefined;
   const keyFor = (path: string) => JSON.stringify([module, path]);
-  const a = singles?.get(keyFor(independent)) ?? await run([independent]);
-  const b = singles?.get(keyFor(implementation)) ?? await run([implementation]);
-  const both = await run([independent, implementation]);
+  const a = singles?.get(keyFor(independent)) ?? await single(independent);
+  const b = singles?.get(keyFor(implementation)) ?? await single(implementation);
+  const both = await verify(first.dir, [independent, implementation]);
   const keys = new Set(a.keys());
   for (const key of b.keys()) keys.add(key);
   for (const key of both.keys()) keys.add(key);
@@ -150,7 +174,7 @@ export async function compareTests(root: string, base: string, tree: string | nu
     const pairs = candidates(root, base, tree, paths);
     if (!pairs.length) return { tree, skipped: "No separate changed tests directly import the same changed module" };
     const cache: ComparisonCache | undefined = pairs.length > 1 ? { singles: new Map(), assurance: new Set() } : undefined;
-    const missingLock = cache && !runnerOf(root, tree);
+    const missingLock = !runnerOf(root, tree);
     const comparisons = [];
     for (const pair of pairs) {
       const result = missingLock ? { skipped: missingLockfile } : await comparePair(root, tree, pair, cache);
@@ -166,13 +190,7 @@ async function comparePair(root: string, tree: string, pair: Pair, cache?: Compa
   if (cache?.assurance.has(pair.independent) || cache?.assurance.has(pair.implementation)) return { skipped: outsideQuality };
   const scratch = createTempDir("joined-tests-");
   try {
-    assert(git(["clone", "--quiet", "--local", "--no-checkout", root, scratch], root) !== null, "Cannot copy repository");
-    assert(git(["read-tree", "--reset", "-u", tree], scratch) !== null, "Cannot materialize joined tree");
-    const runner = runnerOf(scratch);
-    if (!runner) return { skipped: missingLockfile };
-    execFileSync(runner.file, runner.install, { cwd: scratch, timeout: 300000 });
-    const { all, quality } = JSON.parse(execFileSync("./bin/rein", ["--repo", scratch, "classification", "--json"], { cwd: home, encoding: "utf8" }));
-    return await measure(scratch, tree, pair, { all, quality }, cache);
+    return await measure(root, tree, pair, prepare(root, tree, scratch), cache);
   } catch (error) {
     return { skipped: String(error) };
   } finally {

@@ -25,5 +25,8 @@
   },
   "dependencies": {
     "playwright": "1.66.1"
-  }
+  },
+  "trustedDependencies": [
+    "@ast-grep/cli"
+  ]
 }

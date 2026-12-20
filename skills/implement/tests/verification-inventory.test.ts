@@ -7,7 +7,7 @@ import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import { editId, assertStopped, assertSucceeded, IMPLEMENTED, ISSUE_REPLY, launchRecord, useLaunchFixture } from "./_launch-fixture.ts";
-import { assessments, rechecked, verificationRetryWorktree, setup, verified, finding, draft, comparison, boundary, limitSource, numbersPath } from "./_verification.ts";
+import { limitEvidence, assessments, rechecked, verificationRetryWorktree, setup, verified, finding, draft, comparison, boundary, limitSource, numbersPath } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -133,7 +133,7 @@ test("joined execution preserves original cases when a new import blocked the en
       { files: { [path]: source + boundary.replace('import {test,expect} from "bun:test"; ', "") }, reply: draft("v2", "limit") },
     ],
     compare: [comparison("c", finding("coverage", "limit", [path])), { reply: { session_id: "c2", result: JSON.stringify({
-      reason: "new API", assessments: assessments(), expectedFailures: { [path]: "value.ts lacks the agreed limit export" }, findings: [],
+      reason: "new API", outsideEvidence: limitEvidence(path), assessments: assessments(), expectedFailures: { [path]: "value.ts lacks the agreed limit export" }, findings: [],
     }) } }],
     implement: [{ ...IMPLEMENTED, files: { "value.ts": limitSource, implemented: "yes" } }],
   }, true, "Add a named export limit to value.ts with numeric value 10.");
@@ -161,7 +161,7 @@ for (const mode of ["delete", "rename", "skip", "drop", "swap", "noop", "failing
     const { start, resume, roles, f } = setup({
       verify: [{files:{[path]:before},reply:verified},{files:{[path]:after},reply:draft("v2","limit")}],
       compare: [comparison("c", finding("coverage","limit",[path]), ...(remove ? [{...finding("test","unsupported",[path]),targets:[target]}] : [])),
-        {reply:{session_id:"c2",result:JSON.stringify({reason:"new API", assessments: assessments(remove ? 2 : 1),expectedFailures:{[path]:"limit missing"},findings:[]})}}],
+        {reply:{session_id:"c2",result:JSON.stringify({reason:"new API", outsideEvidence: limitEvidence(path), assessments: assessments(remove ? 2 : 1),expectedFailures:{[path]:"limit missing"},findings:[]})}}],
       implement:[{...IMPLEMENTED,files:{"value.ts":mode === "failing noop" ? limitSource.replace("10","9") : limitSource,...(conflict ? {[path]:keep + branch} : {})}}],
       resolve:[{files:{[path]:keep + branch + (mode === "merge" ? extra : mode === "swap" ? 'test("unrelated",()=>{});' : noop ? 'test("limit",()=>{});' : "")}}],
     },true,"Add a named export limit to value.ts with numeric value 10.");

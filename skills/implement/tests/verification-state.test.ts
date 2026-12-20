@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkMapping } from "../scripts/integration.ts";
-import { deferredInventory, verificationDecision } from "../scripts/verification.ts";
+import { incompleteRun, outsideProblem, deferredInventory, verificationDecision } from "../scripts/verification.ts";
 
 test("either side can prevent acceptance even with a test patch", () => {
   for (const tests of [false, true]) {
@@ -73,4 +73,23 @@ test("joined mapping requires one executed match per target and resolves suites 
   }
   const unnamed = [{ path, cases: [{ name: "same", skipped: false, failed: true }] }];
   assert.equal(checkMapping([target], [], {}, unnamed, unnamed), "executed");
+});
+
+test("partial runs with errors or skips cannot defer to joined execution", () => {
+  const item = { name: "ordinary", skipped: false, failed: true };
+  assert.equal(incompleteRun([item], true), true);
+  assert.equal(incompleteRun([item], false), false);
+  assert.equal(incompleteRun([item, { ...item, error: true }], true), false);
+  assert.equal(incompleteRun([item, { ...item, skipped: true }], true), false);
+});
+
+test("every occurrence requires its own complete evidence across files and attempts", () => {
+  const ids = ["a#1.1", "a#1.2", "a#2.1", "b#1.1"];
+  const rows = ids.map(id => ({ id, clause: "add limit", baseApi: "absent", site: "value.limit()" }));
+  assert.equal(outsideProblem(ids, rows.toReversed()), undefined);
+  assert.match(String(outsideProblem(ids, rows.slice(1))), /Unexplained.*a#1.1/);
+  for (const id of [...ids.slice(1), "unknown"])
+    assert.match(String(outsideProblem(ids, [{ ...rows[0], id }, ...rows.slice(1)])), /Unknown or duplicate/);
+  for (const field of ["clause", "baseApi", "site"])
+    assert.match(String(outsideProblem(ids, [{ ...rows[0], [field]: " " }, ...rows.slice(1)])), /Incomplete.*a#1.1/);
 });

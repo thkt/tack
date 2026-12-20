@@ -30,7 +30,8 @@ interface Failure extends Problem {
 type Draft = { rejectedComparisons?: RejectedReply[]; rejectedDrafts?: RejectedReply[]; correctedCases?: Record<string, string[]>; tree: string; dir: string; session_id: string; expected: string; doubt?: string; findings: Finding[]; paths: string[]; patch: string };
 type Check = { owner: "mapping"; requires: string; observation: string };
 type Assessment = { id: number; clause: string; input: string; expected: string; evidence: string; resolution?: string; findings?: number[]; checks?: Check[] };
-type Review = { assessments?: Assessment[]; session_id: string; reason: string; findings: Finding[]; expectedFailures?: Record<string, string> };
+type OutsideEvidence = { id: string; clause: string; baseApi: string; site: string };
+type Review = { outsideEvidence?: OutsideEvidence[]; assessments?: Assessment[]; session_id: string; reason: string; findings: Finding[]; expectedFailures?: Record<string, string> };
 type Compared = { attempts?: Attempt[]; original: Draft; comparison: Review };
 export interface MeasuredCase extends JUnitCase {
   nodeAssertions?: number;
@@ -52,6 +53,8 @@ interface Run {
 }
 
 interface Measurement extends Run {
+  possibleMissingApi?: boolean;
+  outsideErrors?: { id: string; file: string; trace: string }[];
   stale: boolean;
   issue?: string;
   command: string[];
@@ -114,7 +117,7 @@ const comparePrompt = (body: string, base: string, draft: Draft, prior?: Correct
   `Compare independent tests directly with the full agreement. ${protocol} ${editRules}
 ${prior ? "" : `Run ${tackCommand(import.meta.filename)} sites PATH to list original sites (UTF-8 offsets). Before submitting pipe your complete JSON to ${tackCommand(import.meta.filename)} compare and fix reported violations within this session.`} Do not edit. Read the actual tests including setup, inputs, assertions and expected results. Treat the summary as secondary. Check distinct effects separately, including persistence versus rejection even when subsequent actions coincide. Check each major completion condition, unsupported expectations and pre-test doubts even without a patch. Assess any unclassified doubt against the agreement and report each remaining cause separately. Explain the evidence for every resolution. ${prior ? "Recheck once after reconsideration. Account individually for every open finding in concerns, even after a correction without edits. Number assessments from zero in the current concerns order. Do not repeat prior resolutions or joined checks. Check each original finding and side effects. Compare baseline and execution, inputs reaching assertions, early returns, skipped cases, shared helpers and changed failure status. Passing names alone prove nothing. Check correctedCases only for files with skips. Raise new findings only with the violated agreement clause and concrete defect. Inspect the recorded execution for invalid tests and missing dependencies, distinguishing expected failures against the base. Account for every earlier finding and retain all unresolved ones. Do not force agreement." : "Identify every disagreement for one exchange of evidence."}
 For each concerns entry return one assessments item in order {"id":0,"clause":"agreement","input":"setup and input","expected":"observable result","evidence":"actual assertion or counterexample","findings":[0],"checks":[{"owner":"mapping","requires":"why implementation is necessary","observation":"specific measurement and success criterion"}]}. Reference zero-based indexes of your own findings for work remaining now, or replace findings with "resolution":"specific evidence that no base correction remains". A check alone never resolves a gap. For mixed concerns include BOTH findings and checks. Never authorize edits from measurement paths. Omit checks when none. Earlier checks remain mandatory automatically. Do not defer missing observations that can be tested on base.
-Reply only with JSON {"assessments":[],"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. For each awaitingAssertion case explain why the base throws before the assertion and which check must run after integration. For files marked unexecuted=recheck, including partial runs with recorded cases, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. Explain every outside error separately from any failed assertions. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
+Reply only with JSON {"assessments":[],"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution ? ' Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. For each awaitingAssertion case explain why the base throws before the assertion and which check must run after integration. For files marked unexecuted=recheck, including partial runs with recorded cases, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. For every outsideErrors entry in discarded and files, even if the retry passed, include one "outsideEvidence" array item {"id":"copy exact id","clause":"required API and behavior","baseApi":"verified missing symbol and base source","site":"actual failing expression and causal link to this trace"}. IDs identify path, attempt and occurrence. Never reuse an ID. expectedFailures is separate and required for failed assertions. If the cause is not an agreed missing API, omit its evidence and report a finding. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
 ${JSON.stringify({ body, base, check: import.meta.filename, concerns: concernsOf(draft, prior), ...evidence(draft), correctedCases: draft.correctedCases, prior: prior && { original: evidence(prior.original), comparison: prior.comparison, baseline: prior.baseline, changes: prior.changes, execution: prior.execution } })}`;
 
 const findingsOf = (value: unknown): Finding[] | null => {
@@ -301,6 +304,9 @@ const draftOf = async (dir: string, base: string, ask: Ask, prompt: string, init
   return { dir, session_id: reply.session_id, expected, doubt, findings, ...tests, correctedCases: (correctedCases ?? undefined) as Draft["correctedCases"] };
 };
 
+export const incompleteRun = (cases: JUnitCase[], possibleMissingApi?: boolean) =>
+  !cases.length || possibleMissingApi === true && !cases.some(item => item.error || item.skipped);
+
 export const unexecutedDecision = (fresh: boolean, nonzero: boolean, incomplete: boolean, repeated: boolean) =>
   fresh && nonzero && incomplete ? repeated ? "recheck" : "retry" : undefined;
 
@@ -404,7 +410,7 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
     if ("error" in ran || ran.timedOut || ran.code === null)
       return unavailable(args, "error" in ran ? ran.error : (ran.timedOut ? "Timed out. " : "Interrupted. ") + ran.output);
     const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
-    const { cases, unhandled, possibleMissingApi } = junitReport(report, path);
+    const { cases, unhandled, possibleMissingApi, outsideErrors } = junitReport(report, path);
     const traceError = trace?.collect(cases);
     if (traceError) return unavailable(args, traceError);
     const targets = correctedCases?.[path];
@@ -419,9 +425,14 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
       cases.some(item => item.error) ? "JUnit error during testcase execution." :
       !executed ? "No confirmed testcase." :
       cases.some(item => item.failed) !== (ran.code !== 0) ? "JUnit failure status disagrees with runner exit " + ran.code + "." : undefined;
-    const incomplete = !cases.length || possibleMissingApi === true && !cases.some(item => item.error || item.skipped);
+    const incomplete = incompleteRun(cases, possibleMissingApi);
     const unexecuted = unexecutedDecision(!stale, ran.code !== 0, incomplete, files[index]?.unexecuted === "retry");
-    const measurement: Measurement = { unexecuted, path, command: args, code: ran.code, output: ran.output, verified: !issue, issue, cases, stale };
+    const attempt = discarded.filter(file => file.path === path).length + (index < 0 ? 1 : 2);
+    const measurement: Measurement = {
+      possibleMissingApi,
+      outsideErrors: outsideErrors?.map((error, i) => ({ ...error, id: `${path}#${attempt}.${i + 1}` })),
+      unexecuted, path, command: args, code: ran.code, output: ran.output, verified: !issue, issue, cases, stale,
+    };
     if (index < 0) files.push(measurement);
     else discarded.push(...files.splice(index, 1, measurement));
     const problem = checkpoint({ files: [...files], discarded: [...discarded], code: files.find(file => file.code !== 0)?.code ?? 0 });
@@ -665,7 +676,7 @@ const inspectCorrection = async (dir: string, plan: Plan, scratch: string) => {
 };
 
 const unexpectedComparisonFields = (result: Record<string, unknown>) =>
-  Object.keys(result).some(key => !["reason", "findings", "expectedFailure", "expectedFailures", "assessments"].includes(key));
+  Object.keys(result).some(key => !["reason", "findings", "expectedFailure", "expectedFailures", "outsideEvidence", "assessments"].includes(key));
 
 const inspectComparison = () => {
   const {tree, concerns = []} = readJson(".git/comparison.json") as { tree: string; concerns?: Finding[] };
@@ -699,12 +710,24 @@ if (import.meta.main) {
   }
 }
 
+export function outsideProblem(ids: string[], evidence: unknown) {
+  const missing = new Set(ids);
+  if (!Array.isArray(evidence)) return "Invalid outsideEvidence";
+  for (const item of evidence) {
+    const row = objectOf(item);
+    if (!row || !nonEmpty(row.id) || !missing.delete(row.id)) return "Unknown or duplicate outside error: " + row?.id;
+    if (![row.clause, row.baseApi, row.site].every(nonEmpty)) return "Incomplete outside evidence: " + row.id;
+  }
+  if (missing.size) return "Unexplained outside error: " + [...missing].join(", ");
+}
+
 const executionFindings = (execution?: Execution, findings: Finding[] = [], expected?: Record<string, string>): Finding[] => {
   const pending: Finding[] = [];
   for (const file of execution?.files ?? []) {
     const explained = expected?.[file.path] || findings.some(f =>
       (f.kind === "technical" || f.kind === "test") && Array.isArray(f.paths) && f.paths.includes(file.path));
-    if (file.unexecuted === "recheck" && expected?.[file.path]) continue;
+    if (file.unexecuted === "recheck" && file.possibleMissingApi &&
+      (!file.cases.some(item => item.failed) || expected?.[file.path])) continue;
     if (file.verified && (!file.code || explained)) continue;
     pending.push({
       kind: "technical", clause: "Corrected tests on the comparison commit",
@@ -808,14 +831,31 @@ const compare = async (checkout: Checkout, base: string, body: string, draft: Dr
   const invalid = invalidAssessments(concerns, result.assessments, findings, required) ??
     (!prior && invalidTargets(dir, tree, findings));
   if (invalid) return rejectReply(dir, reply, result, invalid, observed.patch);
-  const failedFiles = prior?.execution?.files.filter(file => file.code !== 0) ?? [];
+  const execution = prior?.execution;
+  const attempts = execution ? [...execution.discarded, ...execution.files] : [];
+  const failedFiles = attempts.filter(file => file.cases.some(item => item.failed));
   const expectedFailures: Record<string, string> = {};
   for (const file of failedFiles) {
     const evidence = objectOf(result.expectedFailures)?.[file.path] ?? (failedFiles.length === 1 && !(file.unexecuted && file.cases.length) ? result.expectedFailure : undefined);
     if (nonEmpty(evidence)) expectedFailures[file.path] = evidence;
   }
-  findings.push(...executionFindings(prior?.execution, findings, expectedFailures));
-  return { session_id: reply.session_id, reason: result.reason, assessments: result.assessments as Assessment[] | undefined, findings, expectedFailures };
+  const errors = attempts.flatMap(file => file.outsideErrors ?? []);
+  for (const file of execution?.discarded ?? []) {
+    if (file.outsideErrors?.length && !file.possibleMissingApi)
+      findings.push({ kind: "technical", clause: "Explain base errors", example: JSON.stringify(file.outsideErrors),
+        reason: "Earlier execution failed outside tests in " + file.path, remaining: "The only recheck is exhausted.", paths: [file.path] });
+    if (file.unexecuted && file.cases.some(item => item.failed) && !expectedFailures[file.path])
+      findings.push({ kind: "technical", clause: "Explain base failures", example: JSON.stringify(file.command),
+        reason: "Unexplained earlier assertion failure in " + file.path, remaining: "The only recheck is exhausted.", paths: [file.path] });
+  }
+  const outsideEvidence = result.outsideEvidence === undefined ? [] : result.outsideEvidence;
+  const problem = outsideProblem(errors.map(error => error.id), outsideEvidence);
+  if (problem) findings.push({
+    kind: "technical", clause: "Account for each outside error on the base", example: JSON.stringify(errors),
+    reason: problem, remaining: "The only recheck is exhausted.", paths: [...new Set(errors.map(error => error.file))],
+  });
+  findings.push(...executionFindings(execution, findings, expectedFailures));
+  return { session_id: reply.session_id, reason: result.reason, assessments: result.assessments as Assessment[] | undefined, findings, expectedFailures, outsideEvidence: problem ? undefined : outsideEvidence as OutsideEvidence[] };
 };
 
 const historySeal = (base: string, digest: string, body: unknown, history: unknown) =>

@@ -102,6 +102,8 @@ test("Bun's unhandled error outside tests is not a testcase, but a test with tha
     <failure type="ResolveMessage" message="Cannot find module">error: Cannot find module</failure>
   </testcase>`;
   assert.deepEqual(junitReport(xml), { cases: [], unhandled: true });
+  assert.equal(junitReport(xml, "x.test.ts").possibleMissingApi, false);
+  assert.equal(junitReport(xml.replace("ResolveMessage", "Error"), "x.test.ts").possibleMissingApi, false);
   const named = `<testcase name="(unhandled error)" classname="" time="0" file="x.test.ts" line="3" assertions="0">
     <failure type="Error" message="oops">Error: oops</failure>
   </testcase>`;
@@ -437,4 +439,15 @@ test("the shared launch test environment leaves LAUNCH_PROOF_DIR unset", () => {
   } finally {
     if (saved !== undefined) process.env.LAUNCH_PROOF_DIR = saved;
   }
+});
+
+test("equal outside messages preserve both source locations in report order", () => {
+  const entry = (line: number) => `<testcase name="(unhandled error)" file="x.test.ts">
+    <failure type="TypeError" message="undefined">undefined&#10; at x.test.ts:${line}:8</failure>
+  </testcase>`;
+  const report = junitReport(entry(3) + entry(7), "x.test.ts");
+  assert.deepEqual(report.outsideErrors, [
+    { file: "x.test.ts", trace: "undefined\n at x.test.ts:3:8" },
+    { file: "x.test.ts", trace: "undefined\n at x.test.ts:7:8" },
+  ]);
 });

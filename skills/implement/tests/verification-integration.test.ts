@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { REJECTED, REPAIRED, judging, allStates, type Turn, sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeRounds, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, useLaunchFixture } from "./_launch-fixture.ts";
-import { assessments, setup, verified, finding, comparison, boundary, limitSource } from "./_verification.ts";
+import { limitEvidence, assessments, setup, verified, finding, comparison, boundary, limitSource } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -19,7 +19,7 @@ for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
         reply: { session_id: "v2", result: JSON.stringify({ expected: "limit is ten", findings: [], correctedCases: { [path]: ["limit"] } }) },
       }],
       compare: [comparison("c", finding("test", "limit", [path])), { reply: { session_id: "c2", result: JSON.stringify({
-        reason: "new API", assessments: assessments(), expectedFailures: { [path]: "value.ts lacks the agreed limit export" }, findings: [],
+        reason: "new API", outsideEvidence: limitEvidence(path), assessments: assessments(), expectedFailures: { [path]: "value.ts lacks the agreed limit export" }, findings: [],
       }) } }],
       implement: [{ ...IMPLEMENTED, files: {
         "value.ts": mode === "load" ? "export const allowed = () => true;" : limitSource,

@@ -129,8 +129,13 @@ function parseCases(entries: RegExpMatchArray[], path?: string) {
     }));
   const possibleMissingApi = !!path && errors.length > 0 && errors.every(([, attributes, body]) =>
     inFile(attributes) &&
-    /<failure type="TypeError" message="[^"]*\bundefined\b/.test(body ?? ""));
-  return { cases, unhandled: errors.length > 0, ...(path && { possibleMissingApi }) };
+    (/<failure type="TypeError" message="[^"]*\bundefined\b/.test(body ?? "") ||
+      (!cases.length && /<failure type="SyntaxError" message="Export named [^"]+ not found in module /.test(body ?? ""))));
+  const outsideErrors = errors.map(([, attributes, body]) => ({
+    file: xmlText(/ file="([^"]*)"/.exec(attributes)?.[1] ?? ""),
+    trace: xmlText(/<failure[^>]*>([\s\S]*?)<\/failure>/.exec(body ?? "")?.[1] ?? body ?? ""),
+  }));
+  return { cases, unhandled: errors.length > 0, ...(path && { possibleMissingApi, outsideErrors }) };
 }
 
 const unrunnable = (reason: UnrunnableReason, output: string): Judgment => ({ verdict: "unrunnable", reason, output });

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -120,6 +120,124 @@ test("interrupting one verification leaves the other running in its own copy", a
   } finally {
     for (const run of [a, b]) if (run.child.exitCode === null) run.child.kill();
     await Promise.all([a.done, b.done]);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+for (const placement of ["outside", "inside", "symlink", "root"] as const) {
+  test(`source-only dependencies cannot be resolved with TMPDIR placement: ${placement}`, () => {
+    const { root, options, temp, git } = fixture();
+    try {
+      const inside = join(options.cwd, ".tmp");
+      mkdirSync(inside);
+      const link = join(root, "alias");
+      symlinkSync(inside, link);
+      const parent = { outside: temp, inside, symlink: link, root: options.cwd }[placement];
+      const dep = join(options.cwd, "node_modules/probe-package");
+      mkdirSync(dep);
+      writeFileSync(join(dep, "index.js"), "");
+      writeFileSync(join(options.cwd, "test.cjs"), `
+        const { dirname, join } = require("node:path");
+        let file;
+        try { file = require.resolve("probe-package"); }
+        catch (error) { if (error.code === "MODULE_NOT_FOUND") process.exit(0); throw error; }
+        require("node:fs").writeFileSync(join(dirname(file), "../.vitest-cache/seed"), "changed");
+      `);
+      git("add", "test.cjs");
+      git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "probe");
+      const result = spawnSync(process.execPath, [cli, "HEAD", "--", process.execPath, "test.cjs"], {
+        cwd: options.cwd, env: { ...options.env, TMPDIR: parent }, encoding: "utf8",
+      });
+      assert.equal(readFileSync(join(options.cwd, "node_modules/.vitest-cache/seed"), "utf8"), "original");
+      if (placement === "outside") assert.equal(result.status, 0, result.stderr);
+      else {
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /TMPDIR must be outside the source repository/);
+      }
+      assert.deepEqual(readdirSync(inside), []);
+      assert.deepEqual(readdirSync(temp), ["saved.log"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const base of ["absolute module", "no origin", "absolute origin", "relative origin", "private origin"]) {
+  test(`submodule checkout uses the source remote: ${base}`, () => {
+    const { root, options, temp, git } = fixture();
+    try {
+      const remote = base === "no origin" ? root : join(root, "remote");
+      const library = join(remote, "lib.git");
+      git("clone", "-q", "--bare", ".", library);
+      const origin = base === "relative origin" ? "../remote/app.git" :
+        base === "private origin" ? "https://user:secret-probe@example.invalid/app.git" : join(remote, "app.git");
+      if (base !== "no origin") git("remote", "add", "origin", origin);
+      const url = base === "absolute module" ? library : "../lib.git";
+      writeFileSync(join(options.cwd, ".gitmodules"), `[submodule "lib"]\npath = lib\nurl = ${url}\n`);
+      git("add", ".gitmodules");
+      git("update-index", "--add", "--cacheinfo", "160000", git("rev-parse", "HEAD~1").toString().trim(), "lib");
+      git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "vendor");
+      const result = spawnSync(process.execPath, [cli, "HEAD", "--", "cat", "lib/version"], {
+        cwd: options.cwd, env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" }, encoding: "utf8",
+      });
+      assert.doesNotMatch(result.stderr + result.stdout, /secret-probe/);
+      if (base === "private origin") assert.notEqual(result.status, 0);
+      else {
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, "old");
+      }
+      assert.deepEqual(readdirSync(temp), ["saved.log"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+  test(`${signal} lets the command stop a detached writer before cleanup`, async () => {
+    const { root, options, temp } = fixture();
+    const ready = join(root, "ready");
+    const late = join(root, "late");
+    const writer = `
+      const fs = require("node:fs");
+      fs.writeFileSync(${JSON.stringify(ready)}, "ready");
+      setTimeout(() => fs.writeFileSync(${JSON.stringify(late)}, "late"), 600);
+    `;
+    const script = `
+      const child = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(writer)}], { detached: true, stdio: "ignore" });
+      process.on("${signal}", () => setTimeout(() => child.kill(), 100));
+      child.on("exit", () => process.exit(0));
+    `;
+    const child = spawn(process.execPath, [cli, "HEAD", "--", process.execPath, "-e", script], { ...options, stdio: "ignore" });
+    const done = once(child, "exit");
+    try {
+      for (let i = 0; i < 300 && !existsSync(ready) && child.exitCode === null; i++) await delay(20);
+      assert.ok(existsSync(ready));
+      child.kill(signal);
+      assert.equal((await done)[0], signal === "SIGTERM" ? 143 : 129);
+      await delay(700);
+      assert.ok(!existsSync(late));
+      assert.deepEqual(readdirSync(temp), ["saved.log"]);
+    } finally {
+      if (child.exitCode === null) child.kill();
+      await done;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test("Bun resolves its package store inside the disposable directory", () => {
+  const { root, options, temp } = fixture();
+  try {
+    const result = spawnSync(process.execPath, [cli, "HEAD", "--", "bun", "pm", "cache"], {
+      cwd: options.cwd, env: { ...options.env, BUN_INSTALL_CACHE_DIR: join(root, "shared") }, encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const cache = result.stdout.trim();
+    assert.ok(cache.startsWith(join(realpathSync(temp), "tack-verify-")), cache);
+    assert.ok(!existsSync(cache));
+    assert.deepEqual(readdirSync(temp), ["saved.log"]);
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

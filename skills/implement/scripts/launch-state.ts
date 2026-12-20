@@ -350,6 +350,7 @@ export interface WorktreeCall {
   model?: string;
   effort?: string;
   fresh?: boolean;
+  resumePartial?: string;
   provider?: Provider;
 }
 

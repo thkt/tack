@@ -75,7 +75,10 @@ for (const mode of ["agreement", "base", "unchanged", "no edit", "interrupted ag
     if (mode.includes("peer")) writeFileSync(file, "peer edit\n");
     const result = changed ? startIssue(f) : resume();
     if (changed) {
+      const active = launchRecord(root).parallel_runs as {attempt: number}[];
+      assert.deepEqual(active.map(run => run.attempt), [1]);
       const history = launchRecord(root).invalidated_work as Record<string, unknown>[];
+      assert.deepEqual(history.at(-1)?.parallel_runs, saved.parallel_runs);
       assert.ok(history.some(entry => entry.reason === (moved ? "base" : "agreement") &&
         JSON.stringify(entry.implement) === JSON.stringify(saved.implement) &&
         JSON.stringify(entry.verification) === JSON.stringify(saved.verification)));

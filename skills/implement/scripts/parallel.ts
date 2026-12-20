@@ -1,15 +1,38 @@
 import { randomUUID } from "node:crypto";
-import { nonEmpty, listOf, objectOf, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
+import { treeHash } from "../../_lib/gate_record.ts";
+import { guide, lastOf, sha256, nonEmpty, listOf, objectOf, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 import { missingReply, currentHandoff, type Ask } from "./verification.ts";
 
 export const parallelFields = (stored: Record<string, unknown>) =>
   stored.verification === undefined ? {} : { parallel_runs: stored.parallel_runs ?? null };
 
-export const parallelRun = (prepared: Prepared, directory: string) => {
+export const resumeTree = ({ stored, gate }: Prepared, directory: string, confirmation?: string): Problem | string | undefined => {
+  const work = objectOf(stored.implement);
+  const previous = lastOf(stored, "parallel_runs");
+  const prior = objectOf(previous?.implementation);
+  const interrupted = previous && !prior && work?.dir === directory;
+  const partial = prior?.dir === directory ? prior.partial : work?.partial;
+  const tree = work?.dir === directory && !stored.pending_implementation && (interrupted || nonEmpty(partial))
+    ? treeHash(directory) : undefined;
+  const changed = tree !== undefined && (!tree || tree !== partial);
+  const id = changed && tree && (interrupted || prior?.reason === "check-environment")
+    ? sha256(JSON.stringify([gate.root, stored, tree])) : undefined;
+  if (confirmation) return confirmation === id && tree ? tree :
+    { reason: "confirmation-mismatch", detail: "The implementation or its handoff changed. Inspect it again." };
+  if (!changed) return;
+  const detail = "Unsubmitted implementation changed in " + directory;
+  if (!id) return { reason: "verification-failed", detail };
+  const cause = interrupted ? "実装の終了記録がありません。" : "検査環境の復旧後に変更があります。";
+  return { reason: "verification-failed", detail: detail + " (" + tree + ")",
+    next: guide("ask", cause + "変更者は不明です。作業を保全し、差分を確認して人がこの版での続行を選んだ場合だけ再開してください。外部編集の場合は退避後に元の版に戻すか、人がやり直しを選んだ場合だけ fresh を使ってください。",
+      ["resume", gate.root, "--resume-partial", id]) };
+};
+
+export const parallelRun = (prepared: Prepared, directory: string, confirmedTree?: string) => {
   const { stored, launchPath, launch } = prepared;
   const previous = listOf(stored, "parallel_runs");
   const started = Date.now();
-  const run = { id: randomUUID(), attempt: previous.length + 1, started_at: new Date(started).toISOString(),
+  const run = { confirmed_tree: confirmedTree, id: randomUUID(), attempt: previous.length + 1, started_at: new Date(started).toISOString(),
     base: launch.base, issue_digest: launch.issue_digest, agreement_generation: stored.agreement_generation };
   const save = (fields: Record<string, unknown>) => {
     const current = currentHandoff(prepared);
@@ -22,8 +45,10 @@ export const parallelRun = (prepared: Prepared, directory: string) => {
   };
   let check_ms: number | undefined;
   let timeout: string | undefined;
-  const checked = (elapsed: number, failure?: string) => {
-    check_ms = elapsed;
+  let checkStage = "execution";
+  const checked = (elapsed: number, failure?: string, stage = "execution") => {
+    checkStage = stage;
+    check_ms = (check_ms ?? 0) + elapsed;
     timeout = failure;
   };
   const turns: { stage: string; dir: string; reason: string; elapsed_ms: number }[] = [];
@@ -41,7 +66,7 @@ export const parallelRun = (prepared: Prepared, directory: string) => {
     const absent = last && last.reason !== "answered";
     const checkpoint = objectOf(record?.history)?.phase ?? "none";
     save({ verification: {
-      stage: timeout ? "execution" : last?.stage ?? checkpoint, turns, checkpoint, check_ms,
+      stage: timeout ? checkStage : last?.stage ?? checkpoint, turns, checkpoint, check_ms,
       elapsed_ms: Date.now() - started, worker_ms: turns.reduce((total, turn) => total + turn.elapsed_ms, 0),
       reason: timeout ?? (absent ? last.reason : problem?.reason ?? "accepted"),
       problem, reused: !problem && !last, unsubmitted: absent ? last.dir : undefined,

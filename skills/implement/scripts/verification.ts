@@ -563,7 +563,7 @@ export const correctionScope = (dir: string, { before, paths, findings }: Omit<P
   return violations.length ? "Invalid correction scope: " + violations.join("\n") : { kept };
 };
 
-const baselineOf = async (checkout: Checkout, patch: string, changed: string[], parent?: string) => {
+const baselineOf = async (checkout: Checkout, patch: string, changed: string[], parent?: string, checked?: Checked) => {
   if (!changed.length) return [];
   const copy = checkout(parent);
   if (typeof copy !== "string") return copy.detail;
@@ -572,8 +572,10 @@ const baselineOf = async (checkout: Checkout, patch: string, changed: string[], 
   if (!paths.length) return [];
   const tree = treeHash(copy);
   let files: Measurement[] = [];
+  const started = Date.now();
   const error = await rerun({ correction: { dir: copy }, changed: paths }, () => !!tree && treeHash(copy) === tree,
     execution => { files = execution.files; return null; });
+  checked?.(Date.now() - started, error && "timeout" in error ? error.timeout : undefined, "baseline");
   if (error) return "detail" in error ? error.detail : error.reason;
   return files;
 };
@@ -925,7 +927,7 @@ const retryAfter = (state: Extract<History, { phase: "reconsidering" | "rechecki
   return { history, attempt };
 };
 
-type Checked = (elapsed: number, timeout?: Finding["timeout"]) => void;
+type Checked = (elapsed: number, timeout?: Finding["timeout"], stage?: "baseline") => void;
 
 const advanceVerification = async (prepared: Prepared, body: string, ask: Ask, checked?: Checked): Promise<Failure | null> => {
   const { gate, stored, launch } = prepared;
@@ -1043,7 +1045,7 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check }
     if (state.execution?.files.some(file => !readyForRecheck(file)))
       return failed(correction.dir, "Unverified tests.");
     if (state.execution && !fresh()) return failed(correction.dir, "Tests changed before recheck.");
-    const baseline = state.baseline ?? await baselineOf(checkout, isolated.patch, state.changed, join(correction.dir, ".git"));
+    const baseline = state.baseline ?? await baselineOf(checkout, isolated.patch, state.changed, join(correction.dir, ".git"), checked);
     if (typeof baseline === "string") return failed(correction.dir, baseline);
     const inventory = caseInventory(baseline, state.execution?.files ?? [], correctionFindings(original, comparison));
     const action = correctionDecision(baseline.some(file => file.stale) || !fresh(), !!inventory.issue);

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
-import { assertStopped, assertSucceeded, IMPLEMENTED, ISSUE_REPLY, launchRecord, rewriteLaunch, run, sampleTest, useLaunchFixture } from "./_launch-fixture.ts";
+import { allEnded, assertStopped, assertSucceeded, IMPLEMENTED, ISSUE_REPLY, launchRecord, rewriteLaunch, run, sampleTest, spawnLaunch, waitFor, useLaunchFixture } from "./_launch-fixture.ts";
 import { comparison, draft, finding, rechecked, setup } from "./_verification.ts";
 
 useLaunchFixture();
@@ -126,9 +126,14 @@ test("legacy partial work has no inferred termination cause", () => {
   assert.equal((inspection.summary as Record<string, unknown>).parallel_runs, null);
 });
 
-test("a write after implementation exit stays isolated across resume", () => {
+for (const conflict of [false, true]) test("a write after implementation exit stays isolated across resume, conflict=" + conflict, () => {
+  const question = finding("question", "save or reject seven");
   const { f, start, worktree, resume, roles } = setup({
     implement: [{ change: true, exit: 7 }, IMPLEMENTED],
+    ...(conflict ? {
+      verify: [{ reply: draft("v", "no repair", [question]) }, { reply: draft("v2", "no repair", [question]) }],
+      compare: [comparison("c", question), rechecked("c2", 2, question)],
+    } : {}),
   });
   const worker = join(f.bin, "claude");
   const hook = `
@@ -146,10 +151,11 @@ if (role === "verify") {
 }
 `;
   writeFileSync(worker, readFileSync(worker, "utf8").replace("if (turn.reply !==", hook + "if (turn.reply !=="));
-  assertStopped(start(), "verification-failed");
+  assertStopped(start(), conflict ? "verification-conflict" : "verification-failed");
   const dir = (launchRecord(worktree).implement as { dir: string }).dir;
   assert.equal(readFileSync(join(dir, "CHANGE.md"), "utf8"), "late");
-  assertStopped(resume(), "verification-failed");
+  const external = assertStopped(resume(), "verification-failed");
+  assert.equal((external.next as { args?: string[] }).args, undefined);
   assert.equal(roles().filter(role => role === "implement").length, 1);
   assert.equal(readFileSync(join(dir, "CHANGE.md"), "utf8"), "late");
 });
@@ -160,7 +166,78 @@ test("a legacy empty pending reply cannot be delivered", () => {
   rewriteLaunch(f, ({ parallel_runs: _, ...stored }) => ({
     ...stored, pending_implementation: { session_id: "s-1", result: "" },
   }));
-  assertStopped(resume(), "child-failed");
+  const problem = assertStopped(resume(), "child-failed", "ask");
+  assert.deepEqual((problem.next as { args: string[] }).args, ["resume", worktree, "--recover", "fresh"]);
   assert.equal(launchRecord(worktree).integration, undefined);
   assert.deepEqual(roles().sort(), ["implement", "verify"]);
+});
+
+test("SIGKILL during a resumed implementation requires confirmation of the exact interrupted tree", { timeout: 60000 }, async () => {
+  const { f, start, worktree, resume, roles, read } = setup({
+    implement: [{ change: true, exit: 7 }, { change: true }, IMPLEMENTED],
+  });
+  assertStopped(start(), "child-failed");
+  const { dir } = launchRecord(worktree).implement as { dir: string };
+  const file = join(dir, "CHANGE.md");
+  const worker = join(f.bin, "claude");
+  const hook = `
+if (role === "implement" && index === 1) {
+  fs.writeFileSync(logs + "/changed", String(process.pid));
+  const end = Date.now() + 20000;
+  while (!fs.existsSync(logs + "/release") && Date.now() < end) Bun.sleepSync(20);
+  process.exit(0);
+}
+`;
+  writeFileSync(worker, readFileSync(worker, "utf8").replace("if (turn.reply !==", hook + "if (turn.reply !=="));
+  const waiting = spawnLaunch(f, { action: "run", worktree });
+  const marker = join(f.logs, "changed");
+  try {
+    assert.ok(await waitFor(() => existsSync(marker), 10000), waiting.output.stderr);
+    waiting.child.kill("SIGKILL");
+    await waiting.closed;
+    assertStopped(resume(), "child-left-running");
+  } finally {
+    writeFileSync(join(f.logs, "release"), "");
+  }
+  const pid = Number(readFileSync(marker, "utf8"));
+  assert.ok(await allEnded([pid]));
+  const interrupted = readFileSync(file, "utf8");
+  assert.equal(interrupted, "implement 0\nimplement 1\n");
+  const stopped = assertStopped(resume(), "verification-failed", "ask");
+  const args = (stopped.next as { args: string[] }).args;
+  assert.deepEqual(args?.slice(0, 3), ["resume", worktree, "--resume-partial"]);
+  assert.equal(read("CHANGE.md"), "implement 0\n");
+  writeFileSync(file, "external");
+  assertStopped(run(f, args), "confirmation-mismatch");
+  assert.equal(readFileSync(file, "utf8"), "external");
+  assert.equal(roles().filter(role => role === "implement").length, 2);
+  writeFileSync(file, interrupted);
+  assertSucceeded(run(f, args));
+  assert.equal(read("CHANGE.md"), interrupted + "implement 2\n");
+  const history = launchRecord(worktree).parallel_runs as { implementation?: unknown; confirmed_tree?: string }[];
+  assert.equal(history[1]!.implementation, undefined);
+  assert.ok(history[2]!.confirmed_tree);
+  assert.equal(roles().filter(role => role === "verify").length, 1);
+  assert.equal(roles().filter(role => role === "implement").length, 3);
+});
+
+for (const stage of ["draft", "comparison"]) test("saved absence for " + stage, () => {
+  const { start, worktree } = setup({ [stage === "draft" ? "verify" : "compare"]: [{ exit: 7 }] });
+  assertStopped(start(), "verification-failed");
+  const record = launchRecord(worktree).verification as { stop: { detail: string } };
+  assert.deepEqual(JSON.parse(record.stop.detail).absence, { reason: "exit", code: 7 });
+});
+
+test("repaired environment files require confirmation before resuming the worker", () => {
+  const result = JSON.stringify({ outside: "preflight:feature", cannot_reach: "none", better_approach: "none" });
+  const { f, start, worktree, resume, roles, read } = setup({
+    implement: [{ reply: { session_id: "blocked", result } }, IMPLEMENTED],
+  });
+  assertStopped(start(), "check-environment");
+  const { dir } = launchRecord(worktree).implement as { dir: string };
+  writeFileSync(join(dir, "setup.txt"), "repair");
+  const stopped = assertStopped(resume(), "verification-failed", "ask");
+  assert.equal(roles().filter(role => role === "implement").length, 1);
+  assertSucceeded(run(f, (stopped.next as { args: string[] }).args));
+  assert.equal(read("setup.txt"), "repair");
 });

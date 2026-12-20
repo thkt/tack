@@ -148,3 +148,15 @@ test("recheck cannot discard missing coverage reported outside findings", () => 
   assert.match(String(problem.detail), /zero is untested/);
   assert.equal(assertStopped(resume(), "verification-failed").detail, problem.detail);
 });
+
+test("comparison baseline timeout records the check separately from the correction worker", () => {
+  const { f, start } = twoCorrections(passing, passing);
+  const bun = join(f.bin, "bun");
+  writeFileSync(bun, readFileSync(bun, "utf8").replace("exec ", '[ "$2" = ./a.test.ts ] && grep -q wrong a.test.ts && sleep 6\nexec '));
+  const stopped = assertStopped(start({ LAUNCH_PROOF_TIMEOUT_MS: "1000" }), "verification-failed");
+  assert.match(String(stopped.detail), /Timed out/);
+  const [run] = stopped.parallel_runs as { verification: { stage: string; reason: string; check_ms: number } }[];
+  assert.equal(run.verification.stage, "baseline");
+  assert.equal(run.verification.reason, "test-timeout");
+  assert.ok(run.verification.check_ms >= 900);
+});

@@ -51,6 +51,10 @@ theorem failed_retry_iff (run retry cmd c req stalled m a need pass : Bool) :
     (run = false ∨ (retry = false ∧ cmd = true)) := by
   cases run <;> cases retry <;> cases cmd <;> simp [next]
 
+theorem timeout_stops (cmd c req stalled m a need pass : Bool) :
+    next false true true true true true cmd c req stalled m a need pass = stop := by
+  simp [next]
+
 def checkAfter (previous : Bool) (newFailure : Option Bool) := newFailure.getD previous
 
 theorem failure_persists (results : List (Option Bool)) (h : some false ∉ results) :
@@ -779,13 +783,13 @@ def main (models : List String) : IO Unit := do
       let b := Nat.testBit mask
       IO.println (Verification.resumeJoin (b 0) (b 1) (b 2) (b 3) (b 4) (b 5) (b 6) (b 7) (b 8) (b 9))
     IO.println "[resume]"
-    for mask in [:32768] do
+    for mask in [:65536] do
       let b := Nat.testBit mask
       let verdict : Launch.Verdict :=
         if b 14 then (if b 0 then .invalid else .missing)
         else if b 0 then .accepted else .rejected
       let conflict := Launch.conflicts verdict (if b 8 then 1 else 0)
-      let step := Launch.next conflict (b 1) (b 2) (b 3) (b 4) (b 5) (b 6)
+      let step := Launch.next conflict (b 1) (b 2) (b 3) (b 4) (b 5 || b 15) (b 6)
         (b 7) (b 8) (b 9) (b 10) (b 11) (b 12) (b 13)
       IO.println (match step with
         | .implement => "implement"

@@ -114,7 +114,7 @@ if (properties.length) {
   });
 }
 
-const primary = 2 ** 15;
+const primary = 2 ** 16;
 const plans = [
   { decision: "not_required" },
   { decision: "reused", passed: { n: 1 } },
@@ -253,7 +253,7 @@ if (enabled("resume") || enabled("capture")) {
   }
   for (mask = 0; mask < resume.length; mask++) {
     const implement = { session_id: "s", at: bit(1) ? "now" : undefined, issue_digest: bit(2) ? "d" : "old" };
-    const check = { outcome: bit(3) ? "failed" : "passed", action: bit(5) ? "continue" : "implement", tree: bit(13) ? "tree" : "old", exit_code: bit(3) ? 1 : 0 };
+    const check = { timed_out: bit(15), outcome: bit(3) ? "failed" : "passed", action: bit(5) ? "continue" : "implement", tree: bit(13) ? "tree" : "old", exit_code: bit(3) ? 1 : 0 };
     const key = "1-self-1";
     const reason = "unresolved";
     const judged = (round: number) => ({ previous: bit(8) && round ? [{ key, state: "open", reason }] : [] });

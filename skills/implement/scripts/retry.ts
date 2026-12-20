@@ -41,7 +41,7 @@ export function stableRecords(before: Records, after: Records, check: { outcome:
     !after["verified.json"] && after["records.json"].digest === sha256(JSON.stringify({ version: 4, tests: {} }, null, 2) + "\n");
 }
 
-export function retrySnapshot({ gate: { root }, stored, launch }: Prepared, tree: string) {
+export function retrySnapshot({ gate: { root, dir: gateDir }, stored, launch }: Prepared, tree: string) {
   const receipt = objectOf(stored.integration);
   const command = checkCommandOf(root);
   if (!command || !receipt || !nonEmpty(receipt.dir) || receipt.tree !== tree || receipt.passed !== true ||
@@ -72,8 +72,21 @@ export function retrySnapshot({ gate: { root }, stored, launch }: Prepared, tree
       } else throw new Error("Unresolved check input");
     };
     scan(root);
-    for (const file of ["original.json", "implementation.patch", "independent.patch", "integration.json", "runs.json"])
-      scan(join(receipt.dir, ".git", file));
+    const archive = (dir: string, file: string) => {
+      const path = join(dir, ".git", file);
+      const stat = lstatSync(path);
+      if (!stat.isFile() || stat.size > 256 * 1024 * 1024) throw new Error("Unreadable integration record");
+      const data = readFileSync(path);
+      files.push([path, stat.mode, sha256(data)]);
+      return data;
+    };
+    const original = parseObject(archive(receipt.dir, "original.json").toString());
+    for (const dir of [original?.independentDir, original?.branchDir]) {
+      if (!nonEmpty(dir) || dirname(dir) !== gateDir || !basename(dir).startsWith("verification-")) return null;
+      archive(dir, "runs.json");
+    }
+    for (const file of ["implementation.patch", "independent.patch", "integration.json", "mapping.json", "runs.json"])
+      archive(receipt.dir, file);
     for (const tool of new Set(["bun", command[0]])) {
       const result = runQuiet("sh", ["-c", 'command -v "$1"', "retry", tool], root);
       if (result.status !== 0) return null;

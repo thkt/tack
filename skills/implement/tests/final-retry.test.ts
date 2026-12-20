@@ -98,21 +98,30 @@ test("untracked edits after timeout remain untouched at the same HEAD", () => {
   assert.ok(!roles().includes("continue"));
 });
 
-for (const change of ["original.json", "integration.json", "dependency", "environment"]) {
-  test("repeat integration after changed " + change, () => {
-    const { worktree, retry, outcome, roles, starts } = timeout();
-    const before = starts().length;
-    const dir = (launchRecord(worktree).integration as { dir: string }).dir;
-    if (change === "dependency") {
-      mkdirSync(join(worktree, "node_modules"), { recursive: true });
-      writeFileSync(join(worktree, "node_modules/extra.js"), "changed");
-    } else if (change !== "environment") writeFileSync(join(dir, ".git", change), "{}");
-    outcome("pass");
-    assertSucceeded(retry(change === "environment" ? { NODE_ENV: "changed" } : {}));
-    assert.ok(roles().includes("continue"));
-    assert.ok(starts().length > before + 1);
-    assert.notEqual((launchRecord(worktree).integration as { dir: string }).dir, dir);
-  });
+const originals = ["mapping.json", "independentDir", "branchDir"];
+for (const operation of ["changed", "missing"]) {
+  const changes = operation === "missing" ? originals : [...originals, "original.json", "integration.json", "dependency", "environment"];
+  for (const change of changes) {
+    test("repeat integration after " + operation + " " + change, () => {
+      const { worktree, retry, outcome, roles, starts } = timeout();
+      const before = starts().length;
+      const dir = (launchRecord(worktree).integration as { dir: string }).dir;
+      if (change === "dependency") {
+        mkdirSync(join(worktree, "node_modules"), { recursive: true });
+        writeFileSync(join(worktree, "node_modules/extra.js"), "changed");
+      } else if (change !== "environment") {
+        const original = JSON.parse(readFileSync(join(dir, ".git", "original.json"), "utf8"));
+        const path = change.endsWith("Dir") ? join(original[change], ".git", "runs.json") : join(dir, ".git", change);
+        if (operation === "missing") unlinkSync(path);
+        else writeFileSync(path, "{broken");
+      }
+      outcome("pass");
+      assertSucceeded(retry(change === "environment" ? { NODE_ENV: "changed" } : {}));
+      assert.ok(roles().includes("continue"));
+      assert.ok(starts().length > before + 1);
+      assert.notEqual((launchRecord(worktree).integration as { dir: string }).dir, dir);
+    });
+  }
 }
 
 test("returning to the same agreement after drift cannot resume the timed out check", () => {

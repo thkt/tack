@@ -535,7 +535,7 @@ for (const check_required of [false, true]) {
       [{ outcome: "passed", exit_code: null }, "check-unverified"],
       [{ outcome: "passed" }, "check-unverified"],
       [{ outcome: "passed", exit_code: "0" }, "check-unverified"],
-      [{ outcome: "passed", exit_code: 0 }, "done"],
+      [{ outcome: "passed", isolated: true, exit_code: 0 }, "done"],
       [{ outcome: "failed", exit_code: 1 }, "check-failed"],
     ] as const) {
       test(`last check ${JSON.stringify(last)}, check_required=${check_required}, prior failure=${prior}`, () => {

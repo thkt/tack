@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { treeHash } from "../../_lib/gate_record.ts";
 import {
+  checkedPackage,
   agreedAfterChange,
   assertChildEnded,
   BACKGROUND_CHILD,
@@ -74,7 +75,8 @@ const checking = reused("checking", (files: Record<string, string> = { "package.
     join(f.bin, runner),
     `#!/bin/sh
 [ "$1" = "${INSTALL[runner]}" ] && exit 0
-${runner === "bun" ? `[ "$1" = "run" ] || exec '${process.execPath}' "$@"\n` : ""}pwd -P > "$LOGS/check-cwd"
+${runner === "bun" ? `[ "$1" = "run" ] || exec '${process.execPath}' "$@"\n` : ""}case "$PWD" in */tack-verify-*/repo) exit 0;; esac
+pwd -P > "$LOGS/check-cwd"
 printf '%s\\n' "$*" >> "$LOGS/check-calls"
 n=$(wc -l < "$LOGS/check-calls" | tr -d ' ')
 code=$( [ -f "$LOGS/check-exits" ] && sed -n "\${n}p" "$LOGS/check-exits")
@@ -103,7 +105,7 @@ const assertOneCommitOnBase = (f: Fixture): void => {
 
 for (const [runner, lock] of [["npm", "package-lock.json"], ["bun", "bun.lock"]] as const) {
   test(`after a session that does not commit, ${runner} checks the worktree before one commit on the base`, async () => {
-    const f = checking({ "package.json": MANIFEST, [lock]: "{}\n" }, runner, BACKGROUND_CHILD);
+    const f = checking(runner === "bun" ? checkedPackage("echo checked") : { "package.json": MANIFEST, [lock]: "{}\n" }, runner, BACKGROUND_CHILD);
     fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
     const result = implementAt(f);
     await assertChildEnded(f);
@@ -112,7 +114,7 @@ for (const [runner, lock] of [["npm", "package-lock.json"], ["bun", "bun.lock"]]
     assert.equal(readFileSync(join(f.logs, "check-cwd"), "utf8").trim(), git(worktreeOf(f), "rev-parse", "--show-toplevel"));
     assertOneCommitOnBase(f);
     const [check] = checksOf(f);
-    assert.deepEqual(Object.keys(check).sort(), ["at", "exit_code", "log_tail", "n", "outcome", "tree"]);
+    assert.deepEqual(Object.keys(check).sort(), ["at", "development", "exit_code", "isolated", "log_tail", "n", "outcome", "stage", "tree"]);
     assert.equal(check.n, 1);
     assert.equal(check.outcome, "passed");
     assert.equal(check.exit_code, 0);
@@ -121,8 +123,9 @@ for (const [runner, lock] of [["npm", "package-lock.json"], ["bun", "bun.lock"]]
 }
 
 test("adding the missing lockfile during implementation enables the check on the new tree", () => {
-  const f = checking({ "package.json": MANIFEST }, "bun");
-  fakeClaude(f, "echo '{}' > bun.lock\n" + SESSION_CHANGE + SESSION_REPLY);
+  const { "bun.lock": lock, ...files } = checkedPackage("echo checked");
+  const f = checking(files, "bun");
+  fakeClaude(f, `echo '${lock}' > bun.lock\n` + SESSION_CHANGE + SESSION_REPLY);
   const result = implementAt(f);
   assert.equal(result.status, 0, result.stdout);
   const [check] = checksOf(f);

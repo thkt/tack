@@ -143,7 +143,7 @@ test("required check belongs to the reviewed tree and cannot be bypassed by call
   const f = committed();
   const worktree = worktreeOf(f);
   assert.equal(agree(f, { restrictions: { check_required: true } }).status, 0);
-  const check = (tree: string) => rewriteLaunch(f, stored => ({ ...stored, checks: [{ tree, outcome: "passed", exit_code: 0 }] }));
+  const check = (tree: string) => rewriteLaunch(f, stored => ({ ...stored, checks: [{ tree, outcome: "passed", isolated: true, exit_code: 0 }] }));
   assertStopped(writeBody(f), "check-unverified");
   check("b".repeat(40));
   assertStopped(writeBody(f), "check-unverified");

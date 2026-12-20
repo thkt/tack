@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /// <reference types="node" />
+import { exactRoot, workspaceOf, sourceOf } from "./workspace.ts";
 import { warningOf } from "./usage.ts";
 import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
@@ -52,8 +53,6 @@ const restrictionsOf = (flags: Record<string, string>): Restrictions => ({
   ...("--require-check" in flags ? { check_required: true } : {}),
 });
 
-const worktreeOf = (repo: string, issue: number) => join(repo, ".claude", "worktrees", `implement-${issue}`);
-
 export interface PrepareCall {
   restrictions?: Restrictions;
   repo: string;
@@ -92,12 +91,13 @@ const planOf = ({ repo, issue, description }: PrepareCall, expected?: ExpectedIs
   const target = publishTargetOf(repository, repo);
   if ("reason" in target) return prepareStop(issue, target);
   const branch = `${type}/${issue}-${words}`;
-  const worktree = worktreeOf(repo, issue);
+  const worktree = workspaceOf(repo, issue);
+  if (!worktree) return mismatch();
   return { repository, baseBranch: target.defaultBranch, branch, worktree, issueDigest: digestOf(found) };
 };
 
 export const preflight = (directory: string): Result => {
-  const repo = git(["rev-parse", "--show-toplevel"], directory);
+  const repo = exactRoot(directory);
   if (!repo) return stopped("preflight", { reason: "repo-unreadable", detail: `No worktree at ${directory}.` });
   const source = remoteRepository(repo);
   if ("reason" in source) return stopped("preflight", source);
@@ -134,10 +134,12 @@ export const prepare = (call: PrepareCall, expected?: ExpectedIssue): Result => 
 
 const prepareWorktree = (call: PrepareCall, expected?: ExpectedIssue, confirmed?: OpenIssue): Result => {
   sweepTempDirs();
-  const plan = planOf(call, expected, confirmed);
+  const repo = exactRoot(call.repo);
+  if (!repo) return prepareStop(call.issue, { reason: "repo-unreadable", detail: "Select the exact Git root." });
+  const plan = planOf({ ...call, repo }, expected, confirmed);
   if ("ok" in plan) return plan;
   if (expected && plan.issueDigest !== expected.issueDigest) return mismatch();
-  const base = createWorktree(call, plan);
+  const base = createWorktree({ ...call, repo }, plan);
   if (typeof base !== "string") return base;
   const { issue } = call;
   const { repository, baseBranch, branch, worktree, issueDigest } = plan;
@@ -202,7 +204,7 @@ export const runLogged = async (call: WorktreeCall, gateDir: string): Promise<Re
 };
 
 const confirmation = (...values: unknown[]) => sha256(JSON.stringify(values));
-const mismatch = () => stopped("resume", { reason: "confirmation-mismatch", detail: "The confirmed version no longer matches. Check the Issue, worktree and PR before resuming." });
+const mismatch = () => stopped("resume", { reason: "confirmation-mismatch", detail: "The confirmed version no longer matches. Check the source clone, origin, Issue, sibling and legacy worktrees and PR before resuming." });
 
 const currentWorktree = (worktree: string) => {
   const prepared = preparedAt(worktree);
@@ -226,7 +228,8 @@ const start = ([input, ...options]: string[]): { plan: Result; opened: OpenIssue
   if ("reason" in opened) return stopped("start", opened);
   const { title, body, comments, url } = opened.found;
   if (!Array.isArray(comments)) return stopped("start", { reason: "issue-unreadable", detail: "Missing Issue comments." });
-  const worktree = worktreeOf(repo, issue);
+  const worktree = workspaceOf(repo, issue);
+  if (!worktree) return mismatch();
   const existing = currentWorktree(worktree);
   if (existsSync(worktree) && (!existing || existing.launch.repository !== repository || existing.launch.issue !== issue)) return mismatch();
   const limits = "--no-publish" in flags ? ["--no-publish"] : [];
@@ -350,7 +353,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     const issue = /^implement-([1-9]\d*)$/.exec(basename(worktree))?.[1];
     if (!issue) return null;
     const limits = "--no-publish" in flags ? ["--no-publish"] : [];
-    const started = start([issue, "--repo", join(worktree, "../../.."), ...limits]);
+    const started = start([issue, "--repo", sourceOf(worktree), ...limits]);
     if (!started || "ok" in started) return started;
     const { plan, opened } = started;
     if (plan.worktree !== worktree || plan.confirmation !== flags[mode]) return mismatch();
@@ -370,6 +373,10 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
   const advance = async (): Promise<Result> => {
     const prepared = currentWorktree(worktree);
     if (!prepared) return mismatch();
+    const source = sourceOf(worktree);
+    if (!exactRoot(source) || workspaceOf(source, prepared.launch.issue) !== worktree) return mismatch();
+    const remote = remoteRepository(source);
+    if ("reason" in remote || remote.repository !== prepared.launch.repository) return mismatch();
     if (mode === "--decide") {
       const problem = recordProblem(worktree, prepared.stored);
       if (problem) return stopped("decide", problem);

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { REJECTED, REPAIRED, judging, allStates, type Turn, sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeRounds, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, useLaunchFixture } from "./_launch-fixture.ts";
+import { checkedPackage, REJECTED, REPAIRED, judging, allStates, type Turn, sampleTest, assertStopped, assertSucceeded, CLEAN_REVIEWS, fakeRounds, git, IMPLEMENTED, interceptGit, ISSUE_REPLY, launchRecord, useLaunchFixture } from "./_launch-fixture.ts";
 import { draft, limitEvidence, assessments, setup, verified, finding, comparison, boundary, limitSource } from "./_verification.ts";
 
 useLaunchFixture();
@@ -23,7 +23,7 @@ for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
       }) } }],
       implement: [{ ...IMPLEMENTED, files: {
         "value.ts": mode === "load" ? "export const allowed = () => true;" : limitSource,
-        "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": "bun test ./implementation.test.ts" } }),
+        "package.json": checkedPackage("bun test ./implementation.test.ts")["package.json"],
       } }],
     }, true, "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.");
     assertStopped(start(), "verification-technical");

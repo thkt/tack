@@ -213,7 +213,7 @@ test("published with a recorded publication stops with pr-mismatch naming number
 test("legacy review with a passing check recovers only the exact original body and digest", () => {
   const f = committed();
   rewriteReview(f, -1, ({ review_check: _check, ...legacy }) => legacy);
-  rewriteLaunch(f, stored => ({ ...stored, checks: [{ tree: lastReview(f).tree, outcome: "passed", exit_code: 0 }] }));
+  rewriteLaunch(f, stored => ({ ...stored, checks: [{ tree: lastReview(f).tree, outcome: "passed", isolated: true, exit_code: 0 }] }));
   const text = expectedBody({ commit: headOf(f) });
   assert.equal(bodyText(f), text);
   withPulls(f, [matchingPull(f, { body: text + "changed" })]);

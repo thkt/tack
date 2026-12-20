@@ -6,6 +6,7 @@ import { effective } from "../scripts/decisions.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { nextOf, convergenceStop } from "../scripts/rounds.ts";
 import {
+  checkedPackage, commitToBase,
   legacyReview,
   assertStopped, assertSucceeded, CLEAN, commitFile, decideFinding, fakeClaude, fakeContinuer, continueWork, fakeGh, fakeRepairer, fakeReviewer, FINDING,
   fixture, git, implementAt, ISSUE_REPLY, lastReview, launchFile, prepare, repair, REPAIR_REPLY, review, reviewOut,
@@ -28,8 +29,7 @@ function queue(findings = [reverse], line = quote, independent: typeof findings 
   const f = fixture();
   fakeGh(f, { ...ISSUE_REPLY, body: "## 範囲\n- " + line });
   if (checks) {
-    commitFile(f.repo, "bun.lock", "{}");
-    commitFile(f.repo, "package.json", JSON.stringify({ packageManager: "bun@1.4.5", scripts: { "check:feedback": "! grep broken queue.ts" } }));
+    commitToBase(f, checkedPackage("! grep broken queue.ts"));
     writeFileSync(join(f.bin, "bun"), `#!/bin/sh
 [ "$1" = install ] && exit 0
 exec '${process.execPath}' "$@"

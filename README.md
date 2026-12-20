@@ -62,6 +62,26 @@ CLAUDE.md は [ルートの指示](AGENTS.md) にリンクし、そこから [�
 
 「注文 API の変更」のように役割を指定する。対象固有の指示と作業ディレクトリの規約も確認し、対象 repo で作業する。
 
+### 対象を配置して作業を始める
+
+tack 直下の `repos/` は Git 管理外で、各対象を独立した clone として置ける。既存の外部 checkout はそのまま使える。以下では注文 API の Issue 42 を扱う。URL と場所は実際の対象に置き換える。
+
+```sh
+tack="$PWD"
+git clone https://github.com/owner/orders.git repos/orders
+target="$tack/repos/orders"
+git -C "$target" rev-parse --show-toplevel
+git -C "$target" remote -v
+bun "$tack/skills/implement/scripts/launch.ts" start https://github.com/owner/orders/issues/42 --repo "$target"
+```
+
+1. 外部 checkout では clone を省き、`target` にそのルートを指定する。空の子で Git が親を返すと launch は停止する。番号だけで開始する場合は origin の案件になる。対象の取り違えを避けるには Issue URL を使う。
+2. 出力の `repository`、`base`、`worktree`、Issue 本文、検査方法を確認する。合意後は同じスクリプトに `next.args` を渡し、各段階の `next.instruction` に従う。必要な検査には合意時に `--require-check` を付ける。公開しない場合は開始時に `--no-publish` を付ける。
+3. 実装と独立検証は別の場所で行い、合流結果を対象の branch にコミットする。公開前にレビュー結果と PR 本文、対象の owner/repo、base、head を照合する。公開の許可がある場合だけ Draft 作成へ進む。
+4. 中断後は同じ start を再実行し、`existing` と `worktree` を確認する。状態だけを見るには `inspect.local` の引数を使う。新規作業は `repos/orders-worktrees/implement-42`、旧配置は `repos/orders/.claude/worktrees/implement-42`。両方が存在する場合、別 clone の作業や記録の不一致がある場合は停止する。元の clone で `git worktree list` と origin を確認する。既存作業は自動で移動・削除しない。
+
+新配置だけでは tack の依存が親から見える。最終検査では対象の `check:feedback` が成功した後、同じ tree を一時コミットにして [隔離検証](#コミットを比較する) でも実行する。隔離側は `REIN_FULL=1` を指定し、履歴のないコピーで Rein の全 quality を検査する。失敗した場合はコミットせず、`last_check.stage` が `isolated` なら `development` と `log_tail` で開発側の成功と隔離側の失敗を確認できる。依存の再取得や履歴を必要とする独自の検査は失敗することがある。lockfile や検査スクリプトがなく検査を省略した場合は、隔離検査済みとは扱わない。
+
 ### 既存設定の確認・移行・復元
 
 旧手順を使った場合は tack 直下で次を実行する。表示された同名スキルは二重登録の候補。一覧には同名の片方しか出ないことがある。新しいセッションで「sweep の手順だけを読み、実行せずに読み込んだ SKILL.md の絶対パスを示して」と依頼し、実際の読み取り履歴や Skill のベースディレクトリをこの clone と照合する。他の同名スキルも同様に確認する。通常ファイル内の追記や別名のリンクは個別に確認する。

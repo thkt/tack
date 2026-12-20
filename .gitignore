@@ -3,3 +3,5 @@ node_modules/
 .DS_Store
 .yomiyasu/
 /repos.local.md
+/.claude/worktrees/
+/repos/

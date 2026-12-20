@@ -375,16 +375,15 @@ test("prepare stops with branch-exists when the branch is already local", () => 
   assertStopped(prepare(f), "branch-exists", "start");
 });
 
-test("prepare stops with worktree-exists when the worktree directory is already there", () => {
+test("prepare refuses an unregistered candidate when the worktree directory is already there", () => {
   const f = fixture();
   mkdirSync(worktreeOf(f), { recursive: true });
-  assertStopped(prepare(f), "worktree-exists");
+  assertStopped(prepare(f), "confirmation-mismatch");
 });
 
 test("prepare stops with worktree-failed when git cannot create the worktree", () => {
   const f = fixture();
-  mkdirSync(join(f.repo, ".claude"));
-  writeFileSync(join(f.repo, ".claude", "worktrees"), "a file, not a directory\n");
+  writeFileSync(dirname(worktreeOf(f)), "a file, not a directory\n");
   assertStopped(prepare(f), "worktree-failed");
 });
 

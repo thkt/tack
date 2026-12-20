@@ -5,6 +5,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+const untracked = process.argv.includes("--untracked");
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 console.log({ tack: git(".", "rev-parse", "HEAD"), rein: git("rein", "rev-parse", "HEAD"), bun: Bun.revision });
 const source = resolve("skills/implement/scripts/compare-tests.ts");
@@ -32,7 +33,7 @@ const instrumented = source.replace(".ts", `.${process.pid}.ts`);
 writeFileSync(instrumented, code, { flag: "wx" });
 try {
   const { compareTests, setup } = await import(instrumented);
-  for (const [left, right] of [[1, 1], [1, 2], [2, 2]]) {
+  for (const [left, right] of untracked ? [[2, 2]] : [[1, 1], [1, 2], [2, 2]]) {
     const root = mkdtempSync(join(tmpdir(), "sharing-"));
     try {
       git(root, "init", "-q");
@@ -42,13 +43,24 @@ try {
       git(root, "add", ".");
       git(root, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "base");
       write("value.ts", "export const positive = (n: number) => n > 0;\n");
-      write("cli.ts", 'import { positive } from "./value"; console.log(positive(1));');
+      if (!untracked) write("cli.ts", 'import { positive } from "./value"; console.log(positive(1));');
       const paths = [];
       for (const side of ["a", "b"]) {
         for (let i = 0; i < (side === "a" ? left : right); i++) {
           const name = side + i + ".test.ts";
           if (side === "a") paths.push(name);
           const n = side === "a" ? -i : i + 1;
+          if (untracked) {
+            write(name, `import { test, expect } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
+import { positive } from "./value";
+const state = import.meta.dir + "/state.tmp";
+test("check", () => {
+  ${name === "a0.test.ts" ? 'writeFileSync(state, "1");' : ""}
+  ${side === "b" ? "if (existsSync(state)) " : ""}expect(positive(${n})).toBe(${n > 0});
+});`);
+            continue;
+          }
           const child = name === "b0.test.ts";
           write(name, `import { test, expect } from "bun:test";
 import { positive } from "./value";
@@ -79,8 +91,28 @@ test("check", () => {
         assert.equal(stats.prepare[0], left * right);
         assert.equal(stats.single[0], shared ? left + right : 2 * left * right);
         assert.equal(stats.combined[0], left * right);
-        if (shared) assert.deepEqual(result, reference);
-        else reference = result;
+        if (!shared) reference = result;
+        else if (!untracked) assert.deepEqual(result, reference);
+        else {
+          // Reproduce the discrepancy on #273. This is not a correctness oracle.
+          const rows = run => run.comparisons.map(pair => {
+            const fault = pair.mutations.find(row => row.replacement === "false");
+            return [pair.independent, pair.implementation, fault.independent.verdict,
+              fault.implementation.verdict, fault.combined.verdict];
+          });
+          assert.deepEqual(rows(reference), [
+            ["a0.test.ts", "b0.test.ts", "survived", "killed", "killed"],
+            ["a0.test.ts", "b1.test.ts", "survived", "killed", "killed"],
+            ["a1.test.ts", "b0.test.ts", "survived", "uncovered", "survived"],
+            ["a1.test.ts", "b1.test.ts", "survived", "uncovered", "survived"],
+          ]);
+          assert.deepEqual(rows(result), [
+            ["a0.test.ts", "b0.test.ts", "survived", "killed", "killed"],
+            ["a0.test.ts", "b1.test.ts", "survived", "uncovered", "killed"],
+            ["a1.test.ts", "b0.test.ts", "survived", "killed", "survived"],
+            ["a1.test.ts", "b1.test.ts", "survived", "uncovered", "survived"],
+          ]);
+        }
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

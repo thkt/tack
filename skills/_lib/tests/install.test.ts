@@ -20,6 +20,7 @@ for (const [agent, skills, rules] of [
       assert.ok(install);
       execFileSync("/bin/sh", ["-ec", install], { cwd: root, env: { HOME: home, agent, PATH: "/bin:/usr/bin" } });
       const linked = (dest: string, source: string) => assert.equal(realpathSync(join(home, dest)), realpathSync(join(root, source)));
+      linked(".local/bin/tack-verify", "bin/tack-verify.ts");
       linked(rules, "global/AGENTS.md");
       for (const name of readdirSync(join(root, "skills"))) {
         if (name.startsWith("_") || name.startsWith(".")) continue;

@@ -48,6 +48,11 @@ tack を clone し、repo のルートで使う agent を `agent=codex`、`agent
   for name in scoping implement use-cli-scout use-cli-recall sweep; do
     ln -s "$PWD/skills/$name" "$skills/"
   done
+  mkdir -p "$HOME/.local/bin"
+  verify="$HOME/.local/bin/tack-verify"
+  if ! [ "$verify" -ef "$PWD/bin/tack-verify.ts" ]; then
+    ln -s "$PWD/bin/tack-verify.ts" "$verify"
+  fi
   ln -s "$PWD/global/AGENTS.md" "$rules"
   if [ "$agent" = claude ]; then
     ln -s "$PWD/global/settings.json" ~/.claude/
@@ -55,6 +60,19 @@ tack を clone し、repo のルートで使う agent を `agent=codex`、`agent
   fi
 )
 ```
+
+## コミットを比較する
+
+Git と Bun を PATH に置き、対象 repo で同じ検査を版ごとに実行する。既存の導入先には上の `mkdir -p "$HOME/.local/bin"` から `fi` までを追加実行する。
+
+```sh
+~/.local/bin/tack-verify HEAD~1 -- bun test ./tests/example.test.ts > old.log 2>&1
+~/.local/bin/tack-verify HEAD -- bun test ./tests/example.test.ts > fix.log 2>&1
+```
+
+各回で指定コミットだけを取得し、submodule を初期化する。ルートの bun.lock なら Bun、package-lock.json なら npm で install script を無効にして依存を準備する。どちらもなければインストールを省く。作業中の差分は含めない。信頼する版とコマンドに限って使う。外部への書き込みを制限する sandbox ではない。
+
+検査の終了コードを返し、失敗時と INT・TERM・HUP での中断時も今回のコピーとその中の変更を削除する。保存する差分やログはコピー外に出す。強制終了（KILL）や電源断では後処理を実行できない。
 
 ## 確かめた範囲
 

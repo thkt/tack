@@ -2,9 +2,10 @@
 /// <reference types="node" />
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve as absolute, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { runnerOf } from "../skills/_lib/repository.ts";
 import { createTempDir, removeTempDir } from "../skills/_lib/sweep-temp-dirs.ts";
 import { endGroup } from "../skills/implement/scripts/command-group.ts";
@@ -15,6 +16,25 @@ function sourceOrigin(root: string) {
   if (result.status !== 0) throw new Error("Cannot read source origin");
   const url = result.stdout.trimEnd();
   return /^[^/]+:/.test(url) ? url : absolute(root, url);
+}
+
+function groupExists(pid: number) {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+function checkAncestors(parent: string) {
+  for (let dir = parent; ; dir = dirname(dir)) {
+    const modules = join(dir, "node_modules");
+    if (lstatSync(modules, { throwIfNoEntry: false })) {
+      throw new Error("Choose a TMPDIR without shared node_modules in its ancestry: " + modules);
+    }
+    if (dir === dirname(dir)) break;
+  }
 }
 
 async function verify(ref: string, command: string[]) {
@@ -47,7 +67,10 @@ async function verify(ref: string, command: string[]) {
     const pid = active;
     if (!pid) return;
     endGroup(pid, signal);
-    escalation = setTimeout(() => endGroup(pid, "SIGKILL"), 3000);
+    escalation = setTimeout(() => {
+      escalation = undefined;
+      endGroup(pid, "SIGKILL");
+    }, 3000);
   };
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   const run = async ([file, ...args]: string[], output: "prepare" | "quiet" | "command" = "prepare") => {
@@ -61,13 +84,15 @@ async function verify(ref: string, command: string[]) {
       const [code] = await once(child, "exit");
       return interrupted || (code ?? 1);
     } finally {
+      if (active && !interrupted) endGroup(active, "SIGKILL");
+      while (active && escalation && groupExists(active)) await delay(20);
       clearTimeout(escalation);
-      if (active) endGroup(active, "SIGKILL");
       active = undefined;
     }
   };
   try {
     for (const signal of signals) process.on(signal, stop);
+    checkAncestors(dirname(scratch));
     mkdirSync(cwd);
     mkdirSync(temp);
     for (const args of [

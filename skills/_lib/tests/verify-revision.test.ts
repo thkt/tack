@@ -10,6 +10,11 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const cli = join(import.meta.dirname, "../../../bin/tack-verify.ts");
 
+async function waitForMarker(file: string, child: ReturnType<typeof spawn>) {
+  for (let i = 0; i < 300 && !existsSync(file) && child.exitCode === null; i++) await delay(20);
+  assert.ok(existsSync(file));
+}
+
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "revision-test-"));
   const cwd = join(root, "repo");
@@ -104,10 +109,7 @@ test("interrupting one verification leaves the other running in its own copy", a
   const a = start("a");
   const b = start("b");
   try {
-    for (const run of [a, b]) {
-      for (let i = 0; i < 300 && !existsSync(run.marker) && run.child.exitCode === null; i++) await delay(20);
-      assert.ok(existsSync(run.marker));
-    }
+    for (const run of [a, b]) await waitForMarker(run.marker, run.child);
     const first = readFileSync(a.marker, "utf8");
     const second = readFileSync(b.marker, "utf8");
     assert.notEqual(first, second);
@@ -193,8 +195,8 @@ for (const base of ["absolute module", "no origin", "absolute origin", "relative
   });
 }
 
-for (const signal of ["SIGTERM", "SIGHUP"] as const) {
-  test(`${signal} lets the command stop a detached writer before cleanup`, async () => {
+for (const [signal, wrapped] of [["SIGTERM", false], ["SIGTERM", true], ["SIGHUP", true]] as const) {
+  test(`${signal} lets the command stop a detached writer before cleanup, wrapped=${wrapped}`, async () => {
     const { root, options, temp } = fixture();
     const ready = join(root, "ready");
     const late = join(root, "late");
@@ -208,11 +210,12 @@ for (const signal of ["SIGTERM", "SIGHUP"] as const) {
       process.on("${signal}", () => setTimeout(() => child.kill(), 100));
       child.on("exit", () => process.exit(0));
     `;
-    const child = spawn(process.execPath, [cli, "HEAD", "--", process.execPath, "-e", script], { ...options, stdio: "ignore" });
+    const command = [process.execPath, "-e", script];
+    if (wrapped) command.unshift("sh", "-c", '"$@"; exit $?', "wrapper");
+    const child = spawn(process.execPath, [cli, "HEAD", "--", ...command], { ...options, stdio: "ignore" });
     const done = once(child, "exit");
     try {
-      for (let i = 0; i < 300 && !existsSync(ready) && child.exitCode === null; i++) await delay(20);
-      assert.ok(existsSync(ready));
+      await waitForMarker(ready, child);
       child.kill(signal);
       assert.equal((await done)[0], signal === "SIGTERM" ? 143 : 129);
       await delay(700);
@@ -238,6 +241,63 @@ test("Bun resolves its package store inside the disposable directory", () => {
     assert.ok(!existsSync(cache));
     assert.deepEqual(readdirSync(temp), ["saved.log"]);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("successive revisions cannot share an undeclared dependency above TMPDIR", () => {
+  const { root, options, temp } = fixture();
+  try {
+    const probe = join(root, "node_modules/probe-package");
+    const cache = join(root, "node_modules/.vitest-cache");
+    mkdirSync(probe, { recursive: true });
+    mkdirSync(cache);
+    writeFileSync(join(probe, "index.js"), `
+      const fs = require("node:fs");
+      const last = __dirname + "/../.vitest-cache/last";
+      module.exports = fs.existsSync(last) ? fs.readFileSync(last, "utf8") : "empty";
+      fs.writeFileSync(last, "used");
+    `);
+    const results = ["HEAD~1", "HEAD"].map(ref => spawnSync(process.execPath,
+      [cli, ref, "--", process.execPath, "-e", 'console.log(require("probe-package"))'],
+      { ...options, encoding: "utf8" }));
+    assert.deepEqual(results.map(result => result.stdout.trim()), ["", ""]);
+    assert.deepEqual(readdirSync(cache), []);
+    for (const result of results) {
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /TMPDIR.*node_modules/);
+    }
+    assert.deepEqual(readdirSync(temp), ["saved.log"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the three-second grace period includes time spent waiting for the wrapper", { timeout: 12000 }, async () => {
+  const { root, options, temp } = fixture();
+  const ready = join(root, "ready");
+  const worker = `
+    process.on("SIGTERM", () => {});
+    require("node:fs").writeFileSync(${JSON.stringify(ready)}, "ready");
+    setTimeout(() => process.exit(0), 6500);
+  `;
+  const wrapper = `
+    process.on("SIGTERM", () => setTimeout(() => process.exit(0), 1500));
+    require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(worker)}], { stdio: "ignore" });
+  `;
+  const child = spawn(process.execPath, [cli, "HEAD", "--", process.execPath, "-e", wrapper], { ...options, stdio: "ignore" });
+  const done = once(child, "exit");
+  try {
+    await waitForMarker(ready, child);
+    const start = performance.now();
+    child.kill("SIGTERM");
+    assert.equal((await done)[0], 143);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed >= 2800 && elapsed < 4300, String(elapsed));
+    assert.deepEqual(readdirSync(temp), ["saved.log"]);
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await done;
     rmSync(root, { recursive: true, force: true });
   }
 });

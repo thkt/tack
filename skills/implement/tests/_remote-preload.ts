@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { existsSync } from "node:fs";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 
@@ -12,4 +13,21 @@ if (remote) {
     },
   });
   syncBuiltinESMExports();
+}
+
+if (process.env.TEST_CHILD_LIMITS) {
+  const roles = ["implement", "verify"];
+  globalThis.setTimeout = new Proxy(globalThis.setTimeout, {
+    apply(timer, receiver, args) {
+      if (args[1] !== 3_600_000 || !roles.length) return Reflect.apply(timer, receiver, args);
+      const marker = process.env.LOGS + "/timeout-" + roles.shift();
+      const deadline = Date.now() + 15000;
+      const interval = setInterval(() => {
+        if (!existsSync(marker) && Date.now() < deadline) return;
+        clearInterval(interval);
+        args[0]();
+      }, 100);
+      return interval;
+    },
+  });
 }

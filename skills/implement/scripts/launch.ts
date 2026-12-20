@@ -160,7 +160,7 @@ const recovery: Record<Recovery, (call: WorktreeCall) => Result | Promise<Result
 };
 
 const USAGE = "usage: launch.ts start <issue> [--repo <path>] [--no-publish]\n" +
-  "       launch.ts resume <worktree> [--decide <id> <key> require|waive <reason> | --agree <id> | --publish <id> | --verify <id> | --ready <id> | --run-id <id> | --inspect local|publication | --recover " +
+  "       launch.ts resume <worktree> [--decide <id> <key> require|waive <reason> | --agree <id> | --publish <id> | --verify <id> | --ready <id> | --resume-partial <id> | --run-id <id> | --inspect local|publication | --recover " +
   Object.keys(recovery).join("|") + "] [--capture] [--require-check] [--no-publish] [--allow-publish] [--description <words>] [--media-checked <id>] [--model <name>] [--effort <level>] [--provider claude|codex|agy]\n";
 
 export const gateDirOf = (worktree: string): string | null => {
@@ -274,6 +274,19 @@ const localReport = (summary: Record<string, unknown>, runId?: string): string =
     `各巡の判定 ${Array.isArray(verdicts) && verdicts.length ? verdicts.map(value => value ?? "未確認").join(" → ") : "未確認"}`,
     `レビュー対象の検査 ${text(summary.review_check)}`,
   ];
+  if (summary.parallel_runs === null) lines.push("並行担当の終了理由は未確認");
+  if (Array.isArray(summary.parallel_runs)) {
+    for (const run of summary.parallel_runs) {
+      for (const side of ["implementation", "verification"]) {
+        const outcome = objectOf(objectOf(run)?.[side]);
+        const elapsed = typeof outcome?.elapsed_ms === "number" ? outcome.elapsed_ms : "未確認";
+        const wait = typeof outcome?.worker_ms === "number" ? `、担当待ち ${outcome.worker_ms} ms` : "";
+        const check = typeof outcome?.check_ms === "number" ? `、訂正後の検査 ${outcome.check_ms} ms` : "";
+        const recovery = typeof outcome?.recovery === "string" ? outcome.recovery : "";
+        lines.push(`第${typeof run?.attempt === "number" ? run.attempt : "?"}回 ${side} ${text(outcome?.stage)} ${text(outcome?.reason)}（${text(outcome?.checkpoint)}、${elapsed} ms${wait}${check}）${recovery}`);
+      }
+    }
+  }
   if (objectOf(summary.last_check)?.outcome === "failed") lines.push("直近のローカル検査は失敗");
   if (Array.isArray(recorded_runs)) {
     recorded_runs.forEach(({ provider, cost_usd, usage }, i) => lines.push(
@@ -311,7 +324,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
   if (!worktree || !isAbsolute(worktree)) return null;
   const decision = options[0] === "--decide" ? options.splice(2) : [];
   if (decision.length > 3) return null;
-  const modes = ["--decide", "--agree", "--publish", "--verify", "--ready", "--run-id", "--inspect", "--recover"];
+  const modes = ["--resume-partial", "--decide", "--agree", "--publish", "--verify", "--ready", "--run-id", "--inspect", "--recover"];
   const childFlags = ["--provider", "--model", "--effort"];
   const flags = readFlags(options, [...modes, ...childFlags, "--description", "--media-checked"], [...LIMITS, "--allow-publish", "--capture"]);
   if (!flags) return null;
@@ -363,8 +376,10 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
       return decide(prepared, flags[mode], decision[0], decision[1], decision[2]);
     }
     if (mode === "--inspect") return publishable(call);
-    if (mode === "--recover") {
-      const result = await recovery[flags[mode] as Recovery](call);
+    if (mode === "--recover" || mode === "--resume-partial") {
+      const result = mode === "--resume-partial"
+        ? await implement({ ...call, resumePartial: flags[mode] })
+        : await recovery[flags[mode] as Recovery](call);
       if (!result.ok) return result;
       return { ...result, next: resumeWith(worktree, "復旧結果を確認して同じ worktree で再開する。") };
     }

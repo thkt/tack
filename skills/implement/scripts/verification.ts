@@ -20,7 +20,7 @@ type Attempt = Absence & { stage: "correction" | "recheck"; count: number; dir: 
 type AskResult = Reply | string | (Absence & { detail: string });
 type VerificationRole = "draft" | "correction" | "comparison" | "recheck" | "resolve" | "mapping";
 export type Ask = (cwd: string, prompt: string, role: VerificationRole) => Promise<AskResult>;
-type Finding = { targets?: Target[]; kind: string; clause: string; example: string; reason: string; remaining: string; paths?: string[] };
+type Finding = { timeout?: "test-timeout" | "install-timeout"; targets?: Target[]; kind: string; clause: string; example: string; reason: string; remaining: string; paths?: string[] };
 type RejectedReply = { dir: string; session_id: string; response: unknown; testPatch?: string; findings: Finding[]; patch?: string };
 interface Failure extends Problem {
   absence?: Absence;
@@ -255,11 +255,11 @@ const responseOf = (dir: string, reply: AskResult, role: VerificationRole): Repl
   const retryable = role === "correction" || role === "recheck";
   if (typeof reply === "string") {
     const absence: Absence = { reason: reply === "timeout" ? "timeout" : "launch" };
-    return { ...failed(dir, reply), absence: retryable ? absence : undefined };
+    return { ...failed(dir, reply), absence };
   }
   if ("detail" in reply) {
     const { detail, ...absence } = reply;
-    return { ...failed(dir, detail), absence: retryable ? absence : undefined };
+    return { ...failed(dir, detail), absence };
   }
   const result = nonEmpty(reply.result) ? parseObject(reply.result) : null;
   const condition = conditionOf(result?.preflight);
@@ -385,7 +385,8 @@ export { normal, strictMode };
 
 const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">; changed: string[]; execution?: Execution }, fresh: () => boolean, checkpoint: (execution: Execution) => Problem | null): Promise<Problem | Finding | null> => {
   const { dir, correctedCases } = state.correction;
-  const unavailable = (command: string[], reason: string): Finding => ({
+  const unavailable = (command: string[], reason: string, timeout?: Finding["timeout"]): Finding => ({
+    timeout,
     kind: "technical", clause: "Rerun corrected tests", example: JSON.stringify(command),
     reason, remaining: "Restore the runner and resume execution in " + dir,
   });
@@ -393,7 +394,7 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
   if (runner) {
     const install = await runInGroup([runner.file, ...runner.install], dir, proofTimeoutMs(), { tail: 6000 });
     if ("error" in install || install.timedOut || install.code !== 0)
-      return unavailable([runner.file, ...runner.install], "error" in install ? install.error : (install.timedOut ? "Install timed out. " : "Install failed. ") + install.output);
+      return unavailable([runner.file, ...runner.install], "error" in install ? install.error : (install.timedOut ? "Install timed out. " : "Install failed. ") + install.output, !("error" in install) && install.timedOut ? "install-timeout" : undefined);
     if (!fresh()) return unavailable([runner.file, ...runner.install], "Comparison checkout changed during installation.");
   }
   const command = runner?.file === "npm" ? ["npm", "test", "--"] : ["bun", "test"];
@@ -408,7 +409,7 @@ const rerun = async (state: { correction: Pick<Draft, "dir" | "correctedCases">;
     const args = [...command, "./" + path, ...(trace ? ["--preload", trace.preload] : []), "--reporter=junit", "--reporter-outfile=" + xml];
     const ran = await runInGroup(args, dir, proofTimeoutMs(), { env: trace?.env, tail: 6000 });
     if ("error" in ran || ran.timedOut || ran.code === null)
-      return unavailable(args, "error" in ran ? ran.error : (ran.timedOut ? "Timed out. " : "Interrupted. ") + ran.output);
+      return unavailable(args, "error" in ran ? ran.error : (ran.timedOut ? "Timed out. " : "Interrupted. ") + ran.output, !("error" in ran) && ran.timedOut ? "test-timeout" : undefined);
     const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
     const { cases, unhandled, possibleMissingApi, outsideErrors } = junitReport(report, path);
     const traceError = trace?.collect(cases);
@@ -562,7 +563,7 @@ export const correctionScope = (dir: string, { before, paths, findings }: Omit<P
   return violations.length ? "Invalid correction scope: " + violations.join("\n") : { kept };
 };
 
-const baselineOf = async (checkout: Checkout, patch: string, changed: string[], parent?: string) => {
+const baselineOf = async (checkout: Checkout, patch: string, changed: string[], parent?: string, checked?: Checked) => {
   if (!changed.length) return [];
   const copy = checkout(parent);
   if (typeof copy !== "string") return copy.detail;
@@ -571,8 +572,10 @@ const baselineOf = async (checkout: Checkout, patch: string, changed: string[], 
   if (!paths.length) return [];
   const tree = treeHash(copy);
   let files: Measurement[] = [];
+  const started = Date.now();
   const error = await rerun({ correction: { dir: copy }, changed: paths }, () => !!tree && treeHash(copy) === tree,
     execution => { files = execution.files; return null; });
+  checked?.(Date.now() - started, error && "timeout" in error ? error.timeout : undefined, "baseline");
   if (error) return "detail" in error ? error.detail : error.reason;
   return files;
 };
@@ -893,6 +896,7 @@ export const currentHandoff = ({ launchPath, launch, stored }: Prepared) => {
   return current && matchingWork(current.base === launch.base, current.issue_digest === launch.issue_digest,
     current.agreement_generation === stored.agreement_generation,
     JSON.stringify(current.verification) === JSON.stringify(stored.verification)) &&
+    JSON.stringify(current.parallel_runs) === JSON.stringify(stored.parallel_runs) &&
     JSON.stringify(current.implement) === JSON.stringify(stored.implement) &&
     JSON.stringify(current.pending_implementation) === JSON.stringify(stored.pending_implementation) &&
     JSON.stringify(current.pending_turn) === JSON.stringify(stored.pending_turn) &&
@@ -923,7 +927,9 @@ const retryAfter = (state: Extract<History, { phase: "reconsidering" | "rechecki
   return { history, attempt };
 };
 
-const advanceVerification = async (prepared: Prepared, body: string, ask: Ask): Promise<Failure | null> => {
+type Checked = (elapsed: number, timeout?: Finding["timeout"], stage?: "baseline") => void;
+
+const advanceVerification = async (prepared: Prepared, body: string, ask: Ask, checked?: Checked): Promise<Failure | null> => {
   const { gate, stored, launch } = prepared;
   if (stored.verification === undefined) return null;
   const { base, issue_digest } = launch;
@@ -1024,10 +1030,12 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check }
         return failed(correction.dir, "Cannot rerun changed tests.");
       const current = state;
       let execution = current.execution;
+      const started = Date.now();
       const error = await rerun(current, fresh, progress => {
         execution = progress;
         return save({ ...current, execution });
       });
+      checked?.(Date.now() - started, error && "timeout" in error ? error.timeout : undefined);
       state = { ...current, execution };
       if (error) {
         if ("detail" in error) return error;
@@ -1037,7 +1045,7 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check }
     if (state.execution?.files.some(file => !readyForRecheck(file)))
       return failed(correction.dir, "Unverified tests.");
     if (state.execution && !fresh()) return failed(correction.dir, "Tests changed before recheck.");
-    const baseline = state.baseline ?? await baselineOf(checkout, isolated.patch, state.changed, join(correction.dir, ".git"));
+    const baseline = state.baseline ?? await baselineOf(checkout, isolated.patch, state.changed, join(correction.dir, ".git"), checked);
     if (typeof baseline === "string") return failed(correction.dir, baseline);
     const inventory = caseInventory(baseline, state.execution?.files ?? [], correctionFindings(original, comparison));
     const action = correctionDecision(baseline.some(file => file.stale) || !fresh(), !!inventory.issue);
@@ -1065,8 +1073,8 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check }
   return save(state, draft);
 };
 
-export const verify = async (prepared: Prepared, body: string, ask: Ask): Promise<Problem | null> => {
-  const failure = await advanceVerification(prepared, body, ask);
+export const verify = async (prepared: Prepared, body: string, ask: Ask, checked?: Checked): Promise<Problem | null> => {
+  const failure = await advanceVerification(prepared, body, ask, checked);
   if (!failure) return null;
   const { gate, launch: { base, issue_digest }, stored } = prepared;
   const record = objectOf(stored.verification);
@@ -1111,7 +1119,7 @@ export const verify = async (prepared: Prepared, body: string, ask: Ask): Promis
   ] : [...earlier];
   if (history && refused && history.phase !== "draft") pending.push(...refused.findings);
   const technical = history?.phase !== "rechecked" && failure.reason === "verification-failed" ? failure.detail : undefined;
-  const detail = JSON.stringify({ attempt, technical, problem: technical ? undefined : failure.detail, earlier, pending, execution, failures: corrected?.failures });
+  const detail = JSON.stringify({ absence: failure.absence, attempt, technical, problem: technical ? undefined : failure.detail, earlier, pending, execution, failures: corrected?.failures });
   const classify = failure.reason !== "verification-non-test" && pending.length &&
     (corrected?.phase === "rechecked" || pending.some(f => ["question", "change", "technical"].includes(f.kind)));
   const remeasure = corrected?.phase === "corrected" && execution?.files.some(file => file.unexecuted === "retry");

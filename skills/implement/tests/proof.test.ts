@@ -205,12 +205,14 @@ const npmFiles = {
 const blockPastTimeout = (root: string) => `
   require("node:fs").writeFileSync(${JSON.stringify(join(root, "blocked"))}, String(process.pid));
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+  require("node:fs").writeFileSync(${JSON.stringify(join(root, "expired"))}, "");
 `;
 
 const assertBlockedGroupEnded = async (root: string) => {
   const pid = Number(readFileSync(join(root, "blocked"), "utf8"));
   assert.ok(Number.isSafeInteger(pid) && pid > 1);
   assert.ok(await waitFor(() => !groupRunning(pid), 750), `proof group ${pid} outlived timeout`);
+  assert.ok(!existsSync(join(root, "expired")), `proof group ${pid} reached the end of its wait`);
 };
 
 for (const [expected, body] of [

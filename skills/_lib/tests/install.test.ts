@@ -10,7 +10,14 @@ const root = join(import.meta.dirname, "../../..");
 
 test("project instructions and skills resolve to the shared sources", () => {
   const linked = (dest: string, source: string) => assert.equal(realpathSync(join(root, dest)), realpathSync(join(root, source)));
-  for (const file of ["AGENTS.md", "CLAUDE.md"]) linked(file, "global/AGENTS.md");
+  linked("CLAUDE.md", "AGENTS.md");
+  const project = readFileSync(join(root, "AGENTS.md"), "utf8");
+  assert.match(project, /@global\/AGENTS.md/);
+  assert.match(project, /検索・回答の前に.*repos\.local\.md.*直接読む/);
+  assert.match(project, /bin\/tack-verify\.ts/);
+  const shared = readFileSync(join(root, "global/AGENTS.md"), "utf8");
+  assert.match(shared, /~\/\.local\/bin\/tack-verify /);
+  assert.doesNotMatch(shared, /repos\.local\.md|tack-verify\.ts/);
   for (const dir of [".agents/skills", ".claude/skills"]) {
     for (const name of ["scoping", "implement", "sweep", "use-cli-scout", "use-cli-recall"]) {
       linked(`${dir}/${name}/SKILL.md`, `skills/${name}/SKILL.md`);
@@ -48,3 +55,39 @@ test("README reports duplicate skills and preserves user links and files", () =>
     assert.equal(readFileSync(rules, "utf8"), "personal");
   });
 });
+
+for (const kind of ["absent", "file", "directory", "link", "dangling"]) {
+  test(`README restores the saved link only to an absent destination: ${kind}`, () => {
+    const readme = readFileSync(join(root, "README.md"), "utf8");
+    const restore = readme.split("復元時は")[1]?.split("\n## ")[0].match(/^```sh\n([\s\S]*?)^```/m)?.[1];
+    assert.ok(restore);
+    withTempHome((home) => {
+      const backup = join(home, "backup");
+      const saved = join(backup, "sweep");
+      const source = join(root, "skills/sweep");
+      const dest = join(home, ".agents/skills/sweep");
+      const target = join(home, "other");
+      mkdirSync(backup);
+      mkdirSync(join(home, ".agents/skills"), { recursive: true });
+      symlinkSync(source, saved);
+      if (kind === "file") writeFileSync(dest, "personal");
+      if (kind === "directory") mkdirSync(dest);
+      if (kind === "link") mkdirSync(target);
+      if (kind === "link" || kind === "dangling") symlinkSync(target, dest);
+      const run = () => execFileSync("/bin/sh", ["-ec", restore], {
+        cwd: home, env: { HOME: home, backup, PATH: "/bin:/usr/bin" }, stdio: "pipe",
+      });
+      if (kind === "absent") {
+        run();
+        assert.equal(readlinkSync(dest), source);
+        assert.deepEqual(readdirSync(backup), []);
+        return;
+      }
+      assert.throws(run, /復元先が存在します/);
+      assert.equal(readlinkSync(saved), source);
+      if (kind === "file") assert.equal(readFileSync(dest, "utf8"), "personal");
+      if (kind === "directory" || kind === "link") assert.deepEqual(readdirSync(dest), []);
+      if (kind === "link" || kind === "dangling") assert.equal(readlinkSync(dest), target);
+    });
+  });
+}

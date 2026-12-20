@@ -43,16 +43,17 @@ codex  # Claude Code なら claude、Antigravity CLI なら agy
 
 初回は利用する CLI の案内に従ってアカウントにログインする。clone の内容とリンク先を確認し、信頼できる場合だけプロジェクトを承認する。別 repo の読み書き、コマンド実行、sandbox 外の操作はホストの要求に応じて範囲を確認して許可する。GitHub 操作には別途 gh の認証が必要。
 
-| ホスト | 共通指示 | スキル |
+| ホスト | ルートの指示 | スキル |
 | --- | --- | --- |
 | Claude Code | CLAUDE.md | .claude/skills |
-| Codex・agy | AGENTS.md | .agents/skills |
+| Codex | AGENTS.md | .agents/skills |
+| agy（起動のみ確認、読み込み未確認） | AGENTS.md | .agents/skills |
 
-指示は [原本](global/AGENTS.md)、スキルは [skills](skills) にリンクしている。起動後、共通指示の git log の条件と scoping・implement・sweep の読み込み元を尋ね、上の経路またはこの clone 内の原本を指すか確認する。別 repo から直接起動した場合の継承は前提にしない。
+CLAUDE.md は [ルートの指示](AGENTS.md) にリンクし、そこから [共通指示](global/AGENTS.md) を読む。スキルは [skills](skills) にリンクしている。起動後、共通指示の git log の条件と scoping・implement・sweep の読み込み元を尋ね、上の経路またはこの clone 内の原本を指すか確認する。別 repo から直接起動した場合の継承は前提にしない。
 
 ### 参照先を選ぶ
 
-依頼で対象を指定するか、任意でルートの `repos.local.md` に次のように書く。Git の対象外だが agent が読むため、秘密情報は書かない。
+依頼で対象を指定するか、任意でルートの `repos.local.md` に次のように書く。検索・回答前に agent がパスを指定して直接読む。ファイルがなければそのまま進む。Git の対象外だが秘密情報は書かない。
 
 | 役割 | 場所 | 最初に読む指示 |
 | --- | --- | --- |
@@ -63,7 +64,7 @@ codex  # Claude Code なら claude、Antigravity CLI なら agy
 
 ### 既存設定の確認・移行・復元
 
-旧手順を使った場合は tack 直下で次を実行する。表示された同名スキルは二重登録の候補。リンク先とプロジェクト側の原本を比較し、CLI のスキル一覧や読み込み元も照合する。通常ファイル内の追記や別名のリンクは個別に確認する。
+旧手順を使った場合は tack 直下で次を実行する。表示された同名スキルは二重登録の候補。一覧には同名の片方しか出ないことがある。新しいセッションで「sweep の手順だけを読み、実行せずに読み込んだ SKILL.md の絶対パスを示して」と依頼し、実際の読み取り履歴や Skill のベースディレクトリをこの clone と照合する。他の同名スキルも同様に確認する。通常ファイル内の追記や別名のリンクは個別に確認する。
 
 ```sh
 for file in "$HOME/.claude/rules/global.md" "$HOME/.codex/AGENTS.md" "$HOME/.gemini/AGENTS.md"; do
@@ -78,7 +79,7 @@ for dir in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.gemini/config/s
 done
 ```
 
-他の repo でも必要なら旧設定を残し、重複に注意する。tack 限定に移す場合は agent を終了し、旧 tack へのリンクと確認できたものだけを、元のパスを記録して新しい退避先へ移す。個人ファイルや他の設定、hooks、settings.json には触れない。例えば次の 1 件を移す。
+他の repo でも必要なら旧設定を残し、重複に注意する。旧リンクの global/AGENTS.md は引き続き `~/.local/bin/tack-verify` を使う。tack 直下から起動した場合だけ、この clone の検証コマンドを使う。tack 限定に移す場合は agent を終了し、旧 tack へのリンクと確認できたものだけを、元のパスを記録して新しい退避先へ移す。個人ファイルや他の設定、hooks、settings.json には触れない。例えば次の 1 件を移す。
 
 ```sh
 backup=$(mktemp -d "$HOME/tack-backup.XXXXXXXX") &&
@@ -86,7 +87,18 @@ echo "$backup" &&
 mv "$HOME/.agents/skills/sweep" "$backup/sweep"
 ```
 
-復元時は元の clone を残したまま、記録した退避先を `backup` に指定し、元の場所が空なら `mv -n "$backup/sweep" "$HOME/.agents/skills/sweep"` で戻す。移行・復元後は再起動して読み込み元を確認する。
+復元時は元の clone を残し、記録した退避先を `backup` に指定する。復元先にファイルやディレクトリ、リンク（壊れたものを含む）があれば中止する。移行・復元後は再起動して読み込み元を確認する。
+
+```sh
+(
+  dest="$HOME/.agents/skills/sweep"
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    echo "復元先が存在します $dest" >&2
+    exit 1
+  fi
+  mv -n "${backup:?退避先を指定してください}/sweep" "$dest"
+)
+```
 
 ## コミットを比較する
 

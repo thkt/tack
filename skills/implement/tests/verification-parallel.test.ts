@@ -6,7 +6,7 @@ import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
   editId,
-  assertSucceeded, commitToBase, moveBaseToParent, CLEAN_REVIEWS, fakeGh, fakeRounds, fixture, git, IMPLEMENTED,
+  assertStopped, assertSucceeded, commitToBase, moveBaseToParent, CLEAN_REVIEWS, fakeGh, fakeRounds, fixture, git, IMPLEMENTED,
   ISSUE_REPLY, launchRecord, roundCalls, run, sampleTest, useLaunchFixture, worktreeOf,
   type Script,
 } from "./_launch-fixture.ts";
@@ -611,11 +611,11 @@ for (const waiting of ["implement", "verify"]) {
     const script = readFileSync(path, "utf8");
     const supply = (mode: string) => writeFileSync(path, script.replace("JSON.stringify({targets, reductionReviews", () =>
       'JSON.stringify({probes:data.checks.map(({ticket})=>({ticket:' + (mode === "stale" ? '"old"' : 'ticket') +
-      ',source:' + JSON.stringify('import {test,expect} from "bun:test"; import {existsSync} from "node:fs"; test' + (mode === "skip" ? ".skip" : "") +
-        '("measurement",()=>expect(existsSync("CHANGE.md") && existsSync("verification.test.ts")).toBe(' + (mode === "fail" ? "false" : "true") + '));') + '})),targets, reductionReviews'));
+      ',source:' + JSON.stringify(mode === "empty" ? sampleTest("no assertions") : 'import {test,expect} from "bun:test"; import {existsSync} from "node:fs"; test' + (mode === "skip" ? ".skip" : "") +
+        '("measurement",()=>expect(existsSync("CHANGE.md") && existsSync("verification.test.ts")).toBe(true));') + '})),targets, reductionReviews'));
     assert.notEqual(start().status, 0);
     assert.ok(existsSync(join(f.logs, "mapping-input")));
-    for (const mode of ["stale", "skip", "fail"]) {
+    for (const mode of ["stale", "skip", "empty"]) {
       supply(mode);
       assert.notEqual(run(f, ["resume", root]).status, 0);
       assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
@@ -644,11 +644,107 @@ test("a joined check cannot substitute for an omitted correction", () => {
   assert.deepEqual(roles().sort(), ["compare", "implement", "verify", "verify"]);
 });
 
+function supplyMeasurement(f: ReturnType<typeof fixture>, source: string) {
+  const path = join(f.bin, "claude");
+  const script = readFileSync(path, "utf8");
+  writeFileSync(path, script.replace('fs.writeFileSync(logs+"/mapping-input"', () => `
+  if (data.failure) {
+    fs.appendFileSync(logs+"/judgments",JSON.stringify(data.failure)+"\\n");
+    if (!fs.existsSync(logs+"/judgment")) process.exit(1);
+    const result = JSON.parse(fs.readFileSync(logs+"/judgment","utf8"));
+    process.stdout.write(JSON.stringify({type:"result", session_id:"judge", result:JSON.stringify({ticket:data.failure.ticket,...result})}));
+    process.exit(0);
+  }
+  fs.appendFileSync(logs+"/tickets",data.checks[0].ticket+"\\n");
+  fs.writeFileSync(logs+"/mapping-input"`).replace("JSON.stringify({targets, reductionReviews", () =>
+    'JSON.stringify({probes:data.checks.map(({ticket})=>({ticket,source:' + JSON.stringify(source) + '})),targets, reductionReviews'));
+}
+
 for (const routes of [undefined, [{ ...disposition, evidence: "" }], [{ ...disposition, resolution: undefined }]]) {
   test("a draft gap cannot disappear or be deferred without accounting " + JSON.stringify(routes), () => {
-    const { start, roles, root } = launch(handoff(routes));
-    assert.notEqual(start().status, 0);
+    const { start, roles, root, f } = launch(handoff(routes));
+    supplyMeasurement(f, 'import {test,expect} from "bun:test";test("runs",()=>expect(1).toBe(1));');
+    const stop = assertStopped(start(), "verification-failed");
+    assert.match(String(stop.detail), /Account for every concern/);
+    assert.equal(existsSync(join(f.logs, "mapping-input")), false);
     assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
     assert.match(JSON.stringify(launchRecord(root).verification), /late completion hides reason/);
   });
 }
+
+const limitProbe = 'import {test,expect} from "bun:test"; import {limit} from "../value"; test("limit",()=>expect(limit).toBe(10));';
+const limitRun = (ordinary: boolean, correct: boolean) => {
+  const implementation = (limit: number) => ({ ...IMPLEMENTED, files: { "value.ts": "export const limit = " + limit + ";" } });
+  const script = handoff([{ ...disposition, clause: "limit is ten", expected: "10", checks: [
+    { owner: "mapping", requires: "new export", observation: "limit is ten" },
+  ] }]);
+  script.verify![0].files = { "limit.test.ts": ordinary ? limitProbe.replace("../value", "./value") : sampleTest("loads") };
+  const run = launch({ ...script, implement: [implementation(correct ? 10 : 9)], continue: [implementation(10)] });
+  supplyMeasurement(run.f, correct ? limitProbe.replace("toBe(10)", "toBe(9)") : limitProbe);
+  return run;
+};
+
+for (const ordinary of [true, false]) {
+  test("repair and measure a new tree when " + (ordinary ? "both checks fail" : "only the probe detects the defect"), () => {
+    const { f, root, start, roles } = limitRun(ordinary, false);
+    writeFileSync(join(f.logs, "judgment"), JSON.stringify({ verdict: "implementation", evidence: "exported nine instead of ten" }));
+    writeFileSync(join(f.logs, "interrupt-mapping"), "continue");
+    assertStopped(start(), "verification-failed");
+    const first = launchRecord(root).integration as { outcome: string; measurements: { passed: boolean }[] };
+    assert.equal(first.outcome, "repair");
+    assert.equal(first.measurements[0].passed, false);
+    assert.equal(existsSync(join(f.logs, "judgments")), !ordinary);
+    if (!ordinary) assert.match(readLog(f, "continue-0-stdin"), /exported nine instead of ten/);
+    assertSucceeded(run(f, ["resume", root]));
+    assert.equal(new Set(readLog(f, "tickets").trim().split("\n")).size, 2);
+    assert.equal((launchRecord(root).integration as { measurements: { passed: boolean }[] }).measurements[0].passed, true);
+    assert.deepEqual(roles().sort(), ["compare", "continue", "implement", "independent", "self", "verify"]);
+  });
+}
+
+for (const mode of ["correct", "wrong", "unsupported", "stale"]) {
+  test("probe-only failure requires one evidenced judgment and a measured replacement: " + mode, () => {
+    const { f, root, start, roles } = limitRun(false, true);
+    assertStopped(start(), "verification-technical");
+    assert.match(readLog(f, "judgments"), /toBe/);
+    writeFileSync(join(f.logs, "judgment"), JSON.stringify({
+      ...(mode === "stale" && { ticket: "previous version" }),
+      verdict: "probe", evidence: mode === "unsupported" ? "" : "expected nine instead of ten",
+      source: mode === "wrong" ? limitProbe.replace("toBe(10)", "toBe(8)") : limitProbe,
+    }));
+    const resumed = run(f, ["resume", root]);
+    if (mode === "correct") {
+      assertSucceeded(resumed);
+      assert.deepEqual(roles().sort(), ["compare", "implement", "independent", "self", "verify"]);
+    } else {
+      assertStopped(resumed, "verification-technical");
+      assertStopped(run(f, ["resume", root]), "verification-technical");
+      assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
+    }
+    const judgments = readLog(f, "judgments").trim().split("\n");
+    assert.deepEqual(judgments, [judgments[0], judgments[0]]);
+    assert.equal(readLog(f, "tickets").trim().split("\n").length, 1);
+  });
+}
+
+test("environment recovery retains the draft concern and joined check across both correction stages", () => {
+  const { resolution: _, ...basis } = disposition;
+  const assessments = [{ ...basis, findings: [0] }];
+  const script = handoff(assessments, true);
+  const blocked = { reply: response("blocked", { preflight: "bun-lint" }) };
+  script.verify!.splice(1, 0, blocked);
+  script.compare!.splice(1, 0, blocked);
+  const { f, root, start, roles } = launch(script);
+  supplyMeasurement(f, 'import {test,expect} from "bun:test";import {existsSync} from "node:fs";test("joined",()=>expect(existsSync("CHANGE.md")).toBe(true));');
+  for (const stage of ["correction", "recheck"]) {
+    const stopped = assertStopped(stage === "correction" ? start() : run(f, ["resume", root]), "check-environment", "resume");
+    assert.equal(stopped.detail, stage + ": bun-lint");
+    const saved = launchRecord(root).verification as { history: { original: { findings: unknown[] }; comparison: { assessments: unknown[] } } };
+    assert.deepEqual(saved.history.original.findings, [concern]);
+    assert.deepEqual(saved.history.comparison.assessments, assessments);
+  }
+  assertSucceeded(run(f, ["resume", root]));
+  assert.match(readLog(f, "mapping-input"), /detect dropped reason/);
+  assert.equal((launchRecord(root).integration as { measurements: { passed: boolean }[] }).measurements[0].passed, true);
+  assert.deepEqual(roles().sort(), ["compare", "compare", "compare", "implement", "independent", "self", "verify", "verify", "verify"]);
+});

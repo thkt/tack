@@ -4,7 +4,7 @@ import { STATES } from "./prompts.ts";
 import { isDeepStrictEqual } from "node:util";
 import { basisOf, type Finding, type Treated } from "./treatments.ts";
 import { validMeasurement, consistentRecheck, type Recheck, rerunByProof } from "./rechecks.ts";
-import { duplicateDecision, differentOutcome, type Vote, type Assessment, checkVotes, consensus, exchangeNeeded, needsProposalExchange, revisionOf, evidenceSeal, type Report, type Stage } from "./evidence.ts";
+import { duplicateDecision, differentOutcome, type Vote, type Assessment, checkVotes, competing, consensus, exchangeNeeded, needsProposalExchange, revisionOf, evidenceSeal, type Report, type Stage } from "./evidence.ts";
 import { readJson, treeHash } from "../../_lib/gate_record.ts";
 import { SIDES, type Side, agreedIssueOf, guide, lastOf, listOf, nonEmpty, objectOf, type Prepared, type Problem, type Result, resumeWith, sha256, stopped, writeLaunch } from "./launch-state.ts";
 import type { Judgment } from "./proof.ts";
@@ -304,7 +304,7 @@ export function decisionProblem(worktree: string, stored: Item): Problem | null 
       try {
         const { decisions: _, decision_history: _history, panel_seal, ...original } = record;
         if (panel_seal !== sealPanel(worktree, stored, original)) return bad;
-        const projected = project(record.panel as Panel, history, record);
+        const projected = project(record.panel as Panel, history, record, "stored");
         if (Object.entries(projected).some(([name, value]) => !isDeepStrictEqual(value, record[name]))) return bad;
       } catch { return bad; }
       assessed = true;
@@ -650,7 +650,7 @@ type Projection =
       verdict: "accepted" | "rejected";
     };
 
-export function project(panel: Panel, history: unknown[], record: Item): Projection {
+export function project(panel: Panel, history: unknown[], record: Item, sourceKind: "new" | "stored" = "new"): Projection {
   const { stages, lines, context } = panel;
   const issue = String(record.issue_digest);
   const waivers = waiversOf(history, issue);
@@ -723,6 +723,7 @@ export function project(panel: Panel, history: unknown[], record: Item): Project
   if (early && (proposals?.phase !== "reconsider" || digest(proposals.cases) !== digest(first.cases))) throw Error("Missing proposal exchange");
   const next = stages[1 + Number(early)];
   const verified = next?.phase === "verification" ? next : proposals;
+  const superseded = new Set<number>();
   const unresolved = new Set<number>();
   const invalid = new Set<number>();
   let requested = false;
@@ -730,6 +731,7 @@ export function project(panel: Panel, history: unknown[], record: Item): Project
   for (const [i, original] of first.cases.entries()) {
     const revision = revisionOf(first, i, proposals);
     const { correction, fault } = revision;
+    if (early && competing(first.votes, i)) superseded.add(i);
     if (revision.unresolved) unresolved.add(i);
     const source = expected[i];
     if ("needs_correction" in source && source.needs_correction && (!correction || isDeepStrictEqual(correction, original.finding.proof))) invalid.add(i);
@@ -752,7 +754,9 @@ export function project(panel: Panel, history: unknown[], record: Item): Project
   const confirmations = confirmationsOf(history, issue);
   const unexecuted: [number, Vote][] = [];
   for (const stage of stages) {
-    const requests = checkVotes(stage, context, lines, waivers, confirmations, stage === proposals && early ? first : undefined);
+    const exchange = stage === proposals && early;
+    const discarded = sourceKind === "new" ? undefined : stage === first ? superseded : exchange ? unresolved : undefined;
+    const requests = checkVotes(stage, context, lines, waivers, confirmations, exchange ? first : undefined, discarded);
     unexecuted.push(...requests);
   }
   for (const i of unresolved) for (const side of SIDES) {

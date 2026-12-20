@@ -17,6 +17,7 @@ import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./c
 import { addUsage, codexMessage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
 import { type Side, placeJson, sha256, appliedImplementation, fetchSubmodules, installDependencies, type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { approved, attempted, applyTrial, candidates, disagreement, trialRoute, sealedTrial, touchesTargets, type Trial } from "./improvements.ts";
+import { conditionOf, preflight } from "./preflight.ts";
 import { reportSchema, legacyReportOf, type Report as WorkReport, optionalRepairPrompt, trialPrompt, trialSchema, publicationSchema, publicationPrompt, evaluationPrompt, evaluationSchema, capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
 import { checkCommandOf, checkFailure, checkRecordProblem, checkTurn, failedCheckOf, passedCheckFor } from "./check.ts";
 import { capture, captureStateOf } from "./capture.ts";
@@ -248,6 +249,7 @@ const resumeImplementing = (call: ChildCall, prompt: string, resume: string, lau
   runChild(call.provider, { ...reportingRun(call), prompt, resume }, launchPath, phase);
 
 const verificationTurn = (prepared: Prepared, call: ChildCall): Ask => async (cwd, prompt, role) => {
+  if (role !== "resolve" && role !== "mapping") prompt = preflight(false) + prompt;
   const outcome = await runChild(call.provider, { ...implementingRun(call), cwd, prompt, role }, prepared.launchPath, { action: "verification", round: 1 });
   const reply = sessionReplyOf(outcome);
   if (typeof reply !== "string") return { session_id: reply.session_id, result: reply.result };
@@ -366,17 +368,18 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const startedSession = (id?: string) => parallel ? saveWork({ ...started, session_id: id, dir: directory, base: launch.base }) : writeLaunch(launchPath, recordOn(id));
     startedSession(sessionId);
     const onSession = sessionId === undefined ? startedSession : undefined;
-    const prompt = promptFor(launch.issue, launch.repository, issueText) + (parallel ? "\nIndependent verification runs concurrently. Run the agreed implementation checks here before submitting. Prefer new test files and explain edits to existing tests." : "");
+    const prompt = promptFor(launch.issue, launch.repository, issueText) + "\n" + preflight(true) + (parallel ? "\nIndependent verification runs concurrently. Run the agreed implementation checks here before submitting. Prefer new test files and explain edits to existing tests." : "");
     const outcome = await runChild(provider, { ...reportingRun(worker), prompt, sessionId, onSession }, launchPath, { action: "implement", round: 1 });
     return { outcome, resumed: false, issueDigest: launch.issue_digest, base, baseline: NO_USAGE };
   };
   const resume = async (): Promise<ImplementChild> => {
     const earlier = objectOf(stored.implement) ?? {};
-    const prompt = resumePrompt(launch.issue, launch.repository, issueText, launch.base) + reservedTests(stored);
+    const prompt = resumePrompt(launch.issue, launch.repository, issueText, launch.base) + reservedTests(stored) + "\n" + preflight(true);
     const baseline = baselineOf(stored, earlier.session_id);
     const outcome = await resumeImplementing(worker, prompt, earlier.session_id as string, launchPath, { action: "implement", round: 1 });
     return noSessionOf(outcome, earlier.session_id as string) ? startNew() : { outcome, resumed: true, issueDigest: earlier.issue_digest, base: stored, baseline };
   };
+  let blocked: Problem | undefined;
   const complete = async () => {
     const earlier = objectOf(stored.implement);
     const pending = objectOf(stored.pending_implementation ?? earlier?.pending);
@@ -386,6 +389,15 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const child = state === "unfinished" && !fresh ? await resume() : await startNew();
     const replied = sessionReplyOf(child.outcome);
     if (typeof replied === "string") return replied;
+    for (const value of [replied.structured_output, replied.result]) {
+      const outside = (typeof value === "string" ? parseObject(value) : objectOf(value))?.outside;
+      const marker = "preflight:";
+      if (typeof outside !== "string" || !outside.trimStart().startsWith(marker)) continue;
+      const condition = conditionOf(outside.trimStart().slice(marker.length).trim()) ?? "feature";
+      blocked = { reason: "check-environment", detail: "implementation: " + condition,
+        next: resumeWith(worktree, "実装担当のシェルで不足条件を直し、resume で検査の前提を再確認する。") };
+      return blocked.detail;
+    }
     const reply = sinceBaseline(provider, replied, child.baseline);
     if (parallel) {
       const tree = treeHash(directory);
@@ -401,6 +413,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     complete(), verify(prepared, issueText.body, verificationTurn(prepared, call)),
   ]);
   if (parallel && !currentHandoff(prepared)) return stop(verification ?? { reason: "verification-failed", detail: "Stale implementation handoff." });
+  if (blocked) return stop(issueChange(launch, worktree) ?? verification ?? blocked);
   const submitted = parallel ? treeHash(directory) : null;
   if (parallel && typeof child !== "string" && submitted !== objectOf(stored.implement)?.tree)
     return stop({ reason: "verification-failed", detail: "Submitted implementation changed in " + directory });

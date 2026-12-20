@@ -9,6 +9,7 @@ import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { runnerOf } from "../../_lib/repository.ts";
 import { isProofPath, junitReport, type JUnitCase, proofEnv } from "./proof.ts";
 import { readBlobs } from "../../_lib/git-blobs.ts";
+import { conditionOf, tackCommand } from "./preflight.ts";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { matchingIntegration, fetchSubmodules, installDependencies, guide, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 
@@ -110,7 +111,7 @@ const editRules = `Summary only: never edit tests. Coverage: name existing paths
 
 const comparePrompt = (body: string, base: string, draft: Draft, prior?: Corrected) =>
   `Compare independent tests directly with the full agreement. ${protocol} ${editRules}
-${prior ? "" : `Run bun ${JSON.stringify(import.meta.filename)} sites PATH to list original sites (UTF-8 offsets). Before submitting pipe your complete JSON to bun ${JSON.stringify(import.meta.filename)} compare and fix reported violations within this session.`} Do not edit. Read the actual tests including setup, inputs, assertions and expected results. Treat the summary as secondary. Check distinct effects separately, including persistence versus rejection even when subsequent actions coincide. Check each major completion condition, unsupported expectations and pre-test doubts even without a patch. Assess any unclassified doubt against the agreement and report each remaining cause separately. Explain the evidence for every resolution. ${prior ? "Recheck once after reconsideration. Check each original finding and side effects. Compare baseline and execution, inputs reaching assertions, early returns, skipped cases, shared helpers and changed failure status. Passing names alone prove nothing. Check correctedCases only for files with skips. Raise new findings only with the violated agreement clause and concrete defect. Inspect the recorded execution for invalid tests and missing dependencies, distinguishing expected failures against the base. Account for every earlier finding and retain all unresolved ones. Do not force agreement." : "Identify every disagreement for one exchange of evidence."}
+${prior ? "" : `Run ${tackCommand(import.meta.filename)} sites PATH to list original sites (UTF-8 offsets). Before submitting pipe your complete JSON to ${tackCommand(import.meta.filename)} compare and fix reported violations within this session.`} Do not edit. Read the actual tests including setup, inputs, assertions and expected results. Treat the summary as secondary. Check distinct effects separately, including persistence versus rejection even when subsequent actions coincide. Check each major completion condition, unsupported expectations and pre-test doubts even without a patch. Assess any unclassified doubt against the agreement and report each remaining cause separately. Explain the evidence for every resolution. ${prior ? "Recheck once after reconsideration. Check each original finding and side effects. Compare baseline and execution, inputs reaching assertions, early returns, skipped cases, shared helpers and changed failure status. Passing names alone prove nothing. Check correctedCases only for files with skips. Raise new findings only with the violated agreement clause and concrete defect. Inspect the recorded execution for invalid tests and missing dependencies, distinguishing expected failures against the base. Account for every earlier finding and retain all unresolved ones. Do not force agreement." : "Identify every disagreement for one exchange of evidence."}
 For each concerns entry return one assessments item in order {"id":0,"clause":"agreement","input":"setup and input","expected":"observable result","evidence":"actual assertion or counterexample","findings":[0],"checks":[{"owner":"mapping","requires":"why implementation is necessary","observation":"specific measurement and success criterion"}]}. Reference zero-based indexes of your own findings for work remaining now, or replace findings with "resolution":"specific evidence that no base correction remains". A check alone never resolves a gap. For mixed concerns include BOTH findings and checks. Never authorize edits from measurement paths. Omit checks when none. Earlier checks remain mandatory automatically. Do not defer missing observations that can be tested on base.
 Reply only with JSON {"assessments":[],"reason":"clause by clause evidence and resolution of earlier doubts","findings":[]}.${prior?.execution?.code ? ' The rerun exited nonzero. Include "expectedFailures":{"file.test.ts":"evidence"} for each file whose failures demonstrate the agreed regression on the base. For each awaitingAssertion case explain why the base throws before the assertion and which check must run after integration. For files marked unexecuted=recheck, including partial runs with recorded cases, compare both attempts (files and discarded) with the exact agreement, import spelling, test and base source. Supply file-specific evidence only if the output demonstrates an API explicitly required by the agreement is absent on the base. Explain every outside error separately from any failed assertions. Never excuse typos, runner or dependency failures, or ambiguous causes. Report these in findings. Do not claim unexecuted cases passed. Include paths for each test or technical finding. Otherwise retain the corresponding technical or test findings.' : ""}
 ${JSON.stringify({ body, base, check: import.meta.filename, concerns: concernsOf(draft, prior), ...evidence(draft), correctedCases: draft.correctedCases, prior: prior && { original: evidence(prior.original), comparison: prior.comparison, baseline: prior.baseline, changes: prior.changes, execution: prior.execution } })}`;
@@ -246,7 +247,8 @@ const rejectReply = (dir: string, reply: Reply, result: Record<string, unknown> 
 export const missingReply = (body: boolean, session: boolean) =>
   !body ? "missing-result" : !session ? "missing-session" : null;
 
-const responseOf = (dir: string, reply: AskResult, retryable: boolean): Reply | Failure => {
+const responseOf = (dir: string, reply: AskResult, role: VerificationRole): Reply | Failure => {
+  const retryable = role === "correction" || role === "recheck";
   if (typeof reply === "string") {
     const absence: Absence = { reason: reply === "timeout" ? "timeout" : "launch" };
     return { ...failed(dir, reply), absence: retryable ? absence : undefined };
@@ -255,6 +257,10 @@ const responseOf = (dir: string, reply: AskResult, retryable: boolean): Reply | 
     const { detail, ...absence } = reply;
     return { ...failed(dir, detail), absence: retryable ? absence : undefined };
   }
+  const result = nonEmpty(reply.result) ? parseObject(reply.result) : null;
+  const condition = conditionOf(result?.preflight);
+  if (condition && result && Object.keys(result).length === 1 && nonEmpty(reply.session_id))
+    return { reason: "check-environment", detail: role + ": " + condition };
   const reason = missingReply(nonEmpty(reply.result), nonEmpty(reply.session_id));
   return retryable && reason ? { ...failed(dir, reason), absence: { reason } } : reply;
 };
@@ -263,7 +269,8 @@ const draftOf = async (dir: string, base: string, ask: Ask, prompt: string, init
   if (patch && git(["apply", "-"], dir, process.env, patch) === null) return failed(dir, "Cannot restore independent tests.");
   const restored = patch ? snapshot(dir, base) : null;
   if (patch && restored?.patch !== patch) return failed(dir, "Cannot verify restored tests.");
-  const reply = responseOf(dir, await ask(dir, prompt, initial ? "draft" : "correction"), !initial);
+  const role = initial ? "draft" : "correction";
+  const reply = responseOf(dir, await ask(dir, prompt, role), role);
   if ("detail" in reply) return reply;
   const result = nonEmpty(reply.result) ? parseObject(reply.result) : null;
   const doubt = initial && nonEmpty(result?.conflict) ? result.conflict : undefined;
@@ -779,7 +786,8 @@ const compare = async (checkout: Checkout, base: string, body: string, draft: Dr
   const { dir, tree } = copy;
   const concerns = concernsOf(draft, prior);
   writeLaunch(join(dir, ".git", "comparison.json"), { tree, concerns });
-  const reply = responseOf(dir, await ask(dir, comparePrompt(body, base, draft, prior), prior ? "recheck" : "comparison"), !!prior);
+  const role = prior ? "recheck" : "comparison";
+  const reply = responseOf(dir, await ask(dir, comparePrompt(body, base, draft, prior), role), role);
   if ("detail" in reply) return reply;
   const result = nonEmpty(reply.result) ? parseObject(reply.result) : null;
   if (!nonEmpty(reply.session_id) || [draft.session_id, prior?.original.session_id, prior?.comparison?.session_id].includes(reply.session_id))
@@ -948,7 +956,7 @@ const advanceVerification = async (prepared: Prepared, body: string, ask: Ask): 
     writeLaunch(join(dir, ".git", "comparison.json"), { tree: before });
     const check = import.meta.filename;
     const correction = await draftOf(dir, base, ask, `Reconsider once using both sides' evidence. ${protocol} ${editRules}
-Run bun ${JSON.stringify(check)} sites PATH to locate ids. Run bun ${JSON.stringify(check)} now to inspect the starting diff and again before submission. It compares the checkout to the restored original, reports scope violations and runs changed tests on the base. Fix violations here and repeat within this session. Use git show ${before}:PATH for original bytes. A regression failure on base can be expected. Exit 2 indicates unexecuted tests: verify the exact missing API, including errors during suite registration, against the agreement and report evidence in expected. Do not report an agreed missing API as a defect. For skips pass the correctedCases map as a JSON argument and include it in your reply. Describe resolved findings and pending joined execution ONLY in expected. Return findings:[] when edits resolve the issues and only joined execution awaits an agreed new API. Never repeat resolved test, coverage or summary findings. Retain unresolved defects. ${draftFormat}
+Run ${tackCommand(check)} sites PATH to locate ids. Run ${tackCommand(check)} now to inspect the starting diff and again before submission. It compares the checkout to the restored original, reports scope violations and runs changed tests on the base. Fix violations here and repeat within this session. Use git show ${before}:PATH for original bytes. A regression failure on base can be expected. Exit 2 indicates unexecuted tests: verify the exact missing API, including errors during suite registration, against the agreement and report evidence in expected. Do not report an agreed missing API as a defect. For skips pass the correctedCases map as a JSON argument and include it in your reply. Describe resolved findings and pending joined execution ONLY in expected. Return findings:[] when edits resolve the issues and only joined execution awaits an agreed new API. Never repeat resolved test, coverage or summary findings. Retain unresolved defects. ${draftFormat}
 ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check })}`);
     if ("reason" in correction) return correction;
     if ([original.session_id, comparison.session_id].includes(correction.session_id))
@@ -1018,6 +1026,15 @@ export const verify = async (prepared: Prepared, body: string, ask: Ask): Promis
   if (history && record.seal !== historySeal(base, issue_digest, body, history)) return failure;
   if (!history && record.rejectedDrafts !== undefined && (!Array.isArray(record.rejectedDrafts) ||
       record.seal !== historySeal(base, issue_digest, body, record.rejectedDrafts))) return failure;
+  if (failure.reason === "check-environment") {
+    if (history?.phase === "reconsidering" || history?.phase === "rechecking") {
+      const { dir: _dir, ...prior } = history;
+      history = prior.phase === "reconsidering" ? { ...prior, phase: "compared" } : { ...prior, phase: "corrected" };
+    }
+    const stop = { ...failure, next: resumeWith(gate.root, "担当のシェルで不足条件を直し、resume で同じ検査の前提を再確認する。") };
+    const restored = history ? { ...record, history, seal: historySeal(base, issue_digest, body, history) } : record;
+    return persist(prepared, { ...restored, stop }, history) ?? stop;
+  }
   const rejectedDrafts = [...(record.rejectedDrafts ?? []) as RejectedReply[]];
   const { rejected, executionFailure } = failure;
   if (rejected && "response" in rejected) {

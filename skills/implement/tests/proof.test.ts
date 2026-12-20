@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { astGrepCommand, introducedMatches, type Judgment, type Proof, runProof, junitReport } from "../scripts/proof.ts";
 import { assertGrandchildEnded, cleanGrandchild } from "./_session-fixture.ts";
-import { git, isolatedEnv, useLaunchFixture } from "./_launch-fixture.ts";
+import { git, groupRunning, isolatedEnv, useLaunchFixture, waitFor } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -202,10 +202,23 @@ const npmFiles = {
   }),
 };
 
+const blockPastTimeout = (root: string) => `
+  require("node:fs").writeFileSync(${JSON.stringify(join(root, "blocked"))}, String(process.pid));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+  require("node:fs").writeFileSync(${JSON.stringify(join(root, "expired"))}, "");
+`;
+
+const assertBlockedGroupEnded = async (root: string) => {
+  const pid = Number(readFileSync(join(root, "blocked"), "utf8"));
+  assert.ok(Number.isSafeInteger(pid) && pid > 1);
+  assert.ok(await waitFor(() => !groupRunning(pid), 750), `proof group ${pid} outlived timeout`);
+  assert.ok(!existsSync(join(root, "expired")), `proof group ${pid} reached the end of its wait`);
+};
+
 for (const [expected, body] of [
   ["passes", "expect(value).toBe(42)"],
   ["fails", "expect(value).toBe(41)"],
-  ["timeout", "while (true) {}"],
+  ["timeout", blockPastTimeout],
   ["no-testcase", ""],
 ] as const) {
   test(`npm ci ignores scripts and bun test reports ${expected} with a local dependency`, { timeout: 30_000 }, async () => {
@@ -214,10 +227,11 @@ for (const [expected, body] of [
       writeFileSync(join(repo, "bun.lock"), "invalid");
       const content = `import { value } from "proof-local";
 import { test, expect } from "bun:test";
-${body && `test("local", () => { ${body} });`}`;
+${body && `test("local", () => { ${typeof body === "string" ? body : body(root)} });`}`;
       const proof: Proof = { kind: "test", path: "x.test.ts", content };
       const env = expected === "timeout" ? { LAUNCH_PROOF_TIMEOUT_MS: "1500" } : {};
       const judged = await judgedLeavingNoTrace(root, repo, commit, proof, env);
+      if (body === blockPastTimeout) await assertBlockedGroupEnded(root);
       if (expected === "passes" || expected === "fails") assert.equal(judged.verdict, expected, judged.output);
       else assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", expected]);
     });
@@ -271,7 +285,7 @@ for (const [label, files, content, expected] of [
 for (const [label, timeout, body] of [
   ["six seconds past Bun's default", undefined, "await Bun.sleep(6000)"],
   ["six seconds with a three-second limit", "3000", "await Bun.sleep(6000)"],
-  ["never finishes", "1500", "while (true) {}"],
+  ["never finishes", "1500", blockPastTimeout],
 ] as const) {
   test(`test proof with ${label} gives ${timeout ? "timeout" : "passes"} and leaves no grandchild`, { timeout: 30_000 }, async () => {
     await withRoot(async root => {
@@ -281,16 +295,17 @@ for (const [label, timeout, body] of [
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 test("starts a grandchild", async () => {
-  const child = spawn("sleep", ["60"], { stdio: "ignore" });
+  const child = spawn("sleep", ["${body === blockPastTimeout ? "3" : "60"}"], { stdio: "ignore" });
   writeFileSync(${JSON.stringify(file)}, String(child.pid));
   child.unref();
-  ${body}
+  ${typeof body === "string" ? body : body(root)}
 });`;
       try {
         const proof: Proof = { kind: "test", path: "x.test.ts", content };
         const judged = await judgedLeavingNoTrace(root, repo, commit, proof, { LAUNCH_PROOF_TIMEOUT_MS: timeout });
         if (timeout) assert.deepEqual([judged.verdict, judged.verdict === "unrunnable" && judged.reason], ["unrunnable", "timeout"]);
         else assert.equal(judged.verdict, "passes", judged.output);
+        if (body === blockPastTimeout) await assertBlockedGroupEnded(root);
         await assertGrandchildEnded(file);
       } finally {
         cleanGrandchild(file);

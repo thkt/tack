@@ -54,6 +54,9 @@ for (const [base, override] of [[undefined, undefined], ["main", undefined], ["H
     });
     writeFileSync(join(f.repo, "first.test.ts"), 'import {test} from "bun:test"; test("changed quality case", () => {});');
     const env = { ...process.env };
+    delete env.CLAUDECODE;
+    delete env.AGENT;
+    delete env.REPL_ID;
     delete env.REIN_FULL;
     delete env.REIN_BASE;
     if (override) env.REIN_BASE = override;

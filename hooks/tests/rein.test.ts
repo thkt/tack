@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { GIT_ENV, withTempRepo } from "../../skills/_lib/tests/_git-repo.ts";
@@ -227,13 +226,25 @@ test("registration allows recovery but refuses commits when the checkout cannot 
     mkdirSync(join(rein, "bin"));
     mkdirSync(join(rein, "src"));
     writeFileSync(join(rein, "bin/rein"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    for (const file of ["index.ts", "commit-hook.ts"]) writeFileSync(join(rein, "src", file), "");
+    writeFileSync(join(rein, "src/index.ts"), "");
+    writeFileSync(join(rein, "src/commit-hook.ts"), `
+      const input = await Bun.stdin.text();
+      require("node:fs").appendFileSync("events", input + "\\n");
+      process.stdout.write(JSON.stringify({ systemMessage: input }));
+    `);
     git(rein, "add", ".");
     git(rein, "commit", "-qm", "base");
     git(repo, "update-index", "--add", "--cacheinfo", "160000," + "1".repeat(40) + ",rein");
     check();
     git(repo, "update-index", "--add", "--cacheinfo", "160000," + git(rein, "rev-parse", "HEAD") + ",rein");
-    assert.equal(run(direct).status, 0);
+    for (const hook_event_name of ["PreToolUse", "PostToolUse"]) {
+      const input = JSON.stringify({ cwd: repo, hook_event_name, session_id: "session", tool_use_id: "tool",
+        tool_input: { command: "cd repos/app; ./release.sh" }, extra: "preserved" }) + "\n";
+      const output = execFileSync("/bin/sh", ["-c", commandLine], { cwd: home, input, encoding: "utf8" });
+      assert.equal(output, JSON.stringify({ systemMessage: input }));
+      assert.equal(readFileSync(join(repo, "events"), "utf8"), input + "\n");
+      writeFileSync(join(repo, "events"), "");
+    }
     writeFileSync(join(repo, "bin/bun"), "#!/bin/sh\necho old\n", { mode: 0o755 });
     check(join(repo, "bin") + ":" + process.env.PATH);
     writeFileSync(join(rein, "untracked"), "");
@@ -287,25 +298,13 @@ test("a cwd change within a worktree consumes the same commit only once", () => 
   });
 });
 
-test("a denied commit leaves no starting directory and a missing record uses the reported cwd", () => {
-  fixture((repo, app, calls) => {
-    const denied = "cd repos/app && git commit -m denied";
-    const key = createHash("sha256").update(JSON.stringify([String(process.pid), "call", denied])).digest("hex");
-    const path = join(git(home, "rev-parse", "--absolute-git-dir"), "tack-rein-" + key);
-    hook(app, "ls");
-    const other = "cd repos/app && ls";
-    hook(repo, other);
-    writeFileSync(join(app, "fail"), "");
-    assert.equal(JSON.parse(hook(repo, denied)).hookSpecificOutput.permissionDecision, "deny");
-    assert.equal(existsSync(path), false);
-    const otherKey = createHash("sha256").update(JSON.stringify([String(process.pid), "call", other])).digest("hex");
-    assert.equal(readFileSync(path.replace(key, otherKey), "utf8"), repo);
-    assert.equal(hook(app, other, "PostToolUse"), "");
-    git(app, "commit", "-qm", "release");
-    const result = JSON.parse(hook(app, "cd repos/app; ./release.sh", "PostToolUse"));
-    assert.equal(result.decision, "block");
-    assert.deepEqual(calls(), [app, app]);
-  });
+test("missing and relative cwd cannot fall back to Home", () => {
+  for (const cwd of [undefined, "repos/app"]) {
+    const input = JSON.stringify({ cwd, hook_event_name: "PreToolUse", tool_input: { command: "ls" } });
+    const result = spawnSync(cli, ["--hook"], { input, encoding: "utf8" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /cwd.*check:feedback/);
+  }
 });
 
 test("the same Bun shim must resolve to the pinned revision in the target", () => {
@@ -343,9 +342,10 @@ for (const [command, both] of [
         git(root, "commit", "-qm", "release");
       }
       const result = JSON.parse(hook(app, command, "PostToolUse"));
-      assert.equal(result.decision, "block");
-      assert.ok(result.reason.includes(app));
-      assert.match(result.reason, /check:feedback.*手動/);
+      assert.equal(result.decision, both ? "block" : undefined);
+      const notice = result.systemMessage;
+      assert.ok(notice.includes(app));
+      assert.match(notice, /check:feedback.*手動/);
       if (both) assert.ok(result.reason.includes(git(repo, "rev-parse", "--short=7", "HEAD")));
       assert.deepEqual(calls(), both ? [repo] : []);
       hook(repo, command);

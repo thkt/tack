@@ -214,9 +214,11 @@ bun "$PWD/hooks/rein.ts" agy > "${backup:?}/agy.json"
 
 macOS の Claude Code 2.1.353 と codex-cli 0.179.0 で、上の子だけの拒否、成功時の1回の検査、間接 commit 後の失敗通知を確認した。Codex ではプロジェクトを信頼した直後は前後とも未承認だった。
 
-Claude Code は移動後の作業場所を事後に返す。固定版 Rein（0cb96d2）だけでは移動前後の通知が漏れる場合があり、[Rein #605](https://github.com/thkt/rein/issues/605) の対応版に切り替えるまで tack が開始位置を補う。事前に拒否されなかった cd を含む操作では、session と tool_use_id ごとに tack の Git ディレクトリに開始位置を保存し、事後に読み取って消す。中断すると記録が残る場合がある。
+旧版の登録コマンドは削除済みの `hooks/commit.ts` を探すため、更新後に候補を再生成し、旧登録を置き換えて再承認する。tack は絶対パスの cwd を確認し、各イベントをそのまま固定版 Rein（99cb56b3）に1回渡す。移動前後の対応付け・検査先・重複防止・通知は Rein が判断する。
 
-同じ session で初めて `cd repos/app; ./release.sh` などを実行し、事後に初めて子の reflog の読み取り位置が記録された場合、今回の commit の有無を判定できない。通知された対象で commit した場合は `check:feedback` を手動で実行する。commit せず移動しただけでもこの案内が出ることがある。次の移動時には前回の記録以降に同じ worktree で他の端末などが作った commit も検査・通知され得る。通知の SHA と対象を確認する。
+呼び出し ID や開始記録がない場合、`cd . && git -C repos/app commit`、移動後に別 repo を絶対・相対パスで指定する `git -C`、`command cd repos/app && ./release.sh` などで事後検査と通知が漏れることがある（[Rein #608](https://github.com/thkt/rein/issues/608)）。直接 commit は移動と組み合わせず、Home から `git -C repos/app commit` を単独で実行する。該当操作後は通知がなくても対象で `check:feedback` を実行し、SHA と内容を確認する。
+
+同じ session で初めて `cd repos/app; ./release.sh` などを実行し、事後に初めて子の reflog の読み取り位置が記録された場合、今回の commit の有無を判定できない。Rein は対象と手動検査の案内を `systemMessage` で返す。Claude Code 2.1.353 の非対話実行ではこの応答を記録できたが、agent の回答に案内は出なかった。初回に対象で commit した場合は表示の有無にかかわらず `check:feedback` を手動で実行する。commit せず移動しただけでもこの案内が出ることがある。次の移動時には前回の記録以降に同じ worktree で他の端末などが作った commit も検査・通知され得る。通知の SHA と対象を確認する。
 
 直接の commit は作業ツリーを検査する。部分 stage では commit 内容と異なり得る。前後の入力と reflog で対象を追える `cd repos/app && ./release.sh` などは、事後に失敗した場合に SHA と対象を通知する。commit は残る。同じ session・worktree の事前通過時と内容が変われば再検査する。`commitHook: false` のディレクトリは対象外。変数や複数の移動先、スクリプト内部の別 repo 操作は追えないことがある。通常の端末操作や未承認の hook には適用されない。
 

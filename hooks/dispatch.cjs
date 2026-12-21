@@ -6,7 +6,7 @@ const event = JSON.parse(input);
 const command = event.tool_input?.command ?? event.toolCall?.args?.CommandLine;
 const agy = !!event.toolCall;
 const pre = (event.hook_event_name ?? event.hookEventName) === "PreToolUse";
-const result = existsSync(home + "/hooks/commit.ts") &&
+const result = existsSync(home + "/hooks/dispatch.cjs") &&
   spawnSync(home + "/bin/rein", ["--hook"], { input, encoding: "utf8" });
 if (result && result.status === 0) {
   process.stdout.write(result.stdout);

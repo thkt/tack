@@ -33,6 +33,10 @@ const timeout = (output = "") => {
   case "$PWD" in */tack-verify-*/repo) exec "$NODE" "$@";; esac
   echo final >> "$LOGS/starts"
   result=$(cat "$LOGS/outcome")
+  if [ "${output}" = rein-writer ] && [ "$result" = pass ]; then
+    "$NODE" "$@" || exit 1
+    exec "$NODE" -e 'new (require("node:sqlite").DatabaseSync)(".rein-records/writers.sqlite").exec("INSERT INTO verification VALUES (2, 1, 1)")'
+  fi
   if [ "${output}" = rein-extra ] && [ "$result" = pass ]; then
     mkdir -p .rein-records
     echo mine > .rein-records/unrelated
@@ -263,5 +267,13 @@ test("pinned rein affected cannot hide an unrelated file beside its successful r
   outcome("pass");
   assertStopped(retry(), "tree-changed");
   assert.equal(readFileSync(join(worktree, ".rein-records/unrelated"), "utf8"), "mine\n");
+  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+});
+
+test("pinned rein cannot hide another row in its writer database during a retry", () => {
+  const { worktree, retry, outcome } = timeout("rein-writer");
+  const head = git(worktree, "rev-parse", "HEAD");
+  outcome("pass");
+  assertStopped(retry(), "tree-changed");
   assert.equal(git(worktree, "rev-parse", "HEAD"), head);
 });

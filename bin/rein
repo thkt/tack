@@ -41,7 +41,17 @@ case "${1-}" in
       exit 0
     fi
     export PATH=$PWD/rein/bin:$PATH
-    exec "$bun" --no-env-file hooks/commit.ts
+    input=$("$bun" --no-env-file -e '
+      const input = await Bun.stdin.text();
+      const cwd = JSON.parse(input)?.cwd;
+      if (typeof cwd !== "string" || !require("node:path").isAbsolute(cwd)) {
+        console.error("cwd が不明です。対象で check:feedback を手動実行してください");
+        process.exit(1);
+      }
+      process.stdout.write(input + ".");
+    ')
+    printf %s "${input%.}" | "$bun" --no-env-file "$hook"
+    exit $?
     ;;
 esac
 

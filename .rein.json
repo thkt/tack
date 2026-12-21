@@ -6,7 +6,7 @@
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
   "dependencies": [
     {
-      "inputs": ["bin/rein", "hooks/rein.ts", "hooks/commit.ts", "hooks/dispatch.cjs", "global/settings.json"],
+      "inputs": ["bin/rein", "hooks/rein.ts", "hooks/dispatch.cjs", "global/settings.json"],
       "tests": ["hooks/tests/rein.test.ts", "skills/_lib/tests/rein.test.ts"]
     },
     {

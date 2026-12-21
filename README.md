@@ -226,9 +226,9 @@ bun "$PWD/hooks/rein.ts" agy > "${backup:?}/agy.json"
 
 macOS の Claude Code 2.1.353 と codex-cli 0.179.0 で、上の子だけの拒否、成功時の1回の検査、間接 commit 後の失敗通知を確認した。Codex ではプロジェクトを信頼した直後は前後とも未承認だった。
 
-旧版の登録コマンドは削除済みの `hooks/commit.ts` を探すため、更新後に候補を再生成し、旧登録を置き換えて再承認する。tack は絶対パスの cwd を確認し、各イベントをそのまま固定版 Rein（99cb56b3）に1回渡す。移動前後の対応付け・検査先・重複防止・通知は Rein が判断する。
+旧版の登録コマンドは削除済みの `hooks/commit.ts` を探すため、更新後に候補を再生成し、旧登録を置き換えて再承認する。tack は絶対パスの cwd を確認し、各イベントをそのまま固定版 Rein に1回渡す。移動前後の対応付け・検査先・重複防止・通知は Rein が判断する。
 
-呼び出し ID や開始記録がない場合、`cd . && git -C repos/app commit`、移動後に別 repo を絶対・相対パスで指定する `git -C`、`command cd repos/app && ./release.sh` などで事後検査と通知が漏れることがある（[Rein #608](https://github.com/thkt/rein/issues/608)）。直接 commit は移動と組み合わせず、Home から `git -C repos/app commit` を単独で実行する。該当操作後は通知がなくても対象で `check:feedback` を実行し、SHA と内容を確認する。
+直接 commit は Home から `git -C repos/app commit` を単独で実行する。移動を伴う操作で検査先や比較元が不明なら、通知の有無にかかわらず対象で `check:feedback` を実行し、SHA と内容を確認する。
 
 同じ session で初めて `cd repos/app; ./release.sh` などを実行し、事後に初めて子の reflog の読み取り位置が記録された場合、今回の commit の有無を判定できない。Rein は対象と手動検査の案内を `systemMessage` で返す。Claude Code 2.1.353 の非対話実行ではこの応答を記録できたが、agent の回答に案内は出なかった。初回に対象で commit した場合は表示の有無にかかわらず `check:feedback` を手動で実行する。commit せず移動しただけでもこの案内が出ることがある。次の移動時には前回の記録以降に同じ worktree で他の端末などが作った commit も検査・通知され得る。通知の SHA と対象を確認する。
 
@@ -318,8 +318,8 @@ license は MIT である（[LICENSE](LICENSE)）。
 共通項目は `repository`（owner/repo）、`source`（親 Issue 番号）、発生条件 `trigger`、影響 `impact`、対象 `scope`、公開できる根拠 `evidence`。公開文は各1行で、保留事項や見送り理由を含めない。改善には既定ブランチ先端のコミット `base` と検証後の Git tree `tree` も指定する。
 
 - `kind: design` は Repair 開始時に `TACK_SEPARATE` に候補のキーを順にカンマで区切って指定した一組を扱う。両レビューが認めた `separate` の巡 `round` と独立して検証・取り消しできる利点 `benefit` を指定する。元の作業場所で再レビューまで終え、既定ブランチが改善直前と同じ内容になってから公開する。親 Issue が閉じている場合は、題と本文が合意時のままで、記録済みの親 PR が既定ブランチにマージされてその Issue を閉じたことを最新の履歴で確認する。
-- `kind: rule` は [実装完了時の再発確認](skills/implement/recurrence.md) に従う。原因と修正の対応、診断範囲、既存規則との比較は担当が確認する。同じリポジトリの親 launch と別 worktree での verify の実測記録が必要。静的検査の集計には rein #513 対応版の `count --local` が必要。実測結果の判定は固定版の `diagnose` を使う。行動規則は Codex の既存の AGENTS.md を対象に、同じ入力への判定を比較する。いずれも候補の変更が1ファイルに閉じる場合だけ扱う。
-- `kind: tests` は [Evidence の形式](skills/implement/scripts/follow-up.ts) で `verified` に改善前後の tree、テスト、モジュール、検査記録を渡す。通常変異は rein の同じ鍵の検証記録を使う。追加故障は各版で `bun /path/to/tack/skills/implement/scripts/follow-up.ts inspect /path/to/rein/bin/rein fault.json` を実行し、全関連テストの出力を同じ順で `initial` と `final` に入れる。この操作には [rein #513](https://github.com/thkt/rein/issues/513) 対応版が必要で、tack の固定版では実行できない。最終版で既存の検出を維持した事実を `retained: true`、feedback が通った tree を `feedback` に記す。この2点と観測範囲の十分性は提供者が確認する。
+- `kind: rule` は [実装完了時の再発確認](skills/implement/recurrence.md) に従う。原因と修正の対応、診断範囲、既存規則との比較は担当が確認する。同じリポジトリの親 launch と別 worktree での verify の実測記録が必要。静的検査の集計と判定には固定版の `count --local` と `diagnose` を使う。行動規則は Codex の既存の AGENTS.md を対象に、同じ入力への判定を比較する。いずれも候補の変更が1ファイルに閉じる場合だけ扱う。
+- `kind: tests` は [Evidence の形式](skills/implement/scripts/follow-up.ts) で `verified` に改善前後の tree、テスト、モジュール、検査記録を渡す。通常変異は rein の同じ鍵の検証記録を使う。追加故障は各版で `bun /path/to/tack/skills/implement/scripts/follow-up.ts inspect /path/to/tack/rein/bin/rein fault.json` を実行し、全関連テストの出力を同じ順で `initial` と `final` に入れる。最終版で既存の検出を維持した事実を `retained: true`、feedback が通った tree を `feedback` に記す。この2点と観測範囲の十分性は提供者が確認する。
 - `kind: investigation` は既存不具合、外部依存、大規模変更、仕様未確定の順に `category` を `existing`、`dependency`、`large`、`uncertain` から選び、選択肢を `options` に記す。公開範囲が不明なら手元に留める。
 
 公開には同じコマンドの plan ファイル名の後に、許可した範囲（調査は `issue`、改善は `issue+draft`）と確認した digest を渡す。GitHub 上の既存案件は本文の Trigger、Impact、Scope の3行で照合する。自由文の別表現は事前に確認する。中断時は同じ Git リポジトリで同じ引数を再実行する。送信記録があるのに結果を確認できない場合は再送せず、GitHub と Git 共通ディレクトリの `tack-follow-ups` を照合する。

@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 // @ts-expect-error
 // oxlint-disable-next-line no-restricted-imports
 import { mock } from "bun:test";
+import { canJoin, canReuse } from "./tla/rules.ts";
 import * as fc from "fast-check";
 import { hold } from "../skills/implement/scripts/holders.ts";
 import * as gate from "../skills/_lib/gate_record.ts";
@@ -53,7 +54,13 @@ if (enabled("verification")) {
     joined: !!(mask & 1), outcome: mask & 2 ? "passed" : "failed", exit_code: mask & 4 ? 0 : 1, tree: mask & 8 ? "current" : "other",
   }, "current"))), table("projectCheck", 32));
   const { joinedOutcome } = await import("../skills/implement/scripts/integration.ts");
-  assert.deepEqual(Array.from({ length: 64 }, (_, mask) => joinedOutcome(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8), !!(mask & 16), !!(mask & 32))), table("joined", 64));
+  const joined = table("joined", 64);
+  for (const [mask, expected] of joined.entries()) {
+    const inputs = [!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8), !!(mask & 16), !!(mask & 32)] as const;
+    const outcome = joinedOutcome(...inputs);
+    assert.equal(outcome, expected, `joined mask=${mask}`);
+    assert.equal(outcome === "review", canJoin(...inputs), `TLA-ts joined mask=${mask}`);
+  }
   const { missingReply, matchingWork, correctionDecision, joinDecision, unexecutedDecision, verificationDecision } = await import("../skills/implement/scripts/verification.ts");
   assert.deepEqual(Array.from({ length: 4 }, (_, mask) => missingReply(!!(mask & 1), !!(mask & 2)) ?? "received"), table("missingReply", 4));
   assert.deepEqual(Array.from({ length: 4 }, (_, mask) => correctionDecision(!!(mask & 1), !!(mask & 2))), table("correction", 4));
@@ -158,7 +165,11 @@ try {
       };
       const stored = { captures: bit(1) ? [shot] : [] };
       const plan = capture.captureStateOf({ gate: { root: dir, dir }, launchPath: "", launch: { ...launch, capture_required: bit(0) }, stored }, "tree");
-      assert.equal(String(plan.decision === "reused"), reuse[mask], `reuse mask=${mask}`);
+      const reused = plan.decision === "reused";
+      assert.equal(String(reused), reuse[mask], `reuse mask=${mask}`);
+      if (bit(0) && bit(1) && bit(5) && bit(6) && bit(7)) {
+        assert.equal(reused, canReuse(bit(2), bit(3), bit(4), bit(8)), `TLA-ts reuse mask=${mask}`);
+      }
     }
     console.log(`captureStateOf: ${reuse.length} reuse decisions agree with Lean`);
   }
@@ -230,24 +241,31 @@ if (enabled("resume") || enabled("capture")) {
     assert.equal(result, mediaCase() ? route[mask - primary] : resume[mask], `mask=${mask}`);
   };
   const joins = enabled("resume") ? table("resumeJoin", 1024) : [];
-  for (mask = 0; mask < joins.length; mask++) {
-    const correction = { patch: "tests", findings: [] };
-    const history = bit(4) ? { phase: "rechecked", correction, recheck: { findings: [] } }
-      : { phase: "corrected", correction, attempts: [{ stage: "recheck", count: 1, reason: "exit", code: 7 }] };
-    const seal = state.sha256(JSON.stringify([launch.base, launch.issue_digest, "body", history]));
-    const stored = {
-      ...launch, agreement_generation: 2,
-      implement: { session_id: "s", at: "now", issue_digest: bit(0) ? "d" : "old", agreement_generation: 2 },
-      pending_implementation: bit(7) ? { session_id: "s", result: "done" } : undefined,
-      verification: { base: launch.base, issue_digest: "d", body: "body", history, seal, patch: bit(4) ? correction.patch : undefined },
-      pending_turn: { base: "base", issue_digest: bit(1) ? "d" : "old", agreement_generation: 2, implemented: "s",
-        reply: { session_id: "s" }, round: { action: bit(2) ? "repair" : "continue" } },
-      integration: bit(3) || bit(5) ? { outcome: bit(3) ? "repair" : "review",
-        tree: bit(8) ? "tree" : "old", seal: bit(9) ? seal : "old",
-        generation: bit(6) ? 2 : 0, evidence: bit(5) ? "checked" : undefined } : undefined,
-    };
-    const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch, stored }, false);
-    assert.equal(next.kind === "call" && next.action, joins[mask], `resumeJoin mask=${mask}`);
+  const archive = createTempDir("launch-join-");
+  try {
+    mkdirSync(join(archive, ".git"));
+    for (mask = 0; mask < joins.length; mask++) {
+      const correction = { patch: "tests", findings: [] };
+      const history = bit(4) ? { phase: "rechecked", correction, recheck: { findings: [] } }
+        : { phase: "corrected", correction, attempts: [{ stage: "recheck", count: 1, reason: "exit", code: 7 }] };
+      const seal = state.sha256(JSON.stringify([launch.base, launch.issue_digest, "body", history]));
+      const stored = {
+        ...launch, agreement_generation: 2,
+        implement: { session_id: "s", at: "now", issue_digest: bit(0) ? "d" : "old", agreement_generation: 2 },
+        pending_implementation: bit(7) ? { session_id: "s", result: "done" } : undefined,
+        verification: { base: launch.base, issue_digest: "d", body: "body", history, seal, patch: bit(4) ? correction.patch : undefined },
+        pending_turn: { base: "base", issue_digest: bit(1) ? "d" : "old", agreement_generation: 2, implemented: "s",
+          reply: { session_id: "s" }, round: { action: bit(2) ? "repair" : "continue" } },
+        integration: bit(3) || bit(5) ? { session: "s", base: launch.base, dir: archive, passed: !bit(3), outcome: bit(3) ? "repair" : "review",
+          tree: bit(8) ? "tree" : "old", seal: bit(9) ? seal : "old",
+          generation: bit(6) ? 2 : 0, evidence: bit(5) ? "checked" : undefined } : undefined,
+      };
+      if (stored.integration) writeFileSync(join(archive, ".git", "integration.json"), JSON.stringify(stored.integration));
+      const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch, stored }, false);
+      assert.equal(next.kind === "call" && next.action, joins[mask], `resumeJoin mask=${mask}`);
+    }
+  } finally {
+    removeTempDir(archive);
   }
   if (enabled("resume")) {
     execFileSync(process.execPath, ["test", "-t", "^recheck resumes after exit 0$", "./skills/implement/tests/verification-no-response.test.ts"], { stdio: "inherit" });

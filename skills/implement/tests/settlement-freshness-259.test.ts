@@ -94,8 +94,7 @@ for (const stop of ["late edit", "hook rejection", "hook clearing Git variables"
 fi`);
   const unchecked = stop === "hook staging unchecked content";
   assertStopped(implementAt(f), stop === "late edit" || unchecked ? "tree-changed" : "commit-failed");
-  if (unchecked) assert.equal(git(root, "show", "HEAD:CHANGE.md"), "unchecked");
-  else assert.equal(git(root, "rev-parse", "HEAD"), head);
+  assert.equal(git(root, "rev-parse", "HEAD"), head);
   assert.deepEqual(readFileSync(index), before);
   assert.equal(git(root, "show", ":partial.txt"), "part");
   assert.equal(readFileSync(file, "utf8"), stop === "late edit" ? "late" : "work");
@@ -167,10 +166,9 @@ git add CHANGE.md
 `, { mode: 0o755 });
     fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
     assertStopped(implementAt(f), scenario === "unchecked edit" ? "tree-changed" : "commit-failed");
-    if (scenario === "unchecked edit") assert.equal(git(root, "show", "HEAD:CHANGE.md"), "unchecked");
-    else {
+    assert.equal(git(root, "rev-parse", "HEAD"), head);
+    if (scenario !== "unchecked edit") {
       assert.equal(readFileSync(index + ".lock", "utf8"), "other");
-      assert.equal(git(root, "rev-parse", "HEAD"), head);
       if (scenario === "existing lock") assert.deepEqual(readFileSync(index), before);
     }
     assert.ok(!launchRecord(root).reviews);

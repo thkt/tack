@@ -540,3 +540,13 @@ test("optional findings never trigger issue filing, including on retries", () =>
   for (const call of ["search", "issue-list", "issue-create"] as const) assert.deepEqual(ghCallsOf(f, call), []);
   assert.ok(!("filed" in launchRecord(worktreeOf(f))));
 });
+
+test("a lost create response can be reconciled without creating a second draft", () => {
+  const f = committed();
+  fakePublishGh(f, { failCreate: [1], createdOnFail: true });
+  assertStopped(publish(f), "pr-create-failed");
+  assertStopped(publish(f), "branch-pr-exists");
+  assert.equal(ghCallsOf(f, "create").length, 1);
+  assertSucceeded(published(f));
+  assert.equal(publicationCount(f), 1);
+});

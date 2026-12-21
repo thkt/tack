@@ -17,7 +17,7 @@ import { git, LAUNCH_FILE, readJson, treeHash } from "../../_lib/gate_record.ts"
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import { type ChildOutcome, type ChildRun, GIVE_REPLY, runClaudeOnce } from "./claude-child.ts";
 import { addUsage, codexMessage, codexReplyOf, countOf, eventsOf, maxUsage, NO_ROLLOUT, NO_USAGE, runCodexOnce, type Usage, usageSince } from "./codex-child.ts";
-import { type Side, placeJson, sha256, appliedImplementation, fetchSubmodules, installDependencies, type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
+import { matchingIntegration, finishedSessionOf, type Side, placeJson, sha256, appliedImplementation, fetchSubmodules, installDependencies, type DesignInspection, agreedIssueOf, ASSESSED, type ChildCall, chosenProviderOf, commitAll, commitOntoOf, implementedAt, gateAt, type WorktreeState, holding, implementStateOf, type Launch, isProvider, lastOf, listOf, nonEmpty, notDoneOf, notPrepared, objectOf, oneLine, outputOf, parseObject, type Prepared, preparedAt, type Problem, type Provider, providerOf, recordedProviderOf, type Result, runQuiet, SIDES, guide, recoverWith, resumeWith, retryRead, retryCommit, stopped, uncommittedOf, type WorktreeCall, worktreeStateOf, writeLaunch } from "./launch-state.ts";
 import { approved, attempted, applyTrial, candidates, disagreement, trialRoute, sealedTrial, touchesTargets, type Trial } from "./improvements.ts";
 import { conditionOf, preflight } from "./preflight.ts";
 import { reportSchema, legacyReportOf, type Report as WorkReport, optionalRepairPrompt, trialPrompt, trialSchema, publicationSchema, publicationPrompt, evaluationPrompt, evaluationSchema, capturedParagraph, captureFailedPrompt, continuePrompt, type IssueText, notAcceptedPrompt, checkFailedPrompt, commitMessageOf, promptFor, repairPrompt, reportOf, rereadPrompt, resumePrompt, REVIEW_TOOLS, reviewPrompts, ROLES, STATES } from "./prompts.ts";
@@ -223,7 +223,7 @@ const noteThreadUsage = (launchPath: string, current: Record<string, unknown> | 
 
 const runChild = async (provider: Provider, run: ChildRun, launchPath: string, phase: Phase): Promise<Outcome> => {
   const once = { claude: runClaudeOnce, codex: runCodexOnce, agy: runAgyOnce }[provider];
-  const outcome = await once({ ...run, role: run.role ?? phase.side ?? phase.action, side: phase.side, onStart: (pid) => holding?.started(pid) });
+  const outcome = await once({ ...run, role: run.role ?? phase.side ?? phase.action, side: phase.side });
   holding?.ended();
   const root = dirname(launchPath);
   if (!countsTokens(provider)) {
@@ -652,6 +652,9 @@ interface ReviewCall {
   baseline: Usage;
 }
 
+export const separateReviewer = (id: unknown, implemented: unknown, self: unknown) =>
+  nonEmpty(id) && id !== implemented && id !== self;
+
 const runReview = async (provider: Provider, run: ChildRun, { keys, body, launchPath, baseline, phase }: ReviewCall): Promise<Review | string> => {
   const unshaped = keys === null ? FINDINGS_SHAPE : `${FINDINGS_SHAPE}, and whose previous array judges each earlier key exactly once as fixed, open, or withdrawn`;
   const firstReply = replyOf(await runChild(provider, run, launchPath, phase));
@@ -812,6 +815,9 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   if (typeof self === "string" || typeof independent === "string") {
     const failures = results.flatMap(([side, why]) => (typeof why === "string" ? [`The ${side} review gave no readable result: ${why}`] : []));
     return stop({ reason: "review-failed", detail: failures.join(" ") }, { reviews: readable });
+  }
+  if (!separateReviewer(independent.session_id, implemented, self.session_id)) {
+    return stop({ reason: "review-failed", detail: "Independent review requires a separate session." });
   }
   const hasFindings = self.findings.length > 0 || independent.findings.length > 0 || previous.length > 0;
   const changedAfter = treeChanged("them") ?? (hasFindings ? issueChange(launch, worktree) : null);
@@ -1554,9 +1560,9 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
   const nextReview = (capture?: ReturnType<typeof captureStateOf>) =>
     reviewOrContinue(worktree, prepared, tree, state ?? worktreeStateOf(worktree, stored, launch), capture);
   if (state?.done) {
-    const receipt = objectOf(stored.integration);
-    if (!receipt?.evidence || receipt.tree !== tree || receipt.generation !== stored.agreement_generation ||
-        receipt.seal !== objectOf(stored.verification)?.seal) return { kind: "call", action: "integrate" };
+    const receipt = matchingIntegration(stored.integration, stored, finishedSessionOf(stored));
+    if (!receipt || receipt.tree !== tree || receipt.passed !== true || !nonEmpty(receipt.evidence))
+      return { kind: "call", action: "integrate" };
   }
   const pending = current?.issue_digest === launch.issue_digest ? pendingProblem(current.pending) : null;
   const treeChanged = !!pending && tree !== null && tree !== current?.tree;
@@ -1571,7 +1577,9 @@ export const nextOf = (worktree: string, prepared: Prepared | null, running = fa
   }
   if (route === "repair") return (current.repairable.length ? convergenceStop(worktree, stored, current) : null) ?? { kind: "call", action: "repair" };
 
-  if (route === "review") return nextReview();
+  const independentId = objectOf(current.independent)?.session_id;
+  if (route === "review" || (independentId !== undefined &&
+    !separateReviewer(independentId, finishedSessionOf(stored), objectOf(current.self)?.session_id))) return nextReview();
   const capture = captureStateOf(prepared, tree);
   if (!running && capture.decision === "execute" && capture.invalid) return { kind: "stop", reason: "invalid-capture", next: resumeWith(worktree, "媒体を確認し、原因解消後に撮り直して再レビューする。"), detail: capture.invalid };
   if (capture.decision === "execute" || (capture.decision === "reused" && capture.passed.n !== current.capture)) return nextReview(capture);

@@ -78,7 +78,9 @@ bun "$tack/skills/implement/scripts/launch.ts" start https://github.com/owner/or
 1. 外部 checkout では clone を省き、`target` にそのルートを指定する。空の子で Git が親を返すと launch は停止する。番号だけで開始する場合は origin の案件になる。対象の取り違えを避けるには Issue URL を使う。
 2. 出力の `repository`、`base`、`worktree`、Issue 本文、検査方法を確認する。合意後は同じスクリプトに `next.args` を渡し、各段階の `next.instruction` に従う。必要な検査には合意時に `--require-check` を付ける。公開しない場合は開始時に `--no-publish` を付ける。
 3. 実装と独立検証は別の場所で行い、合流結果を対象の branch にコミットする。公開前にレビュー結果と PR 本文、対象の owner/repo、base、head を照合する。公開の許可がある場合だけ Draft 作成へ進む。
-4. 中断後は同じ start を再実行し、`existing` と `worktree` を確認する。状態だけを見るには `inspect.local` の引数を使う。新規作業は `repos/orders-worktrees/implement-42`、旧配置は `repos/orders/.claude/worktrees/implement-42`。両方が存在する場合、別 clone の作業や記録の不一致がある場合は停止する。元の clone で `git worktree list` と origin を確認する。既存作業は自動で移動・削除しない。
+4. 中断後は同じ start を再実行し、`existing` と `worktree` を確認する。状態だけを見るには `inspect.local` の引数を使う。新規作業は `repos/orders-worktrees/implement-42`、旧配置は `repos/orders/.claude/worktrees/implement-42`。両方が存在する場合、別 clone の作業や記録の不一致がある場合は停止する。元の clone で `git worktree list` と origin を確認する。既存作業は自動で移動・削除しない。新規作業の親ディレクトリが別の場所へのリンクなら、作成前に停止する。
+
+隔離検査の導入前に合格した記録は、同じ tree を再開したときに再検査する。以前の公開確認値を使わず、再開後に表示される引数を確認する。
 
 新配置だけでは tack の依存が親から見える。最終検査では対象の `check:feedback` が成功した後、同じ tree を一時コミットにして [隔離検証](#コミットを比較する) でも実行する。隔離側は `REIN_FULL=1` を指定し、履歴のないコピーで Rein の全 quality を検査する。失敗した場合はコミットせず、`last_check.stage` が `isolated` なら `development` と `log_tail` で開発側の成功と隔離側の失敗を確認できる。依存の再取得や履歴を必要とする独自の検査は失敗することがある。lockfile や検査スクリプトがなく検査を省略した場合は、隔離検査済みとは扱わない。
 
@@ -133,7 +135,7 @@ Git と Bun を PATH に置き、対象 repo で同じ検査を版ごとに実�
 
 各回で指定コミットだけを取得し、submodule を初期化する。相対 URL の基準には元の origin を使い、未設定なら元の repo を使う。upstream だけを設定していても相対 URL の解決には使わない。コピーには比較元のブランチや履歴がないため、比較元を必要とする rein affected が実行できない場合がある。ルートの bun.lock なら Bun、package-lock.json なら npm で install script を無効にして依存を準備する。どちらもなければインストールを省く。Bun のキャッシュも実行ごとに分けるため、依存の再取得にネットワークが必要な場合がある。作業中の差分は含めない。信頼する版とコマンドに限って使う。外部への書き込みを制限する sandbox ではない。
 
-検査の終了コードを返し、失敗時と INT・TERM・HUP での中断時も今回のコピーとその中の変更を削除する。保存する差分やログはコピー外に出す。中断時は実行中のプロセスグループに同じシグナルを送り、先頭のコマンドが終了した後もグループの後処理を待つ。中断から 3 秒後に残るグループは強制終了する。別グループの子の停止は検査コマンドに委ねる。親が強制終了（KILL）された場合や電源断では後処理を実行できず、子やコピーが残り得る。書き込み権限のないディレクトリなどで削除に失敗するとエラーで終了する。
+検査の終了コードを返し、失敗時と INT・TERM・HUP での中断時も今回のコピーとその中の変更を削除する。保存する差分やログはコピー外に出す。中断時は実行中のプロセスグループに同じシグナルを送り、先頭のコマンドが終了した後もグループの後処理を待つ。中断から 3 秒後に残るグループは強制終了する。中断時に ps で追跡できた別グループの子孫にも同じシグナルを送る。取得できなかった子孫や、すでに親から切り離されたプロセスの停止は検査コマンドに委ねる。親が強制終了（KILL）された場合や電源断では後処理を実行できず、子やコピーが残り得る。書き込み権限のないディレクトリなどで削除に失敗するとエラーで終了する。
 
 ## 確かめた範囲
 
@@ -207,6 +209,32 @@ Draft PR を作るときだけ、thkt/tack の最新 main を checkout し、Git
 更新後は PR 本文の更新前 SHA を指定して逆方向に比較できる。復旧にも同じ `--draft` 手順を使う。互換性検査自体が動かない場合は gitlink の更新コミットを新規ブランチで revert し、上の初期化と検査を再実行する。
 
 ### 状態遷移の検証
+
+Node.js 26 と Bun を用意し、`bun install --frozen-lockfile` の後に `bun run check:tla` を実行する。TLA-ts は Node.js で実行し、Bun でモデルの判定と実装の戻り値を照合する。
+
+| モデル | 検査すること |
+| --- | --- |
+| [steps](proofs/tla/steps.tla.ts) | 1回の自動実行が20手を超えず、同じ操作を連続で呼ばない。 |
+| [resume](proofs/tla/resume.tla.ts) | 現在の tree が承認済みで、独立テストの合流と撮影がないときの完了・再試行・停止を、隔離検査の有無を含む256通りで調べる。 |
+| [holder](proofs/tla/holder.tla.ts) | PID 記録前の中断、PID の再利用、親の終了、子孫の残存、タイムアウトと別の実行の競合を調べる。 |
+| [commit](proofs/tla/commit.tla.ts) | フックがステージ内容を変えたときや、元の HEAD が変わったときに候補の commit を反映しない。 |
+| [delivery](proofs/tla/delivery.tla.ts) | 作成済み PR の応答喪失、取り込み先の変更、PR の終了、CI 後の push で二重作成や誤った成功報告をしない。 |
+| [review](proofs/tla/review.tla.ts) | Issue の内容が元に戻っても合意の世代を区別する。テストの欠落、未解決の指摘、古い撮影結果、合流記録の不備があると完了しない。 |
+| [session](proofs/tla/session.tla.ts) | 二つの worktree の再開記録と実装・独立レビューのセッションを区別する。 |
+| [usage](proofs/tla/usage.tla.ts) | 二つのセッションから届く累積出力を、重複や逆順でも一度だけ加算する。 |
+| [recovery](proofs/tla/recovery.tla.ts) | 撮影待ちや中断を挟んでも公開禁止・チェック必須の指定と、記録済みの再考回数を保持する。応答の記録前に中断した処理は再開できる。 |
+
+検証の分担は次のとおり。
+
+- `bun run check:tla` は上の9モデルで操作の順序を探索する。[照合スクリプト](proofs/verify-tla.ts) はセッション ID を含む再開判定、独立レビューの担当、複数セッションの利用量を実装と照合する。
+- `bun run check:proofs` は Lean の証明と判定表を検査する。[照合スクリプト](proofs/verify-launch.ts) と[不変条件テスト](skills/implement/tests/launch-invariants.test.ts) は、合流・撮影結果の再利用・レビュー・手数制限について、実装を各入力で一度だけ呼び、Lean の期待値と TLA-ts の判定規則の両方に照らす。再考済みなら再考を指示しないことは Lean の証明と全16通りの判定で確認する。
+- 両方を変更したときや [共通の判定規則](proofs/tla/rules.ts) を変えたときは両コマンドを実行する。CI の proofs ジョブでも両方を実行する。
+
+OS や Git の操作は有限個の状態に抽象化し、実際のプロセスと一時リポジトリを使う回帰テストで補う。タイムアウト時は `ps` で追える子孫を対象にする。PID の再利用を確認できない場合は実行中として扱う。
+
+Git フックは一時的な detached HEAD で実行する。検査済みの tree と一致する場合だけ、元の HEAD を指定して `git update-ref` する。PR の検査は、作成済みの open PR が次の一覧に現れることを前提にする。ready への切り替えと HEAD の照合は別操作なので、変更を検出するまで一時的に ready になることがある。同じ PR と確認できた場合は draft に戻し、復旧を確認できなければ停止して人に確認を求める。
+
+不変条件に違反すると、ログに初期状態からの操作と反例が出る。実装との照合に失敗した場合は、表示された入力で [判定規則](proofs/tla/rules.ts) と [実装](skills/implement/scripts/rounds.ts) を確認する。
 
 elan と Lean 4.36.0 があれば `bun run check:proofs` で証明と再検査の照合を実行できる。
 

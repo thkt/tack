@@ -535,7 +535,7 @@ for (const check_required of [false, true]) {
       [{ outcome: "passed", exit_code: null }, "check-unverified"],
       [{ outcome: "passed" }, "check-unverified"],
       [{ outcome: "passed", exit_code: "0" }, "check-unverified"],
-      [{ outcome: "passed", isolated: true, exit_code: 0 }, "done"],
+      [{ outcome: "passed", exit_code: 0 }, check_required ? "legacy" : "done"],
       [{ outcome: "failed", exit_code: 1 }, "check-failed"],
     ] as const) {
       test(`last check ${JSON.stringify(last)}, check_required=${check_required}, prior failure=${prior}`, () => {
@@ -547,6 +547,9 @@ for (const check_required of [false, true]) {
         if (expected === "check-failed") {
           assertStopped(publishable(f), "not-accepted");
           assertStopped(runLaunch(f), "check-failed");
+        } else if (expected === "legacy") {
+          assertBothStop(f, "check-unverified");
+          assert.deepEqual(assertStopped(runLaunch(f), "check-unverified").steps, []);
         } else if (expected === "done") {
           assertPublishFields(f);
           assert.deepEqual(ranOk(f).steps, []);

@@ -3,6 +3,7 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { hash, randomUUID } from "node:crypto";
 import { accessSync, closeSync, constants, copyFileSync, existsSync, lstatSync, openSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { openDraftOf, viewIssue, type ViewedIssue } from "../../_lib/issue.ts";
 import { runnerOf, BRANCH_NAME, fixAccess, nonEmpty, objectOf, oneLine, outputOf, repositoryInfoOf, runQuiet } from "../../_lib/repository.ts";
 export { nonEmpty, objectOf, oneLine, outputOf, parseObject, REMOTE, remoteProblem, runQuiet } from "../../_lib/repository.ts";
@@ -254,10 +255,22 @@ export const commitAll = (worktree: string, onto: string, message: string, expec
       renameSync(lock, index);
       locked = false;
     }
-    const ran = spawnSync("git", commit, { cwd: worktree, encoding: "utf8", env: locked ? env : process.env });
-    if (ran.status !== 0) return failed(outputOf(ran));
-    if (git(["rev-parse", "HEAD^{tree}"], worktree) !== expectedTree)
-      return { reason: "tree-changed", detail: "Committed tree differs from the checked tree.", next: resumeWith(worktree) };
+    const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], worktree);
+    if (!common) return failed("Cannot locate Git's common directory.");
+    const scratch = createTempDir("launch-commit-");
+    try {
+      writeFileSync(join(scratch, "HEAD"), head + "\n");
+      const candidate = { ...process.env, GIT_DIR: scratch, GIT_COMMON_DIR: common, GIT_WORK_TREE: worktree, GIT_INDEX_FILE: locked ? lock : index };
+      const ran = spawnSync("git", commit, { cwd: worktree, encoding: "utf8", env: candidate });
+      if (ran.status !== 0) return failed(outputOf(ran));
+      const oid = git(["rev-parse", "HEAD"], worktree, candidate);
+      if (!oid || git(["rev-parse", oid + "^{tree}"], worktree) !== expectedTree || treeHash(worktree) !== expectedTree)
+        return { reason: "tree-changed", detail: "Committed tree differs from the checked tree.", next: resumeWith(worktree) };
+      const update = runQuiet("git", ["update-ref", "-m", "launch: checked commit", "HEAD", oid, head], worktree);
+      if (update.status !== 0) return failed(outputOf(update));
+    } finally {
+      removeTempDir(scratch);
+    }
     if (locked) {
       renameSync(lock, index);
       locked = false;

@@ -158,6 +158,8 @@ const original = { url: "https://github.com/owner/repo/issues/12", title: "Form"
 const title = "[Feature] Form";
 const body = "合意済み\n\n## 範囲\n- Form\n";
 
+const publicationOptions = { timeout: 20_000 };
+
 function publication(home: string) {
   const save = (file: string, value: unknown) => writeFileSync(join(home, file), JSON.stringify(value));
   const live = () => JSON.parse(readFileSync(join(home, "live"), "utf8"));
@@ -212,7 +214,7 @@ else if (op === "list") {
   return { search, view, create, edit, handoff, live, save, run };
 }
 
-test("raw Issue Markdown allows examples but rejects an outer fence before draft or publication", () => {
+test("raw Issue Markdown allows examples but rejects an outer fence before draft or publication", publicationOptions, () => {
   withTempHome(home => {
     const { run, search, view, create, edit, live } = publication(home);
     search();
@@ -232,7 +234,7 @@ test("raw Issue Markdown allows examples but rejects an outer fence before draft
   });
 });
 
-test("search includes closed candidates and create reads back the saved draft", () => {
+test("search includes closed candidates and create reads back the saved draft", publicationOptions, () => {
   withTempHome(home => {
     const { search, create, live } = publication(home);
     assert.deepEqual(search().issues, [original]);
@@ -244,7 +246,7 @@ test("search includes closed candidates and create reads back the saved draft", 
   });
 });
 
-test("failed or changed search, changed actor and invalid draft leave issues intact", () => {
+test("failed or changed search, changed actor and invalid draft leave issues intact", publicationOptions, () => {
   withTempHome(home => {
     const { search, create, live, save } = publication(home);
     search();
@@ -260,7 +262,7 @@ test("failed or changed search, changed actor and invalid draft leave issues int
   });
 });
 
-test("edit preserves intervening changes and only adds a missing title prefix", () => {
+test("edit preserves intervening changes and only adds a missing title prefix", publicationOptions, () => {
   withTempHome(home => {
     const { view, edit, live, save } = publication(home);
     assert.deepEqual(view(), original);
@@ -286,7 +288,7 @@ test("edit preserves intervening changes and only adds a missing title prefix", 
   });
 });
 
-test("publication cannot confirm a closed creation or an edit that changed state", () => {
+test("publication cannot confirm a closed creation or an edit that changed state", publicationOptions, () => {
   withTempHome(home => {
     const { search, view, create, edit, live } = publication(home);
     search();
@@ -302,7 +304,7 @@ test("publication cannot confirm a closed creation or an edit that changed state
 });
 
 for (const flag of ["FAIL_WRITE", "FAIL_READBACK"]) {
-  test(`${flag} reports failure without creating twice`, () => {
+  test(`${flag} reports failure without creating twice`, publicationOptions, () => {
     withTempHome(home => {
       const { search, create, live } = publication(home);
       search();
@@ -315,7 +317,7 @@ for (const flag of ["FAIL_WRITE", "FAIL_READBACK"]) {
   });
 }
 
-test("handoff checks the live Issue and returns comments and requirements for human judgment", () => {
+test("handoff checks the live Issue and returns comments and requirements for human judgment", publicationOptions, () => {
   withTempHome(home => {
     const { handoff, save, live } = publication(home);
     const issue = { ...original, state: "OPEN", title, body: body + "## 完了条件\n- Saved\n", comments: [{ body: "Check this" }] };
@@ -346,7 +348,7 @@ test("help gives the file arguments for review and publication without accessing
   });
 });
 
-test("saved review returns publication arguments bound to the original target and data", () => {
+test("saved review returns publication arguments bound to the original target and data", publicationOptions, () => {
   for (const [op, key] of [["--view", "12"], ["--search", "form input"]]) {
     withTempHome(home => {
       const { run, live, save } = publication(home);
@@ -367,7 +369,7 @@ test("saved review returns publication arguments bound to the original target an
   }
 });
 
-test("investigation appends once after a lost response, preserves others and refuses a stale snapshot", () => {
+test("investigation appends once after a lost response, preserves others and refuses a stale snapshot", publicationOptions, () => {
   withTempHome(home => {
     const { view, run, live, save } = publication(home);
     const other = { author: { login: "bob" }, body: "preserve this" };

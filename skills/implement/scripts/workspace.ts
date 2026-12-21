@@ -27,7 +27,14 @@ export const workspaceOf = (repo: string, issue: number): string | null => {
   });
   if (existing.length > 1) return null;
   const path = existing[0] ?? paths[0];
-  if (existing.length) {
+  if (!existing.length) {
+    const parent = dirname(path);
+    try {
+      if (lstatSync(parent, { throwIfNoEntry: false }) && realpathSync(parent) !== parent) return null;
+    } catch {
+      return null;
+    }
+  } else {
     const common = (directory: string) => git(["rev-parse", "--path-format=absolute", "--git-common-dir"], directory);
     const source = common(repo);
     if (!source || exactRoot(path) !== path || common(path) !== source) return null;

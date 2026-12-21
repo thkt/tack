@@ -86,9 +86,14 @@ for (const mode of ["unchanged", "changed", "disabled"]) {
   });
 }
 
-test("the launch worktree gets its final check once, outside the agent shell's worktree", () => {
+test("launch checks development and isolation once each without another agent check", { timeout: 20000 }, () => {
   fixture((repo, app, calls) => {
-    writeFileSync(join(app, "bun.lock"), "");
+    const file = join(app, "package.json");
+    const pkg = JSON.parse(readFileSync(file, "utf8"));
+    mkdirSync(join(app, "control"));
+    writeFileSync(join(app, "control/package.json"), '{"name":"control","version":"1.0.0"}');
+    writeFileSync(file, JSON.stringify({ ...pkg, dependencies: { control: "file:./control" } }));
+    execFileSync(process.execPath, ["install", "--lockfile-only", "--ignore-scripts"], { cwd: app });
     const command = "bun /path/to/launch.ts resume worktree";
     assert.equal(hook(repo, command), "");
     const source = `
@@ -97,14 +102,18 @@ test("the launch worktree gets its final check once, outside the agent shell's w
       import { git } from "./skills/_lib/gate_record.ts";
       const app = process.argv[1];
       const check = await checkTurn(app, app, {});
-      if (check?.outcome !== "passed") throw Error(JSON.stringify(check));
+      if (check?.outcome !== "passed" || !check.isolated || check.development.outcome !== "passed") throw Error(JSON.stringify(check));
       const problem = commitAll(app, git(["rev-parse", "HEAD"], app), "joined", check.tree);
       if (problem) throw Error(JSON.stringify(problem));
     `;
     execFileSync(process.execPath, ["-e", source, app], { cwd: home, env: GIT_ENV });
     assert.equal(git(app, "log", "-1", "--format=%s"), "joined");
+    const runs = calls();
+    assert.equal(runs.length, 2);
+    assert.equal(runs[0], app);
+    assert.match(runs[1], /\/tack-verify-[^/]+\/repo$/);
     assert.equal(hook(repo, command, "PostToolUse"), "");
-    assert.deepEqual(calls(), [app]);
+    assert.deepEqual(calls(), runs);
   });
 });
 

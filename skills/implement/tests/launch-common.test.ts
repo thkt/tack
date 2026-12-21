@@ -18,6 +18,7 @@ import { hold } from "../scripts/holders.ts";
 import { writeLaunch } from "../scripts/launch-state.ts";
 import {
   ISSUE,
+  checkedPackage, commitToBase, fakeClaude, SESSION_CHANGE, SESSION_REPLY,
   git,
   fixture,
   run,
@@ -120,11 +121,15 @@ test("inspect reads all rounds and both replies without changing the record", ()
 });
 
 test("inspect only accepts a check on the reviewed tree", () => {
-  const f = prepared();
+  const f = fixture();
+  commitToBase(f, { ...checkedPackage("echo checked"), ".gitignore": "node_modules\n" });
+  assert.equal(prepare(f).status, 0);
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+  assert.equal(implementAt(f).status, 0);
   const initial = JSON.parse(launchFile(f));
-  const tree = "a".repeat(40);
+  const tree = git(worktreeOf(f), "rev-parse", "HEAD^{tree}");
   const installed = "b".repeat(40);
-  const check = { tree, outcome: "passed", exit_code: 0 };
+  const [check] = initial.checks;
   const capture = { tree, installed, outcome: "passed" };
   const inspect = (reviewed: string | null, checks: object[], captures: object[] = []) => {
     const reviews = [{ tree: reviewed, required: [], round: 1 }];
@@ -132,6 +137,7 @@ test("inspect only accepts a check on the reviewed tree", () => {
     return outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).review_check;
   };
   assert.equal(inspect(tree, [check]), "passed");
+  assert.equal(inspect(tree, [{ tree, outcome: "passed", exit_code: 0 }]), null);
   assert.equal(inspect(installed, [check], [capture]), null);
   assert.equal(inspect(installed, [check]), null);
   assert.equal(inspect(installed, [check], [{ ...capture, tree: installed }]), null);
@@ -403,7 +409,8 @@ test("a second hold by the same process preserves the active owner and children 
   assert.ok("release" in first);
   const files = ["json", "children.json"].map(ext => join(root, "launch-holders", `${process.pid}.${ext}`));
   const snapshot = () => files.map(file => readFileSync(file, "utf8"));
-  first.started(process.pid, true);
+  const child = deadPid();
+  first.started(child, true);
   const before = snapshot();
   const second = hold(root, "review", root);
   assert.equal("reason" in second && second.reason, "busy");
@@ -412,7 +419,7 @@ test("a second hold by the same process preserves the active owner and children 
   const next = hold(root, "review", root);
   assert.ok("release" in next);
   const later = snapshot();
-  const stale = { release: first.release, started: () => first.started(process.pid, true), ended: first.ended };
+  const stale = { release: first.release, started: () => first.started(child, true), ended: first.ended };
   await fc.assert(fc.property(fc.array(fc.constantFrom("release", "started", "ended")), actions => {
     for (const action of actions) {
       stale[action]();
@@ -463,7 +470,7 @@ test("with a killed launch.ts's record and a record of a running process, the ac
   const f = prepared();
   const waiting = await killedLaunch(f);
   try {
-    writeFileSync(holderFile(f, process.pid), JSON.stringify({ pid: process.pid, action: "review", at: "2026-11-21T00:00:00.000Z" }));
+    writeFileSync(holderFile(f, process.pid), JSON.stringify({ pid: process.pid, action: "review", at: new Date().toISOString() }));
     const out = assertStopped(agree(f), "busy");
     assert.equal((out.holder as Record<string, unknown>).pid, process.pid);
   } finally {

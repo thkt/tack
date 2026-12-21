@@ -9,6 +9,8 @@
     "check:static": "bun run lint && bun run typecheck",
     "test": "bun test --parallel=7 --timings=./test-timings.json ./skills ./hooks",
     "check:proofs": "bun proofs/verify-launch.ts",
+    "check:tla": "bun proofs/verify-tla.ts",
+    "check:quint": "bun proofs/verify-quint.ts",
     "rein": "./bin/rein",
     "update:rein": "bun bin/update-rein.ts",
     "check:affected": "./bin/rein affected",
@@ -19,9 +21,11 @@
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.4",
+    "@informalsystems/quint": "0.35.0",
     "@mizchi/mutator": "0.5.9",
     "@types/node": "26.6.12",
-    "fast-check": "5.0.1"
+    "fast-check": "5.0.1",
+    "tla": "0.0.21"
   },
   "dependencies": {
     "playwright": "1.66.1"

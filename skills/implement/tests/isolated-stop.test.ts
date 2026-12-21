@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { checkedPackage, commitToBase, fixture, launchEnv, useLaunchFixture, waitFor } from "./_launch-fixture.ts";
+
+useLaunchFixture();
+
+for (const mode of ["signal", "timeout"]) for (const detached of [false, true]) test(`isolated check cleans a TERM-resistant group on ${mode}, detached=${detached}`, { timeout: 20000 }, async () => {
+  const f = fixture();
+  const marker = join(f.logs, "child");
+  commitToBase(f, {
+    ...checkedPackage("sh check.sh"),
+    "check.sh": 'case "$(basename "$(dirname "$PWD")")" in tack-verify-*) exec bun worker.ts;; esac\n',
+    "worker.ts": `
+      import { spawn } from "node:child_process";
+      spawn("sh", ["-c", 'trap "" TERM; echo "$$ $PWD" > "$LOGS/child"; while :; do sleep 1; done'], { detached: ${detached}, stdio: "ignore" });
+      setInterval(() => {}, 1000);
+    `,
+  });
+  const child = spawn(process.execPath, ["-e", `
+    import { execute } from "${join(import.meta.dirname, "../scripts/launch.ts")}";
+    import { checkTurn } from "${join(import.meta.dirname, "../scripts/check.ts")}";
+    const timer = globalThis.setTimeout;
+    if (${mode === "timeout"}) globalThis.setTimeout = (fn, ms, ...args) => timer(fn, ms === 600000 ? 2500 : ms, ...args);
+    process.exitCode = await execute(async () => {
+      const result = await checkTurn(process.cwd(), process.cwd(), {});
+      return { action: "run", ok: result?.timed_out === true };
+    }, false);
+  `], { cwd: f.repo, env: launchEnv(f), stdio: "ignore" });
+  const closed = new Promise<number | null>(resolve => child.once("close", resolve));
+  assert.ok(await waitFor(() => existsSync(marker), 10000));
+  const [id, ...parts] = readFileSync(marker, "utf8").trim().split(" ");
+  const cwd = parts.join(" ");
+  const alive = () => {
+    try { process.kill(Number(id), 0); return true; } catch { return false; }
+  };
+  try {
+    if (mode === "signal") child.kill("SIGTERM");
+    assert.equal(await closed, mode === "signal" ? 143 : 0);
+    assert.ok(await waitFor(() => !alive() && !existsSync(dirname(cwd)), 1500));
+  } finally {
+    if (alive()) process.kill(Number(id), "SIGKILL");
+  }
+});

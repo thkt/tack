@@ -367,3 +367,19 @@ for (const mode of ["reread failure", "verification failure", "rebased verificat
     assert.deepEqual((record.invalidated_work as { integration: unknown }[])[0]?.integration, old.integration);
   });
 }
+
+test("resume rechecks an inconsistent or missing integration receipt before accepting", { timeout: 120000 }, () => {
+  const f = fixture();
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  assertSucceeded(startIssue(f));
+  const root = worktreeOf(f);
+  const original = launchRecord(root);
+  const receipt = original.integration as Record<string, unknown>;
+  for (const change of [{ session: "other" }, { passed: false }, null]) {
+    if (!change) unlinkSync(join(String(receipt.dir), ".git", "integration.json"));
+    rewriteLaunch(f, () => ({ ...original, integration: { ...receipt, ...change } }));
+    const result = assertSucceeded(run(f, ["resume", root]));
+    assert.equal((result.steps as { action: string }[])[0]?.action, "integrate", JSON.stringify(change));
+  }
+});

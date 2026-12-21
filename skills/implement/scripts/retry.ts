@@ -87,6 +87,7 @@ export function retrySnapshot({ gate: { root, dir: gateDir }, stored, launch }: 
     }
     for (const file of ["implementation.patch", "independent.patch", "integration.json", "mapping.json", "runs.json"])
       archive(receipt.dir, file);
+    if (receipt.overflow) archive(receipt.dir, "mapping-input.json");
     for (const tool of new Set(["bun", command[0]])) {
       const result = runQuiet("sh", ["-c", 'command -v "$1"', "retry", tool], root);
       if (result.status !== 0) return null;

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { execFileSync } from "node:child_process";
+import { canAccept, stepStop } from "../../../proofs/tla/rules.ts";
 import * as fc from "fast-check";
 import { nextCaptureNumber } from "../scripts/capture.ts";
 import { addUsage, maxUsage, NO_USAGE, usageSince } from "../scripts/codex-child.ts";
@@ -150,7 +151,9 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
         assert.equal(result.required.some(entry => entry.key === "a") ? "required" : "pending", lean[index + 32 + mask]);
       }
       assert.equal(trialRoute(bit(0), bit(1), bit(2), bit(3), bit(4)), lean[index + 72 + mask]);
-      assert.equal(reviewRoute(bit(0), bit(1), bit(2), bit(3), bit(4)), lean[index + mask]);
+      const route = reviewRoute(bit(0), bit(1), bit(2), bit(3), bit(4));
+      assert.equal(route, lean[index + mask]);
+      assert.equal(route === "accept", canAccept(bit(0), bit(1), bit(2), bit(4)), `TLA-ts review mask=${mask}`);
     }
     for (let mask = 0; mask < 32; mask++) {
       const bit = (n: number) => (mask & (1 << n)) !== 0;
@@ -232,9 +235,9 @@ test("budget / terminal decisions win, then the 20-step limit, then consecutive 
         const actual = result.kind === "stop" ? result.reason : result.kind;
         const label = JSON.stringify({ used, previous, next });
         if (rows) assert.equal(actual, rows.shift(), label);
-        if (next.kind === "call" && used === 20) assert.equal(actual, "step-limit", label);
-        else if (next.kind === "call" && next.action === previous) assert.equal(actual, "no-progress", label);
-        else assert.deepEqual(result, next, label);
+        const stop = next.kind === "call" ? stepStop(used, next.action === previous) : null;
+        if (stop === null) assert.deepEqual(result, next, label);
+        else assert.equal(actual, stop, label);
       }
     }
   }
@@ -258,12 +261,12 @@ test("session / the session state and resumable id agree for every combination o
 });
 
 test("check / only the last check can fail the turn or certify the requested tree", async () => {
-  const check = fc.record({ tree: fc.constantFrom("", "a", "b"), outcome: fc.constantFrom("passed", "failed"), exit_code: fc.constantFrom(0, 1, null) });
+  const check = fc.record({ isolated: fc.option(fc.boolean()), tree: fc.constantFrom("", "a", "b"), outcome: fc.constantFrom("passed", "failed"), exit_code: fc.constantFrom(0, 1, null) });
   await fc.assert(fc.property(fc.array(fc.option(check)), checks => {
     const last = checks.at(-1);
     assert.equal(failedCheckOf({ checks }), last?.outcome === "failed" ? last : null);
     for (const tree of ["", "a", "b"]) {
-      const certified = last?.outcome === "passed" && last.exit_code === 0 && tree !== "" && last.tree === tree;
+      const certified = last?.outcome === "passed" && last.exit_code === 0 && last.isolated === true && tree !== "" && last.tree === tree;
       assert.equal(passedCheckFor(lastOf({ checks }, "checks"), tree), certified);
     }
   }), { seed: 145, numRuns: 1000 });

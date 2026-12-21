@@ -7,7 +7,7 @@ import test from "node:test";
 import { limitEvidence, assessments } from "./_verification.ts";
 import { gateLocation } from "../../_lib/gate_record.ts";
 import { stageTimingOf } from "../scripts/stage-timing.ts";
-import { assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, holdersOf, IMPLEMENTED, ISSUE_REPLY, launchEnv, launchFile, launchRecord, prepare, readHolder, recordFilesOf, roundCalls, run, sampleTest, SCRIPT, useLaunchFixture, waitFor, worktreeOf } from "./_launch-fixture.ts";
+import { checkedPackage, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, holdersOf, IMPLEMENTED, ISSUE_REPLY, launchEnv, launchFile, launchRecord, prepare, readHolder, recordFilesOf, roundCalls, run, sampleTest, SCRIPT, useLaunchFixture, waitFor, worktreeOf } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -16,8 +16,7 @@ for (const unavailable of [false, true]) {
     const f = fixture();
     commitToBase(f, {
       "existing.test.ts": sampleTest("existing"),
-      "package.json": JSON.stringify({ name: "fixture", scripts: { "check:feedback": "exit 0" } }),
-      "bun.lock": '{"lockfileVersion":1,"workspaces":{"":{"name":"fixture"}},"packages":{}}',
+      ...checkedPackage("exit 0", "fixture"),
     });
     writeFileSync(join(f.bin, "bun"), `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
     fakeGh(f, ISSUE_REPLY);
@@ -115,8 +114,7 @@ test("deferred tests after conflict resolution record the additional measurement
   const extra = 'import {limit} from "./value"; test("limit",()=>expect(limit()).toBe(10));';
   commitToBase(f, {
     "value.ts": "export const allowed = (n:number) => n < 10;",
-    "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": "bun test" } }),
-    "bun.lock": '{"lockfileVersion":1,"workspaces":{"":{"name":"example"}},"packages":{}}',
+    ...checkedPackage("bun test"),
   });
   writeFileSync(join(f.bin, "bun"), `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
   fakeGh(f, { ...ISSUE_REPLY, body: "Add a named export limit to value.ts with numeric value 10." });
@@ -166,8 +164,7 @@ test("normal completion distinguishes absent runner, empty implementation invent
 test("a failed dependency installation is retained without inventing a completed measurement", () => {
   const f = fixture();
   commitToBase(f, {
-    "package.json": JSON.stringify({ name: "fixture", scripts: { "check:feedback": "exit 0" } }),
-    "bun.lock": '{"lockfileVersion":1,"workspaces":{"":{"name":"fixture"}},"packages":{}}',
+    ...checkedPackage("exit 0", "fixture"),
   });
   writeFileSync(join(f.bin, "bun"), `#!/bin/sh
 if [ "$1" = install ]; then

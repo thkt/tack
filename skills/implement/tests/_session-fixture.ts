@@ -170,7 +170,7 @@ export const checkSessionStop = async (context: TestContext, command: "claude" |
     const run = { claude: runClaudeOnce, ...providers }[command];
     const result = run({
       prompt: "p", model: undefined, effort: undefined, schema: undefined, cwd: dir,
-      timeoutMs: stop === "timeout" ? 2000 : 30000,
+      timeoutMs: stop === "timeout" ? 4000 : 30000,
       onStart: (child) => { pid = child; },
     });
     if (stop === "endAll") {

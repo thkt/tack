@@ -1,12 +1,14 @@
 #!/usr/bin/env bun
 /// <reference types="node" />
+import { exactRoot, workspaceOf, sourceOf } from "./workspace.ts";
 import { warningOf } from "./usage.ts";
 import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
-import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate_record.ts";
+import { checkTurn, legacyPass, checkFailure } from "./check.ts";
+import { gateLocation, git, treeHash, LAUNCH_FILE } from "../../_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
-import { runShown, exitOf, fetchSubmodules, installDependencies, objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
+import { listOf, runShown, exitOf, fetchSubmodules, installDependencies, objectOf, preparedAt, digestOf, gateAt, isDigest, isProvider, type Launch, type Restrictions, msFromEnv, publishTargetOf, type Result, setHolding, guide, resumeWith, type Recovery, retryRead, type Problem, stopped, openIssueOf, type WorktreeCall, sha256, writeLaunch } from "./launch-state.ts";
 import { capture } from "./capture.ts";
 import { endCommands } from "./command-group.ts";
 import { fetchBase, checkDetailsOf, remoteRepository } from "../../_lib/repository.ts";
@@ -52,8 +54,6 @@ const restrictionsOf = (flags: Record<string, string>): Restrictions => ({
   ...("--require-check" in flags ? { check_required: true } : {}),
 });
 
-const worktreeOf = (repo: string, issue: number) => join(repo, ".claude", "worktrees", `implement-${issue}`);
-
 export interface PrepareCall {
   restrictions?: Restrictions;
   repo: string;
@@ -92,12 +92,13 @@ const planOf = ({ repo, issue, description }: PrepareCall, expected?: ExpectedIs
   const target = publishTargetOf(repository, repo);
   if ("reason" in target) return prepareStop(issue, target);
   const branch = `${type}/${issue}-${words}`;
-  const worktree = worktreeOf(repo, issue);
+  const worktree = workspaceOf(repo, issue);
+  if (!worktree) return mismatch();
   return { repository, baseBranch: target.defaultBranch, branch, worktree, issueDigest: digestOf(found) };
 };
 
 export const preflight = (directory: string): Result => {
-  const repo = git(["rev-parse", "--show-toplevel"], directory);
+  const repo = exactRoot(directory);
   if (!repo) return stopped("preflight", { reason: "repo-unreadable", detail: `No worktree at ${directory}.` });
   const source = remoteRepository(repo);
   if ("reason" in source) return stopped("preflight", source);
@@ -134,10 +135,12 @@ export const prepare = (call: PrepareCall, expected?: ExpectedIssue): Result => 
 
 const prepareWorktree = (call: PrepareCall, expected?: ExpectedIssue, confirmed?: OpenIssue): Result => {
   sweepTempDirs();
-  const plan = planOf(call, expected, confirmed);
+  const repo = exactRoot(call.repo);
+  if (!repo) return prepareStop(call.issue, { reason: "repo-unreadable", detail: "Select the exact Git root." });
+  const plan = planOf({ ...call, repo }, expected, confirmed);
   if ("ok" in plan) return plan;
   if (expected && plan.issueDigest !== expected.issueDigest) return mismatch();
-  const base = createWorktree(call, plan);
+  const base = createWorktree({ ...call, repo }, plan);
   if (typeof base !== "string") return base;
   const { issue } = call;
   const { repository, baseBranch, branch, worktree, issueDigest } = plan;
@@ -202,7 +205,7 @@ export const runLogged = async (call: WorktreeCall, gateDir: string): Promise<Re
 };
 
 const confirmation = (...values: unknown[]) => sha256(JSON.stringify(values));
-const mismatch = () => stopped("resume", { reason: "confirmation-mismatch", detail: "The confirmed version no longer matches. Check the Issue, worktree and PR before resuming." });
+const mismatch = () => stopped("resume", { reason: "confirmation-mismatch", detail: "The confirmed version no longer matches. Check the source clone, origin, Issue, sibling and legacy worktrees and PR before resuming." });
 
 const currentWorktree = (worktree: string) => {
   const prepared = preparedAt(worktree);
@@ -226,7 +229,8 @@ const start = ([input, ...options]: string[]): { plan: Result; opened: OpenIssue
   if ("reason" in opened) return stopped("start", opened);
   const { title, body, comments, url } = opened.found;
   if (!Array.isArray(comments)) return stopped("start", { reason: "issue-unreadable", detail: "Missing Issue comments." });
-  const worktree = worktreeOf(repo, issue);
+  const worktree = workspaceOf(repo, issue);
+  if (!worktree) return mismatch();
   const existing = currentWorktree(worktree);
   if (existsSync(worktree) && (!existing || existing.launch.repository !== repository || existing.launch.issue !== issue)) return mismatch();
   const limits = "--no-publish" in flags ? ["--no-publish"] : [];
@@ -320,6 +324,21 @@ const localReport = (summary: Record<string, unknown>, runId?: string): string =
   return lines.join("\n");
 };
 
+const refreshCheck = async (worktree: string): Promise<Result | null> => {
+  const prepared = currentWorktree(worktree);
+  if (!prepared) return mismatch();
+  const { stored, launchPath, gate } = prepared;
+  const tree = legacyPass(stored);
+  if (!tree || tree !== treeHash(worktree)) return null;
+  const problem = recordProblem(worktree, stored);
+  if (problem) return stopped("resume", problem);
+  const check = await checkTurn(worktree, gate.root, stored, true, gate.dir, tree);
+  if (!check) return stopped("resume", { reason: "check-unverified", detail: "Restore check:feedback and its lockfile to verify the previous result." });
+  if (confirmation(currentWorktree(worktree)?.stored) !== confirmation(stored) || treeHash(worktree) !== tree) return mismatch();
+  writeLaunch(launchPath, { ...stored, checks: [...listOf(stored, "checks"), check] });
+  return check.outcome === "passed" ? null : stopped("resume", checkFailure(worktree, check));
+};
+
 const resume = async ([worktree, ...options]: string[]): Promise<Result | null> => {
   if (!worktree || !isAbsolute(worktree)) return null;
   const decision = options[0] === "--decide" ? options.splice(2) : [];
@@ -350,7 +369,7 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     const issue = /^implement-([1-9]\d*)$/.exec(basename(worktree))?.[1];
     if (!issue) return null;
     const limits = "--no-publish" in flags ? ["--no-publish"] : [];
-    const started = start([issue, "--repo", join(worktree, "../../.."), ...limits]);
+    const started = start([issue, "--repo", sourceOf(worktree), ...limits]);
     if (!started || "ok" in started) return started;
     const { plan, opened } = started;
     if (plan.worktree !== worktree || plan.confirmation !== flags[mode]) return mismatch();
@@ -370,12 +389,23 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
   const advance = async (): Promise<Result> => {
     const prepared = currentWorktree(worktree);
     if (!prepared) return mismatch();
+    const source = sourceOf(worktree);
+    if (!exactRoot(source) || workspaceOf(source, prepared.launch.issue) !== worktree) return mismatch();
+    const remote = remoteRepository(source);
+    if ("reason" in remote || remote.repository !== prepared.launch.repository) return mismatch();
     if (mode === "--decide") {
       const problem = recordProblem(worktree, prepared.stored);
       if (problem) return stopped("decide", problem);
       return decide(prepared, flags[mode], decision[0], decision[1], decision[2]);
     }
     if (mode === "--inspect") return publishable(call);
+    if (legacyPass(prepared.stored) && ["--publish", "--ready", "--verify"].includes(mode)) {
+      return stopped("resume", { reason: "check-unverified", detail: "Resume to recheck the legacy result before publication.", next: resumeWith(worktree) });
+    }
+    if (mode === "--recover" && ["review", "published"].includes(flags[mode])) {
+      const blocked = await refreshCheck(worktree);
+      if (blocked) return blocked;
+    }
     if (mode === "--recover" || mode === "--resume-partial") {
       const result = mode === "--resume-partial"
         ? await implement({ ...call, resumePartial: flags[mode] })
@@ -404,9 +434,18 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     }
     const script = join(dir, "capture.ts");
     if (restrictions.capture_required || (prepared.launch.capture_required && !existsSync(script))) {
+      if (!agreement && (restrictions.no_publish || restrictions.check_required)) {
+        const problem = recordProblem(worktree, prepared.stored);
+        if (problem) return stopped("resume", problem);
+        writeLaunch(prepared.launchPath, { ...prepared.stored, ...restrictions });
+      }
       const instruction = "capture_script に export default async function ({ browser, output }) { … } を書く。tack の Chromium で worktree のアプリを開き、合意した幅・操作・表示を確かめ、媒体を output 直下に保存する。サーバーは finally で止め、対象 repo に撮影用の依存・設定・媒体を足さない。";
       const next = resumeWith(worktree, instruction, ...childFlags.flatMap(key => key in flags ? [key, flags[key]] : []));
       return { action: "resume", ok: true, worktree, capture_script: script, next };
+    }
+    if (legacyPass(prepared.stored)) {
+      const blocked = await refreshCheck(worktree);
+      if (blocked) return blocked;
     }
     const { report: _, ...result } = await runLogged(call, dir);
     const summary = inspect(call);
@@ -448,11 +487,16 @@ export const withLock = async (action: string, call: WorktreeCall, gateDir: stri
 };
 
 export async function execute(task: () => Promise<Result | null>, timed: boolean): Promise<number> {
+  let stopping = false;
   const handler = () => {
-    endCommands();
+    if (stopping) return;
+    stopping = true;
+    const commands = endCommands();
     endAll();
-    cleanupOnExit();
-    process.exit(143);
+    void commands.then(() => {
+      cleanupOnExit();
+      process.exit(143);
+    });
   };
   for (const name of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(name, handler);
   const limit = 2 * 60 * 60 * 1000;

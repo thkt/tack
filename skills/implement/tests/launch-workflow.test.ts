@@ -241,3 +241,15 @@ test("publication inspection only reports, and recovery records the existing dra
   assert.equal(records[0].commit, headOf(f));
   assert.equal(originBranchOf(f), remote);
 });
+
+test("resume saves stricter limits before waiting for the capture script", () => {
+  const f = fresh();
+  resume(f, start(f), "--capture");
+  const root = worktreeOf(f);
+  const waiting = assertSucceeded(run(f, ["resume", root, "--no-publish", "--require-check"]));
+  assert.ok(waiting.capture_script);
+  assertSucceeded(run(f, args(waiting)));
+  const stored = launchRecord(root);
+  assert.equal(stored.no_publish, true);
+  assert.equal(stored.check_required, true);
+});

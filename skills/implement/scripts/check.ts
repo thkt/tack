@@ -1,7 +1,9 @@
 /// <reference types="node" />
+import { join } from "node:path";
 import { StageTiming } from "./stage-timing.ts";
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
-import { treeHash } from "../../_lib/gate_record.ts";
+import { fileURLToPath } from "node:url";
+import { git, treeHash } from "../../_lib/gate_record.ts";
 import { logTailOf, runInGroup } from "./command-group.ts";
 import { recoverWith, resumeWith, objectOf, lastOf, listOf, nonEmpty, type Problem } from "./launch-state.ts";
 
@@ -28,7 +30,27 @@ export const checkRecordProblem = (stored: Record<string, unknown>): Problem | n
 };
 
 export const passedCheckFor = (check: Record<string, unknown> | null, tree: unknown): boolean =>
-  nonEmpty(tree) && check?.tree === tree && !check.joined && passed(check);
+  nonEmpty(tree) && check?.tree === tree && !check.joined && check.isolated === true && passed(check);
+
+export const legacyPass = (stored: Record<string, unknown>) => {
+  const check = lastOf(stored, "checks");
+  return check && passed(check) && !check.joined && nonEmpty(check.tree) &&
+    !("isolated" in check || "development" in check || "stage" in check) ? check.tree : null;
+};
+
+function repairEvidence(integration: Record<string, unknown>) {
+  const { measurements, dir } = integration;
+  const archive = join(String(dir), ".git");
+  const failed = listOf(integration, "files").filter(file => objectOf(file)?.code !== 0);
+  const text = JSON.stringify({ files: failed, measurements, originals: join(archive, "runs.json") });
+  if (text.length <= 8000) return text;
+  return JSON.stringify({
+    omitted: "Read files and measurements in integration.json and full output by path in runs.json",
+    archive, failedFiles: failed.length,
+    firstFailures: failed.slice(0, 5).map(file => String(objectOf(file)?.path).slice(0, 200)),
+    measurements: JSON.stringify(measurements ?? []).slice(0, 800),
+  });
+}
 
 export const failedCheckOf = (stored: Record<string, unknown>): CheckRecord | null => {
   const last = lastOf(stored, "checks");
@@ -36,12 +58,12 @@ export const failedCheckOf = (stored: Record<string, unknown>): CheckRecord | nu
   if (stored.verification && integration?.outcome === "repair" && integration.generation === stored.agreement_generation &&
       integration.seal === objectOf(stored.verification)?.seal)
     return { joined: true, tree: integration.tree, action: integration.action, n: 0, outcome: "failed", exit_code: 1,
-      log_tail: "Fix the implementation. Preserve verified expectations. " + JSON.stringify({ files: integration.files, measurements: integration.measurements }) };
+      log_tail: "Fix the implementation. Preserve verified expectations. " + repairEvidence(integration) };
   return last?.outcome === "failed" && !last.joined ? (last as CheckRecord) : null;
 };
 
-const runCheck = async (command: string[], worktree: string, tree: string | null, n: number): Promise<CheckRecord> => {
-  const ran = await runInGroup(command, worktree, CHECK_TIMEOUT_MS);
+const runCheck = async (command: string[], worktree: string, tree: string | null, n: number, isolated = false): Promise<CheckRecord> => {
+  const ran = await runInGroup(command, worktree, CHECK_TIMEOUT_MS, isolated ? { supervisor: true, env: { ...process.env, REIN_FULL: "1", REIN_BASE: "HEAD" } } : {});
   const at = new Date().toISOString();
   if ("error" in ran) return { n, tree, outcome: "failed", exit_code: null, log_tail: `${command.join(" ")} could not start: ${ran.error}`, at };
   const ended = ran.timedOut ? `\nlaunch.ts ended ${command.join(" ")} at its ${CHECK_TIMEOUT_MS} ms limit.` : "";
@@ -58,7 +80,16 @@ export const checkTurn = async (
   const tree = startTree ?? treeHash(root);
   if (!force && passedCheckFor(lastOf(stored, "checks"), tree)) return null;
   const run = async (): Promise<CheckRecord> => {
-    const checked = await runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
+    const development = await runCheck(command, worktree, tree, listOf(stored, "checks").length + 1);
+    let checked = development;
+    if (development.outcome === "passed" && tree) {
+      const snapshot = git(["-c", "user.name=Tack", "-c", "user.email=tack@localhost", "commit-tree", tree, "-p", "HEAD"], worktree, undefined, "Isolated verification\n");
+      const verify = fileURLToPath(new URL("../../../bin/tack-verify.ts", import.meta.url));
+      const isolated = snapshot
+        ? await runCheck([process.execPath, verify, snapshot, "--", ...command], worktree, tree, development.n, true)
+        : { ...development, outcome: "failed", exit_code: null, log_tail: "Cannot create verification snapshot." };
+      checked = { ...isolated, isolated: isolated.outcome === "passed", development, stage: "isolated" };
+    }
     return tree && treeHash(root) === tree ? checked : { ...checked, outcome: "failed", changed: true,
       log_tail: logTailOf(checked.log_tail + "\nThe working tree changed during the check; its result cannot authorize a commit or review.") };
   };

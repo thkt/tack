@@ -6,6 +6,7 @@ import { assessments, rechecked } from "./_verification.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
+  checkedPackage,
   editId,
   assertStopped, assertSucceeded, commitToBase, moveBaseToParent, CLEAN_REVIEWS, fakeGh, fakeRounds, fixture, git, IMPLEMENTED,
   ISSUE_REPLY, launchRecord, roundCalls, run, sampleTest, useLaunchFixture, worktreeOf,
@@ -153,8 +154,7 @@ for (const correct of [true, false]) {
     fakeGh(f, { ...ISSUE_REPLY, body });
     commitToBase(f, {
       "settling.ts": 'export const stops = (rounds: string[]) => rounds.filter(r => r === "fails").length >= 3;\n',
-      "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": "bun test" } }),
-      "bun.lock": '{"lockfileVersion":1,"workspaces":{"":{"name":"example"}},"packages":{}}',
+      ...checkedPackage("bun test"),
     });
     writeFileSync(join(f.bin, "bun"), `#!/bin/sh
 [ "$1" = install ] && exit 0
@@ -310,8 +310,7 @@ const roundsFixture = () => {
   fakeGh(f, { ...ISSUE_REPLY, body: roundsBody });
   commitToBase(f, {
     "settling.ts": stopCode,
-    "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": "bun test" } }),
-    "bun.lock": '{"lockfileVersion":1,"workspaces":{"":{"name":"example"}},"packages":{}}',
+    ...checkedPackage("bun test"),
   });
   writeFileSync(join(f.bin, "bun"), '#!/bin/sh\n[ "$1" = install ] && exit 0\nexec "' + process.execPath + '" "$@"\n', { mode: 0o755 });
   return f;
@@ -676,16 +675,52 @@ for (const routes of [undefined, [{ ...disposition, evidence: "" }], [{ ...dispo
 }
 
 const limitProbe = 'import {test,expect} from "bun:test"; import {limit} from "../value"; test("limit",()=>expect(limit).toBe(10));';
-const limitRun = (ordinary: boolean, correct: boolean) => {
-  const implementation = (limit: number) => ({ ...IMPLEMENTED, files: { "value.ts": "export const limit = " + limit + ";" } });
+const limitRun = (ordinary: boolean, correct: boolean, variant = "") => {
+  const implementation = (limit: number) => ({ ...IMPLEMENTED, files: { "value.ts": "export const limit = " + limit + ";",
+    ...((variant === "noisy" || variant === "lost") && {
+      "noisy.test.ts": sampleTest("always") + 'console.log("x".repeat(300000));' +
+        (variant === "lost" ? 'if (!require("node:fs").existsSync(".git/implementation.patch")) test("lost",()=>{});' : ""),
+    }),
+    ...(variant === "npm" && { "package-lock.json": "{}" }),
+  } });
   const script = handoff([{ ...disposition, clause: "limit is ten", expected: "10", checks: [
     { owner: "mapping", requires: "new export", observation: "limit is ten" },
   ] }]);
-  script.verify![0].files = { "limit.test.ts": ordinary ? limitProbe.replace("../value", "./value") : sampleTest("loads") };
+  script.verify![0].files = { "limit.test.ts": ordinary ? limitProbe.replace("../value", "./value") : sampleTest("loads") +
+    (variant === "skip" ? 'test.skip("later",()=>{});' : variant === "timestamp" ? 'console.log(Date.now());' : "") };
   const run = launch({ ...script, implement: [implementation(correct ? 10 : 9)], continue: [implementation(10)] });
+  if (variant === "npm") writeFileSync(join(run.f.bin, "npm"), '#!/bin/sh\nif [ "$1" = test ]; then shift 2; echo "$PWD"; exec bun test "$@"; fi\n', { mode: 0o755 });
   supplyMeasurement(run.f, correct ? limitProbe.replace("toBe(10)", "toBe(9)") : limitProbe);
   return run;
 };
+
+for (const variant of ["noisy", "lost"]) {
+  test("bounded integration stop with full original logs: " + variant, () => {
+    const { start, f } = limitRun(false, true, variant);
+    const result = start();
+    const { detail } = assertStopped(result, "verification-technical");
+    const archive = join(String(detail).split(": ")[0], ".git");
+    assert.ok(result.stdout.length < 20000, String(result.stdout.length));
+    const summary = JSON.parse(String(detail).slice(String(detail).indexOf("{")));
+    assert.equal(summary.references.joined.file, join(archive, "runs.json"));
+    const files = JSON.parse(readFileSync(summary.references.joined.file, "utf8"));
+    assert.ok(files.find((file: { path: string }) => file.path === "noisy.test.ts").output.includes("x".repeat(300000)));
+    const record = JSON.parse(readFileSync(summary.record, "utf8"));
+    if (variant === "lost") {
+      assert.match(String(detail), /Missing, duplicate or unexecuted original cases/);
+      assert.match(summary.issue, /implementation.*noisy.test.ts.*lost/);
+      assert.equal(record.issue, summary.issue);
+      const branch = JSON.parse(readFileSync(summary.references.implementation.file, "utf8"));
+      assert.ok(branch.some((file: { output: string }) => file.output.includes("x".repeat(300000))));
+    } else {
+      assert.match(readLog(f, "judgments"), /toBe/);
+      assert.equal(summary.outcome, "unexecuted");
+      assert.equal(summary.record, join(archive, "integration.json"));
+      assert.equal(record.measurements[0].failed, true);
+      assert.equal(summary.ticket, record.measurements[0].ticket);
+    }
+  });
+}
 
 for (const ordinary of [true, false]) {
   test("repair and measure a new tree when " + (ordinary ? "both checks fail" : "only the probe detects the defect"), () => {
@@ -705,9 +740,9 @@ for (const ordinary of [true, false]) {
   });
 }
 
-for (const mode of ["correct", "wrong", "unsupported", "stale"]) {
+for (const mode of ["correct", "wrong", "unsupported", "stale", "skip", "npm", "timestamp", "tamper"]) {
   test("probe-only failure requires one evidenced judgment and a measured replacement: " + mode, () => {
-    const { f, root, start, roles } = limitRun(false, true);
+    const { f, root, start, roles } = limitRun(false, true, mode);
     assertStopped(start(), "verification-technical");
     assert.match(readLog(f, "judgments"), /toBe/);
     writeFileSync(join(f.logs, "judgment"), JSON.stringify({
@@ -715,8 +750,14 @@ for (const mode of ["correct", "wrong", "unsupported", "stale"]) {
       verdict: "probe", evidence: mode === "unsupported" ? "" : "expected nine instead of ten",
       source: mode === "wrong" ? limitProbe.replace("toBe(10)", "toBe(8)") : limitProbe,
     }));
+    if (mode === "tamper") {
+      const { references } = JSON.parse(readLog(f, "mapping-input"));
+      writeFileSync(references.joined.file, "[]");
+      assertStopped(run(f, ["resume", root]), "verification-technical");
+      return;
+    }
     const resumed = run(f, ["resume", root]);
-    if (mode === "correct") {
+    if (["correct", "skip", "npm", "timestamp"].includes(mode)) {
       assertSucceeded(resumed);
       assert.deepEqual(roles().sort(), ["compare", "implement", "independent", "self", "verify"]);
     } else {

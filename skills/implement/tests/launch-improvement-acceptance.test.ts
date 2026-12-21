@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  checkedPackage, commitToBase,
   assertStopped, assertSucceeded, callCount, CLEAN, commitFile, decideFinding, fakeClaude, fakeGh,
   fakeRepairer, fakeReviewer, type Fixture, fixture, git, headOf, implementAt, ISSUE_REPLY, lastReview,
   logLines, NO_PROOF, prepare, publishable, repair, REPAIR_REPLY, reviewOut, runLaunch, SESSION_REPLY,
@@ -63,11 +64,7 @@ const preparedImprovement = reused("improvement-base", (guard: boolean) => {
   const f = fixture();
   fakeGh(f, { ...ISSUE_REPLY, body: "## 範囲\n- " + quote });
   if (guard) commitFile(f.repo, "products.test.ts", products.content);
-  commitFile(f.repo, "bun.lock", "{}");
-  commitFile(f.repo, "package.json", JSON.stringify({
-    packageManager: "bun@1.4.5",
-    scripts: { "check:feedback": (guard ? "bun test ./products.test.ts && " : "") + 'git hash-object calc.ts >> "$LOGS/checked-blobs"' },
-  }));
+  commitToBase(f, checkedPackage((guard ? "bun test ./products.test.ts && " : "") + 'git hash-object calc.ts >> "$LOGS/checked-blobs"'));
   writeFileSync(join(f.bin, "bun"), `#!/bin/sh
 [ "$1" = install ] && exit 0
 exec '${process.execPath}' "$@"

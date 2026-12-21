@@ -379,7 +379,7 @@ export function assertStopped(result: SpawnSyncReturns<string>, reason: string, 
   return out;
 }
 
-export const worktreeOf = (f: Fixture) => join(f.repo, ".claude", "worktrees", `implement-${ISSUE}`);
+export const worktreeOf = (f: Fixture) => join(f.repo + "-worktrees", `implement-${ISSUE}`);
 
 const worktreeAction = (action: WorktreeStep["action"]) => (f: Fixture, extra: Options = {}, env: Record<string, string> = {}) =>
   run(f, { action, worktree: worktreeOf(f), ...extra }, env);
@@ -1314,6 +1314,15 @@ export function fakeCapture(f: Fixture, body: string): void {
   executable(f, FAKE, `#!/bin/sh\necho call >> "$LOGS/capture-calls"\npwd -P > "$LOGS/capture-cwd"\nprintf '%s\\n' "$@" > "$LOGS/capture-args"\nfor last; do :; done\nif [ -d "$last" ]; then ls -A "$last"; else echo missing; fi > "$LOGS/capture-listing"\n${body}`);
 }
 
+export function checkedPackage(script: string, name = "example") {
+  const dependencies = { control: "file:./control" };
+  return {
+    "package.json": JSON.stringify({ name, dependencies, scripts: { "check:feedback": script } }),
+    "control/package.json": JSON.stringify({ name: "control", version: "1.0.0" }),
+    "bun.lock": JSON.stringify({ lockfileVersion: 1, configVersion: 1, workspaces: { "": { name, dependencies } }, packages: { control: ["control@file:control", {}] } }),
+  };
+}
+
 export function commitToBase(f: Fixture, files: Record<string, string>): void {
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(f.repo, path)), { recursive: true });
@@ -1515,7 +1524,7 @@ if (call === "issue") {
 } else if (call === "ready") {
   record(null);
   if (plan.failReady) fail();
-  state.ready = true;
+  state.ready = !args.includes("--undo");
   save();
 } else if (call === "create") {
   const body = fs.readFileSync(bodyFile, "utf8");

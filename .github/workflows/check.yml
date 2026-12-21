@@ -44,6 +44,17 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
+      - name: Install Node for TLA-ts
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tla-node" --ignore-scripts node-linux-x64@26.15.1
+          echo "$RUNNER_TEMP/tla-node/node_modules/node-linux-x64/bin" >> "$GITHUB_PATH"
+
+      - name: Check TLA-ts models and compare with TypeScript
+        run: bun run check:tla
+
+      - name: Simulate Quint traces and compare with TypeScript
+        run: bun run check:quint
+
       - name: Install Lean
         run: |
           sudo apt-get update

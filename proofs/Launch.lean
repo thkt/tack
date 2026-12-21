@@ -117,15 +117,16 @@ structure Check where
   tree : Nat
   outcome : Outcome
   exitCode : Option Int
+  isolated : Bool
 
 def certified (tree : Nat) (records : List Check) : Bool :=
   match records.getLast? with
   | none => false
-  | some c => tree != 0 && tree == c.tree && c.outcome == .passed && c.exitCode == some 0
+  | some c => tree != 0 && tree == c.tree && c.outcome == .passed && c.exitCode == some 0 && c.isolated
 
 theorem only_last (tree : Nat) (history : List Check) (c : Check) :
     certified tree (history ++ [c]) = true ↔
-      tree ≠ 0 ∧ c.tree = tree ∧ c.outcome = .passed ∧ c.exitCode = some 0 := by
+      tree ≠ 0 ∧ c.tree = tree ∧ c.outcome = .passed ∧ c.exitCode = some 0 ∧ c.isolated := by
   simp [certified, and_assoc] <;> grind
 
 def failed (records : List Check) : Bool :=
@@ -149,8 +150,8 @@ theorem prefix_irrelevant (history : List Check) (c : Check) (tree : Nat) :
   simp [failed, certified]
 
 theorem unknown_after_failure (history : List Check) (tree : Nat) :
-    let prior := history ++ [⟨tree, .failed, some 1⟩]
-    let later := prior ++ [⟨tree, .other, none⟩]
+    let prior := history ++ [⟨tree, .failed, some 1, false⟩]
+    let later := prior ++ [⟨tree, .other, none, false⟩]
     failed prior ∧ ¬failed later ∧ ¬certified tree later := by
   simp [failed, certified]
 
@@ -159,7 +160,7 @@ def unverified (records : List Check) : Bool :=
 
 theorem unknown_stops (history : List Check) (tree : Nat) (code : Option Int)
     (conflict f r x run retry cmd current req stalled media agreed need pass : Bool) :
-    let records := history ++ [⟨tree, .other, code⟩]
+    let records := history ++ [⟨tree, .other, code, false⟩]
     Launch.next (conflict || unverified records) f r x run retry cmd current req stalled media
       agreed need pass = .stop := by
   simp [unverified, Launch.conflict_stops]
@@ -167,7 +168,7 @@ theorem unknown_stops (history : List Check) (tree : Nat) (code : Option Int)
 theorem inconsistent_pass_stops (history : List Check) (tree : Nat) (code : Option Int)
     (h : code ≠ some 0)
     (conflict f r x run retry cmd current req stalled media agreed need pass : Bool) :
-    let records := history ++ [⟨tree, .passed, code⟩]
+    let records := history ++ [⟨tree, .passed, code, false⟩]
     Launch.next (conflict || unverified records) f r x run retry cmd current req stalled media
       agreed need pass = .stop := by
   simp [unverified, show (code != some 0) = true from bne_iff_ne.mpr h, Launch.conflict_stops]
@@ -682,11 +683,11 @@ theorem repair_iff (fresh covered executed passed confirmed defect : Bool) :
     joinedOutcome fresh covered executed passed confirmed defect = "repair" ↔ fresh ∧ covered ∧ executed ∧ (¬passed ∨ defect) := by
   cases fresh <;> cases covered <;> cases executed <;> cases passed <;> cases confirmed <;> cases defect <;> decide
 
-def projectCheck (joined passed zero same : Bool) : Bool :=
-  !joined && passed && zero && same
+def projectCheck (joined passed zero same isolated : Bool) : Bool :=
+  !joined && passed && zero && same && isolated
 
-theorem joined_is_not_project_check (passed zero same : Bool) :
-    projectCheck true passed zero same = false := rfl
+theorem joined_is_not_project_check (passed zero same isolated : Bool) :
+    projectCheck true passed zero same isolated = false := rfl
 
 def resumeJoin (current pending repair failed verified joined fresh submitted sameTree sameSeal : Bool) : String :=
   if submitted then "implement"
@@ -713,8 +714,8 @@ def main (models : List String) : IO Unit := do
     for mask in [:16] do
       IO.println (Verification.joinTests (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
     IO.println "[projectCheck]"
-    for mask in [:16] do
-      IO.println (Verification.projectCheck (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
+    for mask in [:32] do
+      IO.println (Verification.projectCheck (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3) (mask.testBit 4))
     IO.println "[joined]"
     for mask in [:64] do
       IO.println (Verification.joinedOutcome (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3) (mask.testBit 4) (mask.testBit 5))
@@ -774,8 +775,9 @@ def main (models : List String) : IO Unit := do
       for stored in [:3] do
         for outcome in [Evidence.Outcome.passed, .failed, .other] do
           for code in [none, some 0, some 1, some (-1)] do
-            let records : List Evidence.Check := [⟨stored, outcome, code⟩]
-            IO.println s!"{Evidence.failed records} {Evidence.certified tree records} {Evidence.unverified records}"
+            for isolated in [false, true] do
+              let records : List Evidence.Check := [⟨stored, outcome, code, isolated⟩]
+              IO.println s!"{Evidence.failed records} {Evidence.certified tree records} {Evidence.unverified records}"
 
   if enabled "resume" then
     IO.println "[resumeJoin]"

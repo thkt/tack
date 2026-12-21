@@ -847,20 +847,21 @@ test("incremental review totals match fresh reads after appends, edits and trunc
   const first = row("implement", 10) + "\n";
   const review = row("review", 32);
   const next = row("repair", 40);
-  for (const text of [
-    first,
-    first + review + "\n",
-    first + review + "\n" + next,
-    first + review + "\n" + next + "\n",
-    first + review + "\n" + row("repair", 42) + "\n",
-    review + "\n" + next + "\n" + next + "\n",
-    "",
-    review.slice(0, -1),
-    review,
-  ]) {
+  for (const [text, expected] of [
+    [first, null],
+    [first + review + "\n", 22],
+    [first + review + "\n" + next, 30],
+    [first + review + "\n" + next + "\n", 30],
+    [first + review + "\n" + row("repair", 42) + "\n", 32],
+    [review + "\n" + next + "\n" + next + "\n", 35],
+    ["", null],
+    [review.slice(0, -1), null],
+    [review, 27],
+  ] as const) {
     writeFileSync(path, text);
-    assert.equal(total(root), usageOf(root).review_output_tokens);
-    assert.equal(total(root), reviewTotalReader()(root));
+    assert.deepEqual([total(root), total(root)], [expected, expected]);
+    assert.equal(usageOf(root).review_output_tokens, expected);
+    assert.equal(reviewTotalReader()(root), expected);
   }
 });
 

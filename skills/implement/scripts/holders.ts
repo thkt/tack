@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LAUNCH_FILE, readJson } from "../../_lib/gate_record.ts";
@@ -45,15 +46,27 @@ type Judged =
   | { n: number; kind: "busy"; holder: Held }
   | { n: number; kind: "child-left-running"; holder: RunningHolder };
 
+const reused = (pid: number, at: string) => {
+  const now = Date.now();
+  const ps = spawnSync("ps", ["-p", String(pid), "-o", "etime="], {
+    env: { ...process.env, LC_ALL: "C" }, encoding: "utf8", timeout: 2000,
+  });
+  const elapsed = ps.status === 0 && /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(ps.stdout.trim());
+  if (!elapsed) return false;
+  const [, days = "0", hours = "0", minutes, seconds] = elapsed;
+  const age = ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds);
+  return now - (age + 1) * 1000 > Date.parse(at);
+};
+
 const judge = (dir: string, name: string): Judged | null => {
   const n = Number(name.slice(0, -".json".length));
   const file = join(dir, name);
   const value = readJson(file, null);
   if (value === undefined) return null;
-  const { pid, action, at, command } = objectOf(value) ?? {};
+  const { pid, action, at, command, released } = objectOf(value) ?? {};
   if (pid !== n || typeof action !== "string" || typeof at !== "string") return { kind: "holder-unreadable", n, holder: { file } };
   const held = { file, pid, action, at };
-  if (isRunning(n)) return { kind: "busy", n, holder: held };
+  if (released !== true && isRunning(n) && !reused(n, at)) return { kind: "busy", n, holder: held };
   const childrenFile = join(dir, `${n}.children.json`);
   const children = readJson(childrenFile, null);
   if (children !== undefined && !(Array.isArray(children) && children.every((pid) => Number.isInteger(pid) && pid > 0))) {
@@ -100,9 +113,14 @@ export const hold = (gateDir: string, action: string, worktree: string): Holding
   const owner = { pid: process.pid, action, at: new Date().toISOString() };
   const stop = (entry: Judged) => ({ reason: entry.kind, detail: detailOf(entry, worktree, gateDir), holder: entry.holder });
   let active = false;
+  let children: number[] = [];
   const release = () => {
     if (!active) return;
     active = false;
+    if (children.some(groupRunning)) {
+      placeJson(recordFile, { ...owner, released: true });
+      return;
+    }
     removeFile(childrenFile);
     removeFile(recordFile);
   };
@@ -110,6 +128,8 @@ export const hold = (gateDir: string, action: string, worktree: string): Holding
     mkdirSync(dir, { recursive: true });
     const existing = judge(dir, own);
     if (existing) return stop(existing);
+    const reservation = readJson(childrenFile, null);
+    if (Array.isArray(reservation) && !reservation.length) removeFile(childrenFile);
     writeFileSync(childrenFile, "[]\n", { flag: "wx" });
     active = true;
     placeJson(recordFile, owner);
@@ -129,24 +149,22 @@ export const hold = (gateDir: string, action: string, worktree: string): Holding
     release();
     return stop(first);
   }
-  let children: number[] = [];
-  const rewrite = (required = false) => {
+  const ended = () => {
     if (!active) return;
     children = children.filter(groupRunning);
     try {
       placeJson(childrenFile, children);
-    } catch (error) {
-      if (required) throw error;
+    } catch {
     }
   };
   return {
     started: (pid, command) => {
       if (!active) return;
       children.push(pid);
-      rewrite(command);
+      placeJson(childrenFile, children);
       if (command) placeJson(recordFile, { ...owner, command: pid });
     },
-    ended: rewrite,
+    ended,
     release,
   };
 };

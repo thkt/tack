@@ -1515,7 +1515,7 @@ if (call === "issue") {
 } else if (call === "ready") {
   record(null);
   if (plan.failReady) fail();
-  state.ready = true;
+  state.ready = !args.includes("--undo");
   save();
 } else if (call === "create") {
   const body = fs.readFileSync(bodyFile, "utf8");

@@ -1,9 +1,9 @@
 /// <reference types="node" />
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { endGroup } from "./command-group.ts";
-import { errorMessage, objectOf, parseObject } from "./launch-state.ts";
+import { endGroup, endSessions, gatedCommand } from "./command-group.ts";
+import { holding, errorMessage, objectOf, parseObject } from "./launch-state.ts";
 
 const CHILD_TOOLS = process.env.CLAUDE_RUN_TOOLS || "Read,Write,Edit,MultiEdit,Glob,Grep,LS";
 const CHILD_DENIED = "Agent,Workflow";
@@ -40,39 +40,7 @@ export interface ChildOutcome {
 }
 
 const runningChildren = new Set<number>();
-export const sessionGroups = (listing: string, roots: Iterable<number>, launcherPid: number): Set<number> => {
-  const groups = new Set(roots);
-  const pending = new Set(groups);
-  const rows = listing.split("\n").flatMap(line => {
-    const row = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
-    if (!row) return [];
-    const [, pid, parent, group] = row.map(Number);
-    return [{ pid, parent, group }];
-  });
-  const launcherGroup = rows.findLast(({ pid }) => pid === launcherPid)?.group ?? 0;
-  const children = Map.groupBy(rows, row => row.parent);
-  for (const parent of pending) {
-    for (const { pid, group } of children.get(parent) ?? []) {
-      groups.add(group);
-      pending.add(pid);
-    }
-  }
-  groups.delete(launcherGroup);
-  return new Set(groups.values().filter((group) => group > 1));
-};
-
-const endSessions = (pids: Iterable<number>, name: NodeJS.Signals) => {
-  const roots = new Set(pids);
-  if (name === "SIGKILL") for (const pid of roots) endGroup(pid, "SIGSTOP");
-  try {
-    const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8", timeout: 2000, killSignal: "SIGKILL" });
-    if (ps.status === 0) {
-      for (const group of sessionGroups(ps.stdout, roots, process.pid)) if (!roots.has(group)) endGroup(group, name);
-    }
-  } finally {
-    for (const pid of roots) endGroup(pid, name);
-  }
-};
+export { sessionGroups } from "./command-group.ts";
 
 export const endAll = () => {
   if (runningChildren.size) endSessions(runningChildren, "SIGTERM");
@@ -143,10 +111,22 @@ export const runOnce = (command: string, argv: string[], run: ChildRun, session?
     const { prompt, cwd, timeoutMs } = run;
     const startedAt = Date.now();
     const env = run.role ? { ...process.env, TACK_LAUNCH_ROLE: run.role, TACK_LAUNCH_SIDE: run.side } : process.env;
-    const child = spawn(command, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const gated = !!holding;
+    const child = spawn(gated ? "/bin/sh" : command, gated ? gatedCommand(command, argv) : argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     const pid = child.pid ?? 0;
     if (pid) runningChildren.add(pid);
-    if (pid) run.onStart?.(pid);
+    try {
+      if (pid) {
+        holding?.started(pid);
+        run.onStart?.(pid);
+      }
+    } catch (error) {
+      runningChildren.delete(pid);
+      child.stdin.destroy();
+      endGroup(pid, "SIGKILL");
+      done({ code: -1, launchFailed: true, stdout: "", stderr: errorMessage(error), timedOut: false, durationMs: Date.now() - startedAt });
+      return;
+    }
     let stdout = "";
     let pending = "";
     let onSession = run.onSession;
@@ -191,7 +171,7 @@ export const runOnce = (command: string, argv: string[], run: ChildRun, session?
     });
     child.on("close", (code) => finish({ code, stdout, stderr: stderr.slice(-4000), timedOut }));
     child.stdin.on("error", () => {});
-    child.stdin.end(prompt);
+    child.stdin.end(gated ? "go\n" + prompt : prompt);
   });
 
 export const runClaudeOnce = (run: ChildRun): Promise<ChildOutcome> => {

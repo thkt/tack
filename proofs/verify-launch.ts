@@ -229,24 +229,31 @@ if (enabled("resume") || enabled("capture")) {
     assert.equal(result, mediaCase() ? route[mask - primary] : resume[mask], `mask=${mask}`);
   };
   const joins = enabled("resume") ? table("resumeJoin", 1024) : [];
-  for (mask = 0; mask < joins.length; mask++) {
-    const correction = { patch: "tests", findings: [] };
-    const history = bit(4) ? { phase: "rechecked", correction, recheck: { findings: [] } }
-      : { phase: "corrected", correction, attempts: [{ stage: "recheck", count: 1, reason: "exit", code: 7 }] };
-    const seal = state.sha256(JSON.stringify([launch.base, launch.issue_digest, "body", history]));
-    const stored = {
-      ...launch, agreement_generation: 2,
-      implement: { session_id: "s", at: "now", issue_digest: bit(0) ? "d" : "old", agreement_generation: 2 },
-      pending_implementation: bit(7) ? { session_id: "s", result: "done" } : undefined,
-      verification: { base: launch.base, issue_digest: "d", body: "body", history, seal, patch: bit(4) ? correction.patch : undefined },
-      pending_turn: { base: "base", issue_digest: bit(1) ? "d" : "old", agreement_generation: 2, implemented: "s",
-        reply: { session_id: "s" }, round: { action: bit(2) ? "repair" : "continue" } },
-      integration: bit(3) || bit(5) ? { outcome: bit(3) ? "repair" : "review",
-        tree: bit(8) ? "tree" : "old", seal: bit(9) ? seal : "old",
-        generation: bit(6) ? 2 : 0, evidence: bit(5) ? "checked" : undefined } : undefined,
-    };
-    const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch, stored }, false);
-    assert.equal(next.kind === "call" && next.action, joins[mask], `resumeJoin mask=${mask}`);
+  const archive = createTempDir("launch-join-");
+  try {
+    mkdirSync(join(archive, ".git"));
+    for (mask = 0; mask < joins.length; mask++) {
+      const correction = { patch: "tests", findings: [] };
+      const history = bit(4) ? { phase: "rechecked", correction, recheck: { findings: [] } }
+        : { phase: "corrected", correction, attempts: [{ stage: "recheck", count: 1, reason: "exit", code: 7 }] };
+      const seal = state.sha256(JSON.stringify([launch.base, launch.issue_digest, "body", history]));
+      const stored = {
+        ...launch, agreement_generation: 2,
+        implement: { session_id: "s", at: "now", issue_digest: bit(0) ? "d" : "old", agreement_generation: 2 },
+        pending_implementation: bit(7) ? { session_id: "s", result: "done" } : undefined,
+        verification: { base: launch.base, issue_digest: "d", body: "body", history, seal, patch: bit(4) ? correction.patch : undefined },
+        pending_turn: { base: "base", issue_digest: bit(1) ? "d" : "old", agreement_generation: 2, implemented: "s",
+          reply: { session_id: "s" }, round: { action: bit(2) ? "repair" : "continue" } },
+        integration: bit(3) || bit(5) ? { session: "s", base: launch.base, dir: archive, passed: !bit(3), outcome: bit(3) ? "repair" : "review",
+          tree: bit(8) ? "tree" : "old", seal: bit(9) ? seal : "old",
+          generation: bit(6) ? 2 : 0, evidence: bit(5) ? "checked" : undefined } : undefined,
+      };
+      if (stored.integration) writeFileSync(join(archive, ".git", "integration.json"), JSON.stringify(stored.integration));
+      const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch, stored }, false);
+      assert.equal(next.kind === "call" && next.action, joins[mask], `resumeJoin mask=${mask}`);
+    }
+  } finally {
+    removeTempDir(archive);
   }
   if (enabled("resume")) {
     execFileSync(process.execPath, ["test", "-t", "^recheck resumes after exit 0$", "./skills/implement/tests/verification-no-response.test.ts"], { stdio: "inherit" });

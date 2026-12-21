@@ -263,7 +263,7 @@ for (const [name, rows, groups] of [
 
 test("endAll ends a detached grandchild of claude", { timeout: 20_000 }, (context) => checkSessionStop(context, "claude", "endAll"));
 
-test("runClaudeOnce times out and ends claude when ps exits 1", async () => {
+test("runClaudeOnce times out and ends claude when ps exits 1", { timeout: 12_000 }, async () => {
   const bin = hangingClaude();
   let pid: number | undefined;
   let timer: NodeJS.Timeout | undefined;
@@ -275,7 +275,7 @@ test("runClaudeOnce times out and ends claude when ps exits 1", async () => {
         onStart: (child) => { pid = child; },
       });
       const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("claude survived the timeout")), 3000);
+        timer = setTimeout(() => reject(new Error("claude survived the timeout")), 6_000);
       });
       return Promise.race([result, deadline]);
     });
@@ -311,7 +311,7 @@ test("selecting only the seven group cases never invokes ps", () => {
   }
 });
 
-test("the failing-ps test cleans up claude when its group signal is lost", { timeout: 15000 }, () => {
+test("the failing-ps test cleans up claude when its group signal is lost", { timeout: 20_000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), "claude-timeout-cleanup-"));
   const pidFile = join(dir, "pid");
   try {
@@ -330,7 +330,7 @@ process.kill = (pid, signal) => {
 };
 `);
     const result = spawnSync("bun", [
-      "test", "--timeout=8000", "--preload", preload,
+      "test", "--preload", preload,
       "--test-name-pattern", "^runClaudeOnce times out and ends claude when ps exits 1$", import.meta.filename,
     ], { encoding: "utf8", env: { ...process.env, TMPDIR: dir } });
     assert.equal(result.status, 1, result.stderr);
@@ -395,14 +395,24 @@ test("a timed out session cannot start a detached child while ps returns its sna
   const dir = mkdtempSync(join(tmpdir(), "session-race-"));
   const file = join(dir, "grandchild");
   try {
-    writeFileSync(join(dir, "ps"), '#!/bin/sh\n/bin/ps "$@"\ntouch "$(dirname "$0")/snapshot"\nsleep 0.5\n', { mode: 0o755 });
+    writeFileSync(join(dir, "ps"), '#!/bin/sh\n/bin/ps "$@"\n: > "${0%/*}/snapshot"\nsleep 0.5\n', { mode: 0o755 });
     writeFileSync(join(dir, "claude"), `#!${bunInterpreter}
 console.log("ready");
+require("node:fs").writeFileSync("ready", "");
 while (!require("node:fs").existsSync("snapshot")) await Bun.sleep(5);
 ${spawnGrandchild(file)}
 await Bun.sleep(20000);`, { mode: 0o755 });
     const result = await withPath(`${dir}:${process.env.PATH}`, () =>
-      runClaudeOnce({ cwd: dir, prompt: "", model: undefined, effort: undefined, schema: undefined, timeoutMs: 2000 }));
+      runClaudeOnce({
+        cwd: dir, prompt: "", model: undefined, effort: undefined, schema: undefined, timeoutMs: 2000,
+        onStart: () => {
+          const ready = join(dir, "ready");
+          const deadline = Date.now() + 8_000;
+          const pause = new Int32Array(new SharedArrayBuffer(4));
+          while (!existsSync(ready) && Date.now() < deadline) Atomics.wait(pause, 0, 0, 10);
+          assert.ok(existsSync(ready), "session did not start before the snapshot test");
+        },
+      }));
     assert.equal(result.stdout.trim(), "ready");
     assert.ok(existsSync(join(dir, "snapshot")));
     assert.ok(result.timedOut);

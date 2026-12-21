@@ -609,3 +609,12 @@ test("the next round's independent review gets the repair's replies of both turn
   assertIndependentPrompt(independent, baseOf(f), true);
   assert.ok(replyIn(independent, JOINED_REPLY), independent);
 });
+
+for (const session of ["s-1", "self-1"]) {
+  test("independent reviewer cannot reuse " + session, () => {
+    const f = implemented();
+    fakeReviewer(f, { ...CLEAN, independent: { reply: shaped(session) } });
+    assertStopped(review(f), "review-failed");
+    assert.equal(launchRecord(worktreeOf(f)).reviews, undefined);
+  });
+}

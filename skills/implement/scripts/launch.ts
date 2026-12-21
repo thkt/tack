@@ -404,6 +404,11 @@ const resume = async ([worktree, ...options]: string[]): Promise<Result | null> 
     }
     const script = join(dir, "capture.ts");
     if (restrictions.capture_required || (prepared.launch.capture_required && !existsSync(script))) {
+      if (!agreement && (restrictions.no_publish || restrictions.check_required)) {
+        const problem = recordProblem(worktree, prepared.stored);
+        if (problem) return stopped("resume", problem);
+        writeLaunch(prepared.launchPath, { ...prepared.stored, ...restrictions });
+      }
       const instruction = "capture_script に export default async function ({ browser, output }) { … } を書く。tack の Chromium で worktree のアプリを開き、合意した幅・操作・表示を確かめ、媒体を output 直下に保存する。サーバーは finally で止め、対象 repo に撮影用の依存・設定・媒体を足さない。";
       const next = resumeWith(worktree, instruction, ...childFlags.flatMap(key => key in flags ? [key, flags[key]] : []));
       return { action: "resume", ok: true, worktree, capture_script: script, next };

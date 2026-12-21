@@ -188,6 +188,26 @@ Draft PR を作るときだけ、thkt/tack の最新 main を checkout し、Git
 
 ### 状態遷移の検証
 
+Node.js 26 と Bun を用意し、`bun install --frozen-lockfile` の後に `bun run check:tla` を実行する。CI の proofs ジョブでも同じ検査をする。TLA-ts は Node.js で実行し、Bun でモデルの判定と実装の戻り値を照合する。
+
+| モデル | 検査すること |
+| --- | --- |
+| [steps](proofs/tla/steps.tla.ts) | 1回の自動実行が20手を超えず、同じ操作を連続で呼ばない。 |
+| [resume](proofs/tla/resume.tla.ts) | 現在の tree が承認済みで、独立テストの合流と撮影がないときの完了・再試行・停止を128通りで調べる。 |
+| [holder](proofs/tla/holder.tla.ts) | PID 記録前の中断、PID の再利用、親の終了、子孫の残存、タイムアウトと別の実行の競合を調べる。 |
+| [commit](proofs/tla/commit.tla.ts) | フックがステージ内容を変えたときや、元の HEAD が変わったときに候補の commit を反映しない。 |
+| [delivery](proofs/tla/delivery.tla.ts) | 作成済み PR の応答喪失、取り込み先の変更、PR の終了、CI 後の push で二重作成や誤った成功報告をしない。 |
+| [review](proofs/tla/review.tla.ts) | Issue の内容が元に戻っても合意の世代を区別する。テストの欠落、未解決の指摘、古い撮影結果、合流記録の不備があると完了しない。 |
+| [session](proofs/tla/session.tla.ts) | 二つの worktree の再開記録と実装・独立レビューのセッションを区別する。 |
+| [usage](proofs/tla/usage.tla.ts) | 二つのセッションから届く累積出力を、重複や逆順でも一度だけ加算する。 |
+| [recovery](proofs/tla/recovery.tla.ts) | 撮影待ちや中断を挟んでも公開禁止・チェック必須の指定と、記録済みの再考回数を保持する。応答の記録前に中断した処理は再開できる。 |
+
+[照合スクリプト](proofs/verify-tla.ts) は手数、再開、合流、レビュー、撮影、再考、利用量の判定を TypeScript 実装と照合する。OS や Git の操作は有限個の状態に抽象化し、実際のプロセスと一時リポジトリを使う回帰テストで補う。タイムアウト時は `ps` で追える子孫を対象にする。PID の再利用を確認できない場合は実行中として扱う。
+
+Git フックは一時的な detached HEAD で実行する。検査済みの tree と一致する場合だけ、元の HEAD を指定して `git update-ref` する。PR の検査は、作成済みの open PR が次の一覧に現れることを前提にする。ready への切り替えと HEAD の照合は別操作なので、変更を検出するまで一時的に ready になることがある。同じ PR と確認できた場合は draft に戻し、復旧を確認できなければ停止して人に確認を求める。
+
+不変条件に違反すると、ログに初期状態からの操作と反例が出る。実装との照合に失敗した場合は、表示された入力で [判定規則](proofs/tla/rules.ts) と [実装](skills/implement/scripts/rounds.ts) を確認する。
+
 elan と Lean 4.36.0 があれば `bun run check:proofs` で証明と再検査の照合を実行できる。
 
 license は MIT である（[LICENSE](LICENSE)）。

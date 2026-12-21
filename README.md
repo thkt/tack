@@ -62,6 +62,28 @@ CLAUDE.md は [ルートの指示](AGENTS.md) にリンクし、そこから [�
 
 「注文 API の変更」のように役割を指定する。対象固有の指示と作業ディレクトリの規約も確認し、対象 repo で作業する。
 
+### 対象を配置して作業を始める
+
+tack 直下の `repos/` は Git 管理外で、各対象を独立した clone として置ける。既存の外部 checkout はそのまま使える。以下では注文 API の Issue 42 を扱う。URL と場所は実際の対象に置き換える。
+
+```sh
+tack="$PWD"
+git clone https://github.com/owner/orders.git repos/orders
+target="$tack/repos/orders"
+git -C "$target" rev-parse --show-toplevel
+git -C "$target" remote -v
+bun "$tack/skills/implement/scripts/launch.ts" start https://github.com/owner/orders/issues/42 --repo "$target"
+```
+
+1. 外部 checkout では clone を省き、`target` にそのルートを指定する。空の子で Git が親を返すと launch は停止する。番号だけで開始する場合は origin の案件になる。対象の取り違えを避けるには Issue URL を使う。
+2. 出力の `repository`、`base`、`worktree`、Issue 本文、検査方法を確認する。合意後は同じスクリプトに `next.args` を渡し、各段階の `next.instruction` に従う。必要な検査には合意時に `--require-check` を付ける。公開しない場合は開始時に `--no-publish` を付ける。
+3. 実装と独立検証は別の場所で行い、合流結果を対象の branch にコミットする。公開前にレビュー結果と PR 本文、対象の owner/repo、base、head を照合する。公開の許可がある場合だけ Draft 作成へ進む。
+4. 中断後は同じ start を再実行し、`existing` と `worktree` を確認する。状態だけを見るには `inspect.local` の引数を使う。新規作業は `repos/orders-worktrees/implement-42`、旧配置は `repos/orders/.claude/worktrees/implement-42`。両方が存在する場合、別 clone の作業や記録の不一致がある場合は停止する。元の clone で `git worktree list` と origin を確認する。既存作業は自動で移動・削除しない。新規作業の親ディレクトリが別の場所へのリンクなら、作成前に停止する。
+
+隔離検査の導入前に合格した記録は、同じ tree を再開したときに再検査する。以前の公開確認値を使わず、再開後に表示される引数を確認する。
+
+新配置だけでは tack の依存が親から見える。最終検査では対象の `check:feedback` が成功した後、同じ tree を一時コミットにして [隔離検証](#コミットを比較する) でも実行する。隔離側だけに `REIN_BASE=HEAD` と `REIN_FULL=1` を指定する。履歴のないコピーでも比較元を解決でき、差分の有無にかかわらず Rein の全 quality を実行する。開発側の比較元は変更しない。失敗した場合はコミットせず、`last_check.stage` が `isolated` なら `development` と `log_tail` で開発側の成功と隔離側の失敗を確認できる。依存の再取得や履歴を必要とする独自の検査は失敗することがある。lockfile や検査スクリプトがなく検査を省略した場合は、隔離検査済みとは扱わない。
+
 ### 既存設定の確認・移行・復元
 
 旧手順を使った場合は tack 直下で次を実行する。表示された同名スキルは二重登録の候補。一覧には同名の片方しか出ないことがある。新しいセッションで「sweep の手順だけを読み、実行せずに読み込んだ SKILL.md の絶対パスを示して」と依頼し、実際の読み取り履歴や Skill のベースディレクトリをこの clone と照合する。他の同名スキルも同様に確認する。通常ファイル内の追記や別名のリンクは個別に確認する。
@@ -113,7 +135,7 @@ Git と Bun を PATH に置き、対象 repo で同じ検査を版ごとに実�
 
 各回で指定コミットだけを取得し、submodule を初期化する。相対 URL の基準には元の origin を使い、未設定なら元の repo を使う。upstream だけを設定していても相対 URL の解決には使わない。コピーには比較元のブランチや履歴がないため、比較元を必要とする rein affected が実行できない場合がある。ルートの bun.lock なら Bun、package-lock.json なら npm で install script を無効にして依存を準備する。どちらもなければインストールを省く。Bun のキャッシュも実行ごとに分けるため、依存の再取得にネットワークが必要な場合がある。作業中の差分は含めない。信頼する版とコマンドに限って使う。外部への書き込みを制限する sandbox ではない。
 
-検査の終了コードを返し、失敗時と INT・TERM・HUP での中断時も今回のコピーとその中の変更を削除する。保存する差分やログはコピー外に出す。中断時は実行中のプロセスグループに同じシグナルを送り、先頭のコマンドが終了した後もグループの後処理を待つ。中断から 3 秒後に残るグループは強制終了する。別グループの子の停止は検査コマンドに委ねる。親が強制終了（KILL）された場合や電源断では後処理を実行できず、子やコピーが残り得る。書き込み権限のないディレクトリなどで削除に失敗するとエラーで終了する。
+検査の終了コードを返し、失敗時と INT・TERM・HUP での中断時も今回のコピーとその中の変更を削除する。保存する差分やログはコピー外に出す。中断時は実行中のプロセスグループに同じシグナルを送り、先頭のコマンドが終了した後もグループの後処理を待つ。中断から 3 秒後に残るグループは強制終了する。中断時に ps で追跡できた別グループの子孫にも同じシグナルを送る。取得できなかった子孫や、すでに親から切り離されたプロセスの停止は検査コマンドに委ねる。親が強制終了（KILL）された場合や電源断では後処理を実行できず、子やコピーが残り得る。書き込み権限のないディレクトリなどで削除に失敗するとエラーで終了する。
 
 ## 確かめた範囲
 
@@ -214,7 +236,7 @@ Node.js 26 と Bun を用意し、`bun install --frozen-lockfile` の後に `bun
 | モデル | 検査すること |
 | --- | --- |
 | [steps](proofs/tla/steps.tla.ts) | 1回の自動実行が20手を超えず、同じ操作を連続で呼ばない。 |
-| [resume](proofs/tla/resume.tla.ts) | 現在の tree が承認済みで、独立テストの合流と撮影がないときの完了・再試行・停止を128通りで調べる。 |
+| [resume](proofs/tla/resume.tla.ts) | 現在の tree が承認済みで、独立テストの合流と撮影がないときの完了・再試行・停止を、隔離検査の有無を含む256通りで調べる。 |
 | [holder](proofs/tla/holder.tla.ts) | PID 記録前の中断、PID の再利用、親の終了、子孫の残存、タイムアウトと別の実行の競合を調べる。 |
 | [commit](proofs/tla/commit.tla.ts) | フックがステージ内容を変えたときや、元の HEAD が変わったときに候補の commit を反映しない。 |
 | [delivery](proofs/tla/delivery.tla.ts) | 作成済み PR の応答喪失、取り込み先の変更、PR の終了、CI 後の push で二重作成や誤った成功報告をしない。 |

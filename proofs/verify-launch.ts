@@ -49,9 +49,10 @@ const table = (name: string, size: number) => {
 };
 
 if (enabled("verification")) {
-  assert.deepEqual(Array.from({ length: 16 }, (_, mask) => String(checks.passedCheckFor({
+  assert.deepEqual(Array.from({ length: 32 }, (_, mask) => String(checks.passedCheckFor({
+    isolated: !!(mask & 16),
     joined: !!(mask & 1), outcome: mask & 2 ? "passed" : "failed", exit_code: mask & 4 ? 0 : 1, tree: mask & 8 ? "current" : "other",
-  }, "current"))), table("projectCheck", 16));
+  }, "current"))), table("projectCheck", 32));
   const { joinedOutcome } = await import("../skills/implement/scripts/integration.ts");
   const joined = table("joined", 64);
   for (const [mask, expected] of joined.entries()) {
@@ -70,7 +71,7 @@ if (enabled("verification")) {
   assert.deepEqual(resolution, table("resolution", 16));
   const unexecuted = Array.from({ length: 16 }, (_, mask) => unexecutedDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)) ?? "ordinary");
   assert.deepEqual(unexecuted, table("unexecuted", 16));
-  console.log("verification: 16 handoff, 4 replies, 4 correction, 16 unexecuted, 16 resolution, 64 execution, 16 project check and 16 join decisions agree with Lean");
+  console.log("verification: 16 handoff, 4 replies, 4 correction, 16 unexecuted, 16 resolution, 64 execution, 32 project check and 16 join decisions agree with Lean");
 }
 
 const launch = { issue: 1, branch: "b", base: "base", base_branch: "main", repository: "a/b", issue_digest: "d" };
@@ -82,13 +83,13 @@ if (enabled("check")) {
     else assert.deepEqual(next, { kind: "call", action: "implement" });
     return next.kind === "stop";
   };
-  const rows = table("check", 108);
+  const rows = table("check", 216);
   const trees = ["", "a", "b"];
   for (const target of trees) for (const tree of trees) {
-    for (const outcome of ["passed", "failed", "unknown"]) for (const exit_code of [undefined, 0, 1, -1]) {
-      const last = { tree, outcome, exit_code };
+    for (const outcome of ["passed", "failed", "unknown"]) for (const exit_code of [undefined, 0, 1, -1]) for (const isolated of [false, true]) {
+      const last = { tree, outcome, exit_code, isolated };
       const expected = rows.shift();
-      for (const prior of [[], [{ tree: target, outcome: "passed", exit_code: 0 }], [{ outcome: "failed" }]]) {
+      for (const prior of [[], [{ tree: target, outcome: "passed", exit_code: 0, isolated: true }], [{ outcome: "failed" }]]) {
         const stored = { checks: [...prior, last] };
         const failure = checks.failedCheckOf(stored);
         const passed = checks.passedCheckFor(state.lastOf(stored, "checks"), target);
@@ -103,7 +104,7 @@ if (enabled("check")) {
   assert.equal(rows.length, 0);
   for (const value of [null, {}, "failed", [null], [{}], [{ outcome: 1 }]]) assert.ok(blocked(value, false, true));
   for (const value of [undefined, []]) assert.ok(!blocked(value, false, true));
-  console.log("check: 324 histories × 4 modes agree with Lean");
+  console.log("check: 648 histories × 4 modes agree with Lean");
 }
 const properties = ["convergence", "budget", "review", "session", "check", "usage", "capture"].filter(enabled);
 if (properties.length) {
@@ -271,7 +272,7 @@ if (enabled("resume") || enabled("capture")) {
   }
   for (mask = 0; mask < resume.length; mask++) {
     const implement = { session_id: "s", at: bit(1) ? "now" : undefined, issue_digest: bit(2) ? "d" : "old" };
-    const check = { timed_out: bit(15), outcome: bit(3) ? "failed" : "passed", action: bit(5) ? "continue" : "implement", tree: bit(13) ? "tree" : "old", exit_code: bit(3) ? 1 : 0 };
+    const check = { isolated: true, timed_out: bit(15), outcome: bit(3) ? "failed" : "passed", action: bit(5) ? "continue" : "implement", tree: bit(13) ? "tree" : "old", exit_code: bit(3) ? 1 : 0 };
     const key = "1-self-1";
     const reason = "unresolved";
     const judged = (round: number) => ({ previous: bit(8) && round ? [{ key, state: "open", reason }] : [] });

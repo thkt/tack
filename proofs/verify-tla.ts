@@ -51,21 +51,21 @@ for (const id of [undefined, "", "worker", "self", "independent"]) {
   assert.equal(separateReviewer(id, "worker", "self"), separate(!!id, id === "worker", id === "self"));
 }
 
-for (let mask = 0; mask < 128; mask++) {
+for (let mask = 0; mask < 256; mask++) {
   const bit = (n: number) => (mask & (1 << n)) !== 0;
-  const failed = bit(0), running = bit(1), retried = bit(2), required = bit(5), current = bit(6);
+  const failed = bit(0), running = bit(1), retried = bit(2), required = bit(5), current = bit(6), isolated = bit(7);
   command = bit(3);
   agreed = bit(4);
   const launch = { issue: 1, branch: "b", base: "base", base_branch: "main", repository: "a/b", issue_digest: "d", check_required: required };
   const stored = {
     implement: { session_id: "s", at: "now", issue_digest: "d" },
-    checks: [{ outcome: failed ? "failed" : "passed", action: retried ? "continue" : "implement", tree: current ? "tree" : "old", exit_code: failed ? 1 : 0 }],
+    checks: [{ isolated, outcome: failed ? "failed" : "passed", action: retried ? "continue" : "implement", tree: current ? "tree" : "old", exit_code: failed ? 1 : 0 }],
     reviews: [{ round: 1, self: { previous: [], session_id: "self" }, independent: { previous: [], session_id: "independent" }, required: [], verdict: "accepted", tree: "tree", issue_digest: "d" }],
   };
   const prepared = { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch, stored };
   const next = nextOf(".", prepared, running);
-  assert.equal(next.kind === "call" ? next.action : next.kind, decision(failed, running, retried, command, agreed, required, current),
-    JSON.stringify({ failed, running, retried, command, agreed, required, current }));
+  assert.equal(next.kind === "call" ? next.action : next.kind, decision(failed, running, retried, command, agreed, required, current, isolated),
+    JSON.stringify({ failed, running, retried, command, agreed, required, current, isolated }));
   if (next.kind === "done") {
     for (const id of ["s", "self"]) {
       stored.reviews[0].independent.session_id = id;
@@ -73,4 +73,4 @@ for (let mask = 0; mask < 128; mask++) {
     }
   }
 }
-console.log("nextOf agrees with the TLA-ts resume model (128 cases)");
+console.log("nextOf agrees with the TLA-ts resume model (256 cases)");

@@ -18,6 +18,7 @@ import { hold } from "../scripts/holders.ts";
 import { writeLaunch } from "../scripts/launch-state.ts";
 import {
   ISSUE,
+  checkedPackage, commitToBase, fakeClaude, SESSION_CHANGE, SESSION_REPLY,
   git,
   fixture,
   run,
@@ -120,11 +121,15 @@ test("inspect reads all rounds and both replies without changing the record", ()
 });
 
 test("inspect only accepts a check on the reviewed tree", () => {
-  const f = prepared();
+  const f = fixture();
+  commitToBase(f, { ...checkedPackage("echo checked"), ".gitignore": "node_modules\n" });
+  assert.equal(prepare(f).status, 0);
+  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
+  assert.equal(implementAt(f).status, 0);
   const initial = JSON.parse(launchFile(f));
-  const tree = "a".repeat(40);
+  const tree = git(worktreeOf(f), "rev-parse", "HEAD^{tree}");
   const installed = "b".repeat(40);
-  const check = { tree, outcome: "passed", exit_code: 0 };
+  const [check] = initial.checks;
   const capture = { tree, installed, outcome: "passed" };
   const inspect = (reviewed: string | null, checks: object[], captures: object[] = []) => {
     const reviews = [{ tree: reviewed, required: [], round: 1 }];
@@ -132,6 +137,7 @@ test("inspect only accepts a check on the reviewed tree", () => {
     return outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).review_check;
   };
   assert.equal(inspect(tree, [check]), "passed");
+  assert.equal(inspect(tree, [{ tree, outcome: "passed", exit_code: 0 }]), null);
   assert.equal(inspect(installed, [check], [capture]), null);
   assert.equal(inspect(installed, [check]), null);
   assert.equal(inspect(installed, [check], [{ ...capture, tree: installed }]), null);

@@ -4,9 +4,9 @@ export const stepStop = (count: number, repeated: boolean) =>
 
 // An accepted review on the current tree, without a joined test run or capture.
 export function decision(failed: boolean, running: boolean, retried: boolean, command: boolean,
-  agreed: boolean, required: boolean, current: boolean) {
+  agreed: boolean, required: boolean, current: boolean, isolated: boolean) {
   if (failed) return running && (retried || !command) ? "stop" : "continue";
-  return agreed && (!required || current) ? "done" : "stop";
+  return agreed && (!required || (current && isolated)) ? "done" : "stop";
 }
 
 export const canJoin = (fresh: boolean, covered: boolean, executed: boolean, passed: boolean, confirmed: boolean, defect: boolean) =>

@@ -261,12 +261,12 @@ test("session / the session state and resumable id agree for every combination o
 });
 
 test("check / only the last check can fail the turn or certify the requested tree", async () => {
-  const check = fc.record({ tree: fc.constantFrom("", "a", "b"), outcome: fc.constantFrom("passed", "failed"), exit_code: fc.constantFrom(0, 1, null) });
+  const check = fc.record({ isolated: fc.option(fc.boolean()), tree: fc.constantFrom("", "a", "b"), outcome: fc.constantFrom("passed", "failed"), exit_code: fc.constantFrom(0, 1, null) });
   await fc.assert(fc.property(fc.array(fc.option(check)), checks => {
     const last = checks.at(-1);
     assert.equal(failedCheckOf({ checks }), last?.outcome === "failed" ? last : null);
     for (const tree of ["", "a", "b"]) {
-      const certified = last?.outcome === "passed" && last.exit_code === 0 && tree !== "" && last.tree === tree;
+      const certified = last?.outcome === "passed" && last.exit_code === 0 && last.isolated === true && tree !== "" && last.tree === tree;
       assert.equal(passedCheckFor(lastOf({ checks }, "checks"), tree), certified);
     }
   }), { seed: 145, numRuns: 1000 });

@@ -12,7 +12,7 @@ export interface CommandResult {
   stdout: string;
 }
 
-const runningGroups = new Set<number>();
+const runningGroups = new Map<number, () => Promise<void> | void>();
 
 export const endGroup = (pid: number, name: NodeJS.Signals) => {
   if (!Number.isSafeInteger(pid) || pid <= 1) return;
@@ -61,7 +61,7 @@ export const gatedCommand = (file: string, args: string[]) =>
 
 export const runInGroup = (
   [file, ...args]: string[], cwd: string, timeoutMs: number,
-  { env, tail, keepStdout }: { env?: NodeJS.ProcessEnv; tail?: number; keepStdout?: boolean } = {},
+  { env, tail, keepStdout, supervisor = false }: { supervisor?: boolean; env?: NodeJS.ProcessEnv; tail?: number; keepStdout?: boolean } = {},
 ): Promise<CommandResult | { error: string }> =>
   new Promise((done) => {
     const child = spawn(holding ? "/bin/sh" : file, holding ? gatedCommand(file, args) : args,
@@ -89,23 +89,37 @@ export const runInGroup = (
       endGroup(pid, "SIGKILL");
       return done({ error: String(error) });
     }
-    runningGroups.add(pid);
+    let interrupted = false;
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
       if (!runningGroups.delete(pid)) return;
       clearTimeout(timer);
       child.stdout.destroy();
       child.stderr.destroy();
       holding?.ended();
-      done({ code, signal, timedOut, output, stdout });
+      if (!interrupted) done({ code, signal, timedOut, output, stdout });
+    };
+    const terminate = () => {
+      clearTimeout(timer);
+      if (supervisor) endGroup(pid, "SIGTERM");
+      else endSessions([pid], "SIGKILL");
+      timer = setTimeout(() => {
+        if (supervisor) endSessions([pid], "SIGKILL");
+        else endGroup(pid, "SIGKILL");
+        timer = setTimeout(() => finish(null, null), KILL_DELAY_MS);
+      }, supervisor ? 5_000 : KILL_DELAY_MS);
     };
     let timer = setTimeout(() => {
       timedOut = true;
-      endSessions([pid], "SIGKILL");
-      timer = setTimeout(() => {
-        endGroup(pid, "SIGKILL");
-        timer = setTimeout(() => finish(null, null), KILL_DELAY_MS);
-      }, KILL_DELAY_MS);
+      terminate();
     }, timeoutMs);
+    runningGroups.set(pid, () => {
+      if (!supervisor) return endSessions([pid], "SIGKILL");
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      interrupted = true;
+      const stopped = new Promise<void>(resolve => child.once("exit", () => resolve()));
+      terminate();
+      return stopped;
+    });
     child.once("exit", (code, signal) => {
       if (!runningGroups.has(pid)) return;
       clearTimeout(timer);
@@ -117,6 +131,4 @@ export const runInGroup = (
 
 export const logTailOf = (text: string): string => text.replace(/\n+$/, "").split("\n").slice(-80).join("\n").slice(-6000);
 
-export const endCommands = () => {
-  if (runningGroups.size) endSessions(runningGroups, "SIGKILL");
-};
+export const endCommands = () => Promise.all(Array.from(runningGroups.values(), stop => Promise.resolve(stop())));

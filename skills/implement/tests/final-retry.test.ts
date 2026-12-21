@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { assertStopped, assertSucceeded, fakeGh, IMPLEMENTED, ISSUE_REPLY, git, launchRecord, run, useLaunchFixture } from "./_launch-fixture.ts";
+import { checkedPackage, assertStopped, assertSucceeded, fakeGh, IMPLEMENTED, ISSUE_REPLY, git, launchRecord, run, useLaunchFixture } from "./_launch-fixture.ts";
 import { setup } from "./_verification.ts";
 
 useLaunchFixture();
@@ -17,7 +17,7 @@ const timeout = (output = "") => {
     ...(output.startsWith("rein") && {
       ".gitignore": "node_modules\n.rein-records/\n",
       ".rein.json": JSON.stringify({ runner: "bun", testGlobs: ["*.test.ts"] }),
-      "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": `"${rein}" affected --base HEAD` } }),
+      ...checkedPackage(`"${rein}" affected --base HEAD`),
       "implementation.test.ts": 'import {test,expect} from "bun:test"; test("below",()=>{if(process.env.SLOW) Bun.sleepSync(20000); expect(9).toBeLessThan(10)});',
     }),
     "tsconfig.json": JSON.stringify({ compilerOptions: { noEmit: true }, files: ["value.ts"] }),
@@ -30,6 +30,7 @@ const timeout = (output = "") => {
   }
   const bun = join(f.bin, "bun");
   writeFileSync(bun, readFileSync(bun, "utf8").replace("exec ", `if [ "$1" = run ] && [ "$2" = check:feedback ]; then
+  case "$PWD" in */tack-verify-*/repo) exec "$NODE" "$@";; esac
   echo final >> "$LOGS/starts"
   result=$(cat "$LOGS/outcome")
   if [ "${output}" = rein-extra ] && [ "$result" = pass ]; then

@@ -6,6 +6,7 @@ import { assessments, rechecked } from "./_verification.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
+  checkedPackage,
   editId,
   assertStopped, assertSucceeded, commitToBase, moveBaseToParent, CLEAN_REVIEWS, fakeGh, fakeRounds, fixture, git, IMPLEMENTED,
   ISSUE_REPLY, launchRecord, roundCalls, run, sampleTest, useLaunchFixture, worktreeOf,
@@ -153,8 +154,7 @@ for (const correct of [true, false]) {
     fakeGh(f, { ...ISSUE_REPLY, body });
     commitToBase(f, {
       "settling.ts": 'export const stops = (rounds: string[]) => rounds.filter(r => r === "fails").length >= 3;\n',
-      "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": "bun test" } }),
-      "bun.lock": '{"lockfileVersion":1,"workspaces":{"":{"name":"example"}},"packages":{}}',
+      ...checkedPackage("bun test"),
     });
     writeFileSync(join(f.bin, "bun"), `#!/bin/sh
 [ "$1" = install ] && exit 0
@@ -310,8 +310,7 @@ const roundsFixture = () => {
   fakeGh(f, { ...ISSUE_REPLY, body: roundsBody });
   commitToBase(f, {
     "settling.ts": stopCode,
-    "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": "bun test" } }),
-    "bun.lock": '{"lockfileVersion":1,"workspaces":{"":{"name":"example"}},"packages":{}}',
+    ...checkedPackage("bun test"),
   });
   writeFileSync(join(f.bin, "bun"), '#!/bin/sh\n[ "$1" = install ] && exit 0\nexec "' + process.execPath + '" "$@"\n', { mode: 0o755 });
   return f;

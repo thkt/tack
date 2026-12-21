@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { investigationMarker } from "../../_lib/issue.ts";
-import { type PlannedFixture, plannedFixture, replayFixture, replayStart, reused, editId, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, IMPLEMENTED, ISSUE_REPLY, rewriteLaunch, roundCalls, run, type Script, worktreeOf } from "./_launch-fixture.ts";
+import { checkedPackage, type PlannedFixture, plannedFixture, replayFixture, replayStart, reused, editId, assertStopped, assertSucceeded, CLEAN_REVIEWS, commitToBase, fakeGh, fakeRounds, fixture, IMPLEMENTED, ISSUE_REPLY, rewriteLaunch, roundCalls, run, type Script, worktreeOf } from "./_launch-fixture.ts";
 
 const checkedFixture = reused("verification-with-check", () => {
   const f = fixture();
@@ -11,8 +11,7 @@ const checkedFixture = reused("verification-with-check", () => {
 exec '${process.execPath}' "$@"
 `, { mode: 0o755 });
   commitToBase(f, {
-    "package.json": JSON.stringify({ name: "example", scripts: { "check:feedback": "bun test" } }),
-    "bun.lock": '{"lockfileVersion":1,"workspaces":{"":{"name":"example"}},"packages":{}}',
+    ...checkedPackage("bun test"),
     "value.ts": "export const allowed = (n:number) => n < 10;",
     "implementation.test.ts": 'import {test,expect} from "bun:test"; import {allowed} from "./value"; test("below",()=>expect(allowed(9)).toBe(true));',
   });

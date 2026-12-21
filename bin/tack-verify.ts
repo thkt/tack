@@ -8,7 +8,7 @@ import { delimiter, dirname, join, relative, resolve as absolute, sep } from "no
 import { setTimeout as delay } from "node:timers/promises";
 import { runnerOf } from "../skills/_lib/repository.ts";
 import { createTempDir, removeTempDir } from "../skills/_lib/sweep-temp-dirs.ts";
-import { endGroup } from "../skills/implement/scripts/command-group.ts";
+import { endGroup, sessionGroups } from "../skills/implement/scripts/command-group.ts";
 
 function sourceOrigin(root: string) {
   const result = spawnSync("git", ["config", "--get", "remote.origin.url"], { cwd: root, encoding: "utf8" });
@@ -60,17 +60,21 @@ async function verify(ref: string, command: string[]) {
 
   let interrupted = 0;
   let active: number | undefined;
+  let groups = new Set<number>();
   let escalation: ReturnType<typeof setTimeout> | undefined;
   const stop = (signal: NodeJS.Signals) => {
     if (interrupted) return;
     interrupted = signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143;
     const pid = active;
     if (!pid) return;
-    endGroup(pid, signal);
+    const started = performance.now();
+    const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8", timeout: 500, killSignal: "SIGKILL" });
+    groups = sessionGroups(ps.status === 0 ? ps.stdout : "", [pid], process.pid);
+    for (const group of groups) endGroup(group, signal);
     escalation = setTimeout(() => {
       escalation = undefined;
-      endGroup(pid, "SIGKILL");
-    }, 3000);
+      for (const group of groups) endGroup(group, "SIGKILL");
+    }, Math.max(0, 3000 - (performance.now() - started)));
   };
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   const run = async ([file, ...args]: string[], output: "prepare" | "quiet" | "command" = "prepare") => {
@@ -85,7 +89,10 @@ async function verify(ref: string, command: string[]) {
       return interrupted || (code ?? 1);
     } finally {
       if (active && !interrupted) endGroup(active, "SIGKILL");
-      while (active && escalation && groupExists(active)) await delay(20);
+      while (escalation && groups.size) {
+        for (const group of groups) if (!groupExists(group)) groups.delete(group);
+        if (groups.size) await delay(20);
+      }
       clearTimeout(escalation);
       active = undefined;
     }

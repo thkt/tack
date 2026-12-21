@@ -148,7 +148,7 @@ test("required check belongs to the reviewed tree and cannot be bypassed by call
   check("b".repeat(40));
   assertStopped(writeBody(f), "check-unverified");
   check(git(worktree, "rev-parse", "HEAD^{tree}"));
-  assert.equal(writeBody(f).status, 0);
+  assertStopped(writeBody(f), "check-unverified");
 });
 
 test("agree rechecks a recorded PR on resume and leaves ready reversal to a human", () => {

@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 // @ts-expect-error
 // oxlint-disable-next-line no-restricted-imports
 import { mock } from "bun:test";
+import { canJoin, canReuse } from "./tla/rules.ts";
 import * as fc from "fast-check";
 import { hold } from "../skills/implement/scripts/holders.ts";
 import * as gate from "../skills/_lib/gate_record.ts";
@@ -52,7 +53,13 @@ if (enabled("verification")) {
     joined: !!(mask & 1), outcome: mask & 2 ? "passed" : "failed", exit_code: mask & 4 ? 0 : 1, tree: mask & 8 ? "current" : "other",
   }, "current"))), table("projectCheck", 16));
   const { joinedOutcome } = await import("../skills/implement/scripts/integration.ts");
-  assert.deepEqual(Array.from({ length: 64 }, (_, mask) => joinedOutcome(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8), !!(mask & 16), !!(mask & 32))), table("joined", 64));
+  const joined = table("joined", 64);
+  for (const [mask, expected] of joined.entries()) {
+    const inputs = [!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8), !!(mask & 16), !!(mask & 32)] as const;
+    const outcome = joinedOutcome(...inputs);
+    assert.equal(outcome, expected, `joined mask=${mask}`);
+    assert.equal(outcome === "review", canJoin(...inputs), `TLA-ts joined mask=${mask}`);
+  }
   const { missingReply, matchingWork, correctionDecision, joinDecision, unexecutedDecision, verificationDecision } = await import("../skills/implement/scripts/verification.ts");
   assert.deepEqual(Array.from({ length: 4 }, (_, mask) => missingReply(!!(mask & 1), !!(mask & 2)) ?? "received"), table("missingReply", 4));
   assert.deepEqual(Array.from({ length: 4 }, (_, mask) => correctionDecision(!!(mask & 1), !!(mask & 2))), table("correction", 4));
@@ -157,7 +164,11 @@ try {
       };
       const stored = { captures: bit(1) ? [shot] : [] };
       const plan = capture.captureStateOf({ gate: { root: dir, dir }, launchPath: "", launch: { ...launch, capture_required: bit(0) }, stored }, "tree");
-      assert.equal(String(plan.decision === "reused"), reuse[mask], `reuse mask=${mask}`);
+      const reused = plan.decision === "reused";
+      assert.equal(String(reused), reuse[mask], `reuse mask=${mask}`);
+      if (bit(0) && bit(1) && bit(5) && bit(6) && bit(7)) {
+        assert.equal(reused, canReuse(bit(2), bit(3), bit(4), bit(8)), `TLA-ts reuse mask=${mask}`);
+      }
     }
     console.log(`captureStateOf: ${reuse.length} reuse decisions agree with Lean`);
   }

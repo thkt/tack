@@ -188,7 +188,7 @@ Draft PR を作るときだけ、thkt/tack の最新 main を checkout し、Git
 
 ### 状態遷移の検証
 
-Node.js 26 と Bun を用意し、`bun install --frozen-lockfile` の後に `bun run check:tla` を実行する。CI の proofs ジョブでも同じ検査をする。TLA-ts は Node.js で実行し、Bun でモデルの判定と実装の戻り値を照合する。
+Node.js 26 と Bun を用意し、`bun install --frozen-lockfile` の後に `bun run check:tla` を実行する。TLA-ts は Node.js で実行し、Bun でモデルの判定と実装の戻り値を照合する。
 
 | モデル | 検査すること |
 | --- | --- |
@@ -202,7 +202,13 @@ Node.js 26 と Bun を用意し、`bun install --frozen-lockfile` の後に `bun
 | [usage](proofs/tla/usage.tla.ts) | 二つのセッションから届く累積出力を、重複や逆順でも一度だけ加算する。 |
 | [recovery](proofs/tla/recovery.tla.ts) | 撮影待ちや中断を挟んでも公開禁止・チェック必須の指定と、記録済みの再考回数を保持する。応答の記録前に中断した処理は再開できる。 |
 
-[照合スクリプト](proofs/verify-tla.ts) は手数、再開、合流、レビュー、撮影、再考、利用量の判定を TypeScript 実装と照合する。OS や Git の操作は有限個の状態に抽象化し、実際のプロセスと一時リポジトリを使う回帰テストで補う。タイムアウト時は `ps` で追える子孫を対象にする。PID の再利用を確認できない場合は実行中として扱う。
+検証の分担は次のとおり。
+
+- `bun run check:tla` は上の9モデルで操作の順序を探索する。[照合スクリプト](proofs/verify-tla.ts) はセッション ID を含む再開判定、独立レビューの担当、複数セッションの利用量を実装と照合する。
+- `bun run check:proofs` は Lean の証明と判定表を検査する。[照合スクリプト](proofs/verify-launch.ts) と[不変条件テスト](skills/implement/tests/launch-invariants.test.ts) は、合流・撮影結果の再利用・レビュー・手数制限について、実装を各入力で一度だけ呼び、Lean の期待値と TLA-ts の判定規則の両方に照らす。再考済みなら再考を指示しないことは Lean の証明と全16通りの判定で確認する。
+- 両方を変更したときや [共通の判定規則](proofs/tla/rules.ts) を変えたときは両コマンドを実行する。CI の proofs ジョブでも両方を実行する。
+
+OS や Git の操作は有限個の状態に抽象化し、実際のプロセスと一時リポジトリを使う回帰テストで補う。タイムアウト時は `ps` で追える子孫を対象にする。PID の再利用を確認できない場合は実行中として扱う。
 
 Git フックは一時的な detached HEAD で実行する。検査済みの tree と一致する場合だけ、元の HEAD を指定して `git update-ref` する。PR の検査は、作成済みの open PR が次の一覧に現れることを前提にする。ready への切り替えと HEAD の照合は別操作なので、変更を検出するまで一時的に ready になることがある。同じ PR と確認できた場合は draft に戻し、復旧を確認できなければ停止して人に確認を求める。
 

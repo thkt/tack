@@ -32,9 +32,18 @@ function fixture(run: (repo: string, app: string, calls: () => string[]) => void
   });
 }
 
+function registered(host: string): string {
+  const config = JSON.parse(execFileSync(process.execPath, [join(home, "hooks/rein.ts"), host], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+  }));
+  return (config.hooks ?? config["tack-rein"]).PreToolUse[0].hooks[0].command;
+}
+
+const handler = registered("claude");
+
 function hook(cwd: string, command: string, event = "PreToolUse") {
   const input = JSON.stringify({ cwd, session_id: String(process.pid), tool_use_id: "call", hook_event_name: event, tool_input: { command } });
-  return execFileSync(cli, ["--hook"], { cwd, input, encoding: "utf8" });
+  return execFileSync("/bin/sh", ["-c", handler], { cwd, input, encoding: "utf8" });
 }
 
 const direct = "git -C repos/app commit -m probe";
@@ -143,7 +152,10 @@ for (const host of ["claude", "codex", "agy"]) {
       assert.equal(readFileSync(settings, "utf8"), original);
       if (host === "claude") {
         assert.match(result.stderr, /重複候補/);
-        assert.doesNotMatch(readFileSync(join(home, "global/settings.json"), "utf8"), /rein@rein/);
+        const global = JSON.parse(readFileSync(join(home, "global/settings.json"), "utf8"));
+        assert.equal(global.enabledPlugins["setup-rein@rein"], true);
+        assert.equal(global.extraKnownMarketplaces.rein.source.repo, "thkt/rein");
+        assert.deepEqual(JSON.parse(result.stdout).enabledPlugins, { "setup-rein@rein": false, "rein@rein": false });
       }
       const config = JSON.parse(result.stdout);
       const hooks = host === "agy" ? config["tack-rein"] : config.hooks;
@@ -153,7 +165,8 @@ for (const host of ["claude", "codex", "agy"]) {
       for (const event of events) {
         const [group] = hooks[event];
         assert.equal(group.matcher, host === "agy" ? "run_command" : "Bash");
-        assert.equal(group.hooks[0].command, `'${cli}' --hook || exit 2`);
+        assert.ok(group.hooks[0].command.includes(home));
+        assert.ok(group.hooks[0].command.includes("--hook"));
       }
     });
   });
@@ -168,5 +181,52 @@ test("agy run_command uses the child check and returns a native denial", () => {
     const result = JSON.parse(execFileSync(cli, ["--hook"], { cwd: repo, input, encoding: "utf8" }));
     assert.equal(result.decision, "deny");
     assert.deepEqual(calls(), [app]);
+  });
+});
+
+test("registration allows recovery but refuses commits when the checkout cannot check them", { timeout: 30000 }, () => {
+  withTempRepo(repo => {
+    const commandLine = registered("codex").replaceAll(home, repo);
+    const run = (command: string, PATH = process.env.PATH) => spawnSync("/bin/sh", ["-c", commandLine], {
+      cwd: repo, env: { ...process.env, PATH }, encoding: "utf8",
+      input: JSON.stringify({ cwd: repo, hook_event_name: "PreToolUse", tool_input: { command } }),
+    });
+    const check = (PATH = process.env.PATH) => {
+      for (const command of ["ls", "git -C rein status", "git submodule update --init -- rein"]) {
+        const result = run(command, PATH);
+        assert.equal(result.status, 0, result.stderr);
+        assert.doesNotMatch(result.stdout, /"deny"/);
+      }
+      for (const command of [direct, "ls && git commit -m probe"]) {
+        const result = run(command, PATH);
+        assert.equal(result.status, 2, result.stderr);
+      }
+    };
+    mkdirSync(join(repo, "bin"));
+    const entry = join(repo, "bin/rein");
+    writeFileSync(entry, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    check();
+    const input = JSON.stringify({ hookEventName: "PreToolUse", toolCall: { args: { CommandLine: direct } } });
+    const agy = execFileSync("/bin/sh", ["-c", registered("agy").replaceAll(home, repo)], { input, encoding: "utf8" });
+    assert.equal(JSON.parse(agy).decision, "deny");
+    copyFileSync(cli, entry);
+    symlinkSync(join(home, "hooks"), join(repo, "hooks"));
+    check();
+    const rein = join(repo, "rein");
+    git(repo, "init", "-q", "--separate-git-dir", join(repo, ".git/module"), "rein");
+    mkdirSync(join(rein, "bin"));
+    mkdirSync(join(rein, "src"));
+    writeFileSync(join(rein, "bin/rein"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    for (const file of ["index.ts", "commit-hook.ts"]) writeFileSync(join(rein, "src", file), "");
+    git(rein, "add", ".");
+    git(rein, "commit", "-qm", "base");
+    git(repo, "update-index", "--add", "--cacheinfo", "160000," + "1".repeat(40) + ",rein");
+    check();
+    git(repo, "update-index", "--add", "--cacheinfo", "160000," + git(rein, "rev-parse", "HEAD") + ",rein");
+    assert.equal(run(direct).status, 0);
+    writeFileSync(join(repo, "bin/bun"), "#!/bin/sh\necho old\n", { mode: 0o755 });
+    check(join(repo, "bin") + ":" + process.env.PATH);
+    writeFileSync(join(rein, "untracked"), "");
+    check();
   });
 });

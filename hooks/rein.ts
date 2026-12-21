@@ -19,15 +19,19 @@ const files = {
   agy: [join(user, ".gemini/config/hooks.json"), join(home, ".agents/hooks.json")],
 };
 for (const file of files[host]) {
-  if (existsSync(file) && /rein@rein|commit-hook\.ts|bin\/rein.*--hook|check:feedback/.test(readFileSync(file, "utf8"))) {
+  if (existsSync(file) && /rein@rein|commit-hook\.ts|bin\/rein.*--hook|tack-rein|check:feedback/.test(readFileSync(file, "utf8"))) {
     console.error(`重複候補: ${file} のプラグイン・hook を確認してください`);
   }
 }
 
-const command = `'${cli.replaceAll("'", "'\\''")}' --hook || exit 2`;
+const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+const node = execFileSync("node", ["-p", "process.execPath"], { encoding: "utf8" }).trimEnd();
+const dispatch = readFileSync(join(import.meta.dirname, "dispatch.cjs"), "utf8");
+const command = `${quote(node)} -e ${quote(dispatch)} ${quote(home)} || exit 2`;
 const events = ["PreToolUse", "PostToolUse"];
 if (host === "claude") events.push("PostToolUseFailure");
 const handler = { type: "command", command, timeout: 600, onFailure: host === "agy" ? undefined : "block" };
 const matcher = host === "agy" ? "run_command" : "Bash";
 const hooks = Object.fromEntries(events.map(event => [event, [{ matcher, hooks: [handler] }]]));
-console.log(JSON.stringify(host === "agy" ? { "tack-rein": hooks } : { hooks }, null, 2));
+const enabledPlugins = host === "claude" ? { "setup-rein@rein": false, "rein@rein": false } : undefined;
+console.log(JSON.stringify(host === "agy" ? { "tack-rein": hooks } : { hooks, enabledPlugins }, null, 2));

@@ -92,6 +92,17 @@
       }
     ]
   },
+  "enabledPlugins": {
+    "setup-rein@rein": true
+  },
+  "extraKnownMarketplaces": {
+    "rein": {
+      "source": {
+        "source": "github",
+        "repo": "thkt/rein"
+      }
+    }
+  },
   "outputStyle": "Concise",
   "language": "japanese",
   "sandbox": {

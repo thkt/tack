@@ -183,10 +183,12 @@ bun "$PWD/hooks/rein.ts" agy > "${backup:?}/agy.json"
 | Codex | codex.json → .codex/hooks.json | プロジェクトを信頼し、`/hooks` か Review hooks で Bash の PreToolUse と PostToolUse の内容を確認して個別に承認する。両方が Active になるまで未確認 |
 | agy | agy.json → .agents/hooks.json | プロジェクトのカスタマイズを許可し、run_command の前後で tack-rein を確認する。1.6.1 でログイン要求まで確認。プロジェクト設定の読み込み・承認・実行は未確認 |
 
-1. 重複候補の表示に加え、Claude Code の `/plugin`、Codex の `/hooks`、`agy plugin list` とユーザー・プロジェクト双方の設定で `setup-rein@rein`、`rein@rein`、旧 commit-hook.ts、手動の check:feedback を探す。候補検出は設定内の文字列照合で、無効な設定も含み、別名や管理設定は漏れ得る。候補があれば有効状態と設定元を記録し、設定ファイルを上の退避先に別名でコピーしてから旧登録だけを無効にする。他の repo にも必要な場合はユーザー設定を維持し、重複するホストには追加しない。
-2. 候補の絶対パスと `--hook` を確認する。新規なら例として `mkdir -p .codex && cp -n "$backup/codex.json" .codex/hooks.json`。既存ファイルは先に別名で退避し、該当イベントの配列に候補の項目だけを足す。agy は tack-rein キーを追加する。リンクの場合はリンク先を確認するまで書き込まない。clone を移動したら再生成・再承認する。
-3. 登録・承認後、使い捨ての Home と子の両方に変更を置き、子の check:feedback だけが作業場所を記録して失敗する状態で、agent に `git -C repos/app commit -m probe` を単独で実行させる。子だけが1回記録され、子の HEAD が動かないことを確認する。成功に戻して同じ内容の事後検査が増えないことも確認する。承認前、対象不明、実行記録なしは通過扱いにせず、対象で `bun run check:feedback`（npm の場合は `npm run check:feedback`）を直接実行する。agy は異常終了・時間切れでも止まらない場合がある。
-4. 復元時はホストを終了し、登録後の変更を比較する。新規ファイルは候補と一致する場合だけ別名で退避する。既存ファイルは追加分だけを除き、他の変更がなければ退避した原本に戻す。旧プラグインの有効状態を記録どおりに戻し、再起動して実行先・回数を再確認する。
+1. 重複候補の表示に加え、Claude Code の `/plugin`、Codex の `/hooks`、`agy plugin list` とユーザー・プロジェクト双方の設定で `setup-rein@rein`、`rein@rein`、旧 commit-hook.ts、手動の check:feedback を探す。候補検出は設定内の文字列照合で、無効な設定も含み、別名や管理設定は漏れ得る。候補があれば有効状態と設定元を記録し、プロジェクト設定を上の退避先に別名でコピーする。ユーザー設定と marketplace は変更しない。Home だけで旧登録を無効にできない場合は重複するホストには追加しない。
+2. 候補に埋め込まれた Node.js・Home の絶対パス、判定処理と `--hook` を確認する。新規なら例として `mkdir -p .codex && cp -n "$backup/codex.json" .codex/hooks.json`。既存ファイルは先に別名で退避し、該当イベントの配列に候補の項目だけを足す。旧版の `bin/rein ... --hook || exit 2` の登録があれば置き換える。Claude Code は候補の `enabledPlugins` 内の `setup-rein@rein` と `rein@rein` の false も .claude/settings.local.json に反映する。他のキーは残す。agy は tack-rein キーを追加する。リンクの場合はリンク先を確認するまで書き込まない。clone を移動したり Node.js の実行先が変わったら再生成・再承認する。
+3. Claude Code では Home と別 repo で `claude plugin list --json` を比較し、既存の Rein プラグインが Home だけで無効であることを確認する。登録・承認後、使い捨ての Home と子の両方に変更を置き、子の check:feedback だけが作業場所を記録して失敗する状態で、agent に `git -C repos/app commit -m probe` を単独で実行させる。子だけが1回記録され、子の HEAD が動かないことを確認する。成功に戻して同じ内容の事後検査が増えないことも確認する。承認前、対象不明、実行記録なしは通過扱いにせず、対象で `bun run check:feedback`（npm の場合は `npm run check:feedback`）を直接実行する。agy は異常終了・時間切れでも止まらない場合がある。
+4. 復元時はホストを終了し、登録後の変更を比較する。新規ファイルは候補と一致する場合だけ別名で退避する。既存ファイルは追加分だけを除き、他の変更がなければ退避した原本に戻す。Claude Code のローカル上書きも元の値に戻す。再起動し、旧プラグインの有効状態・実行先・回数を再確認する。
+
+登録コマンドは Node.js で入力を読み、固定版の検査を呼ぶ。初期化前、版違い、rein 内の未追跡ファイル、Bun 不足、hook 非対応の旧ブランチでは、`ls`、`git -C rein status`、`git submodule update --init -- rein` などの復旧操作を通す。git と commit を含む事前コマンドは安全側に倒して拒否し、事後には検査できない旨を通知する。スクリプト内部の commit は判別できないため復旧まで実行せず、既に commit した場合は対象で手動検査する。登録した Node.js 自体を起動できなければ通常の端末でローカル設定を退避して再生成する。
 
 macOS の Claude Code 2.1.353 と codex-cli 0.179.0 で、上の子だけの拒否、成功時の1回の検査、間接 commit 後の失敗通知を確認した。Codex ではプロジェクトを信頼した直後は前後とも未承認だった。Claude Code は cd 後の cwd を返すため、cd を含むコマンドでは開始位置を session と tool_use_id ごとに tack の Git ディレクトリに記録し、事後に読み取って消す。中断すると記録が残る場合がある。
 

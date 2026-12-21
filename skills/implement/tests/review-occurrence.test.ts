@@ -1,4 +1,9 @@
-import { required, assessment as assessReport, failed, finding } from "./_evidence.ts";
+import {
+  required,
+  assessment as assessReport,
+  failed,
+  finding,
+} from "./_evidence.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { commitFile, fixture, useLaunchFixture } from "./_launch-fixture.ts";
@@ -14,9 +19,19 @@ test("a fenced example, dead code and an unrelated table do not establish an exe
   };
   for (const [occurrence, content] of Object.entries(sources)) {
     commitFile(repo, occurrence, content);
-    const item = { ...finding, quote: "read => 2", condition: "read(-1)", evidence: { ...finding.evidence, occurrence },
-      proof: { ...finding.proof, content: "expect(read(-1)).toBe(2)" } };
-    const result = assessReport(item, { treatment: "quoted", quote_valid: true, current: failed, base: failed });
+    const item = {
+      ...finding,
+      quote: "read => 2",
+      condition: "read(-1)",
+      evidence: { ...finding.evidence, occurrence },
+      proof: { ...finding.proof, content: "expect(read(-1)).toBe(2)" },
+    };
+    const result = assessReport(item, {
+      treatment: "quoted",
+      quote_valid: true,
+      current: failed,
+      base: failed,
+    });
     assert.equal(result.priority, "pending", occurrence);
   }
 });
@@ -24,9 +39,18 @@ test("a fenced example, dead code and an unrelated table do not establish an exe
 test("the designated function and version determine whether the source supports this input", () => {
   const { repo } = fixture();
   const occurrence = "calls.tsv";
-  const item = { ...finding, quote: "read => 2", evidence: { ...finding.evidence, occurrence } };
-  const assess = (designation: string, confirmed = false) => assessReport(item,
-    { treatment: "quoted", quote_valid: true, current: failed, base: failed }, confirmed ? required : {}, [designation + ": " + occurrence]).priority;
+  const item = {
+    ...finding,
+    quote: "read => 2",
+    evidence: { ...finding.evidence, occurrence },
+  };
+  const assess = (designation: string, confirmed = false) =>
+    assessReport(
+      item,
+      { treatment: "quoted", quote_valid: true, current: failed, base: failed },
+      confirmed ? required : {},
+      [designation + ": " + occurrence],
+    ).priority;
   commitFile(repo, occurrence, "read(null) => 2");
   commitFile(repo, occurrence, "read(null)\t0");
   assert.equal(assess("read contract", true), "required");

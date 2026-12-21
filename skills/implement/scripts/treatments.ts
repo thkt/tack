@@ -2,10 +2,27 @@
 import { quoteValidIn } from "../../_lib/issue.ts";
 import { objectOf } from "./launch-state.ts";
 import { PROOF_KINDS } from "./prompts.ts";
-import { introducedMatches, isProofPath, type Judgment, type Match, type Proof, runProof } from "./proof.ts";
+import {
+  introducedMatches,
+  isProofPath,
+  type Judgment,
+  type Match,
+  type Proof,
+  runProof,
+} from "./proof.ts";
 import { type Found, splitByScope } from "./scope.ts";
 
-type Treatment = "quoted" | "proven" | "unproven" | "not-shown" | "current-unrunnable" | "base-unrunnable" | "fails-on-both" | "out-of-scope" | "in-scope" | "scope-unrunnable";
+type Treatment =
+  | "quoted"
+  | "proven"
+  | "unproven"
+  | "not-shown"
+  | "current-unrunnable"
+  | "base-unrunnable"
+  | "fails-on-both"
+  | "out-of-scope"
+  | "in-scope"
+  | "scope-unrunnable";
 
 type Basis = Extract<Treatment, "quoted" | "proven" | "in-scope">;
 
@@ -17,7 +34,12 @@ export interface ProofField {
 }
 
 export interface Finding {
-  evidence?: { occurrence: string; expected: string; observed: string; impact: string };
+  evidence?: {
+    occurrence: string;
+    expected: string;
+    observed: string;
+    impact: string;
+  };
   quote: string;
   proof: ProofField;
   location: string;
@@ -47,16 +69,42 @@ const shapedFinding = (value: unknown): Finding | null => {
   if (finding === null || proof === null) return null;
   if (finding.evidence !== undefined) {
     const evidence = objectOf(finding.evidence);
-    if (!evidence || ![evidence.occurrence, evidence.expected, evidence.observed, evidence.impact].every(isText)) return null;
+    if (
+      !evidence ||
+      ![
+        evidence.occurrence,
+        evidence.expected,
+        evidence.observed,
+        evidence.impact,
+      ].every(isText)
+    )
+      return null;
   }
-  const texts = [finding.quote, finding.location, finding.condition, finding.problem, finding.action, proof.kind, proof.path, proof.content, proof.rule];
+  const texts = [
+    finding.quote,
+    finding.location,
+    finding.condition,
+    finding.problem,
+    finding.action,
+    proof.kind,
+    proof.path,
+    proof.content,
+    proof.rule,
+  ];
   return texts.every(isText) ? (finding as unknown as Finding) : null;
 };
 
-export const proofUnaccepted = ({ kind, path, content, rule }: ProofField): string | null => {
-  if (!PROOF_KINDS.includes(kind)) return "`proof.kind` is none of `none`, `test`, and `ast-grep`";
+export const proofUnaccepted = ({
+  kind,
+  path,
+  content,
+  rule,
+}: ProofField): string | null => {
+  if (!PROOF_KINDS.includes(kind))
+    return "`proof.kind` is none of `none`, `test`, and `ast-grep`";
   if (kind === "test") {
-    if (path === "" || content === "") return "the `test` proof has an empty `path` or `content`";
+    if (path === "" || content === "")
+      return "the `test` proof has an empty `path` or `content`";
     if (rule !== "") return "the `test` proof has a non-empty `rule`";
     if (!isProofPath(path)) {
       return "the `test` proof has a `path` that is not a relative path inside the repository whose file name contains `.test.` or `.spec.`";
@@ -65,32 +113,60 @@ export const proofUnaccepted = ({ kind, path, content, rule }: ProofField): stri
   }
   if (kind === "ast-grep") {
     if (rule === "") return "the `ast-grep` proof has an empty `rule`";
-    return path !== "" || content !== "" ? "the `ast-grep` proof has a non-empty `path` or `content`" : null;
+    return path !== "" || content !== ""
+      ? "the `ast-grep` proof has a non-empty `path` or `content`"
+      : null;
   }
-  return path !== "" || content !== "" || rule !== "" ? "the `none` proof has a non-empty `path`, `content`, or `rule`" : null;
+  return path !== "" || content !== "" || rule !== ""
+    ? "the `none` proof has a non-empty `path`, `content`, or `rule`"
+    : null;
 };
 
 const QUOTE_UNACCEPTED =
   "`quote` is not empty and is not, apart from surrounding blanks and a leading list marker, one whole line that the rules let you cite; change `quote` to such a line of the Issue, or make it empty";
 
-export const findingsOf = (value: unknown, body: string): Finding[] | { unaccepted: string } => {
+export const findingsOf = (
+  value: unknown,
+  body: string,
+): Finding[] | { unaccepted: string } => {
   if (!Array.isArray(value)) return { unaccepted: FINDINGS_UNACCEPTED };
   const findings = value.map(shapedFinding);
-  if (!findings.every((finding) => finding !== null)) return { unaccepted: FINDINGS_UNACCEPTED };
+  if (!findings.every((finding) => finding !== null))
+    return { unaccepted: FINDINGS_UNACCEPTED };
   const problems = (findings as Finding[]).flatMap((finding, index) => {
-    const found = [proofUnaccepted(finding.proof), finding.quote !== "" && !quoteValidIn(body, finding.quote) ? QUOTE_UNACCEPTED : null];
-    return found.filter(isText).map((problem) => `finding ${index + 1} of \`findings\`: ${problem}.`);
+    const found = [
+      proofUnaccepted(finding.proof),
+      finding.quote !== "" && !quoteValidIn(body, finding.quote)
+        ? QUOTE_UNACCEPTED
+        : null,
+    ];
+    return found
+      .filter(isText)
+      .map((problem) => `finding ${index + 1} of \`findings\`: ${problem}.`);
   });
-  return problems.length === 0 ? (findings as Finding[]) : { unaccepted: problems.join(" ") };
+  return problems.length === 0
+    ? (findings as Finding[])
+    : { unaccepted: problems.join(" ") };
 };
 
-export const proofOf = ({ kind, path, content, rule }: ProofField): Proof => (kind === "test" ? { kind, path, content } : { kind: "ast-grep", rule });
+export const proofOf = ({ kind, path, content, rule }: ProofField): Proof =>
+  kind === "test" ? { kind, path, content } : { kind: "ast-grep", rule };
 
 export const treat = async (
-  repo: string, tree: string, base: string, body: string, { quote, proof }: Finding, scope: () => Promise<Found>, measured?: Judgment,
+  repo: string,
+  tree: string,
+  base: string,
+  body: string,
+  { quote, proof }: Finding,
+  scope: () => Promise<Found>,
+  measured?: Judgment,
 ): Promise<Treated> => {
   const quoteValid = quoteValidIn(body, quote);
-  const as = (treatment: Treatment, current: Judgment | null = null, atBase: Judgment | null = null): Treated => ({
+  const as = (
+    treatment: Treatment,
+    current: Judgment | null = null,
+    atBase: Judgment | null = null,
+  ): Treated => ({
     treatment,
     quote_valid: quoteValid,
     current,
@@ -98,20 +174,37 @@ export const treat = async (
   });
   if (proof.kind === "none") return as(quoteValid ? "quoted" : "unproven");
   const runnable = proofOf(proof);
-  const [current, atBase] = await Promise.all([measured ?? runProof(repo, tree, runnable), runProof(repo, base, runnable)]);
+  const [current, atBase] = await Promise.all([
+    measured ?? runProof(repo, tree, runnable),
+    runProof(repo, base, runnable),
+  ]);
   if (current.verdict === "passes") return as("not-shown", current, atBase);
-  if (current.verdict === "unrunnable") return as(quoteValid ? "quoted" : "current-unrunnable", current, atBase);
+  if (current.verdict === "unrunnable")
+    return as(quoteValid ? "quoted" : "current-unrunnable", current, atBase);
   if (quoteValid) return as("quoted", current, atBase);
-  if (atBase.verdict === "unrunnable") return as("base-unrunnable", current, atBase);
-  if (runnable.kind === "test") return as(atBase.verdict === "passes" ? "proven" : "fails-on-both", current, atBase);
+  if (atBase.verdict === "unrunnable")
+    return as("base-unrunnable", current, atBase);
+  if (runnable.kind === "test")
+    return as(
+      atBase.verdict === "passes" ? "proven" : "fails-on-both",
+      current,
+      atBase,
+    );
   const matches = current.matches ?? [];
-  if (introducedMatches(atBase.matches ?? [], matches).length > 0) return as("proven", current, atBase);
+  if (introducedMatches(atBase.matches ?? [], matches).length > 0)
+    return as("proven", current, atBase);
   const found = await scope();
-  if ("failed" in found) return { ...as("scope-unrunnable", current, atBase), scope_reason: found.failed };
+  if ("failed" in found)
+    return {
+      ...as("scope-unrunnable", current, atBase),
+      scope_reason: found.failed,
+    };
   const split = splitByScope(found.scope, matches);
   if (split.in_scope.length === 0) return as("out-of-scope", current, atBase);
   return { ...as("in-scope", current, atBase), ...split };
 };
 
 export const basisOf = (treatment: Treatment): Basis | null =>
-  treatment === "quoted" || treatment === "proven" || treatment === "in-scope" ? treatment : null;
+  treatment === "quoted" || treatment === "proven" || treatment === "in-scope"
+    ? treatment
+    : null;

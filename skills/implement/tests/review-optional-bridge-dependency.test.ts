@@ -10,11 +10,20 @@ test("omitting a proofless optional case must not erase a transitive dependency"
   const b = {
     ...fresh("1-self-2"),
     finding: { ...finding, proof: emptyProof },
-    check: { current: null, base: null, treatment: "quoted" as const, quote_valid: true },
+    check: {
+      current: null,
+      base: null,
+      treatment: "quoted" as const,
+      quote_valid: true,
+    },
   };
   const next = add(
     [fresh("1-self-1"), b, fresh("1-self-3")],
-    [{}, { ...optional, depends_on: ["1-self-1"] }, { ...required, depends_on: ["1-self-2"] }],
+    [
+      {},
+      { ...optional, depends_on: ["1-self-1"] },
+      { ...required, depends_on: ["1-self-2"] },
+    ],
   );
   assert.deepEqual(effective(history[0]).repairable, []);
   assert.ok(!next.some((x) => x.key === b.key));
@@ -23,7 +32,12 @@ test("omitting a proofless optional case must not erase a transitive dependency"
       ? {
           ...x,
           check: bad,
-          recheck: { key: x.key, state: "open" as const, current: bad.current, reason: "fails" as const },
+          recheck: {
+            key: x.key,
+            state: "open" as const,
+            current: bad.current,
+            reason: "fails" as const,
+          },
         }
       : { ...x, check: bad },
   );

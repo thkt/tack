@@ -11,7 +11,7 @@ const piecesOf = (text: string): Piece[] => {
     pieces.push({ kept: true, text: kept });
     plain = "";
   };
-  for (let at = 0; at < text.length; ) {
+  for (let at = 0; at < text.length;) {
     if (text[at] === "\\" && ESCAPABLE.test(text[at + 1] ?? "")) {
       keep(text.slice(at, at + 2));
       at += 2;
@@ -54,8 +54,11 @@ const regionsOf = (whole: string, plains: Span[]): Region[] => {
   let urlEnd = 0;
   for (const { from, to } of plains) {
     let consumed = from;
-    for (let at = Math.max(from, urlEnd); at < to; ) {
-      if ((at === 0 || SPACE.test(whole[at - 1])) && URL_START.test(whole.slice(at))) {
+    for (let at = Math.max(from, urlEnd); at < to;) {
+      if (
+        (at === 0 || SPACE.test(whole[at - 1])) &&
+        URL_START.test(whole.slice(at))
+      ) {
         const end = whole.slice(at).search(URL_END);
         urlEnd = end === -1 ? whole.length : at + end;
         at = urlEnd;
@@ -71,10 +74,16 @@ const regionsOf = (whole: string, plains: Span[]): Region[] => {
       const last = regions.at(-1);
       let start = at;
       if (!found[0].startsWith("\\") && !mention) {
-        while (start > consumed && LINKED_PREFIX.test(whole[start - 1])) start -= 1;
+        while (start > consumed && LINKED_PREFIX.test(whole[start - 1]))
+          start -= 1;
       }
       const joins = last !== undefined && last.end === start;
-      if (mention && !joins && ALNUM.test(whole[at - 1] ?? "") && !NUMBERED_GH.test(found[0])) {
+      if (
+        mention &&
+        !joins &&
+        ALNUM.test(whole[at - 1] ?? "") &&
+        !NUMBERED_GH.test(found[0])
+      ) {
         consumed = end;
         at = end;
         continue;
@@ -88,10 +97,17 @@ const regionsOf = (whole: string, plains: Span[]): Region[] => {
   return regions;
 };
 
-const quotePlain = (whole: string, { from, to }: Span, regions: Region[], quote: string): string => {
+const quotePlain = (
+  whole: string,
+  { from, to }: Span,
+  regions: Region[],
+  quote: string,
+): string => {
   let quoted = "";
   let copied = from;
-  for (const { start, end } of regions.filter((region) => region.start >= from && region.end <= to)) {
+  for (const { start, end } of regions.filter(
+    (region) => region.start >= from && region.end <= to,
+  )) {
     const previous = start > from ? whole[start - 1] : "";
     const before = previous === "`" ? " " : previous === "\\" ? "\\" : "";
     const after = whole[end] === "`" ? " " : "";
@@ -103,14 +119,27 @@ const quotePlain = (whole: string, { from, to }: Span, regions: Region[], quote:
 
 export const quoteReferences = (text: string): string => {
   let whole = "";
-  const pieces = piecesOf(text).map(piece => {
+  const pieces = piecesOf(text).map((piece) => {
     const from = whole.length;
     whole += piece.text;
     return { ...piece, from, to: whole.length };
   });
-  const quote = pieces.some(piece => piece.text.includes(ESCAPED_BACKTICK)) ? "``" : "`";
-  const regions = regionsOf(whole, pieces.filter(piece => !piece.kept));
+  const quote = pieces.some((piece) => piece.text.includes(ESCAPED_BACKTICK))
+    ? "``"
+    : "`";
+  const regions = regionsOf(
+    whole,
+    pieces.filter((piece) => !piece.kept),
+  );
   return pieces
-    .map(piece => piece.kept ? piece.text : quotePlain(whole, piece, regions, quote))
-    .reduce((joined, piece) => joined + (joined.endsWith("`") && piece.startsWith("`") ? " " : "") + piece, "");
+    .map((piece) =>
+      piece.kept ? piece.text : quotePlain(whole, piece, regions, quote),
+    )
+    .reduce(
+      (joined, piece) =>
+        joined +
+        (joined.endsWith("`") && piece.startsWith("`") ? " " : "") +
+        piece,
+      "",
+    );
 };

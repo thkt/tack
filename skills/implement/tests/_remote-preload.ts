@@ -8,7 +8,8 @@ if (remote) {
   childProcess.spawnSync = new Proxy(childProcess.spawnSync, {
     apply(spawn, receiver, args) {
       const [file, argv] = args;
-      if (file === "git" && argv?.at(-2) === "remote" && argv.at(-1) === "-v") args[0] = remote;
+      if (file === "git" && argv?.at(-2) === "remote" && argv.at(-1) === "-v")
+        args[0] = remote;
       return Reflect.apply(spawn, receiver, args);
     },
   });
@@ -19,7 +20,8 @@ if (process.env.TEST_CHILD_LIMITS) {
   const roles = ["implement", "verify"];
   globalThis.setTimeout = new Proxy(globalThis.setTimeout, {
     apply(timer, receiver, args) {
-      if (args[1] !== 3_600_000 || !roles.length) return Reflect.apply(timer, receiver, args);
+      if (args[1] !== 3_600_000 || !roles.length)
+        return Reflect.apply(timer, receiver, args);
       const marker = process.env.LOGS + "/timeout-" + roles.shift();
       const deadline = Date.now() + 15000;
       const interval = setInterval(() => {
@@ -32,10 +34,14 @@ if (process.env.TEST_CHILD_LIMITS) {
   });
 }
 
-if (process.env.TEST_FINAL_LIMIT && readFileSync(process.env.LOGS + "/outcome", "utf8") === "wait") {
+if (
+  process.env.TEST_FINAL_LIMIT &&
+  readFileSync(process.env.LOGS + "/outcome", "utf8") === "wait"
+) {
   globalThis.setTimeout = new Proxy(globalThis.setTimeout, {
     apply(timer, receiver, args) {
-      if (args[1] === 600_000) args[1] = process.env.TEST_FINAL_LIMIT === "incremental" ? 2000 : 300;
+      if (args[1] === 600_000)
+        args[1] = process.env.TEST_FINAL_LIMIT === "incremental" ? 2000 : 300;
       return Reflect.apply(timer, receiver, args);
     },
   });

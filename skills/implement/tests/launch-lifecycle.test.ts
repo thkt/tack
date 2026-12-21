@@ -5,7 +5,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { once } from "node:events";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
-import { gatedCommand, runInGroup, endGroup } from "../scripts/command-group.ts";
+import {
+  gatedCommand,
+  runInGroup,
+  endGroup,
+} from "../scripts/command-group.ts";
 import { hold } from "../scripts/holders.ts";
 import { isRunning, useLaunchFixture, waitFor } from "./_launch-fixture.ts";
 
@@ -30,7 +34,15 @@ test("PID reuse and an orphan empty reservation allow a fresh hold", () => {
     mkdirSync(dir);
     for (const owner of [false, true]) {
       writeFileSync(join(dir, process.pid + ".children.json"), "[]");
-      if (owner) writeFileSync(join(dir, process.pid + ".json"), JSON.stringify({ pid: process.pid, action: "run", at: "2000-01-01T00:00:00Z" }));
+      if (owner)
+        writeFileSync(
+          join(dir, process.pid + ".json"),
+          JSON.stringify({
+            pid: process.pid,
+            action: "run",
+            at: "2000-01-01T00:00:00Z",
+          }),
+        );
       const held = hold(root, "resume", root);
       assert.ok("release" in held);
       held.release();
@@ -42,7 +54,11 @@ test("PID reuse and an orphan empty reservation allow a fresh hold", () => {
 
 test("release preserves a live process group after its leader exits", async () => {
   const root = createTempDir("launch-group-");
-  const child = spawn("/bin/sh", ["-c", "sleep 20 & echo $! > pid; wait"], { cwd: root, detached: true, stdio: "ignore" });
+  const child = spawn("/bin/sh", ["-c", "sleep 20 & echo $! > pid; wait"], {
+    cwd: root,
+    detached: true,
+    stdio: "ignore",
+  });
   const pid = child.pid!;
   try {
     const held = hold(root, "resume", root);
@@ -62,17 +78,27 @@ test("release preserves a live process group after its leader exits", async () =
   }
 });
 
-test("timeout ends a detached descendant of a check", { timeout: 20000 }, async () => {
-  const root = createTempDir("launch-check-");
-  const file = join(root, "pid");
-  const script = 'const c=require("node:child_process").spawn("/bin/sleep",["20"],{detached:true,stdio:"ignore"});require("node:fs").writeFileSync("pid",String(c.pid));setTimeout(()=>{},20000)';
-  try {
-    const result = await runInGroup([process.execPath, "-e", script], root, 5000);
-    assert.ok("timedOut" in result && result.timedOut);
-    const pid = Number(readFileSync(file, "utf8"));
-    assert.ok(await waitFor(() => !isRunning(pid), 5000));
-  } finally {
-    if (existsSync(file)) endGroup(Number(readFileSync(file, "utf8")), "SIGKILL");
-    removeTempDir(root);
-  }
-});
+test(
+  "timeout ends a detached descendant of a check",
+  { timeout: 20000 },
+  async () => {
+    const root = createTempDir("launch-check-");
+    const file = join(root, "pid");
+    const script =
+      'const c=require("node:child_process").spawn("/bin/sleep",["20"],{detached:true,stdio:"ignore"});require("node:fs").writeFileSync("pid",String(c.pid));setTimeout(()=>{},20000)';
+    try {
+      const result = await runInGroup(
+        [process.execPath, "-e", script],
+        root,
+        5000,
+      );
+      assert.ok("timedOut" in result && result.timedOut);
+      const pid = Number(readFileSync(file, "utf8"));
+      assert.ok(await waitFor(() => !isRunning(pid), 5000));
+    } finally {
+      if (existsSync(file))
+        endGroup(Number(readFileSync(file, "utf8")), "SIGKILL");
+      removeTempDir(root);
+    }
+  },
+);

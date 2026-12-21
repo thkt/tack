@@ -14,19 +14,43 @@ test("a newly introduced match can disappear while an old match enters scope", a
   const f = {
     ...finding,
     quote: "",
-    proof: { kind: "ast-grep", path: "", content: "", rule: "id: check\nlanguage: TypeScript\nrule:\n  pattern: read(null)" },
+    proof: {
+      kind: "ast-grep",
+      path: "",
+      content: "",
+      rule: "id: check\nlanguage: TypeScript\nrule:\n  pattern: read(null)",
+    },
   };
   const first = {
     round: 1,
     tree: "a",
     issue_digest: "d",
-    required: [{ ...f, key, side: "self" as const, basis: "proven", current, base, reopened: [] }],
+    required: [
+      {
+        ...f,
+        key,
+        side: "self" as const,
+        basis: "proven",
+        current,
+        base,
+        reopened: [],
+      },
+    ],
     verdict: "rejected",
   };
   assert.equal(recordProblem(".", { reviews: [first] }), null);
-  const recheck = await recheckOf(first.required[0], base, async () => ({ scope: new Map([["a.ts", [m]]]) }));
+  const recheck = await recheckOf(first.required[0], base, async () => ({
+    scope: new Map([["a.ts", [m]]]),
+  }));
   assert.equal(recheck.state, "fixed");
-  const check = { current: base, base, treatment: "in-scope" as const, quote_valid: false, in_scope: [m], out_of_scope: [] };
+  const check = {
+    current: base,
+    base,
+    treatment: "in-scope" as const,
+    quote_valid: false,
+    in_scope: [m],
+    out_of_scope: [],
+  };
   const c = { ...tracked(first, "d")[0], check, recheck };
   const v = answer({ ...c, token: tokenFor("d", "initial", c) }, optional);
   const panel = {
@@ -34,16 +58,47 @@ test("a newly introduced match can disappear while an old match enters scope", a
     scope: {},
     lines: [],
     monitored: [],
-    stages: [{ phase: "initial" as const, cases: [c], votes: { self: [v], independent: [v] } }],
+    stages: [
+      {
+        phase: "initial" as const,
+        cases: [c],
+        votes: { self: [v], independent: [v] },
+      },
+    ],
   };
   assert.doesNotThrow(() =>
-    project(panel, [first], { round: 2, issue_digest: "d", tree: "b", self: missing.independent, independent: missing.independent }),
+    project(panel, [first], {
+      round: 2,
+      issue_digest: "d",
+      tree: "b",
+      self: missing.independent,
+      independent: missing.independent,
+    }),
   );
   const different = { ...c, check: { ...check, current } };
-  const vote = answer({ ...different, token: tokenFor("d", "initial", different) }, optional);
-  const invalid = { ...panel, stages: [{ phase: "initial" as const, cases: [different], votes: { self: [vote], independent: [vote] } }] };
+  const vote = answer(
+    { ...different, token: tokenFor("d", "initial", different) },
+    optional,
+  );
+  const invalid = {
+    ...panel,
+    stages: [
+      {
+        phase: "initial" as const,
+        cases: [different],
+        votes: { self: [vote], independent: [vote] },
+      },
+    ],
+  };
   assert.throws(
-    () => project(invalid, [first], { round: 2, issue_digest: "d", tree: "b", self: missing.independent, independent: missing.independent }),
+    () =>
+      project(invalid, [first], {
+        round: 2,
+        issue_digest: "d",
+        tree: "b",
+        self: missing.independent,
+        independent: missing.independent,
+      }),
     /Contradictory recheck/,
   );
 });

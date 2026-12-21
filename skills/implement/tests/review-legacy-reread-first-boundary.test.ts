@@ -21,16 +21,29 @@ test("first new agreement boundary can follow a legacy reread without a review",
     rereads: [{ round: 1, issue_digest: "B", at: "2026-01-02T00:00:00.000Z" }],
   };
   assert.equal(decisionProblem(".", old), null);
-  const updated = { ...old, issue_digest: "A", agreement_changes: [{ after: 1, issue_digest: "A", rereads: 1 }] };
-  assert.equal((reviewHistory(updated).at(-1) as Record<string, unknown>).issue_digest, null);
+  const updated = {
+    ...old,
+    issue_digest: "A",
+    agreement_changes: [{ after: 1, issue_digest: "A", rereads: 1 }],
+  };
+  assert.equal(
+    (reviewHistory(updated).at(-1) as Record<string, unknown>).issue_digest,
+    null,
+  );
   assert.equal(decisionProblem(".", updated), null);
 
   for (const at of ["2025-12-31T00:00:00.000Z", "invalid"]) {
     const rereads = [{ ...old.rereads[0], at }];
-    assert.equal(decisionProblem(".", { ...updated, rereads })?.reason, "review-inconsistent");
+    assert.equal(
+      decisionProblem(".", { ...updated, rereads })?.reason,
+      "review-inconsistent",
+    );
   }
   assert.equal(
-    decisionProblem(".", { ...updated, agreement_changes: [{ after: 1, issue_digest: "A", rereads: 0 }] })?.reason,
+    decisionProblem(".", {
+      ...updated,
+      agreement_changes: [{ after: 1, issue_digest: "A", rereads: 0 }],
+    })?.reason,
     "review-inconsistent",
   );
 });

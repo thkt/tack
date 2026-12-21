@@ -13,9 +13,18 @@ test("an assessor can retain the recorded dependency on a silently monitored pro
     prior_dependencies: ["1-self-1"],
   };
   const stage = (depends_on: string[]) => {
-    const v = answer({ ...c, token: tokenFor("d", "initial", c) }, { ...required, depends_on });
-    return { phase: "initial" as const, cases: [c], votes: { self: [v], independent: [v] } };
+    const v = answer(
+      { ...c, token: tokenFor("d", "initial", c) },
+      { ...required, depends_on },
+    );
+    return {
+      phase: "initial" as const,
+      cases: [c],
+      votes: { self: [v], independent: [v] },
+    };
   };
   assert.throws(() => checkVotes(stage(["unknown"]), "d", [finding.quote], []));
-  assert.doesNotThrow(() => checkVotes(stage(["1-self-1"]), "d", [finding.quote], []));
+  assert.doesNotThrow(() =>
+    checkVotes(stage(["1-self-1"]), "d", [finding.quote], []),
+  );
 });

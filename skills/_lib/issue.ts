@@ -1,9 +1,16 @@
 import { hash } from "node:crypto";
 import { objectOf, outputOf, parseObject, runQuiet } from "./repository.ts";
 
-const TYPE_BY_PREFIX: Record<string, string> = { bug: "fix", feature: "feat", docs: "docs", chore: "chore" };
+const TYPE_BY_PREFIX: Record<string, string> = {
+  bug: "fix",
+  feature: "feat",
+  docs: "docs",
+  chore: "chore",
+};
 
-const issuePrefixes = Object.keys(TYPE_BY_PREFIX).map((key) => `[${key[0].toUpperCase()}${key.slice(1)}]`);
+const issuePrefixes = Object.keys(TYPE_BY_PREFIX).map(
+  (key) => `[${key[0].toUpperCase()}${key.slice(1)}]`,
+);
 
 function issueType(title: string) {
   const prefix = (/^\[(\w+)\]/.exec(title)?.[1] ?? "").toLowerCase();
@@ -13,13 +20,21 @@ function issueType(title: string) {
 export const addsMissingPrefix = (prior: string, title: string) =>
   !issueType(prior) && title.replace(/^\[\w+\]\s+/, "") === prior;
 
-export function issueDraftOf(title: string, body: unknown): { type: string } | { reason: string; detail: string } {
+export function issueDraftOf(
+  title: string,
+  body: unknown,
+): { type: string } | { reason: string; detail: string } {
   const type = issueType(title);
   if (!type) {
-    return { reason: "issue-untyped", detail: `Start the Issue title with one of ${issuePrefixes.join(", ")}.` };
+    return {
+      reason: "issue-untyped",
+      detail: `Start the Issue title with one of ${issuePrefixes.join(", ")}.`,
+    };
   }
-  if (typeof body !== "string") return { reason: "issue-unreadable", detail: "Missing Issue body." };
-  if (!body.trim()) return { reason: "issue-empty", detail: "The Issue body is empty." };
+  if (typeof body !== "string")
+    return { reason: "issue-unreadable", detail: "Missing Issue body." };
+  if (!body.trim())
+    return { reason: "issue-empty", detail: "The Issue body is empty." };
   return { type };
 }
 
@@ -30,8 +45,11 @@ const REQUIRED = [CITED_EXACTLY, CITED_PREFIXES[0]];
 export const issueFormat = [
   "Title prefixes: " + issuePrefixes.join(", "),
   "--draft accepts incomplete plans. --handoff requires an OPEN Issue with a typed title and both required sections.",
-  ...REQUIRED.map(name => "## " + name),
-  "Optional sections: " + CITED_PREFIXES.slice(1).map(name => "## " + name).join(", "),
+  ...REQUIRED.map((name) => "## " + name),
+  "Optional sections: " +
+    CITED_PREFIXES.slice(1)
+      .map((name) => "## " + name)
+      .join(", "),
 ].join("\n");
 
 const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
@@ -44,11 +62,15 @@ export const closingFenceOf = (line: string) => {
 const ONLY_TABLE_MARKS = /^[|\-:\s]*$/;
 const BULLET = /^(?:[-*]|\d+\.) /;
 
-const citedHeading = (text: string) => text === CITED_EXACTLY ? text : CITED_PREFIXES.find((prefix) => text.startsWith(prefix));
+const citedHeading = (text: string) =>
+  text === CITED_EXACTLY
+    ? text
+    : CITED_PREFIXES.find((prefix) => text.startsWith(prefix));
 
 const isTableLine = (line: string): boolean => line.trim().startsWith("|");
 
-const isTableSeparator = (line: string): boolean => isTableLine(line) && line.includes("-") && ONLY_TABLE_MARKS.test(line);
+const isTableSeparator = (line: string): boolean =>
+  isTableLine(line) && line.includes("-") && ONLY_TABLE_MARKS.test(line);
 
 export const requirementsOf = (body: string) => {
   const missing = new Set(REQUIRED);
@@ -76,24 +98,36 @@ export const requirementsOf = (body: string) => {
       }
       return;
     }
-    if (section === null || ONLY_TABLE_MARKS.test(line) || isTableSeparator(lines[index + 1] ?? "")) return;
+    if (
+      section === null ||
+      ONLY_TABLE_MARKS.test(line) ||
+      isTableSeparator(lines[index + 1] ?? "")
+    )
+      return;
     if (citedTextOf(line)) missing.delete(required);
     cited.push(line);
   });
   return { citable_lines: cited, missing_sections: [...missing] };
 };
 
-const plainOf = (text: string): string => text.trim().replace(BULLET, "").trim();
+const plainOf = (text: string): string =>
+  text.trim().replace(BULLET, "").trim();
 
-export const citedTextOf = (line: string): string => (isTableLine(line) ? line.trim() : plainOf(line));
+export const citedTextOf = (line: string): string =>
+  isTableLine(line) ? line.trim() : plainOf(line);
 
 export const quoteValidIn = (body: string, quote: string): boolean => {
   const plain = plainOf(quote);
   if (plain === "") return false;
-  return requirementsOf(body).citable_lines.some((line) => citedTextOf(line) === (isTableLine(line) ? quote.trim() : plain));
+  return requirementsOf(body).citable_lines.some(
+    (line) => citedTextOf(line) === (isTableLine(line) ? quote.trim() : plain),
+  );
 };
 
-export interface ViewedIssue extends Record<string, unknown> { title: string; state: string }
+export interface ViewedIssue extends Record<string, unknown> {
+  title: string;
+  state: string;
+}
 
 const issueFields = {
   implementation: "number,title,body,state,url",
@@ -101,29 +135,62 @@ const issueFields = {
   scoping: "url,title,body,state,comments",
 };
 
-export const viewIssue = (issue: number | string, repository: string, cwd: string, purpose: keyof typeof issueFields = "implementation"): ViewedIssue | string => {
-  const viewed = runQuiet("gh", ["issue", "view", String(issue), "--repo", repository, "--json", issueFields[purpose]], cwd);
+export const viewIssue = (
+  issue: number | string,
+  repository: string,
+  cwd: string,
+  purpose: keyof typeof issueFields = "implementation",
+): ViewedIssue | string => {
+  const viewed = runQuiet(
+    "gh",
+    [
+      "issue",
+      "view",
+      String(issue),
+      "--repo",
+      repository,
+      "--json",
+      issueFields[purpose],
+    ],
+    cwd,
+  );
   const found = viewed.status === 0 ? parseObject(viewed.stdout) : null;
-  if (!found || typeof found.title !== "string" || typeof found.state !== "string") {
+  if (
+    !found ||
+    typeof found.title !== "string" ||
+    typeof found.state !== "string"
+  ) {
     return `gh could not read Issue #${issue} of ${repository}: ${outputOf(viewed)}`;
   }
   const expected = `https://github.com/${repository}/issues/${issue}`;
-  if (typeof found.url !== "string" || found.url.toLowerCase() !== expected.toLowerCase() ||
-      (purpose !== "scoping" && found.number !== issue)) {
+  if (
+    typeof found.url !== "string" ||
+    found.url.toLowerCase() !== expected.toLowerCase() ||
+    (purpose !== "scoping" && found.number !== issue)
+  ) {
     return `Cannot verify the requested Issue ${expected}.`;
   }
   return found as ViewedIssue;
 };
 
 export const openDraftOf = (issue: number | string, found: ViewedIssue) =>
-  found.state === "OPEN" ? issueDraftOf(found.title, found.body) : { reason: "issue-not-open", detail: `Issue #${issue} is ${found.state}, not OPEN.` };
+  found.state === "OPEN"
+    ? issueDraftOf(found.title, found.body)
+    : {
+        reason: "issue-not-open",
+        detail: `Issue #${issue} is ${found.state}, not OPEN.`,
+      };
 
 export const investigationMarker = (title: string, body: string) =>
   `<!-- tack:investigation ${hash("sha256", JSON.stringify([title, body]))} -->`;
 
-export const investigationsOf = (title: string, body: string, comments: unknown[]) => {
+export const investigationsOf = (
+  title: string,
+  body: string,
+  comments: unknown[],
+) => {
   const marker = investigationMarker(title, body);
-  return comments.flatMap(comment => {
+  return comments.flatMap((comment) => {
     const text = objectOf(comment)?.body;
     if (typeof text !== "string") throw new Error("Unreadable Issue comment.");
     const [first, ...lines] = text.split(/\r?\n/);

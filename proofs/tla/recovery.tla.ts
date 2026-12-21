@@ -8,7 +8,11 @@ let consumed = false;
 let replies = 0;
 let lost = false;
 
-export function resume(noPublish: boolean, requireCheck: boolean, waiting: boolean) {
+export function resume(
+  noPublish: boolean,
+  requireCheck: boolean,
+  waiting: boolean,
+) {
   local = local || noPublish;
   required = required || requireCheck;
   savedLocal = savedLocal || noPublish;
@@ -30,5 +34,6 @@ export function reply() {
   }
 }
 
-export const sticky = () => !lost && (!local || savedLocal) && (!required || savedCheck);
+export const sticky = () =>
+  !lost && (!local || savedLocal) && (!required || savedCheck);
 export const allowance = () => replies <= 1;

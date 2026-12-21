@@ -2,7 +2,34 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { assertSucceeded, fakeReviewer, logLines, rewriteLaunch, shaped, committed, publishedReady, PR_URL, headOf, IMPLEMENTED, ISSUE_REPLY, assertStopped, fakeGh, fakePublishGh, fakeRounds, fixture, refusing, ghCallsOf, launchRecord, originBranchOf, outputOf, run, useLaunchFixture, worktreeOf, withMedia, type Fixture } from "./_launch-fixture.ts";
+import {
+  assertSucceeded,
+  fakeReviewer,
+  logLines,
+  rewriteLaunch,
+  shaped,
+  committed,
+  publishedReady,
+  PR_URL,
+  headOf,
+  IMPLEMENTED,
+  ISSUE_REPLY,
+  assertStopped,
+  fakeGh,
+  fakePublishGh,
+  fakeRounds,
+  fixture,
+  refusing,
+  ghCallsOf,
+  launchRecord,
+  originBranchOf,
+  outputOf,
+  run,
+  useLaunchFixture,
+  worktreeOf,
+  withMedia,
+  type Fixture,
+} from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -13,35 +40,65 @@ const fresh = () => {
   return f;
 };
 
-const start = (f: Fixture, ...flags: string[]) => outputOf(run(f, ["start", "42", "--repo", f.repo, ...flags]));
-const args = (result: Record<string, unknown>) => (result.next as { args: string[] }).args;
-const instruction = (result: Record<string, unknown>) => (result.next as { instruction: string }).instruction;
-const resume = (f: Fixture, result: Record<string, unknown>, ...flags: string[]) => {
+const start = (f: Fixture, ...flags: string[]) =>
+  outputOf(run(f, ["start", "42", "--repo", f.repo, ...flags]));
+const args = (result: Record<string, unknown>) =>
+  (result.next as { args: string[] }).args;
+const instruction = (result: Record<string, unknown>) =>
+  (result.next as { instruction: string }).instruction;
+const resume = (
+  f: Fixture,
+  result: Record<string, unknown>,
+  ...flags: string[]
+) => {
   const reply = run(f, [...args(result), ...flags]);
   assert.equal(reply.status, 0, reply.stdout + reply.stderr);
   return outputOf(reply);
 };
-const clean = (f: Fixture) => fakeRounds(f, { implement: [IMPLEMENTED], self: [{ reply: shaped("self-1") }], independent: [{ reply: shaped("ind-1") }] });
+const clean = (f: Fixture) =>
+  fakeRounds(f, {
+    implement: [IMPLEMENTED],
+    self: [{ reply: shaped("self-1") }],
+    independent: [{ reply: shaped("ind-1") }],
+  });
 
 test("start refuses a PR or an Issue from another repository with the same number", () => {
   const f = fresh();
-  for (const url of ["https://github.com/owner/repo/pull/42", "https://github.com/other/repo/issues/42"]) {
+  for (const url of [
+    "https://github.com/owner/repo/pull/42",
+    "https://github.com/other/repo/issues/42",
+  ]) {
     fakeGh(f, { ...ISSUE_REPLY, comments: [], url });
-    assertStopped(run(f, ["start", "42", "--repo", f.repo]), "issue-unreadable");
+    assertStopped(
+      run(f, ["start", "42", "--repo", f.repo]),
+      "issue-unreadable",
+    );
   }
 });
 
 test("start shows comments before preparation and refuses another repository or changed agreement", () => {
   const f = fresh();
   fakeGh(f, { ...ISSUE_REPLY, comments: [{ body: "decision" }] });
-  assertStopped(run(f, ["start", "https://github.com/other/repo/issues/42", "--repo", f.repo]), "repository-mismatch");
+  assertStopped(
+    run(f, [
+      "start",
+      "https://github.com/other/repo/issues/42",
+      "--repo",
+      f.repo,
+    ]),
+    "repository-mismatch",
+  );
   const plan = start(f);
-  for (const flag of ["--require-check", "--capture"]) assert.ok(instruction(plan).includes(flag));
+  for (const flag of ["--require-check", "--capture"])
+    assert.ok(instruction(plan).includes(flag));
   assert.ok(!instruction(plan).includes("--allow-publish"));
   assert.deepEqual(plan.comments, [{ body: "decision" }]);
   assert.equal(plan.check, null);
   assert.deepEqual(plan.missing_sections, ["完了条件"]);
-  assert.deepEqual(plan.citable_lines, ISSUE_REPLY.body.split("\n").filter(line => line.startsWith("- ")));
+  assert.deepEqual(
+    plan.citable_lines,
+    ISSUE_REPLY.body.split("\n").filter((line) => line.startsWith("- ")),
+  );
   assert.match(instruction(plan), /CI だけ.*戻さない/);
   assert.equal(existsSync(worktreeOf(f)), false);
   fakeGh(f, { ...ISSUE_REPLY, comments: [{ body: "revised" }] });
@@ -54,7 +111,9 @@ test("agreement reads the Issue once per command and rechecks permission before 
   const plan = start(f);
   const gh = join(f.bin, "gh");
   const original = readFileSync(gh, "utf8");
-  writeFileSync(gh, `#!/bin/sh
+  writeFileSync(
+    gh,
+    `#!/bin/sh
 echo "$1 $2" >> "$LOGS/approval-reads"
 if [ "$1" = repo ]; then
   if [ -f "$LOGS/checked" ]; then
@@ -63,9 +122,14 @@ if [ "$1" = repo ]; then
   fi
   touch "$LOGS/checked"
 fi
-${original}`);
+${original}`,
+  );
   assertStopped(run(f, args(plan)), "no-permission");
-  assert.deepEqual(logLines(f, "approval-reads"), ["repo view", "issue view", "repo view"]);
+  assert.deepEqual(logLines(f, "approval-reads"), [
+    "repo view",
+    "issue view",
+    "repo view",
+  ]);
   assert.equal(existsSync(worktreeOf(f)), false);
 });
 
@@ -74,7 +138,8 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   clean(f);
   const plan = start(f);
   const review = resume(f, plan);
-  for (const term of ["body", "last_capture.output", "未採用"]) assert.ok(instruction(review).includes(term), term);
+  for (const term of ["body", "last_capture.output", "未採用"])
+    assert.ok(instruction(review).includes(term), term);
   assert.match(String(review.body), /Closes #42/);
   const summary = review.summary as Record<string, unknown>;
   assert.deepEqual(summary.verdicts, ["accepted"]);
@@ -90,7 +155,10 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   assert.ok(ghCallsOf(f, "checks").length);
   assert.equal(ghCallsOf(f, "ready").length, 0);
   assertStopped(run(f, args(review)), "confirmation-mismatch");
-  assertStopped(run(f, args(draft).with(-1, "b".repeat(64))), "confirmation-mismatch");
+  assertStopped(
+    run(f, args(draft).with(-1, "b".repeat(64))),
+    "confirmation-mismatch",
+  );
   assert.equal(ghCallsOf(f, "ready").length, 0);
   const done = resume(f, draft);
   assert.equal(done.switched, true);
@@ -104,8 +172,16 @@ test("recover review reuses the publication across rounds until either review ch
   const worktree = worktreeOf(f);
   const first = assertSucceeded(run(f, ["resume", worktree]));
   const revisit = (self: string, independent: string) => {
-    const answer = (session: string, verified: string) => ({ reply: { ...shaped(session), structured_output: { findings: [], verified } } });
-    fakeReviewer(f, { self: answer("self-1", self), independent: answer("ind-1", independent) });
+    const answer = (session: string, verified: string) => ({
+      reply: {
+        ...shaped(session),
+        structured_output: { findings: [], verified },
+      },
+    });
+    fakeReviewer(f, {
+      self: answer("self-1", self),
+      independent: answer("ind-1", independent),
+    });
     assertSucceeded(run(f, ["resume", worktree, "--recover", "review"]));
     const result = assertSucceeded(run(f, ["resume", worktree]));
     assert.equal(result.tree, first.tree);
@@ -120,16 +196,25 @@ test("recover review reuses the publication across rounds until either review ch
   assert.equal(inputs.length, 3);
   assert.match(inputs[2], /printing unverified/);
   assert.match(inputs[2], /CI unverified/);
-  const usage = (last.summary as { usage_history: { action: string; round: number }[] }).usage_history;
-  assert.deepEqual(usage.filter(row => row.action === "body").map(row => row.round), [1, 3, 4]);
+  const usage = (
+    last.summary as { usage_history: { action: string; round: number }[] }
+  ).usage_history;
+  assert.deepEqual(
+    usage.filter((row) => row.action === "body").map((row) => row.round),
+    [1, 3, 4],
+  );
 });
 
 test("--publish refuses a stale publication key without generating or sending", () => {
   const f = committed();
   const draft = assertSucceeded(run(f, ["resume", worktreeOf(f)]));
   const before = logLines(f, "body-inputs");
-  rewriteLaunch(f, stored => ({
-    ...stored, publication_body: { ...stored.publication_body as object, key: "0".repeat(64) },
+  rewriteLaunch(f, (stored) => ({
+    ...stored,
+    publication_body: {
+      ...(stored.publication_body as object),
+      key: "0".repeat(64),
+    },
   }));
   fakePublishGh(f);
   const result = run(f, args(draft));
@@ -148,7 +233,15 @@ test("local-only stays local on existing work and capture pauses before implemen
   assert.equal(local.body, undefined);
   assert.equal((local.summary as { no_publish: boolean }).no_publish, true);
   const report = String(local.local_report);
-  for (const term of [worktreeOf(f), headOf(f), "accepted", "claude", "CI", "未確認"]) assert.ok(report.includes(term), term);
+  for (const term of [
+    worktreeOf(f),
+    headOf(f),
+    "accepted",
+    "claude",
+    "CI",
+    "未確認",
+  ])
+    assert.ok(report.includes(term), term);
   const existing = start(f);
   assert.ok(instruction(existing).includes("--allow-publish"));
   const again = resume(f, existing);
@@ -158,7 +251,8 @@ test("local-only stays local on existing work and capture pauses before implemen
   assert.match(String(enabled.body), /Closes #42/);
   assert.equal(originBranchOf(f), null);
   const capture = resume(f, start(f), "--capture");
-  for (const term of ["export default", "browser", "output", "finally"]) assert.ok(instruction(capture).includes(term), term);
+  for (const term of ["export default", "browser", "output", "finally"])
+    assert.ok(instruction(capture).includes(term), term);
   assert.match(String(capture.capture_script), /capture\.ts$/);
   assert.equal(launchRecord(worktreeOf(f)).capture_required, true);
   assert.equal(originBranchOf(f), null);
@@ -166,9 +260,18 @@ test("local-only stays local on existing work and capture pauses before implemen
 
 test("pending checks and recovery after a draft never offer a second publication", () => {
   const f = committed();
-  fakePublishGh(f, { checks: { stdout: '[{"name":"ci","state":"PENDING","bucket":"pending"}]', status: 8 } });
+  fakePublishGh(f, {
+    checks: {
+      stdout: '[{"name":"ci","state":"PENDING","bucket":"pending"}]',
+      status: 8,
+    },
+  });
   const review = outputOf(run(f, ["resume", worktreeOf(f)]));
-  const pending = assertStopped(run(f, args(review)), "checks-pending", "resume");
+  const pending = assertStopped(
+    run(f, args(review)),
+    "checks-pending",
+    "resume",
+  );
   assertStopped(run(f, args(pending)), "checks-pending", "resume");
   assertStopped(run(f, ["resume", worktreeOf(f)]), "checks-pending", "resume");
   assert.equal(ghCallsOf(f, "create").length, 1);
@@ -181,16 +284,24 @@ test("a local-only agreement cannot lose its restriction or confirm another work
   assertStopped(run(f, args(plan).slice(0, -1)), "confirmation-mismatch");
   assert.equal(existsSync(worktreeOf(f)), false);
   const other = fresh();
-  assertStopped(run(other, ["resume", worktreeOf(other), ...args(plan).slice(2)]), "confirmation-mismatch");
+  assertStopped(
+    run(other, ["resume", worktreeOf(other), ...args(plan).slice(2)]),
+    "confirmation-mismatch",
+  );
   assert.equal(existsSync(worktreeOf(other)), false);
 });
 
 test("manual media verification for this draft still requires a separate ready decision", () => {
   const f = withMedia();
   fakePublishGh(f);
-  const attempt = (args: string[]) => run(f, args, { PLAYWRIGHT_BROWSERS_PATH: f.logs });
+  const attempt = (args: string[]) =>
+    run(f, args, { PLAYWRIGHT_BROWSERS_PATH: f.logs });
   const review = outputOf(attempt(["resume", worktreeOf(f)]));
-  const blocked = assertStopped(attempt(args(review)), "media-unverified", "resume");
+  const blocked = assertStopped(
+    attempt(args(review)),
+    "media-unverified",
+    "resume",
+  );
   const verified = outputOf(attempt(args(blocked)));
   assert.equal(verified.ok, true);
   assert.deepEqual(ghCallsOf(f, "ready"), []);
@@ -204,8 +315,16 @@ test("resume can inspect a prepared worktree without running it or publishing", 
   const f = fresh();
   const capture = resume(f, start(f), "--capture");
   const before = launchRecord(worktreeOf(f));
-  const inspect = start(f).inspect as {local: string[]; publication: string[]};
-  assert.deepEqual(inspect.publication, ["resume", worktreeOf(f), "--inspect", "publication"]);
+  const inspect = start(f).inspect as {
+    local: string[];
+    publication: string[];
+  };
+  assert.deepEqual(inspect.publication, [
+    "resume",
+    worktreeOf(f),
+    "--inspect",
+    "publication",
+  ]);
   const reply = run(f, inspect.local);
   assert.equal(reply.status, 0);
   const snapshot = outputOf(reply).summary as Record<string, unknown>;
@@ -220,14 +339,27 @@ test("publication inspection only reports, and recovery records the existing dra
   const worktree = worktreeOf(f);
   const before = launchRecord(worktree);
   const remote = originBranchOf(f);
-  const conflict = assertStopped(run(f, ["resume", worktree, "--inspect", "publication"]), "branch-pr-exists", "report");
+  const conflict = assertStopped(
+    run(f, ["resume", worktree, "--inspect", "publication"]),
+    "branch-pr-exists",
+    "report",
+  );
   assert.equal(args(conflict), undefined);
   assert.ok((conflict.summary as Record<string, unknown>).report);
   assert.ok(String(conflict.local_report).includes(worktree));
   assert.deepEqual(launchRecord(worktree), before);
   const review = outputOf(run(f, ["resume", worktree]));
-  const blocked = assertStopped(run(f, args(review)), "branch-pr-exists", "verify");
-  assert.deepEqual(args(blocked), ["resume", worktree, "--recover", "published"]);
+  const blocked = assertStopped(
+    run(f, args(review)),
+    "branch-pr-exists",
+    "verify",
+  );
+  assert.deepEqual(args(blocked), [
+    "resume",
+    worktree,
+    "--recover",
+    "published",
+  ]);
   assert.deepEqual(blocked.summary, review.summary);
   assert.equal(blocked.local_report, review.local_report);
   assert.equal(launchRecord(worktree).publications, undefined);
@@ -235,7 +367,10 @@ test("publication inspection only reports, and recovery records the existing dra
   assert.equal(recorded.status, 0, recorded.stdout + recorded.stderr);
   const result = outputOf(recorded);
   assert.deepEqual(args(result), ["resume", worktree]);
-  const records = launchRecord(worktree).publications as { url: string; commit: string }[];
+  const records = launchRecord(worktree).publications as {
+    url: string;
+    commit: string;
+  }[];
   assert.equal(records.length, 1);
   assert.equal(records[0].url, PR_URL);
   assert.equal(records[0].commit, headOf(f));
@@ -246,7 +381,9 @@ test("resume saves stricter limits before waiting for the capture script", () =>
   const f = fresh();
   resume(f, start(f), "--capture");
   const root = worktreeOf(f);
-  const waiting = assertSucceeded(run(f, ["resume", root, "--no-publish", "--require-check"]));
+  const waiting = assertSucceeded(
+    run(f, ["resume", root, "--no-publish", "--require-check"]),
+  );
   assert.ok(waiting.capture_script);
   assertSucceeded(run(f, args(waiting)));
   const stored = launchRecord(root);

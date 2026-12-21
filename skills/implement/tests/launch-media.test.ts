@@ -63,13 +63,17 @@ import {
 
 useLaunchFixture();
 
-const WRITE_TWO_PNGS = 'cp "$LOGS/shot.png" "$last/list.png"\ncp "$LOGS/shot.png" "$last/more.png"\nexit 0\n';
+const WRITE_TWO_PNGS =
+  'cp "$LOGS/shot.png" "$last/list.png"\ncp "$LOGS/shot.png" "$last/more.png"\nexit 0\n';
 
 function bodyOut(f: Fixture): Record<string, unknown> {
   return assertSucceeded(writeBody(f));
 }
 
-for (const [build, media] of [[withMedia, [LIST]], [twoMedia, [CLIP, LIST]]] as const) {
+for (const [build, media] of [
+  [withMedia, [LIST]],
+  [twoMedia, [CLIP, LIST]],
+] as const) {
   test(`body and its ordered media list agree for ${media.join(", ")}`, () => {
     const f = build();
     const commit = headOf(f);
@@ -106,7 +110,8 @@ function draftWithBody(f: Fixture, body: string) {
   fakePublishGh(f);
   onOrigin(f, headOf(f), { number: 9, body });
   const env = { PLAYWRIGHT_BROWSERS_PATH: join(f.logs, "no-browser") };
-  return (mediaChecked?: string) => run(f, { action: "ready", worktree: worktreeOf(f), mediaChecked }, env);
+  return (mediaChecked?: string) =>
+    run(f, { action: "ready", worktree: worktreeOf(f), mediaChecked }, env);
 }
 
 test("ready refuses an older PR without the capture reviewed on the same commit", () => {
@@ -130,17 +135,26 @@ test("a manual media confirmation does not carry over to a new shot with the sam
   const ready = draftWithBody(f, body);
   const stopped = assertStopped(ready(), "media-unverified");
   planCapture(f, "export default async () => {}");
-  writeFileSync(join(f.logs, "shot.png"), Buffer.concat([PNG, Buffer.from("new")]));
+  writeFileSync(
+    join(f.logs, "shot.png"),
+    Buffer.concat([PNG, Buffer.from("new")]),
+  );
   capturedAndReviewed(f);
   assertStopped(ready(String(stopped.confirmation)), "no-assessments");
   bodyText(f);
-  assertStopped(ready(String(stopped.confirmation)), "media-confirmation-mismatch");
+  assertStopped(
+    ready(String(stopped.confirmation)),
+    "media-confirmation-mismatch",
+  );
   assert.deepEqual(ghCallsOf(f, "ready"), []);
 });
 
 test("a Media heading in a handoff does not require a browser", () => {
   const f = committed();
-  publicationReply(f, review => ({ ...review, handoff: ["Check these headings\n## Media\nwhen writing docs"] }));
+  publicationReply(f, (review) => ({
+    ...review,
+    handoff: ["Check these headings\n## Media\nwhen writing docs"],
+  }));
   const body = bodyText(f);
   assert.ok(body.includes("\n## Media\n"));
   withPulls(f, [matchingPull(f, { body })]);
@@ -158,7 +172,17 @@ test("ready keeps media drafts blocked until the exact published body is checked
   assert.equal(stopped.commit, headOf(f));
   assert.equal(stopped.url, PR_URL);
   assertStopped(ready(sha256(body + "old")), "media-confirmation-mismatch");
-  assert.equal(run(f, ["resume", worktreeOf(f), "--verify", "a".repeat(64), "--media-checked", ""]).status, 2);
+  assert.equal(
+    run(f, [
+      "resume",
+      worktreeOf(f),
+      "--verify",
+      "a".repeat(64),
+      "--media-checked",
+      "",
+    ]).status,
+    2,
+  );
   assert.deepEqual(ghCallsOf(f, "ready"), []);
   assert.equal(outputOf(ready(String(stopped.confirmation))).switched, true);
 });
@@ -175,12 +199,16 @@ test("on a stacked commit, body lists every media added from the base to HEAD in
 
 test("with a media path that has a space, body and published stop with media-path-unsupported, and no body is returned", () => {
   const f = withMedia('cp "$LOGS/shot.png" "$last/my shot.png"\nexit 0\n');
-  const detail = 'The media path "capture-media/my shot.png" has a character that launch.ts does not write into a pull request body.';
+  const detail =
+    'The media path "capture-media/my shot.png" has a character that launch.ts does not write into a pull request body.';
   const stopped = assertStopped(writeBody(f), "media-path-unsupported");
   assert.equal(stopped.detail, detail);
   assert.ok(!("body" in stopped));
   withPulls(f, [matchingPull(f, { body: "anything\n" })]);
-  assert.equal(assertStopped(published(f), "media-path-unsupported").detail, detail);
+  assert.equal(
+    assertStopped(published(f), "media-path-unsupported").detail,
+    detail,
+  );
 });
 
 test("published succeeds when the body has the image and the video attached, and records the SHA-256 of the pull request body on stdout and in launch.json", () => {
@@ -206,7 +234,11 @@ test("published stops with media-unattached naming the media still relative and 
   ];
   for (const [label, body, paths] of cases) {
     withPulls(f, [matchingPull(f, { body })]);
-    assert.equal(assertStopped(published(f), "media-unattached", "ask").detail, detailOf(paths), label);
+    assert.equal(
+      assertStopped(published(f), "media-unattached", "ask").detail,
+      detailOf(paths),
+      label,
+    );
     assert.equal(launchRecord(worktreeOf(f)).publications, undefined, label);
   }
 });
@@ -216,17 +248,32 @@ test("published names invalid media bodies last in the mismatched fields", () =>
   const built = bodyText(f);
   const upper = `${ASSET_A.slice(0, -2)}AB`;
   const bodies: [string, unknown][] = [
-    ["upper-case asset id", videoAttached(imageAttached(built, LIST, upper), CLIP, ASSET_B)],
-    ["image in the video form", videoAttached(videoAttached(built, LIST, ASSET_A), CLIP, ASSET_B)],
+    [
+      "upper-case asset id",
+      videoAttached(imageAttached(built, LIST, upper), CLIP, ASSET_B),
+    ],
+    [
+      "image in the video form",
+      videoAttached(videoAttached(built, LIST, ASSET_A), CLIP, ASSET_B),
+    ],
     ["one more character", `${bothAttached(built)}x`],
     ["null", null],
   ];
   for (const [label, body] of bodies) {
     withPulls(f, [matchingPull(f, { body })]);
-    assert.equal(assertStopped(published(f), "pr-mismatch").detail, mismatchDetail("body"), label);
+    assert.equal(
+      assertStopped(published(f), "pr-mismatch").detail,
+      mismatchDetail("body"),
+      label,
+    );
   }
-  withPulls(f, [matchingPull(f, { draft: false, body: `${bothAttached(built)}x` })]);
-  assert.equal(assertStopped(published(f), "pr-mismatch").detail, mismatchDetail("draft, body"));
+  withPulls(f, [
+    matchingPull(f, { draft: false, body: `${bothAttached(built)}x` }),
+  ]);
+  assert.equal(
+    assertStopped(published(f), "pr-mismatch").detail,
+    mismatchDetail("draft, body"),
+  );
 });
 
 test("publishable on a stacked commit compares the pull request body with the digest of the body after attaching", () => {
@@ -238,7 +285,11 @@ test("publishable on a stacked commit compares the pull request body with the di
   writeFileSync(join(worktreeOf(f), "notes.md"), "notes\n");
   commitChange(f);
   capturedAndReviewed(f);
-  const pullAt = (body: string) => matchingPull(f, { head: { ref: BRANCH, sha: first, repo: { full_name: "owner/repo" } }, body });
+  const pullAt = (body: string) =>
+    matchingPull(f, {
+      head: { ref: BRANCH, sha: first, repo: { full_name: "owner/repo" } },
+      body,
+    });
   withPulls(f, [pullAt(attached)]);
   const result = publishable(f);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
@@ -246,11 +297,15 @@ test("publishable on a stacked commit compares the pull request body with the di
   assertStopped(publishable(f), "body-changed");
 });
 
-
 test("changing a reviewed image outside Git stops body generation", () => {
   const f = withMedia();
-  const [capture] = launchRecord(worktreeOf(f)).captures as { output: string }[];
-  writeFileSync(join(capture.output, "list.png"), Buffer.concat([PNG, Buffer.from("changed")]));
+  const [capture] = launchRecord(worktreeOf(f)).captures as {
+    output: string;
+  }[];
+  writeFileSync(
+    join(capture.output, "list.png"),
+    Buffer.concat([PNG, Buffer.from("changed")]),
+  );
   assertStopped(writeBody(f), "invalid-capture");
   assert.equal(outputOf(captureAt(f)).n, 2);
   assertStopped(writeBody(f), "not-accepted");
@@ -263,37 +318,73 @@ test("committed media cannot replace a reviewed capture", () => {
   writeFileSync(join(root, LIST), PNG);
   commitChange(f);
   const installed = git(root, "rev-parse", "HEAD^{tree}");
-  rewriteLaunch(f, stored => ({ ...stored, captures: [{ n: 1, outcome: "passed", installed }] }));
+  rewriteLaunch(f, (stored) => ({
+    ...stored,
+    captures: [{ n: 1, outcome: "passed", installed }],
+  }));
   assertStopped(review(f), "not-captured");
   assertStopped(writeBody(f), "not-accepted");
   assert.ok(existsSync(join(root, LIST)));
 });
 
 test("body accepts Playwright's default video filename", () => {
-  const f = withMedia('printf "\\032\\105\\337\\2430123456789" > "$last/page@abc123.webm"');
+  const f = withMedia(
+    'printf "\\032\\105\\337\\2430123456789" > "$last/page@abc123.webm"',
+  );
   assert.deepEqual(bodyOut(f).media, ["capture-media/page@abc123.webm"]);
 });
 
-function reviewedCapture(root: string, stored: Record<string, unknown>, original: Record<string, unknown>, capture: unknown) {
+function reviewedCapture(
+  root: string,
+  stored: Record<string, unknown>,
+  original: Record<string, unknown>,
+  capture: unknown,
+) {
   const review = { ...original, capture };
   return { ...review, empty_seal: panelContext(root, stored, review) };
 }
 
 test("changing the reviewed number to match a replacement capture cannot authorize publication", () => {
   const f = withMedia();
-  const { captures, reviews } = launchRecord(worktreeOf(f)) as { captures: Record<string, unknown>[]; reviews: Record<string, unknown>[] };
-  rewriteLaunch(f, stored => ({ ...stored, captures: [{ ...captures[0], n: 2 }], reviews: [{ ...reviews[0], capture: 2 }] }));
+  const { captures, reviews } = launchRecord(worktreeOf(f)) as {
+    captures: Record<string, unknown>[];
+    reviews: Record<string, unknown>[];
+  };
+  rewriteLaunch(f, (stored) => ({
+    ...stored,
+    captures: [{ ...captures[0], n: 2 }],
+    reviews: [{ ...reviews[0], capture: 2 }],
+  }));
   assertStopped(publishable(f), "review-inconsistent");
 });
 
 test("publication requires a positive safe capture number and a zero exit code even when the review agrees", () => {
   const f = withMedia();
-  const { captures, reviews } = launchRecord(worktreeOf(f)) as { captures: Record<string, unknown>[]; reviews: Record<string, unknown>[] };
-  for (const [n, exit_code] of [[undefined, 0], [0, 0], [-1, 0], [1.5, 0], [2 ** 53, 0], [1, undefined], [1, null], [1, 1]]) {
-    rewriteLaunch(f, stored => ({ ...stored, captures: [{ ...captures[0], n, exit_code }], reviews: [reviewedCapture(worktreeOf(f), stored, reviews[0], n)] }));
+  const { captures, reviews } = launchRecord(worktreeOf(f)) as {
+    captures: Record<string, unknown>[];
+    reviews: Record<string, unknown>[];
+  };
+  for (const [n, exit_code] of [
+    [undefined, 0],
+    [0, 0],
+    [-1, 0],
+    [1.5, 0],
+    [2 ** 53, 0],
+    [1, undefined],
+    [1, null],
+    [1, 1],
+  ]) {
+    rewriteLaunch(f, (stored) => ({
+      ...stored,
+      captures: [{ ...captures[0], n, exit_code }],
+      reviews: [reviewedCapture(worktreeOf(f), stored, reviews[0], n)],
+    }));
     const before = launchRecord(worktreeOf(f));
     assertStopped(publishable(f), "invalid-capture");
-    assert.equal(outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).ok, true);
+    assert.equal(
+      outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).ok,
+      true,
+    );
     assert.deepEqual(launchRecord(worktreeOf(f)), before);
   }
   fakeRounds(f, CLEAN_REVIEWS);
@@ -305,13 +396,22 @@ test("publication requires a positive safe capture number and a zero exit code e
 
 test("recapture cannot inherit an earlier review when a capture lost its number or reached the safe integer limit", () => {
   const f = withMedia();
-  const { captures, reviews } = launchRecord(worktreeOf(f)) as { captures: Record<string, unknown>[]; reviews: Record<string, unknown>[] };
+  const { captures, reviews } = launchRecord(worktreeOf(f)) as {
+    captures: Record<string, unknown>[];
+    reviews: Record<string, unknown>[];
+  };
   for (const n of [undefined, Number.MAX_SAFE_INTEGER]) {
     const capture = n ?? 1;
-    rewriteLaunch(f, stored => ({ ...stored, captures: [{ ...captures[0], n, exit_code: 1 }], reviews: [reviewedCapture(worktreeOf(f), stored, reviews[0], capture)] }));
+    rewriteLaunch(f, (stored) => ({
+      ...stored,
+      captures: [{ ...captures[0], n, exit_code: 1 }],
+      reviews: [reviewedCapture(worktreeOf(f), stored, reviews[0], capture)],
+    }));
     const shot = outputOf(captureAt(f));
     assert.equal(shot.decision, "execute");
-    assert.ok(Number.isSafeInteger(shot.n) && Number(shot.n) > 0 && shot.n !== capture);
+    assert.ok(
+      Number.isSafeInteger(shot.n) && Number(shot.n) > 0 && shot.n !== capture,
+    );
     assertStopped(publishable(f), "not-accepted");
   }
 });

@@ -20,9 +20,15 @@ test("an accepted verification cannot be reused against another comparison commi
   commitToBase(f, { "base-version.txt": "second version" });
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
   assertSucceeded(run(f, (plan.next as { args: string[] }).args));
   moveBaseToParent(f);
   const result = run(f, ["resume", worktreeOf(f)]);
-  assert.notEqual(result.status, 0, "accepted verification for an obsolete base");
+  assert.notEqual(
+    result.status,
+    0,
+    "accepted verification for an obsolete base",
+  );
 });

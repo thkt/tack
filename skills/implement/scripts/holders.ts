@@ -3,7 +3,12 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LAUNCH_FILE, readJson } from "../../_lib/gate_record.ts";
-import { errorMessage, isProvider, objectOf, placeJson } from "./launch-state.ts";
+import {
+  errorMessage,
+  isProvider,
+  objectOf,
+  placeJson,
+} from "./launch-state.ts";
 
 const HOLDERS_DIR = "launch-holders";
 const RECORD_NAME = /^[1-9][0-9]*\.json$/;
@@ -34,13 +39,15 @@ const groupRunning = (pid: number): boolean => isRunning(-pid);
 const removeFile = (path: string): void => {
   try {
     rmSync(path, { force: true });
-  } catch {
-  }
+  } catch {}
 };
 
 const STOP_ORDER = ["busy", "child-left-running", "holder-unreadable"] as const;
 type Held = { file: string; pid: number; action: string; at: string };
-interface RunningHolder extends Held, Record<string, unknown> { children: number[]; command?: unknown }
+interface RunningHolder extends Held, Record<string, unknown> {
+  children: number[];
+  command?: unknown;
+}
 type Judged =
   | { n: number; kind: "holder-unreadable"; holder: { file: string } }
   | { n: number; kind: "busy"; holder: Held }
@@ -49,12 +56,18 @@ type Judged =
 const reused = (pid: number, at: string) => {
   const now = Date.now();
   const ps = spawnSync("ps", ["-p", String(pid), "-o", "etime="], {
-    env: { ...process.env, LC_ALL: "C" }, encoding: "utf8", timeout: 2000,
+    env: { ...process.env, LC_ALL: "C" },
+    encoding: "utf8",
+    timeout: 2000,
   });
-  const elapsed = ps.status === 0 && /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(ps.stdout.trim());
+  const elapsed =
+    ps.status === 0 &&
+    /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(ps.stdout.trim());
   if (!elapsed) return false;
   const [, days = "0", hours = "0", minutes, seconds] = elapsed;
-  const age = ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds);
+  const age =
+    ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 +
+    Number(seconds);
   return now - (age + 1) * 1000 > Date.parse(at);
 };
 
@@ -64,17 +77,29 @@ const judge = (dir: string, name: string): Judged | null => {
   const value = readJson(file, null);
   if (value === undefined) return null;
   const { pid, action, at, command, released } = objectOf(value) ?? {};
-  if (pid !== n || typeof action !== "string" || typeof at !== "string") return { kind: "holder-unreadable", n, holder: { file } };
+  if (pid !== n || typeof action !== "string" || typeof at !== "string")
+    return { kind: "holder-unreadable", n, holder: { file } };
   const held = { file, pid, action, at };
-  if (released !== true && isRunning(n) && !reused(n, at)) return { kind: "busy", n, holder: held };
+  if (released !== true && isRunning(n) && !reused(n, at))
+    return { kind: "busy", n, holder: held };
   const childrenFile = join(dir, `${n}.children.json`);
   const children = readJson(childrenFile, null);
-  if (children !== undefined && !(Array.isArray(children) && children.every((pid) => Number.isInteger(pid) && pid > 0))) {
+  if (
+    children !== undefined &&
+    !(
+      Array.isArray(children) &&
+      children.every((pid) => Number.isInteger(pid) && pid > 0)
+    )
+  ) {
     return { kind: "holder-unreadable", n, holder: { file: childrenFile } };
   }
   const running = (children ?? []).filter(groupRunning);
   if (running.length > 0) {
-    const holder = { ...held, children: running, ...(running.includes(command) ? { command } : {}) };
+    const holder = {
+      ...held,
+      children: running,
+      ...(running.includes(command) ? { command } : {}),
+    };
     return { kind: "child-left-running", n, holder };
   }
   removeFile(file);
@@ -87,7 +112,11 @@ const providerNameOf = (gateDir: string): string => {
   return isProvider(recorded) ? recorded : "claude";
 };
 
-const detailOf = ({ kind, holder }: Judged, worktree: string, gateDir: string): string => {
+const detailOf = (
+  { kind, holder }: Judged,
+  worktree: string,
+  gateDir: string,
+): string => {
   const { file } = holder;
   if (kind === "busy") {
     const { pid, action, at } = holder;
@@ -105,13 +134,21 @@ const detailOf = ({ kind, holder }: Judged, worktree: string, gateDir: string): 
   return `The record ${file} of a launch.ts working on ${worktree} cannot be read. Confirm with \`ps -axo pid,pgid,command\`, run outside any sandbox, that no launch.ts and no ${providerNameOf(gateDir)} it started is running on ${worktree}. Then delete ${file} and call again.`;
 };
 
-export const hold = (gateDir: string, action: string, worktree: string): Holding | HolderStop => {
+export const hold = (
+  gateDir: string,
+  action: string,
+  worktree: string,
+): Holding | HolderStop => {
   const dir = resolve(gateDir, HOLDERS_DIR);
   const own = `${process.pid}.json`;
   const recordFile = join(dir, own);
   const childrenFile = join(dir, `${process.pid}.children.json`);
   const owner = { pid: process.pid, action, at: new Date().toISOString() };
-  const stop = (entry: Judged) => ({ reason: entry.kind, detail: detailOf(entry, worktree, gateDir), holder: entry.holder });
+  const stop = (entry: Judged) => ({
+    reason: entry.kind,
+    detail: detailOf(entry, worktree, gateDir),
+    holder: entry.holder,
+  });
   let active = false;
   let children: number[] = [];
   const release = () => {
@@ -129,21 +166,29 @@ export const hold = (gateDir: string, action: string, worktree: string): Holding
     const existing = judge(dir, own);
     if (existing) return stop(existing);
     const reservation = readJson(childrenFile, null);
-    if (Array.isArray(reservation) && !reservation.length) removeFile(childrenFile);
+    if (Array.isArray(reservation) && !reservation.length)
+      removeFile(childrenFile);
     writeFileSync(childrenFile, "[]\n", { flag: "wx" });
     active = true;
     placeJson(recordFile, owner);
   } catch (error) {
     release();
-    return { reason: "holder-write-failed", detail: `launch.ts could not write its record under ${dir}: ${errorMessage(error)}` };
+    return {
+      reason: "holder-write-failed",
+      detail: `launch.ts could not write its record under ${dir}: ${errorMessage(error)}`,
+    };
   }
   let first: Judged | null = null;
   for (const name of readdirSync(dir)) {
     if (!RECORD_NAME.test(name) || name === own) continue;
     const entry = judge(dir, name);
     if (entry === null) continue;
-    if (first === null || STOP_ORDER.indexOf(entry.kind) < STOP_ORDER.indexOf(first.kind) ||
-        (entry.kind === first.kind && entry.n < first.n)) first = entry;
+    if (
+      first === null ||
+      STOP_ORDER.indexOf(entry.kind) < STOP_ORDER.indexOf(first.kind) ||
+      (entry.kind === first.kind && entry.n < first.n)
+    )
+      first = entry;
   }
   if (first !== null) {
     release();
@@ -154,8 +199,7 @@ export const hold = (gateDir: string, action: string, worktree: string): Holding
     children = children.filter(groupRunning);
     try {
       placeJson(childrenFile, children);
-    } catch {
-    }
+    } catch {}
   };
   return {
     started: (pid, command) => {

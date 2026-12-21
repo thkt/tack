@@ -60,7 +60,10 @@ test("agree after the body changed returns changed true with the title and body 
     title: CHANGED_BODY.title,
     body: CHANGED_BODY.body,
   });
-  assert.deepEqual(launchRecord(worktreeOf(f)), { ...before, issue_digest: AGREED_DIGEST });
+  assert.deepEqual(launchRecord(worktreeOf(f)), {
+    ...before,
+    issue_digest: AGREED_DIGEST,
+  });
   assert.deepEqual(roundCalls(f), []);
 });
 
@@ -79,11 +82,17 @@ test("agree on an unchanged Issue succeeds with changed false and leaves launch.
 
 test("agree rejects a missing record or invalid Issue and leaves launch.json as it was", () => {
   const unprepared = fixture();
-  assertStopped(run(unprepared, { action: "agree", worktree: unprepared.repo }), "not-prepared");
+  assertStopped(
+    run(unprepared, { action: "agree", worktree: unprepared.repo }),
+    "not-prepared",
+  );
 
   const cases: [string, Record<string, unknown> | null][] = [
     ["issue-unreadable", null],
-    ["issue-unreadable", { ...CHANGED_BODY, url: "https://github.com/owner/repo/pull/42" }],
+    [
+      "issue-unreadable",
+      { ...CHANGED_BODY, url: "https://github.com/owner/repo/pull/42" },
+    ],
     ["issue-unreadable", { ...ISSUE_REPLY, body: undefined }],
     ["issue-empty", { ...CHANGED_BODY, body: "" }],
     ["issue-untyped", { ...CHANGED_BODY, title: "No type" }],
@@ -127,14 +136,44 @@ test("agree on another fixture's worktree succeeds while implement waits on one 
 
 test("local-only agreement blocks every publication action until explicitly released", () => {
   const f = fixture();
-  assert.equal(prepare(f, { restrictions: { no_publish: true, check_required: true } }).status, 0);
-  const call = (action: WorktreeStep["action"], options: Omit<WorktreeStep, "worktree" | "action"> = {}) => run(f, { action, worktree: worktreeOf(f), ...options });
+  assert.equal(
+    prepare(f, { restrictions: { no_publish: true, check_required: true } })
+      .status,
+    0,
+  );
+  const call = (
+    action: WorktreeStep["action"],
+    options: Omit<WorktreeStep, "worktree" | "action"> = {},
+  ) => run(f, { action, worktree: worktreeOf(f), ...options });
   assert.equal(call("agree").status, 0);
-  for (const action of ["body", "publishable", "published", "publish", "ready"] as const) {
-    assertStopped(call(action, action === "publish" ? { bodyDigest: "a".repeat(64) } : {}), "no-publish", "report");
+  for (const action of [
+    "body",
+    "publishable",
+    "published",
+    "publish",
+    "ready",
+  ] as const) {
+    assertStopped(
+      call(action, action === "publish" ? { bodyDigest: "a".repeat(64) } : {}),
+      "no-publish",
+      "report",
+    );
   }
-  assert.equal(run(f, ["resume", worktreeOf(f), "--agree", "a".repeat(64), "--allow-publish", "--no-publish"]).status, 2);
-  assert.equal(call("agree", { restrictions: { no_publish: false } }).status, 0);
+  assert.equal(
+    run(f, [
+      "resume",
+      worktreeOf(f),
+      "--agree",
+      "a".repeat(64),
+      "--allow-publish",
+      "--no-publish",
+    ]).status,
+    2,
+  );
+  assert.equal(
+    call("agree", { restrictions: { no_publish: false } }).status,
+    0,
+  );
   assertStopped(call("body"), "not-accepted");
   assert.equal(outputOf(call("inspect")).check_required, true);
 });
@@ -143,7 +182,11 @@ test("required check belongs to the reviewed tree and cannot be bypassed by call
   const f = committed();
   const worktree = worktreeOf(f);
   assert.equal(agree(f, { restrictions: { check_required: true } }).status, 0);
-  const check = (tree: string) => rewriteLaunch(f, stored => ({ ...stored, checks: [{ tree, outcome: "passed", exit_code: 0 }] }));
+  const check = (tree: string) =>
+    rewriteLaunch(f, (stored) => ({
+      ...stored,
+      checks: [{ tree, outcome: "passed", exit_code: 0 }],
+    }));
   assertStopped(writeBody(f), "check-unverified");
   check("b".repeat(40));
   assertStopped(writeBody(f), "check-unverified");
@@ -153,7 +196,11 @@ test("required check belongs to the reviewed tree and cannot be bypassed by call
 
 test("agree rechecks a recorded PR on resume and leaves ready reversal to a human", () => {
   const f = publishedOnce();
-  withPulls(f, [matchingPull(f, { base: { ref: "main", repo: { full_name: "other/repo" } } })]);
+  withPulls(f, [
+    matchingPull(f, {
+      base: { ref: "main", repo: { full_name: "other/repo" } },
+    }),
+  ]);
   assertStopped(agree(f), "pr-mismatch");
   withPulls(f, [matchingPull(f, { state: "closed" })]);
   assertStopped(agree(f), "pr-mismatch");
@@ -165,7 +212,11 @@ test("agree rechecks a recorded PR on resume and leaves ready reversal to a huma
 
 test("run cannot report local completion when the required check never ran", () => {
   const f = committed();
-  const out = assertStopped(runLaunch(f, { restrictions: { no_publish: true, check_required: true } }), "check-unverified", "ask");
+  const out = assertStopped(
+    runLaunch(f, { restrictions: { no_publish: true, check_required: true } }),
+    "check-unverified",
+    "ask",
+  );
   assert.equal(out.verdict, "accepted");
   assertStopped(runLaunch(f), "check-unverified", "ask");
   assertStopped(writeBody(f), "no-publish", "report");

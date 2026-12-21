@@ -13,8 +13,12 @@ test("integration executes both originals and applies independent tests with mix
 });
 
 test("an external edit during mapping prevents integration from publishing stale success", async () => {
-  const result = await integrationScenario(integrateCopy, 4, 1, root => {
-    const edit = spawnSync(process.execPath, ["-e", "require('node:fs').writeFileSync(process.argv[1], 'edited by another process')", join(root, "data-0")]);
+  const result = await integrationScenario(integrateCopy, 4, 1, (root) => {
+    const edit = spawnSync(process.execPath, [
+      "-e",
+      "require('node:fs').writeFileSync(process.argv[1], 'edited by another process')",
+      join(root, "data-0"),
+    ]);
     assert.equal(edit.status, 0);
   });
   assert.equal(result.problem?.reason, "verification-technical");

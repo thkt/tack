@@ -22,10 +22,13 @@ test("a transient gate lookup failure cannot release a pending failed continue",
   fakeContinuer(f, SESSION_CHANGE + SESSION_REPLY);
   const failure = assertStopped(continueWork(f), "check-failed");
   const before = launchFile(f);
-  interceptGit(f, `if [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ]; then
+  interceptGit(
+    f,
+    `if [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ]; then
   echo lookup >> "$LOGS/gate-lookups"
   [ "$(wc -l < "$LOGS/gate-lookups")" -eq 4 ] && exit 1
-fi`);
+fi`,
+  );
   const again = assertStopped(runLaunch(f), "check-failed");
   assert.deepEqual(again.steps, []);
   assert.equal(again.detail, failure.detail);
@@ -54,7 +57,10 @@ const { runRounds } = await import("../scripts/rounds.ts");
 const result = await runRounds({ worktree: ".", provider: "claude" });
 console.log(JSON.stringify(result));
 `;
-  const child = spawnSync(process.execPath, ["-e", script], { cwd: new URL(".", import.meta.url), encoding: "utf8" });
+  const child = spawnSync(process.execPath, ["-e", script], {
+    cwd: new URL(".", import.meta.url),
+    encoding: "utf8",
+  });
   assert.equal(child.status, 0, child.stderr);
   const result = JSON.parse(child.stdout);
   assert.equal(result.reason, "check-failed");

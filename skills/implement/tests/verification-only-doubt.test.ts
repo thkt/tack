@@ -13,7 +13,10 @@ import {
 useLaunchFixture();
 test("structured pre-test doubts reach comparison when no outcome is settled", () => {
   const f = fixture();
-  fakeGh(f, { ...ISSUE_REPLY, body: "## 範囲\n\n- 入力7を受理する。同順位で入力7を拒否する。" });
+  fakeGh(f, {
+    ...ISSUE_REPLY,
+    body: "## 範囲\n\n- 入力7を受理する。同順位で入力7を拒否する。",
+  });
   const question = {
     kind: "question",
     clause: "入力7を受理する。同順位で入力7を拒否する。",
@@ -24,12 +27,17 @@ test("structured pre-test doubts reach comparison when no outcome is settled", (
   fakeRounds(f, {
     verify: [
       {
-        reply: { session_id: "v", result: JSON.stringify({ expected: "", findings: [question] }) },
+        reply: {
+          session_id: "v",
+          result: JSON.stringify({ expected: "", findings: [question] }),
+        },
       },
     ],
     compare: [{ exit: 1 }],
   });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
   run(f, (plan.next as { args: string[] }).args);
   assert.ok(roundCalls(f).some((x) => x.role === "compare"));
 });

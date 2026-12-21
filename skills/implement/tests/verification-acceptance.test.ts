@@ -1,11 +1,34 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
-import { comparisonCopies, joinTests, verify } from "../scripts/verification.ts";
-import { assertSucceeded, assertStopped, commitToBase, fakeRounds, fakeGh, fixture, git, ISSUE_REPLY, replayFixture, run, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import {
+  comparisonCopies,
+  joinTests,
+  verify,
+} from "../scripts/verification.ts";
+import {
+  assertSucceeded,
+  assertStopped,
+  commitToBase,
+  fakeRounds,
+  fakeGh,
+  fixture,
+  git,
+  ISSUE_REPLY,
+  replayFixture,
+  run,
+  useLaunchFixture,
+  worktreeOf,
+} from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -30,7 +53,8 @@ test("verification fetches the base once and isolates each checkout and its Git 
   assert.ok(!existsSync(join(second, "extra")));
 });
 
-const agreement = "同じ合意が連続する期間内で同じ行の新しい反例を3巡数えると停止する。比較元失敗と実行不能は別集計し、成功は除く。初めて検証済みかつ修正可能になった時点で初出巡に計上する。";
+const agreement =
+  "同じ合意が連続する期間内で同じ行の新しい反例を3巡数えると停止する。比較元失敗と実行不能は別集計し、成功は除く。初めて検証済みかつ修正可能になった時点で初出巡に計上する。";
 const summary = "連続する3巡に反例があると停止する。";
 const file = "settling.test.ts";
 const source = (stop: boolean) => `import assert from "node:assert/strict";
@@ -40,11 +64,19 @@ assert.equal(stops(["fails", "fails", "passes", "fails"]), ${stop});
 
 const interruptedDraft = (body: string) => {
   const f = fixture();
-  commitToBase(f, { "settling.ts": 'export const stops = (rounds: string[]) => rounds.filter(r => r === "fails").length >= 3;\n' });
+  commitToBase(f, {
+    "settling.ts":
+      'export const stops = (rounds: string[]) => rounds.filter(r => r === "fails").length >= 3;\n',
+  });
   fakeGh(f, { ...ISSUE_REPLY, body });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
   fakeRounds(f, { verify: [{ exit: 1 }] });
-  assertStopped(run(f, (plan.next as { args: string[] }).args), "verification-failed");
+  assertStopped(
+    run(f, (plan.next as { args: string[] }).args),
+    "verification-failed",
+  );
   return f;
 };
 
@@ -53,7 +85,9 @@ const replayDraft = replayFixture(() => interruptedDraft(agreedBody));
 
 const setup = (rule?: string) => {
   const body = rule === undefined ? agreedBody : "## 範囲\n\n- " + rule;
-  const root = worktreeOf(rule === undefined ? replayDraft() : interruptedDraft(body));
+  const root = worktreeOf(
+    rule === undefined ? replayDraft() : interruptedDraft(body),
+  );
   const state = () => {
     const prepared = preparedAt(root);
     assert.ok(prepared);
@@ -76,7 +110,10 @@ const interrupt = async (stop: boolean) => {
     assert.equal(git(cwd, "rev-parse", "HEAD"), prepared.launch.base);
     assert.ok(prompt.includes(JSON.stringify(body)));
     writeFileSync(join(cwd, file), source(stop));
-    return { session_id: "author", result: JSON.stringify({ expected: summary }) };
+    return {
+      session_id: "author",
+      result: JSON.stringify({ expected: summary }),
+    };
   });
   assert.ok(problem);
   assert.equal(requests.length, 2);
@@ -87,13 +124,23 @@ const interrupt = async (stop: boolean) => {
 
 for (const stop of [true, false]) {
   test(`comparison can inspect the actual assertion (stop=${stop}) despite identical incomplete summaries`, async () => {
-    const { comparison: { cwd, prompt }, checkout, body } = await interrupt(stop);
+    const {
+      comparison: { cwd, prompt },
+      checkout,
+      body,
+    } = await interrupt(stop);
     assert.ok(prompt.includes(JSON.stringify(body)) || prompt.includes(body));
     const path = join(cwd, file);
-    const accessible = existsSync(path) && readFileSync(path, "utf8") === source(stop);
+    const accessible =
+      existsSync(path) && readFileSync(path, "utf8") === source(stop);
     const assertion = source(stop).trim().split("\n").at(-1)!;
-    assert.ok(accessible || prompt.includes(checkout) || prompt.includes(assertion) || prompt.includes(JSON.stringify(assertion).slice(1, -1)),
-      "The comparison needs the independent evidence even when the summary is identical");
+    assert.ok(
+      accessible ||
+        prompt.includes(checkout) ||
+        prompt.includes(assertion) ||
+        prompt.includes(JSON.stringify(assertion).slice(1, -1)),
+      "The comparison needs the independent evidence even when the summary is identical",
+    );
   });
 }
 
@@ -106,29 +153,50 @@ test("resuming an interrupted comparison keeps completed verification and blocks
   });
   assert.ok(problem);
   assert.equal(requests.length, 1);
-  assert.ok(requests[0]!.includes(checkout) || requests[0]!.includes("assert.equal(stops("));
+  assert.ok(
+    requests[0]!.includes(checkout) ||
+      requests[0]!.includes("assert.equal(stops("),
+  );
   assert.ok(joinTests(state(), "implementation"));
   assert.equal(existsSync(join(root, file)), false);
   assert.equal(readFileSync(join(checkout, file), "utf8"), source(true));
 });
 
 for (const [rule, example] of [
-  ["反例のない巡を挟む場合は未決定。", "第1・2・4巡だけ反例なら停止と続行に分かれる"],
+  [
+    "反例のない巡を挟む場合は未決定。",
+    "第1・2・4巡だけ反例なら停止と続行に分かれる",
+  ],
   ["入力7を受理する。同順位で入力7を拒否する。", "入力7で受理と拒否に分かれる"],
-  ["V1 成功した証明への require の扱いは未決定。", "成功時に require を保存するか拒否するか"],
-  ["V9 同じ違反が続く場合の require 後の waive は未決定。", "同じ違反の waive を保存するか拒否するか"],
+  [
+    "V1 成功した証明への require の扱いは未決定。",
+    "成功時に require を保存するか拒否するか",
+  ],
+  [
+    "V9 同じ違反が続く場合の require 後の waive は未決定。",
+    "同じ違反の waive を保存するか拒否するか",
+  ],
 ] as const) {
   test(`pre-test doubt reaches independent assessment before disposition: ${example}`, async () => {
-    const { state, body, root } = setup("比較元失敗が3巡続けば停止する。\n- " + rule);
+    const { state, body, root } = setup(
+      "比較元失敗が3巡続けば停止する。\n- " + rule,
+    );
     const requests: string[] = [];
     const problem = await verify(state(), body, async (cwd, prompt) => {
       requests.push(prompt);
       if (requests.length > 1) return "assessment interrupted";
       writeFileSync(join(cwd, file), source(true).replace(' "passes",', ""));
-      return { session_id: "author", result: JSON.stringify({ conflict: rule + example }) };
+      return {
+        session_id: "author",
+        result: JSON.stringify({ conflict: rule + example }),
+      };
     });
     assert.ok(problem);
-    assert.ok(requests.slice(1).some(prompt => prompt.includes(example) && prompt.includes(rule)));
+    assert.ok(
+      requests
+        .slice(1)
+        .some((prompt) => prompt.includes(example) && prompt.includes(rule)),
+    );
     assert.ok(joinTests(state(), "implementation"));
     assert.equal(existsSync(join(root, file)), false);
   });

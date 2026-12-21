@@ -6,7 +6,15 @@ import { assess, missing } from "./_evidence.ts";
 test("an accepted review cannot retain a pending question under an optional label", () => {
   const assessment = assess();
   for (const question of [assessment.question, null]) {
-    const record = { ...missing, evidence: [{ ...assessment, key: "1-self-1", priority: "optional", question }] };
-    assert.equal(recordProblem(".", { reviews: [record] })?.reason, "review-inconsistent");
+    const record = {
+      ...missing,
+      evidence: [
+        { ...assessment, key: "1-self-1", priority: "optional", question },
+      ],
+    };
+    assert.equal(
+      recordProblem(".", { reviews: [record] })?.reason,
+      "review-inconsistent",
+    );
   }
 });

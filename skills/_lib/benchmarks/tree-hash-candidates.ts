@@ -20,20 +20,37 @@ export function candidate(seed: boolean) {
         return git(args, root, isolated ? env : process.env, input);
       };
       try {
-        const ignored = run(["ls-files", "-z", "-ci", "--exclude-standard"], false);
+        const ignored = run(
+          ["ls-files", "-z", "-ci", "--exclude-standard"],
+          false,
+        );
         const previous = trees.get(root);
-        if (seed && previous && run(["read-tree", previous]) === null) return null;
+        if (seed && previous && run(["read-tree", previous]) === null)
+          return null;
         if (ignored === null || run(["add", "-A"]) === null) return null;
-        if (ignored && run(["update-index", "--add", "--remove", "-z", "--stdin"], true, ignored) === null) return null;
+        if (
+          ignored &&
+          run(
+            ["update-index", "--add", "--remove", "-z", "--stdin"],
+            true,
+            ignored,
+          ) === null
+        )
+          return null;
         const tree = run(["write-tree"]) || null;
         if (tree) trees.set(root, tree);
         return tree;
       } finally {
-        samples.push({ ms: performance.now() - start, bytes: statSync(index, { throwIfNoEntry: false })?.size ?? 0, calls });
+        samples.push({
+          ms: performance.now() - start,
+          bytes: statSync(index, { throwIfNoEntry: false })?.size ?? 0,
+          calls,
+        });
         rmSync(scratch, { recursive: true, force: true });
       }
     },
   };
 }
 
-export const userIndex = (root: string) => readFileSync(join(root, ".git", "index"));
+export const userIndex = (root: string) =>
+  readFileSync(join(root, ".git", "index"));

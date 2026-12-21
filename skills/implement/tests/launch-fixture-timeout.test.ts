@@ -11,14 +11,21 @@ useLaunchFixture();
 
 const FIXTURE = join(import.meta.dirname, "_launch-fixture.ts");
 
-const WAITING_TEST = 'test("waits 300 ms", async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });';
+const WAITING_TEST =
+  'test("waits 300 ms", async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });';
 
 const bunTestWithShortFlag = (body: string): string => {
   const scratch = mkdtempSync(join(tmpdir(), "launch-fixture-timeout-"));
   try {
     const file = join(scratch, "waiting.test.ts");
-    writeFileSync(file, `import test from "node:test";\n${body}\n${WAITING_TEST}\n`);
-    const result = spawnSync(process.execPath, ["test", "--timeout=50", file], { cwd: scratch, encoding: "utf8" });
+    writeFileSync(
+      file,
+      `import test from "node:test";\n${body}\n${WAITING_TEST}\n`,
+    );
+    const result = spawnSync(process.execPath, ["test", "--timeout=50", file], {
+      cwd: scratch,
+      encoding: "utf8",
+    });
     return `${result.stdout}\n${result.stderr}`;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -26,7 +33,9 @@ const bunTestWithShortFlag = (body: string): string => {
 };
 
 test("a test file that calls useLaunchFixture at its top level keeps the fixture timeout when bun test gets a shorter --timeout", () => {
-  const output = bunTestWithShortFlag(`import { useLaunchFixture } from ${JSON.stringify(FIXTURE)};\nuseLaunchFixture();`);
+  const output = bunTestWithShortFlag(
+    `import { useLaunchFixture } from ${JSON.stringify(FIXTURE)};\nuseLaunchFixture();`,
+  );
   assert.match(output, /\b1 pass\b/, output);
   assert.match(output, /\b0 fail\b/, output);
 });

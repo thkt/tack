@@ -4,11 +4,28 @@ import { project, tracked, sealPanel } from "../scripts/decisions.ts";
 import { recordProblem } from "../scripts/rounds.ts";
 import { finding } from "./_evidence.ts";
 test("a silent passing syntax watch cannot retain a match", () => {
-  const pass = { verdict: "passes" as const, matches: [] as (typeof m)[], output: "" };
+  const pass = {
+    verdict: "passes" as const,
+    matches: [] as (typeof m)[],
+    output: "",
+  };
   const m = { file: "a.ts", text: "read(null)", line: 1, end_line: 1 };
   const { evidence: _, ...old } = finding;
-  const f = { ...old, proof: { kind: "ast-grep", path: "", content: "", rule: "id: x\nlanguage: TypeScript\nrule:\n  pattern: read(null)" } };
-  const check = { current: pass, base: pass, treatment: "not-shown" as const, quote_valid: true };
+  const f = {
+    ...old,
+    proof: {
+      kind: "ast-grep",
+      path: "",
+      content: "",
+      rule: "id: x\nlanguage: TypeScript\nrule:\n  pattern: read(null)",
+    },
+  };
+  const check = {
+    current: pass,
+    base: pass,
+    treatment: "not-shown" as const,
+    quote_valid: true,
+  };
   const empty = { findings: [], treatments: [], previous: [] };
   const first = {
     round: 1,
@@ -19,7 +36,13 @@ test("a silent passing syntax watch cannot retain a match", () => {
     self: { ...empty, findings: [f], treatments: [check] },
     independent: empty,
   };
-  const source = { round: 2, tree: "b", issue_digest: "d", self: empty, independent: empty };
+  const source = {
+    round: 2,
+    tree: "b",
+    issue_digest: "d",
+    self: empty,
+    independent: empty,
+  };
   const watch = tracked(first, "d", [first])[0];
   const accepts = (matches: (typeof m)[], base = pass) => {
     const panel = {
@@ -27,7 +50,9 @@ test("a silent passing syntax watch cannot retain a match", () => {
       scope: {},
       lines: [f.quote],
       stages: [],
-      monitored: [{ ...watch, check: { ...check, base, current: { ...pass, matches } } }],
+      monitored: [
+        { ...watch, check: { ...check, base, current: { ...pass, matches } } },
+      ],
     };
     let record;
     try {
@@ -36,7 +61,10 @@ test("a silent passing syntax watch cannot retain a match", () => {
       return false;
     }
     const second = { ...record, panel_seal: sealPanel(".", {}, record) };
-    return record.verdict === "accepted" && recordProblem(".", { reviews: [first, second] }) === null;
+    return (
+      record.verdict === "accepted" &&
+      recordProblem(".", { reviews: [first, second] }) === null
+    );
   };
   assert.equal(accepts([]), true);
   assert.equal(accepts([m]), false);

@@ -29,4 +29,5 @@ export function updateRef() {
   if (built && !hookEdit && !treeChanged && !headMoved) published = true;
 }
 
-export const checked = () => !published || (staged && built && !hookEdit && !treeChanged && !headMoved);
+export const checked = () =>
+  !published || (staged && built && !hookEdit && !treeChanged && !headMoved);

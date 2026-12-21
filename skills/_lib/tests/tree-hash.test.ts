@@ -2,7 +2,18 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -18,8 +29,14 @@ const checkedGit = (root: string, ...args: string[]) => {
 };
 
 test("index comparison ignores only excluded paths on either side", () => {
-  const before = new Map([["tracked", "a"], ["old", "b"]]);
-  const after = new Map([["new", "c"], ["tracked", "a"]]);
+  const before = new Map([
+    ["tracked", "a"],
+    ["old", "b"],
+  ]);
+  const after = new Map([
+    ["new", "c"],
+    ["tracked", "a"],
+  ]);
   assert.equal(sameIndexEntries(before, after), false);
   assert.equal(sameIndexEntries(before, after, new Set(["old"])), false);
   assert.equal(sameIndexEntries(before, after, new Set(["new"])), false);
@@ -30,13 +47,16 @@ test("index comparison ignores only excluded paths on either side", () => {
 });
 
 test("tree paths match recursive Git inventory including ignored tracked and untracked files", () => {
-  withTempRepo(root => {
+  withTempRepo((root) => {
     mkdirSync(join(root, "pkg"));
     writeFileSync(join(root, "pkg", "改行\n.test.ts"), "test");
     writeFileSync(join(root, "pkg.test.ts"), "sibling");
     writeFileSync(join(root, "tracked.test.ts"), "tracked");
     checkedGit(root, "add", "tracked.test.ts");
-    writeFileSync(join(root, ".gitignore"), "tracked.test.ts\nignored.test.ts\n");
+    writeFileSync(
+      join(root, ".gitignore"),
+      "tracked.test.ts\nignored.test.ts\n",
+    );
     writeFileSync(join(root, "ignored.test.ts"), "ignored");
     symlinkSync("pkg.test.ts", join(root, "link.test.ts"));
     const paths: string[] = [];
@@ -50,7 +70,7 @@ test("tree paths match recursive Git inventory including ignored tracked and unt
 });
 
 test("fresh and tree-seeded indexes agree across working tree transitions without changing the user index", () => {
-  withTempRepo(root => {
+  withTempRepo((root) => {
     const baseline = candidate(false);
     const seeded = candidate(true);
     writeFileSync(join(root, "tracked"), "base");
@@ -94,7 +114,8 @@ test("fresh and tree-seeded indexes agree across working tree transitions withou
     rmSync(join(root, "link"));
     symlinkSync("different", join(root, "link"));
     compare(true);
-    for (let i = 0; i < 100; i++) writeFileSync(join(root, `new-${i}`), String(i));
+    for (let i = 0; i < 100; i++)
+      writeFileSync(join(root, `new-${i}`), String(i));
     compare(true);
     compare(false);
     assert.equal(readFileSync(join(root, "ignored"), "utf8"), "work");
@@ -105,7 +126,7 @@ test("fresh and tree-seeded indexes agree across working tree transitions withou
 });
 
 test("partial staging preserves working content; tree seeding is rejected when tracking and ignore rules change", () => {
-  withTempRepo(root => {
+  withTempRepo((root) => {
     writeFileSync(join(root, "file"), "base");
     checkedGit(root, "add", ".");
     writeFileSync(join(root, "file"), "staged");
@@ -131,31 +152,42 @@ test("partial staging preserves working content; tree seeding is rejected when t
 });
 
 test("submodule HEAD changes use the same gitlink as a fresh index and preserve nested content", () => {
-  withTempRepo(root => withTempRepo(sub => {
-    writeFileSync(join(sub, "file"), "base");
-    checkedGit(sub, "add", ".");
-    checkedGit(sub, "commit", "-qm", "base");
-    checkedGit(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "module");
-    const index = userIndex(root);
-    const seeded = candidate(true);
-    const first = treeHash(root);
-    assert.equal(seeded.hash(root), first);
-    const nested = join(root, "module");
-    writeFileSync(join(nested, "file"), "edit");
-    assert.equal(treeHash(root), first);
-    checkedGit(nested, "add", ".");
-    checkedGit(nested, "commit", "-qm", "edit");
-    const next = treeHash(root);
-    assert.notEqual(next, first);
-    assert.equal(next, candidate(false).hash(root));
-    assert.equal(seeded.hash(root), next);
-    assert.deepEqual(userIndex(root), index);
-    assert.equal(readFileSync(join(nested, "file"), "utf8"), "edit");
-  }));
+  withTempRepo((root) =>
+    withTempRepo((sub) => {
+      writeFileSync(join(sub, "file"), "base");
+      checkedGit(sub, "add", ".");
+      checkedGit(sub, "commit", "-qm", "base");
+      checkedGit(
+        root,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        sub,
+        "module",
+      );
+      const index = userIndex(root);
+      const seeded = candidate(true);
+      const first = treeHash(root);
+      assert.equal(seeded.hash(root), first);
+      const nested = join(root, "module");
+      writeFileSync(join(nested, "file"), "edit");
+      assert.equal(treeHash(root), first);
+      checkedGit(nested, "add", ".");
+      checkedGit(nested, "commit", "-qm", "edit");
+      const next = treeHash(root);
+      assert.notEqual(next, first);
+      assert.equal(next, candidate(false).hash(root));
+      assert.equal(seeded.hash(root), next);
+      assert.deepEqual(userIndex(root), index);
+      assert.equal(readFileSync(join(nested, "file"), "utf8"), "edit");
+    }),
+  );
 });
 
 test("Git failures never reuse a previous successful tree", () => {
-  withTempRepo(root => {
+  withTempRepo((root) => {
     writeFileSync(join(root, "file"), "base");
     checkedGit(root, "add", ".");
     assert.ok(treeHash(root));
@@ -179,17 +211,29 @@ test("separate processes do not share temporary indexes", async () => {
     const index = userIndex(root);
     const expected = treeHash(root);
     const script = `import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(treeHash(process.argv[1]));`;
-    const children = Array.from({ length: 4 }, () => spawn(process.execPath, ["-e", script, root], { stdio: ["ignore", "pipe", "pipe"] }));
-    const outputs = await Promise.all(children.map(async child => {
-      let output = "";
-      child.stdout.on("data", data => { output += String(data); });
-      const [code] = await once(child, "close");
-      assert.equal(code, 0);
-      return output.trim();
-    }));
+    const children = Array.from({ length: 4 }, () =>
+      spawn(process.execPath, ["-e", script, root], {
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+    );
+    const outputs = await Promise.all(
+      children.map(async (child) => {
+        let output = "";
+        child.stdout.on("data", (data) => {
+          output += String(data);
+        });
+        const [code] = await once(child, "close");
+        assert.equal(code, 0);
+        return output.trim();
+      }),
+    );
     assert.deepEqual(outputs, Array(4).fill(expected));
     assert.deepEqual(userIndex(root), index);
-    const changed = spawnSync(process.execPath, ["-e", `require('node:fs').writeFileSync(process.argv[1], 'changed')`, join(root, "file")]);
+    const changed = spawnSync(process.execPath, [
+      "-e",
+      `require('node:fs').writeFileSync(process.argv[1], 'changed')`,
+      join(root, "file"),
+    ]);
     assert.equal(changed.status, 0);
     assert.notEqual(treeHash(root), expected);
   } finally {
@@ -197,20 +241,27 @@ test("separate processes do not share temporary indexes", async () => {
   }
 });
 
-test("failed Git stages and a corrupt temporary index return null and leave the next call independent", { timeout: 30_000 }, () => {
-  withTempRepo(root => {
-    writeFileSync(join(root, "ignored"), "content");
-    checkedGit(root, "add", ".");
-    writeFileSync(join(root, ".gitignore"), "ignored\n");
-    const expected = treeHash(root);
-    assert.ok(expected);
-    const index = userIndex(root);
-    const bin = join(root, ".git", "shim");
-    mkdirSync(bin);
-    const realGit = spawnSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
-    const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
-    const shim = join(bin, "git");
-    writeFileSync(shim, `#!/bin/sh
+test(
+  "failed Git stages and a corrupt temporary index return null and leave the next call independent",
+  { timeout: 30_000 },
+  () => {
+    withTempRepo((root) => {
+      writeFileSync(join(root, "ignored"), "content");
+      checkedGit(root, "add", ".");
+      writeFileSync(join(root, ".gitignore"), "ignored\n");
+      const expected = treeHash(root);
+      assert.ok(expected);
+      const index = userIndex(root);
+      const bin = join(root, ".git", "shim");
+      mkdirSync(bin);
+      const realGit = spawnSync("/bin/sh", ["-c", "command -v git"], {
+        encoding: "utf8",
+      }).stdout.trim();
+      const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
+      const shim = join(bin, "git");
+      writeFileSync(
+        shim,
+        `#!/bin/sh
 for op do
   case "$op" in ls-files|read-tree|add|update-index|write-tree) break ;; esac
 done
@@ -222,24 +273,35 @@ if [ "$op" = add ] && [ -n "$DROP_ONCE" ] && [ ! -e "$DROP_ONCE" ]; then
 fi
 if [ "$op" = write-tree ] && [ -n "$CORRUPT_INDEX" ]; then printf corrupt > "$GIT_INDEX_FILE"; fi
 exec ${quote(realGit)} "$@"
-`, { mode: 0o755 });
-    const script = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(JSON.stringify(treeHash(process.argv[1])));`;
-    const invoke = (extra: NodeJS.ProcessEnv) => {
-      const result = spawnSync(process.execPath, ["-e", script, root], {
-        env: { ...process.env, PATH: bin + ":" + process.env.PATH, TMPDIR: bin, ...extra }, encoding: "utf8",
-      });
-      assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(userIndex(root), index);
-      assert.ok(!readdirSync(bin).some(name => name.startsWith("done-gate-index-")));
-      return JSON.parse(result.stdout) as string | null;
-    };
-    for (const stage of ["ls-files", "add", "update-index", "write-tree"]) {
-      assert.equal(invoke({ FAIL_GIT: stage }), null, stage);
-      assert.equal(invoke({}), expected, stage + " recovery");
-    }
-    assert.equal(invoke({ FAIL_GIT: "read-tree" }), expected);
-    assert.equal(invoke({ DROP_ONCE: join(bin, "lost-index") }), null);
-    assert.equal(invoke({ CORRUPT_INDEX: "1" }), null);
-    assert.equal(invoke({}), expected);
-  });
-});
+`,
+        { mode: 0o755 },
+      );
+      const script = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(JSON.stringify(treeHash(process.argv[1])));`;
+      const invoke = (extra: NodeJS.ProcessEnv) => {
+        const result = spawnSync(process.execPath, ["-e", script, root], {
+          env: {
+            ...process.env,
+            PATH: bin + ":" + process.env.PATH,
+            TMPDIR: bin,
+            ...extra,
+          },
+          encoding: "utf8",
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(userIndex(root), index);
+        assert.ok(
+          !readdirSync(bin).some((name) => name.startsWith("done-gate-index-")),
+        );
+        return JSON.parse(result.stdout) as string | null;
+      };
+      for (const stage of ["ls-files", "add", "update-index", "write-tree"]) {
+        assert.equal(invoke({ FAIL_GIT: stage }), null, stage);
+        assert.equal(invoke({}), expected, stage + " recovery");
+      }
+      assert.equal(invoke({ FAIL_GIT: "read-tree" }), expected);
+      assert.equal(invoke({ DROP_ONCE: join(bin, "lost-index") }), null);
+      assert.equal(invoke({ CORRUPT_INDEX: "1" }), null);
+      assert.equal(invoke({}), expected);
+    });
+  },
+);

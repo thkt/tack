@@ -15,7 +15,12 @@ test("a passing AST recheck cannot retain a reported match", () => {
         key,
         side: "self" as const,
         basis: "proven",
-        proof: { kind: "ast-grep", path: "", content: "", rule: "id: x\nlanguage: TypeScript\nrule:\n  pattern: foo()" },
+        proof: {
+          kind: "ast-grep",
+          path: "",
+          content: "",
+          rule: "id: x\nlanguage: TypeScript\nrule:\n  pattern: foo()",
+        },
         current,
         base: { verdict: "passes", matches: [], output: "" },
         reopened: [],
@@ -33,12 +38,23 @@ test("a passing AST recheck cannot retain a reported match", () => {
           issue_digest: "d",
           required: [],
           verdict: "accepted",
-          rechecks: [{ key, current: { verdict: "passes", matches, output: "" }, state: "fixed" }],
+          rechecks: [
+            {
+              key,
+              current: { verdict: "passes", matches, output: "" },
+              state: "fixed",
+            },
+          ],
         },
       ],
     });
   const open = (hits: typeof matches) =>
-    consistentRecheck(first.required[0], { key, state: "open", reason: "still present", current: { verdict: "fails", matches: hits, output: "" } });
+    consistentRecheck(first.required[0], {
+      key,
+      state: "open",
+      reason: "still present",
+      current: { verdict: "fails", matches: hits, output: "" },
+    });
   assert.equal(open(matches), true);
   assert.equal(open([]), false);
   assert.equal(open([{ ...matches[0], file: "" }]), false);

@@ -31,11 +31,11 @@ Use `--check` to assess draft PR coverage and gaps. Agree on checks before revie
 
 For each blocked or manual step, agree on one option verbatim and reassess alternatives. Never assign deferred work to `launch.ts` or its implementation or review sessions.
 
-| Option | Agreement |
-| --- | --- |
-| check か撮影に入れる | Include tests or capture conditions in scope. |
+| Option               | Agreement                                                             |
+| -------------------- | --------------------------------------------------------------------- |
+| check か撮影に入れる | Include tests or capture conditions in scope.                         |
 | 担当を決めて引き継ぐ | Remove from criteria. Name owner and timing. Report unverified in PR. |
-| 今回の範囲から外す | Remove from criteria and verification. Record why. |
+| 今回の範囲から外す   | Remove from criteria and verification. Record why.                    |
 
 ## Draft and publish
 

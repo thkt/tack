@@ -31,7 +31,10 @@ test("an edited recheck keeps its newly reported unresolved evidence", () => {
     result: JSON.stringify({ reason: "checked V1", findings }),
   });
   fakeRounds(f, {
-    verify: [{ files: { "known.test.ts": "known" }, reply: draft("v") }, { reply: draft("v2") }],
+    verify: [
+      { files: { "known.test.ts": "known" }, reply: draft("v") },
+      { reply: draft("v2") },
+    ],
     compare: [
       { reply: compare("c", [finding("summary", "summary omitted")]) },
       {
@@ -43,7 +46,9 @@ test("an edited recheck keeps its newly reported unresolved evidence", () => {
       },
     ],
   });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
   const first = run(f, (plan.next as { args: string[] }).args);
   const root = worktreeOf(f);
   const again = run(f, ["resume", root]);
@@ -52,5 +57,8 @@ test("an edited recheck keeps its newly reported unresolved evidence", () => {
     assert.match(result.stdout, /save versus reject V1/);
     assert.match(result.stdout, /missing V7 mapping/);
   }
-  assert.match(JSON.stringify(launchRecord(root).verification), /save versus reject V1/);
+  assert.match(
+    JSON.stringify(launchRecord(root).verification),
+    /save versus reject V1/,
+  );
 });

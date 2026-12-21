@@ -9,7 +9,10 @@ const WRITES = `workspace-write`;
 const READS = `read-only`;
 export const NO_ROLLOUT = "no rollout found for thread id";
 
-const setting = (key: string, value: string): string[] => ["-c", `${key}="${value}"`];
+const setting = (key: string, value: string): string[] => [
+  "-c",
+  `${key}="${value}"`,
+];
 
 const commonOf = ({ model, effort }: ChildRun): string[] => [
   ...setting("approval_policy", "never"),
@@ -19,51 +22,107 @@ const commonOf = ({ model, effort }: ChildRun): string[] => [
   "-",
 ];
 
-export const codexArgv = (run: ChildRun, schemaFile: string | null): string[] => {
+export const codexArgv = (
+  run: ChildRun,
+  schemaFile: string | null,
+): string[] => {
   const sandbox = run.schema === undefined || run.writeReport ? WRITES : READS;
   const output = schemaFile === null ? [] : ["--output-schema", schemaFile];
   if (run.resume) {
     const subcommand = run.fork ? "fork" : "resume";
-    return ["exec", subcommand, run.resume, "--json", ...output, ...setting("sandbox_mode", sandbox), ...commonOf(run)];
+    return [
+      "exec",
+      subcommand,
+      run.resume,
+      "--json",
+      ...output,
+      ...setting("sandbox_mode", sandbox),
+      ...commonOf(run),
+    ];
   }
-  return ["exec", "--json", "-s", sandbox, "-C", run.cwd, ...output, ...commonOf(run)];
+  return [
+    "exec",
+    "--json",
+    "-s",
+    sandbox,
+    "-C",
+    run.cwd,
+    ...output,
+    ...commonOf(run),
+  ];
 };
 
 export const eventsOf = (text: string): Record<string, unknown>[] =>
-  text.split("\n").map(parseObject).filter((event): event is Record<string, unknown> => event !== null);
+  text
+    .split("\n")
+    .map(parseObject)
+    .filter((event): event is Record<string, unknown> => event !== null);
 
 const threadIdOf = (event: Record<string, unknown>): string | null =>
-  event.type === "thread.started" && nonEmpty(event.thread_id) ? event.thread_id : null;
+  event.type === "thread.started" && nonEmpty(event.thread_id)
+    ? event.thread_id
+    : null;
 
-const USAGE_KEYS = ["input_tokens", "cached_input_tokens", "output_tokens"] as const;
+const USAGE_KEYS = [
+  "input_tokens",
+  "cached_input_tokens",
+  "output_tokens",
+] as const;
 
 export type Usage = Record<(typeof USAGE_KEYS)[number], number>;
 
-export const countOf = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+export const countOf = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
 
-export const NO_USAGE: Usage = { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 };
-
-const combineUsage = (baseline: Usage, value: unknown, combine: (prior: number, current: number) => number): Usage => {
-  const usage = objectOf(value);
-  return Object.fromEntries(USAGE_KEYS.map(key => [key, combine(baseline[key], countOf(usage?.[key]))])) as Usage;
+export const NO_USAGE: Usage = {
+  input_tokens: 0,
+  cached_input_tokens: 0,
+  output_tokens: 0,
 };
 
-export const addUsage = (sum: Usage, value: unknown) => combineUsage(sum, value, (a, b) => a + b);
+const combineUsage = (
+  baseline: Usage,
+  value: unknown,
+  combine: (prior: number, current: number) => number,
+): Usage => {
+  const usage = objectOf(value);
+  return Object.fromEntries(
+    USAGE_KEYS.map((key) => [
+      key,
+      combine(baseline[key], countOf(usage?.[key])),
+    ]),
+  ) as Usage;
+};
 
-export const maxUsage = (kept: Usage, value: unknown) => combineUsage(kept, value, Math.max);
+export const addUsage = (sum: Usage, value: unknown) =>
+  combineUsage(sum, value, (a, b) => a + b);
 
-export const usageSince = (total: unknown, baseline: Usage) => combineUsage(baseline, total, (a, b) => Math.max(0, b - a));
+export const maxUsage = (kept: Usage, value: unknown) =>
+  combineUsage(kept, value, Math.max);
+
+export const usageSince = (total: unknown, baseline: Usage) =>
+  combineUsage(baseline, total, (a, b) => Math.max(0, b - a));
 
 export const codexMessage = (events: Record<string, unknown>[]) => {
-  const message = events.findLast((event) => event.type === "item.completed" && objectOf(event.item)?.type === "agent_message");
+  const message = events.findLast(
+    (event) =>
+      event.type === "item.completed" &&
+      objectOf(event.item)?.type === "agent_message",
+  );
   const text = objectOf(message?.item)?.text;
   return typeof text === "string" ? text : "";
 };
 
-export const codexReplyOf = (stdout: string | Record<string, unknown>[]): Record<string, unknown> | string => {
+export const codexReplyOf = (
+  stdout: string | Record<string, unknown>[],
+): Record<string, unknown> | string => {
   const events = typeof stdout === "string" ? eventsOf(stdout) : stdout;
-  const thread = events.values().map(threadIdOf).find((id) => id !== null);
-  if (thread === undefined) return "codex exec printed no thread.started event with a thread_id.";
+  const thread = events
+    .values()
+    .map(threadIdOf)
+    .find((id) => id !== null);
+  if (thread === undefined)
+    return "codex exec printed no thread.started event with a thread_id.";
   const turn = events.findLast((event) => event.type === "turn.completed");
   if (!turn) return "codex exec printed no turn.completed event.";
   const result = codexMessage(events);
@@ -76,11 +135,16 @@ export const codexReplyOf = (stdout: string | Record<string, unknown>[]): Record
 };
 
 export const runCodexOnce = async (run: ChildRun): Promise<ChildOutcome> => {
-  const dir = run.schema === undefined ? null : createTempDir("launch-codex-schema-");
+  const dir =
+    run.schema === undefined ? null : createTempDir("launch-codex-schema-");
   const schemaFile = dir === null ? null : join(dir, "schema.json");
   try {
-    if (schemaFile !== null) writeFileSync(schemaFile, JSON.stringify(run.schema));
-    return await runOnce("codex", codexArgv(run, schemaFile), run, { idOf: threadIdOf, noun: "thread id" });
+    if (schemaFile !== null)
+      writeFileSync(schemaFile, JSON.stringify(run.schema));
+    return await runOnce("codex", codexArgv(run, schemaFile), run, {
+      idOf: threadIdOf,
+      noun: "thread id",
+    });
   } finally {
     if (dir !== null) removeTempDir(dir);
   }

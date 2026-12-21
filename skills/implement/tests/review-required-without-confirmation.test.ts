@@ -9,14 +9,24 @@ test("a carried regression is not a human confirmation of an uncited agreement",
     origin: "required" as const,
     side: "self" as const,
     finding: { ...finding, quote: "" },
-    check: { ...missing.self.treatments[0], quote_valid: false, treatment: "fails-on-both" as const },
+    check: {
+      ...missing.self.treatments[0],
+      quote_valid: false,
+      treatment: "fails-on-both" as const,
+    },
   };
   const vote = answer(
     { ...report, token: tokenFor("d", "initial", report) },
     { priority: "required", support: "agreement", missing: [], question: "" },
   );
-  const stage = { phase: "initial" as const, cases: [report], votes: { self: [vote], independent: [vote] } };
+  const stage = {
+    phase: "initial" as const,
+    cases: [report],
+    votes: { self: [vote], independent: [vote] },
+  };
   assert.throws(() => checkVotes(stage, "d", [], []));
-  assert.throws(() => checkVotes(stage, "d", [], [], [{ key: "other", round: 1 }]));
+  assert.throws(() =>
+    checkVotes(stage, "d", [], [], [{ key: "other", round: 1 }]),
+  );
   checkVotes(stage, "d", [], [], [{ key: report.key, round: 1 }]);
 });

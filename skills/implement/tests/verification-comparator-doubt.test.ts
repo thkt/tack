@@ -37,16 +37,24 @@ test("a doubt raised by the comparator can be resolved with an additional indepe
     implement: [IMPLEMENTED],
     verify: [
       {
-        files: { "known.test.ts": 'import test from "node:test"; test("known",()=>{});' },
+        files: {
+          "known.test.ts":
+            'import test from "node:test"; test("known",()=>{});',
+        },
         reply: draft("v"),
       },
       {
-        files: { "resolved.test.ts": 'import test from "node:test"; test("resolved",()=>{});' },
+        files: {
+          "resolved.test.ts":
+            'import test from "node:test"; test("resolved",()=>{});',
+        },
         reply: draft("v2"),
       },
     ],
     compare: [compare("c", [question]), rechecked("c2")],
   });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
   assertSucceeded(run(f, (plan.next as { args: string[] }).args));
 });

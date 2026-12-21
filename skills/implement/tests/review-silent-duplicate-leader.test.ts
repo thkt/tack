@@ -8,7 +8,11 @@ test("a relapsing duplicate stays blocked through its silently monitored leader"
   const { history, add, bad, good, fresh } = dependencyHistory();
   const [a, b, c] = add(
     [fresh("1-self-1", bad), fresh("1-self-2", good), fresh("1-self-3", good)],
-    [{}, { ...optional, depends_on: ["1-self-1"] }, { ...optional, duplicate: "1-self-2" }],
+    [
+      {},
+      { ...optional, depends_on: ["1-self-1"] },
+      { ...optional, duplicate: "1-self-2" },
+    ],
   );
   assert.equal(c.prior_duplicate?.key, b.key);
   add(

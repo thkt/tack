@@ -4,10 +4,19 @@ import { answer } from "./_panel.ts";
 import { finding, missing, optional, required } from "./_evidence.ts";
 import { project, tracked, sealPanel } from "../scripts/decisions.ts";
 import { recordProblem } from "../scripts/rounds.ts";
-import { type Report, type Vote, tokenFor, exchangeNeeded } from "../scripts/evidence.ts";
+import {
+  type Report,
+  type Vote,
+  tokenFor,
+  exchangeNeeded,
+} from "../scripts/evidence.ts";
 test("replay rejects a missing exchange for a new watch conflict", () => {
   const check = missing.self.treatments[0],
-    good = { ...check, current: { verdict: "passes" as const, output: "ok" }, treatment: "not-shown" as const };
+    good = {
+      ...check,
+      current: { verdict: "passes" as const, output: "ok" },
+      treatment: "not-shown" as const,
+    };
   const history: Record<string, unknown>[] = [];
   function make(cases: Report[], choices: Partial<Vote>[]) {
     const fresh = cases.filter((c) => c.origin === "new");
@@ -15,15 +24,26 @@ test("replay rejects a missing exchange for a new watch conflict", () => {
       ...missing,
       round: history.length + 1,
       tree: "t" + history.length,
-      self: { findings: fresh.map((c) => c.finding), treatments: fresh.map((c) => c.check) },
+      self: {
+        findings: fresh.map((c) => c.finding),
+        treatments: fresh.map((c) => c.check),
+      },
     };
-    const votes = cases.map((c, i) => answer({ ...c, token: tokenFor("d", "initial", c) }, choices[i]));
+    const votes = cases.map((c, i) =>
+      answer({ ...c, token: tokenFor("d", "initial", c) }, choices[i]),
+    );
     const panel = {
       context: "d",
       lines: [finding.quote],
       scope: {},
       monitored: [],
-      stages: [{ phase: "initial" as const, cases, votes: { self: votes, independent: votes } }],
+      stages: [
+        {
+          phase: "initial" as const,
+          cases,
+          votes: { self: votes, independent: votes },
+        },
+      ],
     };
     return { src, panel };
   }
@@ -39,7 +59,12 @@ test("replay rejects a missing exchange for a new watch conflict", () => {
     finding: { ...finding, condition: "case" + n },
     check: good,
   });
-  const one = save(make([fresh(1), fresh(2)], [optional, { ...optional, duplicate: "1-self-1" }]));
+  const one = save(
+    make(
+      [fresh(1), fresh(2)],
+      [optional, { ...optional, duplicate: "1-self-1" }],
+    ),
+  );
   assert.equal(recordProblem(".", { reviews: history }), null);
   const next = tracked(one, "d", history).map((t) => ({ ...t, check }));
   const second = make(next, [required, { ...required, expected: "3" }]);

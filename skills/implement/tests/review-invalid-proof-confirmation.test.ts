@@ -10,11 +10,15 @@ test("confirming the contract does not certify an invalid proof", () => {
     missing: ["implementation measurement"],
     question: "Does this input belong to the contract?",
   });
-  const pending = [targetOf(key, "self", finding, missing.self.treatments[0], a)];
+  const pending = [
+    targetOf(key, "self", finding, missing.self.treatments[0], a),
+  ];
   const result = effective({
     pending,
     evidence: [{ key, ...a }],
-    decisions: [{ key, judgment: "require", reason: "The agreement includes this input" }],
+    decisions: [
+      { key, judgment: "require", reason: "The agreement includes this input" },
+    ],
   });
   assert.deepEqual(result.repairable, []);
 });

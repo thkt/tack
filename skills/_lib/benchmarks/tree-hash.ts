@@ -10,25 +10,44 @@ import { mock } from "bun:test";
 import * as gate from "../gate_record.ts";
 import { createTempDir, removeTempDir } from "../sweep-temp-dirs.ts";
 import { candidate } from "./tree-hash-candidates.ts";
-import { integrationScenario, legacyInventory } from "../../implement/tests/_tree-hash-integration.ts";
+import {
+  integrationScenario,
+  legacyInventory,
+} from "../../implement/tests/_tree-hash-integration.ts";
 
 let current = candidate(false);
 let trace: (string | null)[] = [];
-mock.module("../gate_record.ts", () => ({ ...gate, treeHash: (root: string, paths?: string[]) => {
-  const tree = current.hash(root);
-  if (tree && paths) legacyInventory(root, tree, paths);
-  trace.push(tree);
-  return tree;
-} }));
-const { integrateCopy } = await import("../../implement/scripts/integration.ts");
+mock.module("../gate_record.ts", () => ({
+  ...gate,
+  treeHash: (root: string, paths?: string[]) => {
+    const tree = current.hash(root);
+    if (tree && paths) legacyInventory(root, tree, paths);
+    trace.push(tree);
+    return tree;
+  },
+}));
+const { integrateCopy } =
+  await import("../../implement/scripts/integration.ts");
 const summarize = () => ({
   hashCalls: current.samples.length,
   gitCalls: current.samples.reduce((n, s) => n + s.calls, 0),
   hashMs: Math.round(current.samples.reduce((n, s) => n + s.ms, 0)),
   finalIndexBytesSum: current.samples.reduce((n, s) => n + s.bytes, 0),
-  peakFinalIndexBytes: Math.max(0, ...current.samples.map(s => s.bytes)),
+  peakFinalIndexBytes: Math.max(0, ...current.samples.map((s) => s.bytes)),
 });
-console.log(JSON.stringify({ platform: platform(), arch: arch(), runtime: process.version, bun: spawnSync(process.execPath, ["--revision"], { encoding: "utf8" }).stdout.trim(), git: gate.git(["--version"], process.cwd()), bytesPerFile: 65_536, integrationRepeats: 3 }));
+console.log(
+  JSON.stringify({
+    platform: platform(),
+    arch: arch(),
+    runtime: process.version,
+    bun: spawnSync(process.execPath, ["--revision"], {
+      encoding: "utf8",
+    }).stdout.trim(),
+    git: gate.git(["--version"], process.cwd()),
+    bytesPerFile: 65_536,
+    integrationRepeats: 3,
+  }),
+);
 for (const count of [0, 100, 1000]) {
   for (const changed of new Set([0, 1, count])) {
     if (count === 0 && changed !== 0) continue;
@@ -36,9 +55,11 @@ for (const count of [0, 100, 1000]) {
     const root = createTempDir("tree-hash-benchmark-");
     try {
       assert.notEqual(gate.git(["init", "-q"], root), null);
-      for (let i = 0; i < count / 2; i++) writeFileSync(join(root, `data-${i}`), i + "a".repeat(65_536));
+      for (let i = 0; i < count / 2; i++)
+        writeFileSync(join(root, `data-${i}`), i + "a".repeat(65_536));
       assert.notEqual(gate.git(["add", "."], root), null);
-      for (let i = Math.ceil(count / 2); i < count; i++) writeFileSync(join(root, `data-${i}`), i + "a".repeat(65_536));
+      for (let i = Math.ceil(count / 2); i < count; i++)
+        writeFileSync(join(root, `data-${i}`), i + "a".repeat(65_536));
       let expected: (string | null)[] = [];
       for (const seed of [false, true]) {
         const trial = createTempDir("tree-hash-trial-");
@@ -49,12 +70,24 @@ for (const count of [0, 100, 1000]) {
           assert.ok(current.hash(trial));
           current.samples.length = 0;
           for (let round = 0; round < 5; round++) {
-            for (let i = 0; i < changes; i++) writeFileSync(join(trial, `data-${i}`), i + String(round % 2).repeat(65_536));
+            for (let i = 0; i < changes; i++)
+              writeFileSync(
+                join(trial, `data-${i}`),
+                i + String(round % 2).repeat(65_536),
+              );
             trace.push(current.hash(trial));
           }
           if (seed) assert.deepEqual(trace, expected);
           else expected = trace;
-          console.log(JSON.stringify({ path: "repeated", count, changes, seed, ...summarize() }));
+          console.log(
+            JSON.stringify({
+              path: "repeated",
+              count,
+              changes,
+              seed,
+              ...summarize(),
+            }),
+          );
         } finally {
           removeTempDir(trial);
         }
@@ -75,7 +108,16 @@ for (const count of [0, 100, 1000]) {
       }
       if (seed) assert.deepEqual(trace, expected);
       else expected = trace;
-      console.log(JSON.stringify({ path: "integrateCopy", count, changes, seed, totalMs: Math.round(totalMs), ...summarize() }));
+      console.log(
+        JSON.stringify({
+          path: "integrateCopy",
+          count,
+          changes,
+          seed,
+          totalMs: Math.round(totalMs),
+          ...summarize(),
+        }),
+      );
     }
   }
 }

@@ -20,9 +20,12 @@ test("run stops before starting the child if the check disappears while preparin
   const { f, failure } = failedLockCheck(SESSION_CHANGE);
   const before = launchFile(f);
   fakeContinuer(f, "echo child-started >&2\nexit 7\n");
-  interceptGit(f, `if [ "$1" = status ] && [ "$2" = --porcelain ] && [ -f package-lock.json ]; then
+  interceptGit(
+    f,
+    `if [ "$1" = status ] && [ "$2" = --porcelain ] && [ -f package-lock.json ]; then
   mv package-lock.json "$LOGS/removed-lockfile"
-fi`);
+fi`,
+  );
   const out = assertStopped(runLaunch(f), "check-failed");
   assert.equal(out.detail, failure.detail);
   assert.deepEqual(out.steps, []);
@@ -74,6 +77,9 @@ const result = await runRounds({ worktree: ".", provider: "claude" });
 assert.equal(result.reason, "check-failed");
 assert.equal(result.detail, checks.checkFailure(".", stored.checks[0]).detail);
 `;
-  const child = spawnSync(process.execPath, ["-e", script], { cwd: new URL(".", import.meta.url), encoding: "utf8" });
+  const child = spawnSync(process.execPath, ["-e", script], {
+    cwd: new URL(".", import.meta.url),
+    encoding: "utf8",
+  });
   assert.equal(child.status, 0, child.stderr);
 });

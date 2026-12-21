@@ -1,79 +1,157 @@
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { treeHash } from "../../_lib/gate_record.ts";
-import { committed, commitToBase, continueWork, fakeClaude, fakeContinuer, fixture, git, headOf, implementAt, launchRecord, outputOf, prepare, publishable, SESSION_CHANGE, SESSION_REPLY, useLaunchFixture, worktreeOf } from "./_launch-fixture.ts";
+import {
+  committed,
+  commitToBase,
+  continueWork,
+  fakeClaude,
+  fakeContinuer,
+  fixture,
+  git,
+  headOf,
+  implementAt,
+  launchRecord,
+  outputOf,
+  prepare,
+  publishable,
+  SESSION_CHANGE,
+  SESSION_REPLY,
+  useLaunchFixture,
+  worktreeOf,
+} from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
-for (const firstExit of [0, 1]) test(`a check-time edit is checked on resume before a success can authorize the edited tree: first exit ${firstExit}`, () => {
-  const f = fixture();
-  commitToBase(f, {
-    "package.json": JSON.stringify({ name: "target", private: true, scripts: { "check:feedback": "echo checked" } }),
-    "package-lock.json": "{}\n", "watched.txt": "safe0000\n",
-  });
-  writeFileSync(join(f.logs, "editor.ts"), `import {appendFileSync,existsSync,readFileSync,statSync,utimesSync,writeFileSync} from "node:fs";
+for (const firstExit of [0, 1])
+  test(`a check-time edit is checked on resume before a success can authorize the edited tree: first exit ${firstExit}`, () => {
+    const f = fixture();
+    commitToBase(f, {
+      "package.json": JSON.stringify({
+        name: "target",
+        private: true,
+        scripts: { "check:feedback": "echo checked" },
+      }),
+      "package-lock.json": "{}\n",
+      "watched.txt": "safe0000\n",
+    });
+    writeFileSync(
+      join(f.logs, "editor.ts"),
+      `import {appendFileSync,existsSync,readFileSync,statSync,utimesSync,writeFileSync} from "node:fs";
 appendFileSync(process.env.LOGS+"/check-inputs",JSON.stringify(readFileSync("watched.txt","utf8"))+"\\n");
 if (!existsSync(process.env.LOGS+"/edited")) {
 const before=statSync("watched.txt"); writeFileSync("watched.txt","safe1111\\n"); utimesSync("watched.txt",before.atime,before.mtime);
 writeFileSync(process.env.LOGS+"/edited","yes");
 process.exit(${firstExit});
-}`);
-  writeFileSync(join(f.bin, "npm"), `#!/bin/sh
+}`,
+    );
+    writeFileSync(
+      join(f.bin, "npm"),
+      `#!/bin/sh
 [ "$1" = ci ] && exit 0
 exec '${process.execPath}' "$LOGS/editor.ts"
-`, { mode: 0o755 });
-  assert.equal(prepare(f).status, 0);
-  const originalHead = headOf(f);
-  fakeClaude(f, "touch -t 202601010000 watched.txt\n" + SESSION_CHANGE + SESSION_REPLY);
-  fakeContinuer(f, SESSION_REPLY);
-  const first = implementAt(f);
-  const root = worktreeOf(f), current = treeHash(root);
-  assert.equal(readFileSync(join(root, "watched.txt"), "utf8"), "safe1111\n");
-  const inputs = () => readFileSync(join(f.logs, "check-inputs"), "utf8").trim().split("\n").map(line => JSON.parse(line));
-  assert.equal(inputs()[0], "safe0000\n");
-  const checks = () => launchRecord(root).checks as { tree: string; outcome: string }[];
-  console.log(JSON.stringify({ firstExit, first: outputOf(first), currentTree: current, inputs: inputs(), checks: checks() }));
-  if (outputOf(first).ok !== true) {
-    assert.equal(headOf(f), originalHead);
-    for (const check of checks()) if (check.outcome === "passed") assert.ok(check.tree !== current || inputs().at(-1) === "safe1111\n");
-    const resumed = continueWork(f);
-    if (outputOf(resumed).ok === true) {
+`,
+      { mode: 0o755 },
+    );
+    assert.equal(prepare(f).status, 0);
+    const originalHead = headOf(f);
+    fakeClaude(
+      f,
+      "touch -t 202601010000 watched.txt\n" + SESSION_CHANGE + SESSION_REPLY,
+    );
+    fakeContinuer(f, SESSION_REPLY);
+    const first = implementAt(f);
+    const root = worktreeOf(f),
+      current = treeHash(root);
+    assert.equal(readFileSync(join(root, "watched.txt"), "utf8"), "safe1111\n");
+    const inputs = () =>
+      readFileSync(join(f.logs, "check-inputs"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    assert.equal(inputs()[0], "safe0000\n");
+    const checks = () =>
+      launchRecord(root).checks as { tree: string; outcome: string }[];
+    console.log(
+      JSON.stringify({
+        firstExit,
+        first: outputOf(first),
+        currentTree: current,
+        inputs: inputs(),
+        checks: checks(),
+      }),
+    );
+    if (outputOf(first).ok !== true) {
+      assert.equal(headOf(f), originalHead);
+      for (const check of checks())
+        if (check.outcome === "passed")
+          assert.ok(check.tree !== current || inputs().at(-1) === "safe1111\n");
+      const resumed = continueWork(f);
+      if (outputOf(resumed).ok === true) {
+        assert.equal(inputs().at(-1), "safe1111\n");
+        assert.equal(checks().at(-1)?.tree, treeHash(root));
+      } else {
+        assert.equal(headOf(f), originalHead);
+        for (const check of checks())
+          if (check.outcome === "passed" && check.tree === current)
+            assert.equal(inputs().at(-1), "safe1111\n");
+      }
+      console.log(
+        JSON.stringify({
+          first: outputOf(first),
+          resumed: outputOf(resumed),
+          inputs: inputs(),
+          checks: checks(),
+        }),
+      );
+    } else {
       assert.equal(inputs().at(-1), "safe1111\n");
       assert.equal(checks().at(-1)?.tree, treeHash(root));
-    } else {
-      assert.equal(headOf(f), originalHead);
-      for (const check of checks()) if (check.outcome === "passed" && check.tree === current) assert.equal(inputs().at(-1), "safe1111\n");
     }
-    console.log(JSON.stringify({ first: outputOf(first), resumed: outputOf(resumed), inputs: inputs(), checks: checks() }));
-  } else {
-    assert.equal(inputs().at(-1), "safe1111\n");
-    assert.equal(checks().at(-1)?.tree, treeHash(root));
-  }
-});
+  });
 
-for (const edit of ["untracked addition", "deletion", "equal size restored mtime"] as const) {
+for (const edit of [
+  "untracked addition",
+  "deletion",
+  "equal size restored mtime",
+] as const) {
   test(`publication rechecks reviewed content after ${edit}`, () => {
     const f = committed();
-    const root = worktreeOf(f), path = join(root, "README.md");
+    const root = worktreeOf(f),
+      path = join(root, "README.md");
     const stamp = new Date("2026-01-01T00:00:00Z");
     if (edit === "equal size restored mtime") utimesSync(path, stamp, stamp);
-    const oldTree = treeHash(root), originalHead = headOf(f);
-    if (edit === "untracked addition") writeFileSync(join(root, "later.txt"), "later\n");
+    const oldTree = treeHash(root),
+      originalHead = headOf(f);
+    if (edit === "untracked addition")
+      writeFileSync(join(root, "later.txt"), "later\n");
     else if (edit === "deletion") rmSync(path);
     else {
-      const before = statSync(path), content = readFileSync(path);
+      const before = statSync(path),
+        content = readFileSync(path);
       content[0] = content[0] === 120 ? 121 : 120;
       writeFileSync(path, content);
       utimesSync(path, before.atime, before.mtime);
       assert.equal(statSync(path).size, before.size);
       assert.equal(statSync(path).mtimeMs, before.mtimeMs);
     }
-    const index = git(root, "ls-files", "--stage"), current = treeHash(root);
+    const index = git(root, "ls-files", "--stage"),
+      current = treeHash(root);
     assert.notEqual(current, oldTree);
     const result = publishable(f);
-    assert.notEqual(outputOf(result).ok, true, JSON.stringify(outputOf(result)));
+    assert.notEqual(
+      outputOf(result).ok,
+      true,
+      JSON.stringify(outputOf(result)),
+    );
     assert.equal(headOf(f), originalHead);
     assert.equal(git(root, "ls-files", "--stage"), index);
     assert.equal(treeHash(root), current);
@@ -88,7 +166,8 @@ for (const phase of ["installation", "tests"] as const) {
         "package.json": JSON.stringify({ name: "copy-edit", private: true }),
         "package-lock.json": "{}\n",
         "watched.txt": "safe0000\n",
-        "branch.test.ts": 'import {test,expect} from "bun:test";test("branch content",()=>expect(2+2).toBe(4));\n',
+        "branch.test.ts":
+          'import {test,expect} from "bun:test";test("branch content",()=>expect(2+2).toBe(4));\n',
       });
       assert.equal(prepare(f).status, 0);
       const root = worktreeOf(f);
@@ -96,7 +175,9 @@ for (const phase of ["installation", "tests"] as const) {
       const editorPath = join(f.logs, "copy-editor.ts");
       const active = join(f.logs, "integration-active");
       const event = join(f.logs, "copy-edit-event");
-      writeFileSync(editorPath, `import {existsSync,readFileSync,writeFileSync,statSync,utimesSync} from "node:fs";
+      writeFileSync(
+        editorPath,
+        `import {existsSync,readFileSync,writeFileSync,statSync,utimesSync} from "node:fs";
 const active=${JSON.stringify(active)}, log=${JSON.stringify(join(f.logs, "copy-roots"))};
 if(existsSync(active)&&process.argv[2]===${JSON.stringify(phase)}){
 const roots=existsSync(log)?JSON.parse(readFileSync(log,"utf8")):[];
@@ -106,8 +187,11 @@ if(roots.indexOf(process.cwd())===${["independent", "implementation", "joined"].
 const before=statSync("watched.txt");writeFileSync("watched.txt","safe1111\\n");utimesSync("watched.txt",before.atime,before.mtime);
 writeFileSync(${JSON.stringify(event)},JSON.stringify({root:process.cwd(),phase:process.argv[2],content:readFileSync("watched.txt","utf8")}));
 }
-}`);
-      writeFileSync(join(f.bin, "npm"), `#!/bin/sh
+}`,
+      );
+      writeFileSync(
+        join(f.bin, "npm"),
+        `#!/bin/sh
 if [ "$1" = ci ]; then
   '${process.execPath}' '${editorPath}' installation || exit $?
   exit 0
@@ -119,9 +203,13 @@ if [ "$1" = test ]; then
   exec '${process.execPath}' test "$@"
 fi
 exit 93
-`, { mode: 0o755 });
+`,
+        { mode: 0o755 },
+      );
       const scripts = join(import.meta.dirname, "../scripts");
-      writeFileSync(runPath, `import assert from "node:assert/strict";
+      writeFileSync(
+        runPath,
+        `import assert from "node:assert/strict";
 import {readFileSync,writeFileSync,existsSync} from "node:fs";
 import {join} from "node:path";
 import {preparedAt,writeLaunch} from ${JSON.stringify(join(scripts, "launch-state.ts"))};
@@ -155,10 +243,17 @@ assert.equal(git(["rev-parse","HEAD"],p.gate.root),head);
 assert.deepEqual(readFileSync(index),bytes);
 assert.equal(readFileSync(join(p.gate.root,"watched.txt"),"utf8"),"safe0000\\n");
 console.log(JSON.stringify({phase:${JSON.stringify(phase)},boundary:${JSON.stringify(boundary)},edit:event,stopped:true}));
-`);
-      const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
-      const { launchEnv, assertSucceeded } = require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
-      const ran = spawnSync(process.execPath, [runPath], { env: launchEnv(f), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+`,
+      );
+      const { spawnSync } =
+        require("node:child_process") as typeof import("node:child_process");
+      const { launchEnv, assertSucceeded } =
+        require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
+      const ran = spawnSync(process.execPath, [runPath], {
+        env: launchEnv(f),
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      });
       assertSucceeded(ran);
       console.log(ran.stdout.trim());
     });

@@ -33,7 +33,11 @@ import {
 useLaunchFixture();
 
 function prepareWithHost(f: Fixture, host: string): SpawnSyncReturns<string> {
-  return run(f, { action: "prepare", repo: f.repo, issue: ISSUE }, { GH_HOST: host });
+  return run(
+    f,
+    { action: "prepare", repo: f.repo, issue: ISSUE },
+    { GH_HOST: host },
+  );
 }
 
 test("prepare in a repo without .dotagents.json creates the branch and a worktree at origin's default branch, and records the repository of origin and the default branch of gh in launch.json", () => {
@@ -51,10 +55,22 @@ test("prepare in a repo without .dotagents.json creates the branch and a worktre
     base,
   });
   assert.equal(git(worktree, "rev-parse", "HEAD"), base);
-  assert.equal(git(worktree, "branch", "--show-current"), `feat/${ISSUE}-publish-gate-ts`);
-  assert.ok(existsSync(launchPathOf(f)), "launch.json is in the record directory");
-  assert.ok(!existsSync(join(worktree, "node_modules")), "no install without a lockfile");
-  assert.ok(!existsSync(join(dirname(launchPathOf(f)), "config.json")), "config.json is not in the record directory");
+  assert.equal(
+    git(worktree, "branch", "--show-current"),
+    `feat/${ISSUE}-publish-gate-ts`,
+  );
+  assert.ok(
+    existsSync(launchPathOf(f)),
+    "launch.json is in the record directory",
+  );
+  assert.ok(
+    !existsSync(join(worktree, "node_modules")),
+    "no install without a lockfile",
+  );
+  assert.ok(
+    !existsSync(join(dirname(launchPathOf(f)), "config.json")),
+    "config.json is not in the record directory",
+  );
   assert.deepEqual(launchRecord(worktree), {
     issue: ISSUE,
     repository: "owner/repo",
@@ -73,7 +89,10 @@ test("prepare builds the worktree from origin/develop and records base_branch de
   git(f.repo, "checkout", "-q", "main");
   const develop = git(f.origin, "rev-parse", "develop");
   assert.notEqual(develop, git(f.origin, "rev-parse", "main"));
-  fakeGh(f, ISSUE_REPLY, { ...REPO_REPLY, defaultBranchRef: { name: "develop" } });
+  fakeGh(f, ISSUE_REPLY, {
+    ...REPO_REPLY,
+    defaultBranchRef: { name: "develop" },
+  });
   const result = prepare(f);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).base, develop);
@@ -96,11 +115,21 @@ test("prepare builds the worktree from origin's commit after the fetch, even whe
 });
 
 test("prepare reads no key of .dotagents.json, and succeeds when its keys have shapes no rule accepts", () => {
-  const f = fixture({ check: 1, ciChecks: [], repository: "other/name", remote: "nowhere", baseBranch: "-x", setup: "touch made-by-setup; exit 1" });
+  const f = fixture({
+    check: 1,
+    ciChecks: [],
+    repository: "other/name",
+    remote: "nowhere",
+    baseBranch: "-x",
+    setup: "touch made-by-setup; exit 1",
+  });
   const result = prepare(f);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).ok, true);
-  assert.ok(!existsSync(join(worktreeOf(f), "made-by-setup")), "the setup did not run in the worktree");
+  assert.ok(
+    !existsSync(join(worktreeOf(f), "made-by-setup")),
+    "the setup did not run in the worktree",
+  );
   assert.equal(launchRecord(worktreeOf(f)).repository, "owner/repo");
   assert.equal(launchRecord(worktreeOf(f)).base_branch, "main");
 });
@@ -111,7 +140,11 @@ test("prepare leaves an unrecorded directory in LAUNCH_SWEEP_PLACES alone even a
   const dir = join(place, "launch-AbC123");
   mkdirSync(join(dir, "inner"), { recursive: true });
   writeFileSync(join(dir, "inner", "file.txt"), "content\n");
-  const result = run(f, { action: "prepare", repo: f.repo, issue: ISSUE }, { LAUNCH_SWEEP_PLACES: place, LAUNCH_SWEEP_AGE_MS: "0" });
+  const result = run(
+    f,
+    { action: "prepare", repo: f.repo, issue: ISSUE },
+    { LAUNCH_SWEEP_PLACES: place, LAUNCH_SWEEP_AGE_MS: "0" },
+  );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).ok, true);
   assert.equal(existsSync(dir), true);
@@ -121,14 +154,27 @@ test("the environment for a launched launch.ts names no place to sweep", () => {
   assert.equal(isolatedEnv().LAUNCH_SWEEP_PLACES, "");
 });
 
-const ALLOW_FILE_PROTOCOL ={ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.file.allow", GIT_CONFIG_VALUE_0: "always" };
+const ALLOW_FILE_PROTOCOL = {
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "protocol.file.allow",
+  GIT_CONFIG_VALUE_0: "always",
+};
 
 function fixtureWithSubmodule(): Fixture {
   const f = fixture();
   const sub = join(f.root, "sub");
   git(f.root, "init", "-q", "-b", "main", sub);
   commitFile(sub, "SUB.md", "sub\n");
-  git(f.repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub");
+  git(
+    f.repo,
+    "-c",
+    "protocol.file.allow=always",
+    "submodule",
+    "add",
+    "-q",
+    sub,
+    "sub",
+  );
   git(f.repo, "commit", "-q", "-m", "add submodule");
   git(f.repo, "push", "-q", "origin", "main");
   return f;
@@ -136,24 +182,35 @@ function fixtureWithSubmodule(): Fixture {
 
 test("prepare checks out the submodule files into the worktree and leaves its status clean when the repo has .gitmodules", () => {
   const f = fixtureWithSubmodule();
-  const result = run(f, { action: "prepare", repo: f.repo, issue: ISSUE }, ALLOW_FILE_PROTOCOL);
+  const result = run(
+    f,
+    { action: "prepare", repo: f.repo, issue: ISSUE },
+    ALLOW_FILE_PROTOCOL,
+  );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).ok, true);
   const worktree = worktreeOf(f);
-  assert.ok(existsSync(join(worktree, "sub", "SUB.md")), "the submodule file is in the worktree");
+  assert.ok(
+    existsSync(join(worktree, "sub", "SUB.md")),
+    "the submodule file is in the worktree",
+  );
   assert.equal(git(worktree, "status", "--porcelain"), "");
   assert.ok(existsSync(launchPathOf(f)), "launch.json is recorded");
 });
 
 test("prepare cuts the branch description from a title of five or more English words at four words", () => {
   const f = fixture();
-  fakeGh(f, { ...ISSUE_REPLY, title: "[Bug] alpha beta gamma delta epsilon zeta" });
+  fakeGh(f, {
+    ...ISSUE_REPLY,
+    title: "[Bug] alpha beta gamma delta epsilon zeta",
+  });
   const result = prepare(f);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).branch, `fix/${ISSUE}-alpha-beta-gamma-delta`);
 });
 
-const branchOf = (f: Fixture): string => git(f.repo, "branch", "--list", `feat/${ISSUE}-publish-gate-ts`);
+const branchOf = (f: Fixture): string =>
+  git(f.repo, "branch", "--list", `feat/${ISSUE}-publish-gate-ts`);
 
 function assertNothingCreated(f: Fixture): void {
   assert.equal(existsSync(worktreeOf(f)), false, "no worktree is created");
@@ -162,7 +219,11 @@ function assertNothingCreated(f: Fixture): void {
 
 test("prepare refuses a different Issue even when its content matches", () => {
   const f = fixture();
-  for (const change of [{ url: "https://github.com/other/repo/issues/42" }, { number: 43 }, { url: undefined }]) {
+  for (const change of [
+    { url: "https://github.com/other/repo/issues/42" },
+    { number: 43 },
+    { url: undefined },
+  ]) {
     fakeGh(f, { ...ISSUE_REPLY, ...change });
     assertStopped(prepare(f), "issue-unreadable");
     assertNothingCreated(f);
@@ -196,7 +257,10 @@ test("prepare stops with no-description when the title gives fewer than 2 Englis
 
 test("prepare stops with fetch-failed when origin has no branch of the default branch name", () => {
   const f = fixture();
-  fakeGh(f, ISSUE_REPLY, { ...REPO_REPLY, defaultBranchRef: { name: "missing" } });
+  fakeGh(f, ISSUE_REPLY, {
+    ...REPO_REPLY,
+    defaultBranchRef: { name: "missing" },
+  });
   assertStopped(prepare(f), "fetch-failed");
   assertNothingCreated(f);
 });
@@ -205,8 +269,14 @@ test("prepare stops with gh-host when GH_HOST points at another host, even when 
   for (const ghWorks of [true, false]) {
     const f = fixture();
     if (!ghWorks) fakeGh(f, null);
-    const out = assertStopped(prepareWithHost(f, " ghe.example.com "), "gh-host");
-    assert.equal(out.detail, "GH_HOST points at ghe.example.com. launch.ts handles only github.com.");
+    const out = assertStopped(
+      prepareWithHost(f, " ghe.example.com "),
+      "gh-host",
+    );
+    assert.equal(
+      out.detail,
+      "GH_HOST points at ghe.example.com. launch.ts handles only github.com.",
+    );
     assertNothingCreated(f);
   }
 });
@@ -220,7 +290,11 @@ test("prepare succeeds when GH_HOST is github.com or only whitespace", () => {
 });
 
 test("prepare records the same repository when the origin URLs name it in https, scp-like ssh, or ssh form", () => {
-  for (const url of ["https://github.com/owner/repo", "git@github.com:owner/repo.git", "ssh://git@github.com/owner/repo.git"]) {
+  for (const url of [
+    "https://github.com/owner/repo",
+    "git@github.com:owner/repo.git",
+    "ssh://git@github.com/owner/repo.git",
+  ]) {
     const f = fixture();
     fakeGit(f, remotesOf("origin", url));
     const result = prepare(f);
@@ -231,12 +305,27 @@ test("prepare records the same repository when the origin URLs name it in https,
 
 test("prepare stops with remote-mismatch when origin is missing, is not on github.com, or has fetch and push URLs naming different repositories", () => {
   const cases: Record<string, string | null> = {
-    "fetch URL names another repo": remotesOf("origin", "https://github.com/other/repo.git", "https://github.com/owner/repo.git"),
-    "push URL names another repo": remotesOf("origin", "https://github.com/owner/repo.git", "https://github.com/other/repo.git"),
-    "URL names another host": remotesOf("origin", "https://example.com/owner/repo.git"),
+    "fetch URL names another repo": remotesOf(
+      "origin",
+      "https://github.com/other/repo.git",
+      "https://github.com/owner/repo.git",
+    ),
+    "push URL names another repo": remotesOf(
+      "origin",
+      "https://github.com/owner/repo.git",
+      "https://github.com/other/repo.git",
+    ),
+    "URL names another host": remotesOf(
+      "origin",
+      "https://example.com/owner/repo.git",
+    ),
     "URL is a directory path": remotesOf("origin", "/tmp/launch-origin.git"),
-    "the remote has no push line": "origin\thttps://github.com/owner/repo.git (fetch)\n",
-    "only another remote is listed": remotesOf("upstream", "https://github.com/owner/repo.git"),
+    "the remote has no push line":
+      "origin\thttps://github.com/owner/repo.git (fetch)\n",
+    "only another remote is listed": remotesOf(
+      "upstream",
+      "https://github.com/owner/repo.git",
+    ),
     "git remote -v exits 1": null,
   };
   for (const [name, remotes] of Object.entries(cases)) {
@@ -263,7 +352,12 @@ test("prepare stops with repo-unreadable when gh cannot read the repository but 
   const f = fixture();
   fakeGh(f, ISSUE_REPLY, null);
   const out = assertStopped(prepare(f), "repo-unreadable");
-  assert.ok(String(out.detail).startsWith("gh could not read the repository owner/repo: "), String(out.detail));
+  assert.ok(
+    String(out.detail).startsWith(
+      "gh could not read the repository owner/repo: ",
+    ),
+    String(out.detail),
+  );
   assert.match(String(out.detail), /not found/);
   assertNothingCreated(f);
 });
@@ -277,9 +371,18 @@ test("prepare stops with repo-unreadable when the repository reply has no nameWi
 test("prepare stops with repo-unreadable and creates nothing when the repository reply has no default branch name", () => {
   for (const defaultBranchRef of [undefined, null, {}, { name: "" }]) {
     const f = fixture();
-    fakeGh(f, ISSUE_REPLY, { nameWithOwner: "owner/repo", viewerPermission: "WRITE", defaultBranchRef });
+    fakeGh(f, ISSUE_REPLY, {
+      nameWithOwner: "owner/repo",
+      viewerPermission: "WRITE",
+      defaultBranchRef,
+    });
     const out = assertStopped(prepare(f), "repo-unreadable");
-    assert.ok(String(out.detail).startsWith("gh returned no default branch name for the repository owner/repo: "), String(out.detail));
+    assert.ok(
+      String(out.detail).startsWith(
+        "gh returned no default branch name for the repository owner/repo: ",
+      ),
+      String(out.detail),
+    );
     assertNothingCreated(f);
   }
 });
@@ -298,12 +401,18 @@ test("prepare stops with repository-mismatch when GitHub names the repository di
 test("prepare stops with no-permission when the gh user cannot push, naming the permission or unknown", () => {
   for (const [reply, shown] of [
     [{ ...REPO_REPLY, viewerPermission: "READ" }, "READ"],
-    [{ nameWithOwner: "owner/repo", defaultBranchRef: { name: "main" } }, "unknown"],
+    [
+      { nameWithOwner: "owner/repo", defaultBranchRef: { name: "main" } },
+      "unknown",
+    ],
   ] as const) {
     const f = fixture();
     fakeGh(f, ISSUE_REPLY, reply);
     const out = assertStopped(prepare(f), "no-permission");
-    assert.equal(out.detail, `The permission of the gh user on owner/repo is ${shown}, which cannot push.`);
+    assert.equal(
+      out.detail,
+      `The permission of the gh user on owner/repo is ${shown}, which cannot push.`,
+    );
     assertNothingCreated(f);
   }
 });
@@ -352,7 +461,11 @@ test("prepare succeeds when the gh user has ADMIN or MAINTAIN permission", () =>
     const f = fixture();
     fakeGh(f, ISSUE_REPLY, { ...REPO_REPLY, viewerPermission });
     const result = prepare(f);
-    assert.equal(result.status, 0, `${viewerPermission}: ${result.stdout}${result.stderr}`);
+    assert.equal(
+      result.status,
+      0,
+      `${viewerPermission}: ${result.stdout}${result.stderr}`,
+    );
   }
 });
 
@@ -392,9 +505,20 @@ test("prepare stops with submodule-failed when git cannot fetch the submodule, l
   const out = assertStopped(prepare(f), "submodule-failed");
   const worktree = worktreeOf(f);
   assert.ok(existsSync(worktree), "the worktree is left");
-  assert.equal(branchOf(f).replace(/^[*+ ]+/, ""), `feat/${ISSUE}-publish-gate-ts`);
-  assert.ok(String(out.detail).includes(worktree), "the detail names where the worktree is left");
-  assert.ok(String(out.detail).includes("git submodule update --init --recursive exited"), String(out.detail));
+  assert.equal(
+    branchOf(f).replace(/^[*+ ]+/, ""),
+    `feat/${ISSUE}-publish-gate-ts`,
+  );
+  assert.ok(
+    String(out.detail).includes(worktree),
+    "the detail names where the worktree is left",
+  );
+  assert.ok(
+    String(out.detail).includes(
+      "git submodule update --init --recursive exited",
+    ),
+    String(out.detail),
+  );
   assert.ok(!existsSync(launchPathOf(f)), "launch.json is not recorded");
 });
 
@@ -405,17 +529,31 @@ const LOCK_ONLY: Record<PackageManager, string[]> = {
   npm: ["install", "--package-lock-only"],
 };
 
-function writePackage(dir: string, name: string, dependencies: Record<string, string> = {}): void {
+function writePackage(
+  dir: string,
+  name: string,
+  dependencies: Record<string, string> = {},
+): void {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name, version: "1.0.0", dependencies })}\n`);
+  writeFileSync(
+    join(dir, "package.json"),
+    `${JSON.stringify({ name, version: "1.0.0", dependencies })}\n`,
+  );
 }
 
-function fixtureWithLockfile(manager: PackageManager, inLockfile = true): Fixture {
+function fixtureWithLockfile(
+  manager: PackageManager,
+  inLockfile = true,
+): Fixture {
   const f = fixture();
   writePackage(join(f.repo, "dep"), "dep");
   writePackage(f.repo, "app", { dep: "file:./dep" });
   writeFileSync(join(f.repo, ".gitignore"), "node_modules\n");
-  const locked = spawnSync(manager, LOCK_ONLY[manager], { cwd: f.repo, env: isolatedEnv(), encoding: "utf8" });
+  const locked = spawnSync(manager, LOCK_ONLY[manager], {
+    cwd: f.repo,
+    env: isolatedEnv(),
+    encoding: "utf8",
+  });
   assert.equal(locked.status, 0, locked.stderr);
   if (!inLockfile) {
     writePackage(join(f.repo, "extra"), "extra");
@@ -427,15 +565,24 @@ function fixtureWithLockfile(manager: PackageManager, inLockfile = true): Fixtur
   return f;
 }
 
-for (const [manager, lockfile] of [["bun", "bun.lock"], ["npm", "package-lock.json"]] as const) {
+for (const [manager, lockfile] of [
+  ["bun", "bun.lock"],
+  ["npm", "package-lock.json"],
+] as const) {
   test(`prepare installs the dependencies from ${lockfile} into the worktree, leaves its status clean, and records launch.json`, () => {
     const f = fixtureWithLockfile(manager);
     const result = prepare(f);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(outputOf(result).ok, true);
     const worktree = worktreeOf(f);
-    assert.ok(existsSync(join(worktree, lockfile)), `the worktree has ${lockfile}`);
-    assert.ok(existsSync(join(worktree, "node_modules", "dep", "package.json")), "the dependency is installed");
+    assert.ok(
+      existsSync(join(worktree, lockfile)),
+      `the worktree has ${lockfile}`,
+    );
+    assert.ok(
+      existsSync(join(worktree, "node_modules", "dep", "package.json")),
+      "the dependency is installed",
+    );
     assert.equal(git(worktree, "status", "--porcelain"), "");
     assert.ok(existsSync(launchPathOf(f)), "launch.json is recorded");
   });
@@ -450,8 +597,14 @@ for (const [manager, lockfile, command] of [
     const out = assertStopped(prepare(f), "install-failed");
     const worktree = worktreeOf(f);
     assert.ok(existsSync(worktree), "the worktree is left");
-    assert.equal(branchOf(f).replace(/^[*+ ]+/, ""), `feat/${ISSUE}-publish-gate-ts`);
-    assert.ok(String(out.detail).includes(worktree), "the detail names where the worktree is left");
+    assert.equal(
+      branchOf(f).replace(/^[*+ ]+/, ""),
+      `feat/${ISSUE}-publish-gate-ts`,
+    );
+    assert.ok(
+      String(out.detail).includes(worktree),
+      "the detail names where the worktree is left",
+    );
     assert.ok(String(out.detail).includes(command), String(out.detail));
     assert.ok(!existsSync(launchPathOf(f)), "launch.json is not recorded");
   });
@@ -459,7 +612,11 @@ for (const [manager, lockfile, command] of [
 
 test("prepare records issue_digest as the sha256 of the title, body, and state that gh returned", () => {
   const f = fixture();
-  const reply = { ...ISSUE_REPLY, url: "https://github.com/Owner/Repo/issues/42", body: "本文 with \"quotes\"\nand lines" };
+  const reply = {
+    ...ISSUE_REPLY,
+    url: "https://github.com/Owner/Repo/issues/42",
+    body: '本文 with "quotes"\nand lines',
+  };
   fakeGh(f, reply);
   assert.equal(prepare(f).status, 0);
   const digest = launchRecord(worktreeOf(f)).issue_digest;
@@ -476,7 +633,8 @@ test("prepare rejects an empty Issue body before creating a worktree", () => {
 
 test("preflight reports the check command from the base, never from uncommitted files", () => {
   const f = fixture();
-  const check = () => outputOf(run(f, { action: "preflight", repo: f.repo })).check;
+  const check = () =>
+    outputOf(run(f, { action: "preflight", repo: f.repo })).check;
   const manifest = JSON.stringify({ scripts: { "check:feedback": "exit 1" } });
   writeFileSync(join(f.repo, "package.json"), manifest);
   writeFileSync(join(f.repo, "bun.lock"), "");
@@ -505,7 +663,8 @@ test("preflight reads the fetched default branch, and prepare refuses a differen
   assert.equal(before.repo, git(f.repo, "rev-parse", "--show-toplevel"));
   assertNothingCreated(f);
   commitToBase(f, { "web/playwright.config.mjs": "export default {}" });
-  const start = (base: string) => run(f, { action: "prepare", repo: f.repo, issue: ISSUE, base });
+  const start = (base: string) =>
+    run(f, { action: "prepare", repo: f.repo, issue: ISSUE, base });
   assertStopped(start(String(before.base)), "base-changed", "start");
   assertNothingCreated(f);
   const after = outputOf(inspect());
@@ -520,11 +679,14 @@ test("a fetch of another branch cannot replace the default branch inspected by p
   git(f.repo, "switch", "-c", "other");
   commitFile(f.repo, "playwright.config.ts", "other");
   git(f.repo, "push", "-q", "origin", "other");
-  interceptGit(f, `if [ "$3" = fetch ]; then
+  interceptGit(
+    f,
+    `if [ "$3" = fetch ]; then
   PATH=\${PATH#*:}
   git "$@" && git fetch origin other
   exit $?
-fi`);
+fi`,
+  );
   const result = run(f, { action: "preflight", repo: f.repo });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(outputOf(result).base, main);

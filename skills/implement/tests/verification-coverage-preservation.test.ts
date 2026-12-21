@@ -26,7 +26,10 @@ test("coverage-only correction cannot discard the existing independent case", ()
     },
   });
   const compare = (id: string, findings: unknown[]) => ({
-    reply: { session_id: id, result: JSON.stringify({ reason: "boundary checks", findings }) },
+    reply: {
+      session_id: id,
+      result: JSON.stringify({ reason: "boundary checks", findings }),
+    },
   });
   const coverage = {
     kind: "coverage",
@@ -42,13 +45,23 @@ test("coverage-only correction cannot discard the existing independent case", ()
     verify: [draft("v", "0"), draft("v2", "10")],
     compare: [compare("c", [coverage]), compare("c2", [])],
   });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
   run(f, (plan.next as { args: string[] }).args);
-  const state = require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
+  const state =
+    require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
   const root = state.worktreeOf(f);
-  const verification = state.launchRecord(root).verification as { stop: { reason: string; detail: string }; patch?: string };
+  const verification = state.launchRecord(root).verification as {
+    stop: { reason: string; detail: string };
+    patch?: string;
+  };
   assert.equal(verification.stop.reason, "verification-failed");
   assert.match(verification.stop.detail, /append independent cases/);
   assert.ok(!verification.patch);
-  assert.ok(!roundCalls(f).some(call => ["self", "independent", "continue"].includes(call.role)));
+  assert.ok(
+    !roundCalls(f).some((call) =>
+      ["self", "independent", "continue"].includes(call.role),
+    ),
+  );
 });

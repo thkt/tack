@@ -67,14 +67,40 @@ test("published on a committed worktree whose open draft pull request matches su
   const out = assertSucceeded(published(f));
   const at = String(out.at);
   assert.equal(new Date(at).toISOString(), at);
-  assertPublication(f, out, "published", head, before.base, { number: 9, url: PR_URL, body_digest: digest, at });
+  assertPublication(f, out, "published", head, before.base, {
+    number: 9,
+    url: PR_URL,
+    body_digest: digest,
+    at,
+  });
   assertUnlocked(f);
   const after = launchRecord(worktree);
-  assert.deepEqual(Object.keys(after), [...Object.keys(before), "publications"]);
-  const record = { number: 9, url: PR_URL, commit: head, tree: lastReview(f).tree, base_branch: "main", actor: "launch-test", body_digest: digest, at };
+  assert.deepEqual(Object.keys(after), [
+    ...Object.keys(before),
+    "publications",
+  ]);
+  const record = {
+    number: 9,
+    url: PR_URL,
+    commit: head,
+    tree: lastReview(f).tree,
+    base_branch: "main",
+    actor: "launch-test",
+    body_digest: digest,
+    at,
+  };
   assert.deepEqual(after, { ...before, publications: [record] });
   const [stored] = after.publications as Record<string, unknown>[];
-  assert.deepEqual(Object.keys(stored), ["number", "url", "commit", "tree", "base_branch", "actor", "body_digest", "at"]);
+  assert.deepEqual(Object.keys(stored), [
+    "number",
+    "url",
+    "commit",
+    "tree",
+    "base_branch",
+    "actor",
+    "body_digest",
+    "at",
+  ]);
   assert.deepEqual(roundCalls(f), []);
   assert.equal(git(worktree, "rev-parse", "HEAD"), head);
 });
@@ -85,7 +111,10 @@ test("published succeeding twice keeps two publications and leaves the first one
   const [first] = launchRecord(worktreeOf(f)).publications as unknown[];
   const again = published(f);
   assert.equal(again.status, 0, again.stdout);
-  const publications = launchRecord(worktreeOf(f)).publications as Record<string, unknown>[];
+  const publications = launchRecord(worktreeOf(f)).publications as Record<
+    string,
+    unknown
+  >[];
   assert.equal(publications.length, 2);
   assert.deepEqual(publications[0], first);
   assert.equal(publications[1].at, outputOf(again).at);
@@ -93,7 +122,11 @@ test("published succeeding twice keeps two publications and leaves the first one
 
 test("published replaces a publications value that is not an array with one publication and keeps its key position", () => {
   const f = publishedReady();
-  rewriteLaunch(f, ({ implement, ...rest }) => ({ ...rest, publications: "not an array", implement }));
+  rewriteLaunch(f, ({ implement, ...rest }) => ({
+    ...rest,
+    publications: "not an array",
+    implement,
+  }));
   const keys = Object.keys(launchRecord(worktreeOf(f)));
   const result = published(f);
   assert.equal(result.status, 0, result.stdout);
@@ -108,7 +141,15 @@ test("published stops with no-pr when no open pull request of the repository use
   const arrangements: ((f: Fixture) => unknown[])[] = [
     () => [],
     (f) => [forkPull(f)],
-    (f) => [firstPull(f, { head: { ref: "feat/1-other-branch", sha: headOf(f), repo: { full_name: "owner/repo" } } })],
+    (f) => [
+      firstPull(f, {
+        head: {
+          ref: "feat/1-other-branch",
+          sha: headOf(f),
+          repo: { full_name: "owner/repo" },
+        },
+      }),
+    ],
   ];
   const f = committed();
   for (const pullsOf of arrangements) {
@@ -121,12 +162,19 @@ test("published stops with no-pr when no open pull request of the repository use
 test("published stops with several-prs naming the selected html_urls in list order, with unknown for one that is not a string", () => {
   const second = "https://github.com/owner/repo/pull/11";
   const f = committed();
-  withPulls(f, [firstPull(f), forkPull(f), firstPull(f, { number: 11, html_url: second })]);
+  withPulls(f, [
+    firstPull(f),
+    forkPull(f),
+    firstPull(f, { number: 11, html_url: second }),
+  ]);
   assert.equal(
     assertPublishedStops(f, "several-prs").detail,
     `2 open pull requests of owner/repo use the branch ${BRANCH}: ${PR_URL}, ${second}.`,
   );
-  withPulls(f, [firstPull(f), firstPull(f, { number: 11, html_url: undefined })]);
+  withPulls(f, [
+    firstPull(f),
+    firstPull(f, { number: 11, html_url: undefined }),
+  ]);
   assert.equal(
     assertPublishedStops(f, "several-prs").detail,
     `2 open pull requests of owner/repo use the branch ${BRANCH}: ${PR_URL}, unknown.`,
@@ -134,11 +182,21 @@ test("published stops with several-prs naming the selected html_urls in list ord
 });
 
 test("published stops with pulls-unreadable when the one selected pull request lacks a positive safe integer number or a non-empty html_url", () => {
-  const changes: Record<string, unknown>[] = [{ number: undefined }, { number: 0 }, { number: Number.MAX_SAFE_INTEGER + 1 }, { html_url: "" }, { html_url: "  " }];
+  const changes: Record<string, unknown>[] = [
+    { number: undefined },
+    { number: 0 },
+    { number: Number.MAX_SAFE_INTEGER + 1 },
+    { html_url: "" },
+    { html_url: "  " },
+  ];
   const f = committed();
   for (const change of changes) {
     withPulls(f, [firstPull(f, change)]);
-    assert.equal(assertPublishedStops(f, "pulls-unreadable").detail, PULL_UNREADABLE_DETAIL, JSON.stringify(change));
+    assert.equal(
+      assertPublishedStops(f, "pulls-unreadable").detail,
+      PULL_UNREADABLE_DETAIL,
+      JSON.stringify(change),
+    );
   }
 });
 
@@ -148,14 +206,27 @@ test("published stops with pr-mismatch naming only the one field that differs", 
     ["draft", { draft: false }],
     ["draft", { draft: undefined }],
     ["author", { user: { login: "someone-else" } }],
-    ["head", { head: { ref: BRANCH, sha: "0".repeat(40), repo: { full_name: "owner/repo" } } }],
+    [
+      "head",
+      {
+        head: {
+          ref: BRANCH,
+          sha: "0".repeat(40),
+          repo: { full_name: "owner/repo" },
+        },
+      },
+    ],
     ["base", { base: { ref: "develop", repo: { full_name: "owner/repo" } } }],
     ["base", { base: { ref: "main", repo: { full_name: "other/repo" } } }],
   ];
   const f = committed();
   for (const [name, change] of cases) {
     withPulls(f, [firstPull(f, change)]);
-    assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail(name), JSON.stringify(change));
+    assert.equal(
+      assertPublishedStops(f, "pr-mismatch").detail,
+      mismatchDetail(name),
+      JSON.stringify(change),
+    );
   }
 });
 
@@ -165,11 +236,18 @@ test("published names every differing field as draft, author, head, base in that
     firstPull(f, {
       draft: false,
       user: { login: "someone-else" },
-      head: { ref: BRANCH, sha: "0".repeat(40), repo: { full_name: "owner/repo" } },
+      head: {
+        ref: BRANCH,
+        sha: "0".repeat(40),
+        repo: { full_name: "owner/repo" },
+      },
       base: { ref: "develop", repo: { full_name: "owner/repo" } },
     }),
   ]);
-  assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail("draft, author, head, base"));
+  assert.equal(
+    assertPublishedStops(f, "pr-mismatch").detail,
+    mismatchDetail("draft, author, head, base"),
+  );
 });
 
 const notPushedDetail = (published: string, head: string): string =>
@@ -194,30 +272,46 @@ test("published on a stacked commit stops with not-pushed and keeps launch.json 
   const head = headOf(f);
   for (const extra of [{}, { draft: false }]) {
     withPulls(f, [pullWithHead(f, published, extra)]);
-    assert.equal(assertPublishedStops(f, "not-pushed").detail, notPushedDetail(published, head), JSON.stringify(extra));
+    assert.equal(
+      assertPublishedStops(f, "not-pushed").detail,
+      notPushedDetail(published, head),
+      JSON.stringify(extra),
+    );
   }
 });
 
 test("published with a recorded publication stops with no-pr naming the recorded pull request when no open pull request uses the branch", () => {
   const f = publishedOnce();
   withPulls(f, []);
-  assert.equal(assertPublishedStops(f, "no-pr", "ask").detail, recordedNoPrDetail);
+  assert.equal(
+    assertPublishedStops(f, "no-pr", "ask").detail,
+    recordedNoPrDetail,
+  );
 });
 
 test("published with a recorded publication stops with pr-mismatch naming number when the pull request number differs from the record", () => {
   const f = publishedOnce();
   withPulls(f, [matchingPull(f, { number: 12 })]);
-  assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail("number"));
+  assert.equal(
+    assertPublishedStops(f, "pr-mismatch").detail,
+    mismatchDetail("number"),
+  );
 });
 
 test("legacy review with a passing check recovers only the exact original body and digest", () => {
   const f = committed();
   rewriteReview(f, -1, ({ review_check: _check, ...legacy }) => legacy);
-  rewriteLaunch(f, stored => ({ ...stored, checks: [{ tree: lastReview(f).tree, outcome: "passed", exit_code: 0 }] }));
+  rewriteLaunch(f, (stored) => ({
+    ...stored,
+    checks: [{ tree: lastReview(f).tree, outcome: "passed", exit_code: 0 }],
+  }));
   const text = expectedBody({ commit: headOf(f) });
   assert.equal(bodyText(f), text);
   withPulls(f, [matchingPull(f, { body: text + "changed" })]);
-  assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail("body"));
+  assert.equal(
+    assertPublishedStops(f, "pr-mismatch").detail,
+    mismatchDetail("body"),
+  );
   withPulls(f, [matchingPull(f, { body: text })]);
   assert.equal(outputOf(published(f)).body_digest, sha256(text));
   assert.equal(publicationsOf(f)[0].body_digest, sha256(text));
@@ -244,7 +338,11 @@ test("published stops with pr-mismatch naming body and keeps launch.json when th
   ];
   for (const [label, change] of bodies) {
     withPulls(f, [matchingPull(f, change)]);
-    assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail("body"), label);
+    assert.equal(
+      assertPublishedStops(f, "pr-mismatch").detail,
+      mismatchDetail("body"),
+      label,
+    );
   }
 });
 
@@ -252,16 +350,26 @@ test("published names every differing field as draft, author, head, base, body, 
   const everything = {
     draft: false,
     user: { login: "someone-else" },
-    head: { ref: BRANCH, sha: "0".repeat(40), repo: { full_name: "owner/repo" } },
+    head: {
+      ref: BRANCH,
+      sha: "0".repeat(40),
+      repo: { full_name: "owner/repo" },
+    },
     base: { ref: "develop", repo: { full_name: "owner/repo" } },
     body: "another body\n",
   };
   const f = committed();
   withPulls(f, [matchingPull(f, everything)]);
-  assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail("draft, author, head, base, body"));
+  assert.equal(
+    assertPublishedStops(f, "pr-mismatch").detail,
+    mismatchDetail("draft, author, head, base, body"),
+  );
   const once = publishedOnce();
   withPulls(once, [matchingPull(once, { ...everything, number: 12 })]);
-  assert.equal(assertPublishedStops(once, "pr-mismatch").detail, mismatchDetail("number, draft, author, head, base, body"));
+  assert.equal(
+    assertPublishedStops(once, "pr-mismatch").detail,
+    mismatchDetail("number, draft, author, head, base, body"),
+  );
 });
 
 test("published rejects a rewritten PR body after recording the reviewed body", () => {
@@ -272,7 +380,10 @@ test("published rejects a rewritten PR body after recording the reviewed body", 
   const result = published(f);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   withPulls(f, [matchingPull(f, { body: rewritten })]);
-  assert.equal(assertPublishedStops(f, "pr-mismatch").detail, mismatchDetail("body"));
+  assert.equal(
+    assertPublishedStops(f, "pr-mismatch").detail,
+    mismatchDetail("body"),
+  );
 });
 
 test("published stops with the reason and detail body gives when it cannot build the body, even when another field differs, and keeps launch.json", () => {
@@ -288,7 +399,10 @@ test("published on a stacked commit stops with not-pushed before it builds the b
   const { f, published: first } = stacked();
   withPulls(f, [pullWithHead(f, first)]);
   publicationReply(f, ({ assessments: _, ...rest }) => rest);
-  assert.equal(assertPublishedStops(f, "not-pushed").detail, notPushedDetail(first, headOf(f)));
+  assert.equal(
+    assertPublishedStops(f, "not-pushed").detail,
+    notPushedDetail(first, headOf(f)),
+  );
 });
 
 test("published on a pushed stacked commit compares the pull request body with the body built from the new commit, and records a body_digest that differs from the first", () => {

@@ -18,7 +18,7 @@ export const workspacePaths = (repo: string, issue: number) => [
 
 export const workspaceOf = (repo: string, issue: number): string | null => {
   const paths = workspacePaths(repo, issue);
-  const existing = paths.filter(path => {
+  const existing = paths.filter((path) => {
     try {
       return lstatSync(path, { throwIfNoEntry: false });
     } catch (error) {
@@ -30,14 +30,23 @@ export const workspaceOf = (repo: string, issue: number): string | null => {
   if (!existing.length) {
     const parent = dirname(path);
     try {
-      if (lstatSync(parent, { throwIfNoEntry: false }) && realpathSync(parent) !== parent) return null;
+      if (
+        lstatSync(parent, { throwIfNoEntry: false }) &&
+        realpathSync(parent) !== parent
+      )
+        return null;
     } catch {
       return null;
     }
   } else {
-    const common = (directory: string) => git(["rev-parse", "--path-format=absolute", "--git-common-dir"], directory);
+    const common = (directory: string) =>
+      git(
+        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        directory,
+      );
     const source = common(repo);
-    if (!source || exactRoot(path) !== path || common(path) !== source) return null;
+    if (!source || exactRoot(path) !== path || common(path) !== source)
+      return null;
   }
   return path;
 };

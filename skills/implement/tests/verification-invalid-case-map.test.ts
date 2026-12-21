@@ -34,7 +34,10 @@ test("an invalid case map does not erase an independently valid question", () =>
   });
   fakeRounds(f, {
     verify: [
-      { files: { "known.test.ts": "known" }, ...reply("v", { expected: "known", findings: [] }) },
+      {
+        files: { "known.test.ts": "known" },
+        ...reply("v", { expected: "known", findings: [] }),
+      },
       reply("v2", {
         expected: "clarified",
         findings: [q],
@@ -43,7 +46,9 @@ test("an invalid case map does not erase an independently valid question", () =>
     ],
     compare: [reply("c", { reason: "incomplete", findings: [issue] })],
   });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
   run(f, (plan.next as { args: string[] }).args);
   const record = launchRecord(worktreeOf(f)).verification;
   assert.match(JSON.stringify(record), /save or reject require/);

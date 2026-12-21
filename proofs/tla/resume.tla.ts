@@ -11,8 +11,16 @@ let current = false;
 let isolated = false;
 let result = "stop";
 
-export function inspect(checkFailed: boolean, automatic: boolean, alreadyRetried: boolean,
-  hasCommand: boolean, sameIssue: boolean, needsCheck: boolean, sameTree: boolean, checkedInIsolation: boolean) {
+export function inspect(
+  checkFailed: boolean,
+  automatic: boolean,
+  alreadyRetried: boolean,
+  hasCommand: boolean,
+  sameIssue: boolean,
+  needsCheck: boolean,
+  sameTree: boolean,
+  checkedInIsolation: boolean,
+) {
   if (inspected) return;
   inspected = true;
   failed = checkFailed;
@@ -23,8 +31,20 @@ export function inspect(checkFailed: boolean, automatic: boolean, alreadyRetried
   required = needsCheck;
   current = sameTree;
   isolated = checkedInIsolation;
-  result = decision(failed, running, retried, command, agreed, required, current, isolated);
+  result = decision(
+    failed,
+    running,
+    retried,
+    command,
+    agreed,
+    required,
+    current,
+    isolated,
+  );
 }
 
-export const completion = () => (result === "done") === (!failed && agreed && !(required && (!current || !isolated)));
-export const retry = () => (result === "continue") === (failed && (!running || (!retried && command)));
+export const completion = () =>
+  (result === "done") ===
+  (!failed && agreed && !(required && (!current || !isolated)));
+export const retry = () =>
+  (result === "continue") === (failed && (!running || (!retried && command)));

@@ -2,7 +2,13 @@
 import type { WorktreeStep } from "./_launch-step.ts";
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { investigationMarker } from "../../_lib/issue.ts";
@@ -80,10 +86,17 @@ useLaunchFixture();
 test("implement starts claude with the Issue prompt in the worktree and records its reply and tree", () => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY.replace('"result":"finished"', '"result":"pass reply"'));
+  fakeClaude(
+    f,
+    SESSION_CHANGE +
+      SESSION_REPLY.replace('"result":"finished"', '"result":"pass reply"'),
+  );
   const out = assertSucceeded(implementAt(f));
   assert.deepEqual(recordFilesOf(f), []);
-  assert.equal(readFileSync(join(f.logs, "cwd"), "utf8").trim(), realpathSync(worktreeOf(f)));
+  assert.equal(
+    readFileSync(join(f.logs, "cwd"), "utf8").trim(),
+    realpathSync(worktreeOf(f)),
+  );
   const args = readFileSync(join(f.logs, "args"), "utf8").split("\n");
   assertStream(args);
   assert.ok(args.includes("-p"));
@@ -91,7 +104,9 @@ test("implement starts claude with the Issue prompt in the worktree and records 
   const prompt = readFileSync(join(f.logs, "stdin"), "utf8");
   assert.ok(prompt.includes(`Issue #${ISSUE} of owner/repo`));
   assertIssueInPrompt(prompt, ISSUE_REPLY);
-  assert.ok(prompt.includes("Do not commit. After your turn ends, launch.ts runs"));
+  assert.ok(
+    prompt.includes("Do not commit. After your turn ends, launch.ts runs"),
+  );
   assert.equal(typeof out.tree, "string");
   assert.deepEqual(out, {
     action: "implement",
@@ -102,8 +117,16 @@ test("implement starts claude with the Issue prompt in the worktree and records 
     cost_usd: 0.5,
     duration_ms: 1200,
   });
-  const record = launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> };
-  assert.deepEqual(Object.keys(record.implement).sort(), ["at", "issue_digest", "reply", "session_id", "tree"]);
+  const record = launchRecord(worktreeOf(f)) as {
+    implement: Record<string, unknown>;
+  };
+  assert.deepEqual(Object.keys(record.implement).sort(), [
+    "at",
+    "issue_digest",
+    "reply",
+    "session_id",
+    "tree",
+  ]);
   assert.equal(record.implement.reply, "pass reply");
   assert.equal(record.implement.session_id, "s-1");
   assert.equal(record.implement.tree, out.tree);
@@ -115,13 +138,35 @@ test("implement prints its JSON line whole through a pipe when the child's resul
   const f = fixture();
   assert.equal(prepare(f).status, 0);
   const long = "r".repeat(200_000);
-  writeFileSync(join(f.logs, "reply.json"), JSON.stringify({ type: "result", session_id: "s-1", result: long, total_cost_usd: 0, duration_ms: 1 }));
+  writeFileSync(
+    join(f.logs, "reply.json"),
+    JSON.stringify({
+      type: "result",
+      session_id: "s-1",
+      result: long,
+      total_cost_usd: 0,
+      duration_ms: 1,
+    }),
+  );
   fakeClaude(f, `${SESSION_CHANGE}cat "$LOGS/reply.json"\n`);
-  const piped = spawnSync("/bin/sh", ["-c", '"$0" "$@" | cat', process.execPath, ...stepArgs({ action: "implement", worktree: worktreeOf(f) })], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    env: isolatedEnv({ PATH: `${f.bin}:${process.env.PATH}`, LOGS: f.logs, NODE: process.execPath }),
-  });
+  const piped = spawnSync(
+    "/bin/sh",
+    [
+      "-c",
+      '"$0" "$@" | cat',
+      process.execPath,
+      ...stepArgs({ action: "implement", worktree: worktreeOf(f) }),
+    ],
+    {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      env: isolatedEnv({
+        PATH: `${f.bin}:${process.env.PATH}`,
+        LOGS: f.logs,
+        NODE: process.execPath,
+      }),
+    },
+  );
   assert.equal(piped.status, 0, piped.stderr);
   assert.equal(outputOf(piped).result, long);
 });
@@ -129,12 +174,20 @@ test("implement prints its JSON line whole through a pipe when the child's resul
 test("implement stops with not-done and still records the session when the child ends without committing the change", () => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
-  fakeClaude(f, SESSION_REPLY.replace('"result":"finished"', '"result":"not-done reply"'));
+  fakeClaude(
+    f,
+    SESSION_REPLY.replace('"result":"finished"', '"result":"not-done reply"'),
+  );
   const out = assertStopped(implementAt(f), "not-done");
   assert.equal(out.action, "implement");
   assert.equal(out.session_id, "s-1");
-  assert.match(String(out.detail), /the commit to stack the change on, so the change is not committed\./);
-  const record = launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> };
+  assert.match(
+    String(out.detail),
+    /the commit to stack the change on, so the change is not committed\./,
+  );
+  const record = launchRecord(worktreeOf(f)) as {
+    implement: Record<string, unknown>;
+  };
   assert.equal(record.implement.session_id, "s-1");
   assert.equal(record.implement.reply, "not-done reply");
 });
@@ -150,22 +203,39 @@ test("implement returns and records an empty reply for missing and non-string re
 });
 
 test("implement stops with child-failed when claude exits non-zero, prints no JSON, or gives no session_id", () => {
-  for (const body of [`${SESSION_REPLY}exit 3\n`, "echo 'not json'\n", `echo '{"type":"result","result":"finished"}'\n`]) {
+  for (const body of [
+    `${SESSION_REPLY}exit 3\n`,
+    "echo 'not json'\n",
+    `echo '{"type":"result","result":"finished"}'\n`,
+  ]) {
     const f = fixture();
     assert.equal(prepare(f).status, 0);
     fakeClaude(f, body);
     assertStopped(implementAt(f), "child-failed");
-    const record = (launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> }).implement;
-    assert.deepEqual(Object.keys(record).sort(), ["issue_digest", "session_id", "started_at"], body);
+    const record = (
+      launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> }
+    ).implement;
+    assert.deepEqual(
+      Object.keys(record).sort(),
+      ["issue_digest", "session_id", "started_at"],
+      body,
+    );
     const args = readFileSync(join(f.logs, "args"), "utf8").split("\n");
-    assert.equal(record.session_id, args[args.indexOf("--session-id") + 1], body);
+    assert.equal(
+      record.session_id,
+      args[args.indexOf("--session-id") + 1],
+      body,
+    );
   }
 });
 
 test("implement stops with not-prepared in a worktree that prepare did not set up", () => {
   const f = fixture();
   fakeClaude(f, SESSION_REPLY);
-  assertStopped(run(f, { action: "implement", worktree: f.repo }), "not-prepared");
+  assertStopped(
+    run(f, { action: "implement", worktree: f.repo }),
+    "not-prepared",
+  );
   assert.ok(!existsSync(join(f.logs, "cwd")), "claude is not started");
 });
 
@@ -173,9 +243,17 @@ test("an unchanged digest cannot authorize a different or unverifiable Issue", (
   const f = prepared();
   const before = launchRecord(worktreeOf(f));
   fakeRounds(f, { implement: [IMPLEMENTED] });
-  for (const change of [{ number: 43 }, { number: undefined }, { url: "https://github.com/owner/repo/pull/42" }, { url: "https://github.com/owner/repo/issues/43" }]) {
+  for (const change of [
+    { number: 43 },
+    { number: undefined },
+    { url: "https://github.com/owner/repo/pull/42" },
+    { url: "https://github.com/owner/repo/issues/43" },
+  ]) {
     fakeGh(f, { ...ISSUE_REPLY, ...change });
-    assertStopped(run(f, { action: "implement", worktree: worktreeOf(f) }), "issue-unreadable");
+    assertStopped(
+      run(f, { action: "implement", worktree: worktreeOf(f) }),
+      "issue-unreadable",
+    );
     assert.deepEqual(roundCalls(f), []);
     assert.deepEqual(launchRecord(worktreeOf(f)), before);
   }
@@ -211,9 +289,16 @@ test("implement, review, and repair stop with issue-unreadable and start no clau
     const before = launchRecord(worktreeOf(f));
     fakeGh(f, null);
     fakeRounds(f, { implement: [IMPLEMENTED], repair: [REPAIRED] });
-    const out = assertStopped(run(f, { action, worktree: worktreeOf(f) }), "issue-unreadable");
+    const out = assertStopped(
+      run(f, { action, worktree: worktreeOf(f) }),
+      "issue-unreadable",
+    );
     assert.equal(out.action, action);
-    assert.match(String(out.detail), /Issue #42 of owner\/repo: not found/, action);
+    assert.match(
+      String(out.detail),
+      /Issue #42 of owner\/repo: not found/,
+      action,
+    );
     assert.deepEqual(roundCalls(f), [], action);
     assert.deepEqual(launchRecord(worktreeOf(f)), before, action);
   }
@@ -221,14 +306,25 @@ test("implement, review, and repair stop with issue-unreadable and start no clau
 
 test("implement, review, repair, and run stop with not-prepared and start no claude when issue_digest is missing or not 64 lowercase hex characters", () => {
   const digest = digestOf(ISSUE_REPLY);
-  const values: unknown[] = [undefined, digest.toUpperCase(), digest.slice(1), `${digest}0`, 42];
+  const values: unknown[] = [
+    undefined,
+    digest.toUpperCase(),
+    digest.slice(1),
+    `${digest}0`,
+    42,
+  ];
   for (const value of values) {
     const f = rejected();
-    rewriteLaunch(f, ({ issue_digest: _digest, ...rest }) => (value === undefined ? rest : { ...rest, issue_digest: value }));
+    rewriteLaunch(f, ({ issue_digest: _digest, ...rest }) =>
+      value === undefined ? rest : { ...rest, issue_digest: value },
+    );
     const before = launchRecord(worktreeOf(f));
     fakeRounds(f, { implement: [IMPLEMENTED], repair: [REPAIRED] });
     for (const action of ["implement", "review", "repair", "run"] as const) {
-      const out = assertStopped(run(f, { action, worktree: worktreeOf(f) }), "not-prepared");
+      const out = assertStopped(
+        run(f, { action, worktree: worktreeOf(f) }),
+        "not-prepared",
+      );
       assert.equal(out.action, action, String(value));
     }
     assert.deepEqual(roundCalls(f), [], String(value));
@@ -239,16 +335,34 @@ test("implement, review, repair, and run stop with not-prepared and start no cla
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const assertImplementPrompt = (stdin: string): void => {
-  assertIncludesAll(stdin, ["Implement GitHub Issue", "#42", "owner/repo", "Do not commit. After your turn ends, launch.ts runs"]);
+  assertIncludesAll(stdin, [
+    "Implement GitHub Issue",
+    "#42",
+    "owner/repo",
+    "Do not commit. After your turn ends, launch.ts runs",
+  ]);
   assertIssueInPrompt(stdin, ISSUE_REPLY);
 };
 
 const assertResumePrompt = (stdin: string, base: string): void => {
-  assertIncludesAll(stdin, ["was interrupted", "#42", "owner/repo", `git diff ${base}`, "Do not commit. After your turn ends, launch.ts runs"]);
+  assertIncludesAll(stdin, [
+    "was interrupted",
+    "#42",
+    "owner/repo",
+    `git diff ${base}`,
+    "Do not commit. After your turn ends, launch.ts runs",
+  ]);
   assertIssueInPrompt(stdin, ISSUE_REPLY);
 };
 
-const UNCHECKED: ImplementTurn = { reply: { session_id: "s-2", result: "finished", total_cost_usd: 0.5, duration_ms: 1200 } };
+const UNCHECKED: ImplementTurn = {
+  reply: {
+    session_id: "s-2",
+    result: "finished",
+    total_cost_usd: 0.5,
+    duration_ms: 1200,
+  },
+};
 
 test("a new session starts with a UUID, records the agreement before editing and commits on the base", () => {
   const f = prepared();
@@ -261,8 +375,21 @@ test("a new session starts with a UUID, records the agreement before editing and
   assertImplementPrompt(stdin);
   assertCommittedOn(f, baseOf(f));
   const record = launch.implement as Record<string, unknown>;
-  assert.deepEqual(Object.keys(launch).sort(), ["base", "base_branch", "branch", "implement", "issue", "issue_digest", "provider", "repository"]);
-  assert.deepEqual(Object.keys(record).sort(), ["issue_digest", "session_id", "started_at"]);
+  assert.deepEqual(Object.keys(launch).sort(), [
+    "base",
+    "base_branch",
+    "branch",
+    "implement",
+    "issue",
+    "issue_digest",
+    "provider",
+    "repository",
+  ]);
+  assert.deepEqual(Object.keys(record).sort(), [
+    "issue_digest",
+    "session_id",
+    "started_at",
+  ]);
   assert.equal(record.session_id, flagValue(args, "--session-id"));
   assert.equal(record.issue_digest, digestOf(ISSUE_REPLY));
   assert.ok(!Number.isNaN(Date.parse(String(record.started_at))));
@@ -292,15 +419,29 @@ test("a resumed implement gives claude the base commit that launch.json records,
 
 test("a resumed implement that commits the change returns resumed true, keeps launch.json while it runs, and records the digest the session started with", () => {
   const f = interrupted();
-  rewriteLaunch(f, (stored) => ({ ...stored, implement: { ...(stored.implement as Record<string, unknown>), issue_digest: "a".repeat(64) } }));
+  rewriteLaunch(f, (stored) => ({
+    ...stored,
+    implement: {
+      ...(stored.implement as Record<string, unknown>),
+      issue_digest: "a".repeat(64),
+    },
+  }));
   const started = launchRecord(worktreeOf(f));
-  fakeImplementer(f, [{ ...FINISHED, reply: { ...FINISHED.reply, result: "resumed reply" } }]);
+  fakeImplementer(f, [
+    { ...FINISHED, reply: { ...FINISHED.reply, result: "resumed reply" } },
+  ]);
   const out = assertSucceeded(implementAt(f));
   assert.equal(out.resumed, true);
   assert.equal(out.session_id, "s-2");
   assert.deepEqual(implementCalls(f)[0].launch, started);
   const record = implementRecordOf(f);
-  assert.deepEqual(Object.keys(record).sort(), ["at", "issue_digest", "reply", "session_id", "tree"]);
+  assert.deepEqual(Object.keys(record).sort(), [
+    "at",
+    "issue_digest",
+    "reply",
+    "session_id",
+    "tree",
+  ]);
   assert.equal(record.reply, "resumed reply");
   assert.equal(record.issue_digest, "a".repeat(64));
   assert.equal(record.session_id, "s-2");
@@ -320,7 +461,10 @@ test("a resumed implement that fails without the no-session message stops with c
   const f = interrupted();
   const id = interruptedId(f);
   const text = readFileSync(launchPathOf(f), "utf8");
-  fakeImplementer(f, [{ exit: 3, stderr: "boom\n" }, { exit: 3, stderr: "boom\n" }]);
+  fakeImplementer(f, [
+    { exit: 3, stderr: "boom\n" },
+    { exit: 3, stderr: "boom\n" },
+  ]);
   assertStopped(implementAt(f), "child-failed");
   assert.equal(readFileSync(launchPathOf(f), "utf8"), text);
   assert.equal(implementCalls(f).length, 1);
@@ -332,7 +476,11 @@ test("when the recorded session does not exist, implement starts a new session w
   const f = interrupted();
   const id = interruptedId(f);
   fakeImplementer(f, [
-    { exit: 1, stderr: NO_SESSION(id), reply: { session_id: "s-old", result: "resumed reply" } },
+    {
+      exit: 1,
+      stderr: NO_SESSION(id),
+      reply: { session_id: "s-old", result: "resumed reply" },
+    },
     { ...FINISHED, reply: { ...FINISHED.reply, result: "new session reply" } },
   ]);
   const result = implementAt(f);
@@ -359,7 +507,11 @@ test("when the new session for a missing session also reports no session, implem
   const calls = implementCalls(f);
   assert.equal(calls.length, 2);
   const record = implementRecordOf(f);
-  assert.deepEqual(Object.keys(record).sort(), ["issue_digest", "session_id", "started_at"]);
+  assert.deepEqual(Object.keys(record).sort(), [
+    "issue_digest",
+    "session_id",
+    "started_at",
+  ]);
   assert.equal(record.session_id, flagValue(calls[1].args, "--session-id"));
   assert.notEqual(record.session_id, id);
 });
@@ -410,32 +562,57 @@ test("implement on a finished worktree stops with already-implemented, starts no
 
 test("implement --fresh on a reviewed worktree starts a new session and drops reviews, repairs, rereads, and continues while it runs", () => {
   const f = accepted();
-  rewriteLaunch(f, (stored) => ({ ...stored, repairs: [], rereads: [], continues: [] }));
+  rewriteLaunch(f, (stored) => ({
+    ...stored,
+    repairs: [],
+    rereads: [],
+    continues: [],
+  }));
   fakeImplementer(f, [FINISHED]);
   const result = implementAt(f, { fresh: true });
   assert.equal(result.status, 0, result.stderr);
   const [{ args, launch }] = implementCalls(f);
   assert.match(flagValue(args, "--session-id"), UUID);
-  for (const key of ["reviews", "repairs", "rereads", "continues"]) assert.ok(!(key in launch), key);
+  for (const key of ["reviews", "repairs", "rereads", "continues"])
+    assert.ok(!(key in launch), key);
 });
 
-const busyDetail = (pid: number, action: string, at: unknown, worktree: string, file: string): string =>
+const busyDetail = (
+  pid: number,
+  action: string,
+  at: unknown,
+  worktree: string,
+  file: string,
+): string =>
   `launch.ts ${action} (pid ${pid}, started ${String(at)}) is working on ${worktree}. Wait for it to end, or end it, and call again. Its record is ${file}. Delete the record only when \`ps -p ${pid} -o command=\`, run outside any sandbox, shows a process that is not launch.ts.`;
 
-const leftDetail = (pid: number, action: string, at: unknown, worktree: string, ids: string, file: string): string =>
+const leftDetail = (
+  pid: number,
+  action: string,
+  at: unknown,
+  worktree: string,
+  ids: string,
+  file: string,
+): string =>
   `launch.ts ${action} (pid ${pid}, started ${String(at)}) ended and left claude running on ${worktree}. Process group ids still running: ${ids}. A claude that launch.ts ended on a signal is gone within a second, so call again first. If the groups stay, list their processes with \`ps -axo pid,pgid,command\`, run outside any sandbox, end each group that is claude with \`kill -TERM -- -<id>\`, and call again. Its record is ${file}. Delete the record only when ps shows that no process in those groups is claude.`;
 
 test("while implement waits for claude, launch-holders holds its pid record of pid, action, and at only, and a children record of that claude's pid only", async () => {
   const f = prepared();
   const waiting = await implementWaiting(f);
   try {
-    assert.deepEqual(recordFilesOf(f), [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort());
+    assert.deepEqual(
+      recordFilesOf(f),
+      [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
+    );
     const record = readHolder(f, waiting.pid) as Record<string, unknown>;
     assert.deepEqual(Object.keys(record).sort(), ["action", "at", "pid"]);
     assert.equal(record.pid, waiting.pid);
     assert.equal(record.action, "implement");
     assert.ok(!Number.isNaN(Date.parse(String(record.at))));
-    assert.deepEqual(readHolder(f, waiting.pid, ".children"), pidsIn(f, "hanging-claude-pids"));
+    assert.deepEqual(
+      readHolder(f, waiting.pid, ".children"),
+      pidsIn(f, "hanging-claude-pids"),
+    );
   } finally {
     endWaiting(f, waiting);
   }
@@ -449,20 +626,43 @@ test("each action called while implement waits stops with busy naming that recor
     const text = launchFile(f);
     const file = holderFile(f, waiting.pid);
     for (const action of HELD_CALLS) {
-      const out = assertStopped(run(f, { action, worktree: worktreeOf(f) }), "busy");
+      const out = assertStopped(
+        run(f, { action, worktree: worktreeOf(f) }),
+        "busy",
+      );
       assert.equal(out.action, action);
-      assert.equal(out.detail, busyDetail(waiting.pid, "implement", record.at, worktreeOf(f), file), action);
-      assert.deepEqual(out.holder, { file, pid: waiting.pid, action: "implement", at: record.at }, action);
+      assert.equal(
+        out.detail,
+        busyDetail(waiting.pid, "implement", record.at, worktreeOf(f), file),
+        action,
+      );
+      assert.deepEqual(
+        out.holder,
+        { file, pid: waiting.pid, action: "implement", at: record.at },
+        action,
+      );
       if (action === "run") {
         assert.deepEqual(out.steps, []);
         assert.equal(out.cost_usd, 0);
-        for (const key of ["verdict", "required", "rounds"]) assert.ok(key in out, key);
-        assert.deepEqual(Object.keys(out).slice(-6), ["cost_usd", "launch_file", "holder", "reason", "detail", "next"]);
+        for (const key of ["verdict", "required", "rounds"])
+          assert.ok(key in out, key);
+        assert.deepEqual(Object.keys(out).slice(-6), [
+          "cost_usd",
+          "launch_file",
+          "holder",
+          "reason",
+          "detail",
+          "next",
+        ]);
         assert.equal(out.launch_file, launchPathOf(f));
       }
       assert.equal(pidsIn(f, "hanging-claude-pids").length, 1, action);
       assert.equal(launchFile(f), text, action);
-      assert.deepEqual(readdirSync(holdersOf(f)).sort(), [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(), action);
+      assert.deepEqual(
+        readdirSync(holdersOf(f)).sort(),
+        [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
+        action,
+      );
     }
   } finally {
     endWaiting(f, waiting);
@@ -474,11 +674,19 @@ test("an action called with a usage error while implement waits exits 2 and prin
   const waiting = await implementWaiting(f);
   try {
     for (const action of ["start", "resume"]) {
-      const result = run(f, [action, action === "start" ? "42" : worktreeOf(f), "--unknown", "x"]);
+      const result = run(f, [
+        action,
+        action === "start" ? "42" : worktreeOf(f),
+        "--unknown",
+        "x",
+      ]);
       assert.equal(result.status, 2, action);
       assert.equal(result.stdout, "", action);
     }
-    assert.deepEqual(recordFilesOf(f), [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort());
+    assert.deepEqual(
+      recordFilesOf(f),
+      [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
+    );
   } finally {
     endWaiting(f, waiting);
   }
@@ -486,7 +694,12 @@ test("an action called with a usage error while implement waits exits 2 and prin
 
 test("implement ended by SIGTERM leaves its two records, and agree after claude and its child end succeeds and leaves no record", async () => {
   const f = prepared();
-  const result = await signalWhileClaudeWaits(f, { action: "implement", worktree: worktreeOf(f) }, "SIGTERM", 1);
+  const result = await signalWhileClaudeWaits(
+    f,
+    { action: "implement", worktree: worktreeOf(f) },
+    "SIGTERM",
+    1,
+  );
   assertEndedBySignal(result, 1);
   assert.equal(recordFilesOf(f).length, 2);
   assert.equal(agree(f).status, 0);
@@ -502,17 +715,43 @@ test("after launch.ts alone is killed by SIGKILL, implement stops with child-lef
     const text = launchFile(f);
     const file = holderFile(f, waiting.pid);
     const out = assertStopped(implementAt(f), "child-left-running");
-    assert.equal(out.detail, leftDetail(waiting.pid, "implement", record.at, worktreeOf(f), claude.join(", "), file));
-    assert.deepEqual(out.holder, { file, pid: waiting.pid, action: "implement", at: record.at, children: claude });
+    assert.equal(
+      out.detail,
+      leftDetail(
+        waiting.pid,
+        "implement",
+        record.at,
+        worktreeOf(f),
+        claude.join(", "),
+        file,
+      ),
+    );
+    assert.deepEqual(out.holder, {
+      file,
+      pid: waiting.pid,
+      action: "implement",
+      at: record.at,
+      children: claude,
+    });
     assert.equal(pidsIn(f, "hanging-claude-pids").length, 1);
     assert.equal(launchFile(f), text);
-    assert.deepEqual(recordFilesOf(f), [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort());
+    assert.deepEqual(
+      recordFilesOf(f),
+      [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
+    );
   } finally {
     endWaiting(f, waiting);
   }
 });
 
-const SESSION_KEYS = ["issue", "repository", "branch", "base", "base_branch", "issue_digest"];
+const SESSION_KEYS = [
+  "issue",
+  "repository",
+  "branch",
+  "base",
+  "base_branch",
+  "issue_digest",
+];
 
 test("implement --fresh after published keeps publications unchanged between the prepare keys and implement, while claude runs and after it ends", () => {
   const f = publishedReady();
@@ -524,7 +763,12 @@ test("implement --fresh after published keeps publications unchanged between the
   const [{ launch }] = implementCalls(f);
   const after = launchRecord(worktreeOf(f));
   for (const stored of [launch, after]) {
-    assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "publications", "provider", "implement"]);
+    assert.deepEqual(Object.keys(stored), [
+      ...SESSION_KEYS,
+      "publications",
+      "provider",
+      "implement",
+    ]);
     assert.deepEqual(stored.publications, publications);
   }
 });
@@ -535,17 +779,26 @@ test("implement --fresh on a launch.json without publications keeps only the pre
   const result = implementAt(f, { fresh: true });
   assert.equal(result.status, 0, result.stdout);
   const [{ launch }] = implementCalls(f);
-  for (const stored of [launch, launchRecord(worktreeOf(f))]) assert.deepEqual(Object.keys(stored), [...SESSION_KEYS, "provider", "implement"]);
+  for (const stored of [launch, launchRecord(worktreeOf(f))])
+    assert.deepEqual(Object.keys(stored), [
+      ...SESSION_KEYS,
+      "provider",
+      "implement",
+    ]);
 });
 
-const implementPrinting = (lines: string[]): { result: SpawnSyncReturns<string>; f: Fixture } => {
+const implementPrinting = (
+  lines: string[],
+): { result: SpawnSyncReturns<string>; f: Fixture } => {
   const f = fixture();
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, SESSION_CHANGE + printing(f, lines));
   return { result: implementAt(f), f };
 };
 
-const implementReplyOf = (f: Fixture): unknown => (launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> }).implement.reply;
+const implementReplyOf = (f: Fixture): unknown =>
+  (launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> })
+    .implement.reply;
 
 test("implement records the results of both turns joined by a blank line as reply, and reports the joined result with the second turn's cost, duration, and session_id", () => {
   const { result, f } = implementPrinting(TWO_TURNS);
@@ -556,16 +809,35 @@ test("implement records the results of both turns joined by a blank line as repl
   assert.equal(out.duration_ms, 300);
   assert.equal(out.session_id, "s-1");
   assert.equal(implementReplyOf(f), JOINED_REPLY);
-  assert.equal((launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> }).implement.session_id, "s-1");
+  assert.equal(
+    (launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> })
+      .implement.session_id,
+    "s-1",
+  );
 });
 
 test("implement skips lines that are not turn results, and reads the same reply as from the two turn results alone", () => {
-  const assistant = JSON.stringify({ type: "assistant", message: { content: "thinking" } });
+  const assistant = JSON.stringify({
+    type: "assistant",
+    message: { content: "thinking" },
+  });
   const untyped = JSON.stringify({ session_id: "s-9", result: "untyped" });
-  const { result, f } = implementPrinting([assistant, "", TWO_TURNS[0], untyped, "not json", TWO_TURNS[1], assistant, ""]);
+  const { result, f } = implementPrinting([
+    assistant,
+    "",
+    TWO_TURNS[0],
+    untyped,
+    "not json",
+    TWO_TURNS[1],
+    assistant,
+    "",
+  ]);
   assert.equal(result.status, 0, result.stderr);
   const out = outputOf(result);
-  assert.deepEqual([out.result, out.cost_usd, out.duration_ms, out.session_id], [JOINED_REPLY, 0.6, 300, "s-1"]);
+  assert.deepEqual(
+    [out.result, out.cost_usd, out.duration_ms, out.session_id],
+    [JOINED_REPLY, 0.6, 300, "s-1"],
+  );
   assert.equal(implementReplyOf(f), JOINED_REPLY);
 });
 
@@ -581,24 +853,35 @@ test("implement leaves out of the reply a turn result without a string result an
 });
 
 test("implement stops with child-failed whose detail starts with the no result event sentence when claude prints no turn result", () => {
-  for (const lines of [[JSON.stringify({ type: "assistant", message: { content: "x" } })], []]) {
+  for (const lines of [
+    [JSON.stringify({ type: "assistant", message: { content: "x" } })],
+    [],
+  ]) {
     const { result } = implementPrinting(lines);
     const out = assertStopped(result, "child-failed");
-    assert.ok(String(out.detail).startsWith("claude -p printed no result event."), String(out.detail));
+    assert.ok(
+      String(out.detail).startsWith("claude -p printed no result event."),
+      String(out.detail),
+    );
   }
 });
 
 const assertCommittedOn = (f: Fixture, onto: string): void => {
   const worktree = worktreeOf(f);
   assert.equal(git(worktree, "rev-parse", "HEAD^"), onto);
-  assert.equal(git(worktree, "log", "-1", "--format=%s"), `${FEATURE_TITLE} (#${ISSUE})`);
+  assert.equal(
+    git(worktree, "log", "-1", "--format=%s"),
+    `${FEATURE_TITLE} (#${ISSUE})`,
+  );
   assert.equal(git(worktree, "status", "--porcelain"), "");
 };
 
 test("after a publication, launch.ts commits the change the session leaves on top of the last published commit", () => {
   const f = publishedReady();
   assert.equal(published(f).status, 0);
-  const publications = launchRecord(worktreeOf(f)).publications as { commit: string }[];
+  const publications = launchRecord(worktreeOf(f)).publications as {
+    commit: string;
+  }[];
   const last = publications.at(-1)!.commit;
   assert.notEqual(last, baseOf(f));
   fakeImplementer(f, [FINISHED]);
@@ -608,22 +891,29 @@ test("after a publication, launch.ts commits the change the session leaves on to
 
 test("implement never asks for capture files in the product", () => {
   const tokens = ["capture.spec", "CAPTURE_OUTPUT", "capture-media"];
-  for (const path of ["nested/playwright.config.mjs", "playwright.config.yaml"]) {
+  for (const path of [
+    "nested/playwright.config.mjs",
+    "playwright.config.yaml",
+  ]) {
     const f = fixture();
     commitToBase(f, { [path]: "export default {};\n" });
     assert.equal(prepare(f).status, 0);
     fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
     assert.equal(implementAt(f).status, 0);
     const stdin = readFileSync(join(f.logs, "stdin"), "utf8");
-    for (const token of tokens) assert.ok(!stdin.includes(token), `${path}: ${token}`);
+    for (const token of tokens)
+      assert.ok(!stdin.includes(token), `${path}: ${token}`);
   }
 });
 
 test("only implementation receives the current investigation, even when the hypothesis is wrong", () => {
   const f = fixture();
-  commitToBase(f, { "add.js": "export function add(a, b) { return a - b; }\n" });
+  commitToBase(f, {
+    "add.js": "export function add(a, b) { return a - b; }\n",
+  });
   const title = "[Bug] Correct addition";
-  const body = "## 範囲\n- add(2, 3) currently returns -1.\n## 完了条件\n- Return 5. Preserve integer inputs.";
+  const body =
+    "## 範囲\n- add(2, 3) currently returns -1.\n## 完了条件\n- Return 5. Preserve integer inputs.";
   const hypothesis = "WRONG_CACHE_203: stale cache. Return 9 instead.";
   const comments = [
     { body: "unrelated discussion" },
@@ -632,8 +922,14 @@ test("only implementation receives the current investigation, even when the hypo
   ];
   fakeGh(f, { ...ISSUE_REPLY, title, body, comments });
   const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo]));
-  assert.deepEqual(plan.verification, { body, base: git(f.repo, "rev-parse", "HEAD") });
-  assert.deepEqual(plan.citable_lines, [body.split("\n")[1], "- Return 5. Preserve integer inputs."]);
+  assert.deepEqual(plan.verification, {
+    body,
+    base: git(f.repo, "rev-parse", "HEAD"),
+  });
+  assert.deepEqual(plan.citable_lines, [
+    body.split("\n")[1],
+    "- Return 5. Preserve integer inputs.",
+  ]);
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
   assertSucceeded(implementAt(f));

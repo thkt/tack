@@ -17,7 +17,11 @@ test("a silent duplicate cannot hide a pending dependency", () => {
     },
     check: good,
   }));
-  const a = add(cases, [optional, { ...optional, duplicate: "1-self-1" }, { ...optional, depends_on: ["1-self-1"] }]);
+  const a = add(cases, [
+    optional,
+    { ...optional, duplicate: "1-self-1" },
+    { ...optional, depends_on: ["1-self-1"] },
+  ]);
   const active = a.slice(1).map((c) => ({ ...c, check: bad })),
     silent = [{ ...a[0], check: good }];
   add(active, [{}, required], silent);

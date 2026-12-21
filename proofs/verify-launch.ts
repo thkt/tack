@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createTempDir, removeTempDir } from "../skills/_lib/sweep-temp-dirs.ts";
+import {
+  createTempDir,
+  removeTempDir,
+} from "../skills/_lib/sweep-temp-dirs.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 // @ts-expect-error
@@ -16,14 +19,37 @@ import * as state from "../skills/implement/scripts/launch-state.ts";
 import * as checks from "../skills/implement/scripts/check.ts";
 import * as capture from "../skills/implement/scripts/capture.ts";
 
-const launchModels = ["verification", "convergence", "budget", "session", "check", "usage", "resume", "capture", "stack", "restrictions", "ci", "pull"];
-const models = ["boundaries", "holders", ...launchModels, "review", "relations"];
+const launchModels = [
+  "verification",
+  "convergence",
+  "budget",
+  "session",
+  "check",
+  "usage",
+  "resume",
+  "capture",
+  "stack",
+  "restrictions",
+  "ci",
+  "pull",
+];
+const models = [
+  "boundaries",
+  "holders",
+  ...launchModels,
+  "review",
+  "relations",
+];
 const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === "--list") {
   console.log(models.join("\n"));
   process.exit(0);
 }
-for (const name of args) assert.ok(models.includes(name), `Unknown model ${name}. Choose from ${models.join(", ")}`);
+for (const name of args)
+  assert.ok(
+    models.includes(name),
+    `Unknown model ${name}. Choose from ${models.join(", ")}`,
+  );
 const enabled = (name: string) => !args.length || args.includes(name);
 if (enabled("relations")) await import("./relations.ts");
 const lean = "+leanprover/lean4:v4.36.0";
@@ -33,7 +59,11 @@ if (enabled("boundaries") || enabled("holders")) {
 const selected = launchModels.filter(enabled);
 const tables = new Map<string, string[]>();
 if (selected.length) {
-  const output = execFileSync("lean", [lean, "--run", "proofs/Launch.lean", ...selected], { encoding: "utf8" });
+  const output = execFileSync(
+    "lean",
+    [lean, "--run", "proofs/Launch.lean", ...selected],
+    { encoding: "utf8" },
+  );
   for (const section of output.trim().split(/\n(?=\[)/)) {
     const [header, ...rows] = section.split("\n");
     assert.ok(!tables.has(header), `Duplicate table ${header}`);
@@ -49,77 +79,217 @@ const table = (name: string, size: number) => {
 };
 
 if (enabled("verification")) {
-  assert.deepEqual(Array.from({ length: 32 }, (_, mask) => String(checks.passedCheckFor({
-    isolated: !!(mask & 16),
-    joined: !!(mask & 1), outcome: mask & 2 ? "passed" : "failed", exit_code: mask & 4 ? 0 : 1, tree: mask & 8 ? "current" : "other",
-  }, "current"))), table("projectCheck", 32));
-  const { joinedOutcome } = await import("../skills/implement/scripts/integration.ts");
+  assert.deepEqual(
+    Array.from({ length: 32 }, (_, mask) =>
+      String(
+        checks.passedCheckFor(
+          {
+            isolated: !!(mask & 16),
+            joined: !!(mask & 1),
+            outcome: mask & 2 ? "passed" : "failed",
+            exit_code: mask & 4 ? 0 : 1,
+            tree: mask & 8 ? "current" : "other",
+          },
+          "current",
+        ),
+      ),
+    ),
+    table("projectCheck", 32),
+  );
+  const { joinedOutcome } =
+    await import("../skills/implement/scripts/integration.ts");
   const joined = table("joined", 64);
   for (const [mask, expected] of joined.entries()) {
-    const inputs = [!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8), !!(mask & 16), !!(mask & 32)] as const;
+    const inputs = [
+      !!(mask & 1),
+      !!(mask & 2),
+      !!(mask & 4),
+      !!(mask & 8),
+      !!(mask & 16),
+      !!(mask & 32),
+    ] as const;
     const outcome = joinedOutcome(...inputs);
     assert.equal(outcome, expected, `joined mask=${mask}`);
-    assert.equal(outcome === "review", canJoin(...inputs), `TLA-ts joined mask=${mask}`);
+    assert.equal(
+      outcome === "review",
+      canJoin(...inputs),
+      `TLA-ts joined mask=${mask}`,
+    );
   }
-  const { missingReply, matchingWork, correctionDecision, joinDecision, unexecutedDecision, verificationDecision } = await import("../skills/implement/scripts/verification.ts");
-  assert.deepEqual(Array.from({ length: 4 }, (_, mask) => missingReply(!!(mask & 1), !!(mask & 2)) ?? "received"), table("missingReply", 4));
-  assert.deepEqual(Array.from({ length: 4 }, (_, mask) => correctionDecision(!!(mask & 1), !!(mask & 2))), table("correction", 4));
-  assert.deepEqual(Array.from({ length: 16 }, (_, mask) => String(matchingWork(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)))), table("matchingWork", 16));
-  const decisions = Array.from({ length: 16 }, (_, mask) => joinDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
+  const {
+    missingReply,
+    matchingWork,
+    correctionDecision,
+    joinDecision,
+    unexecutedDecision,
+    verificationDecision,
+  } = await import("../skills/implement/scripts/verification.ts");
+  assert.deepEqual(
+    Array.from(
+      { length: 4 },
+      (_, mask) => missingReply(!!(mask & 1), !!(mask & 2)) ?? "received",
+    ),
+    table("missingReply", 4),
+  );
+  assert.deepEqual(
+    Array.from({ length: 4 }, (_, mask) =>
+      correctionDecision(!!(mask & 1), !!(mask & 2)),
+    ),
+    table("correction", 4),
+  );
+  assert.deepEqual(
+    Array.from({ length: 16 }, (_, mask) =>
+      String(
+        matchingWork(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)),
+      ),
+    ),
+    table("matchingWork", 16),
+  );
+  const decisions = Array.from({ length: 16 }, (_, mask) =>
+    joinDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)),
+  );
   assert.deepEqual(decisions, table("verification", 16));
-  const resolution = Array.from({ length: 16 }, (_, mask) => verificationDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)));
+  const resolution = Array.from({ length: 16 }, (_, mask) =>
+    verificationDecision(
+      !!(mask & 1),
+      !!(mask & 2),
+      !!(mask & 4),
+      !!(mask & 8),
+    ),
+  );
   assert.deepEqual(resolution, table("resolution", 16));
-  const unexecuted = Array.from({ length: 16 }, (_, mask) => unexecutedDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)) ?? "ordinary");
+  const unexecuted = Array.from(
+    { length: 16 },
+    (_, mask) =>
+      unexecutedDecision(
+        !!(mask & 1),
+        !!(mask & 2),
+        !!(mask & 4),
+        !!(mask & 8),
+      ) ?? "ordinary",
+  );
   assert.deepEqual(unexecuted, table("unexecuted", 16));
-  console.log("verification: 16 handoff, 4 replies, 4 correction, 16 unexecuted, 16 resolution, 64 execution, 32 project check and 16 join decisions agree with Lean");
+  console.log(
+    "verification: 16 handoff, 4 replies, 4 correction, 16 unexecuted, 16 resolution, 64 execution, 32 project check and 16 join decisions agree with Lean",
+  );
 }
 
-const launch = { issue: 1, branch: "b", base: "base", base_branch: "main", repository: "a/b", issue_digest: "d" };
+const launch = {
+  issue: 1,
+  branch: "b",
+  base: "base",
+  base_branch: "main",
+  repository: "a/b",
+  issue_digest: "d",
+};
 if (enabled("check")) {
   const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
-  const blocked = (checks: unknown, check_required: boolean, running: boolean) => {
-    const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch: { ...launch, check_required }, stored: { checks } }, running);
+  const blocked = (
+    checks: unknown,
+    check_required: boolean,
+    running: boolean,
+  ) => {
+    const next = nextOf(
+      ".",
+      {
+        gate: { root: ".", dir: "." },
+        launchPath: "launch.json",
+        launch: { ...launch, check_required },
+        stored: { checks },
+      },
+      running,
+    );
     if (next.kind === "stop") assert.equal(next.reason, "check-unverified");
     else assert.deepEqual(next, { kind: "call", action: "implement" });
     return next.kind === "stop";
   };
   const rows = table("check", 216);
   const trees = ["", "a", "b"];
-  for (const target of trees) for (const tree of trees) {
-    for (const outcome of ["passed", "failed", "unknown"]) for (const exit_code of [undefined, 0, 1, -1]) for (const isolated of [false, true]) {
-      const last = { tree, outcome, exit_code, isolated };
-      const expected = rows.shift();
-      for (const prior of [[], [{ tree: target, outcome: "passed", exit_code: 0, isolated: true }], [{ outcome: "failed" }]]) {
-        const stored = { checks: [...prior, last] };
-        const failure = checks.failedCheckOf(stored);
-        const passed = checks.passedCheckFor(state.lastOf(stored, "checks"), target);
-        for (const required of [false, true]) for (const running of [false, true]) {
-          const stop = blocked(stored.checks, required, running);
-          assert.equal(`${!!failure} ${passed} ${stop}`, expected, JSON.stringify({ target, stored, required, running }));
-        }
-        if (failure) assert.equal(failure, last);
-      }
+  for (const target of trees)
+    for (const tree of trees) {
+      for (const outcome of ["passed", "failed", "unknown"])
+        for (const exit_code of [undefined, 0, 1, -1])
+          for (const isolated of [false, true]) {
+            const last = { tree, outcome, exit_code, isolated };
+            const expected = rows.shift();
+            for (const prior of [
+              [],
+              [
+                {
+                  tree: target,
+                  outcome: "passed",
+                  exit_code: 0,
+                  isolated: true,
+                },
+              ],
+              [{ outcome: "failed" }],
+            ]) {
+              const stored = { checks: [...prior, last] };
+              const failure = checks.failedCheckOf(stored);
+              const passed = checks.passedCheckFor(
+                state.lastOf(stored, "checks"),
+                target,
+              );
+              for (const required of [false, true])
+                for (const running of [false, true]) {
+                  const stop = blocked(stored.checks, required, running);
+                  assert.equal(
+                    `${!!failure} ${passed} ${stop}`,
+                    expected,
+                    JSON.stringify({ target, stored, required, running }),
+                  );
+                }
+              if (failure) assert.equal(failure, last);
+            }
+          }
     }
-  }
   assert.equal(rows.length, 0);
-  for (const value of [null, {}, "failed", [null], [{}], [{ outcome: 1 }]]) assert.ok(blocked(value, false, true));
+  for (const value of [null, {}, "failed", [null], [{}], [{ outcome: 1 }]])
+    assert.ok(blocked(value, false, true));
   for (const value of [undefined, []]) assert.ok(!blocked(value, false, true));
   console.log("check: 648 histories × 4 modes agree with Lean");
 }
-const properties = ["convergence", "budget", "review", "session", "check", "usage", "capture"].filter(enabled);
+const properties = [
+  "convergence",
+  "budget",
+  "review",
+  "session",
+  "check",
+  "usage",
+  "capture",
+].filter(enabled);
 if (properties.length) {
   const filter = args.length ? ["-t", `^(${properties.join("|")}) / `] : [];
-  execFileSync(process.execPath, ["test", "--timeout", "60000", ...filter, "./skills/implement/tests/launch-invariants.test.ts"], {
-    stdio: "inherit",
-    env: {
-      ...process.env, TACK_PROOFS: "1",
-      TACK_REVIEW_ORDER: enabled("convergence") ? table("review-order", 781).join(",") : undefined,
-      TACK_CONVERGENCE: enabled("convergence") ? table("convergence", 4096).join(",") : undefined,
-      TACK_BUDGET: enabled("budget") ? table("budget", 968).join(",") : undefined,
-      TACK_PHASES: enabled("session") ? table("session", 4).join(",") : undefined,
-      TACK_USAGE: enabled("usage") ? table("usage", 64).join(",") : undefined,
+  execFileSync(
+    process.execPath,
+    [
+      "test",
+      "--timeout",
+      "60000",
+      ...filter,
+      "./skills/implement/tests/launch-invariants.test.ts",
+    ],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        TACK_PROOFS: "1",
+        TACK_REVIEW_ORDER: enabled("convergence")
+          ? table("review-order", 781).join(",")
+          : undefined,
+        TACK_CONVERGENCE: enabled("convergence")
+          ? table("convergence", 4096).join(",")
+          : undefined,
+        TACK_BUDGET: enabled("budget")
+          ? table("budget", 968).join(",")
+          : undefined,
+        TACK_PHASES: enabled("session")
+          ? table("session", 4).join(",")
+          : undefined,
+        TACK_USAGE: enabled("usage") ? table("usage", 64).join(",") : undefined,
+      },
     },
-  });
+  );
 }
 
 const primary = 2 ** 16;
@@ -136,16 +306,26 @@ const bit = (i: number) => (mask & (1 << i)) !== 0;
 const dir = createTempDir("launch-evidence-", tmpdir());
 try {
   if (enabled("holders")) {
-    const pids = fc.uniqueArray(fc.integer({ min: 2, max: 99999 }).filter(pid => pid !== process.pid), { minLength: 2, maxLength: 12 });
-    await fc.assert(fc.property(pids, ids => {
-      const root = mkdtempSync(join(dir, "order-"));
-      const records = join(root, "launch-holders");
-      mkdirSync(records);
-      for (const id of ids) writeFileSync(join(records, `${id}.json`), "invalid");
-      const stop = hold(root, "review", root);
-      assert.ok("reason" in stop && stop.reason === "holder-unreadable");
-      assert.equal(stop.holder?.file, join(records, `${Math.min(...ids)}.json`));
-    }), { seed: 42, numRuns: 100 });
+    const pids = fc.uniqueArray(
+      fc.integer({ min: 2, max: 99999 }).filter((pid) => pid !== process.pid),
+      { minLength: 2, maxLength: 12 },
+    );
+    await fc.assert(
+      fc.property(pids, (ids) => {
+        const root = mkdtempSync(join(dir, "order-"));
+        const records = join(root, "launch-holders");
+        mkdirSync(records);
+        for (const id of ids)
+          writeFileSync(join(records, `${id}.json`), "invalid");
+        const stop = hold(root, "review", root);
+        assert.ok("reason" in stop && stop.reason === "holder-unreadable");
+        assert.equal(
+          stop.holder?.file,
+          join(records, `${Math.min(...ids)}.json`),
+        );
+      }),
+      { seed: 42, numRuns: 100 },
+    );
     console.log("hold: 100 unreadable record sets agree with numeric priority");
   }
   if (enabled("capture")) {
@@ -153,46 +333,101 @@ try {
     const output = join(dir, "media-test");
     const name = "test.png";
     const bytes = Buffer.from("89504e470d0a1a0a0000000000", "hex");
-    const sha = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+    const sha = (data: Buffer | string) =>
+      createHash("sha256").update(data).digest("hex");
     mkdirSync(output);
     writeFileSync(join(output, name), bytes);
     writeFileSync(join(dir, "capture.ts"), "script");
     for (mask = 0; mask < reuse.length; mask++) {
       const shot = {
-        tree: bit(2) ? "tree" : "old", script_digest: bit(3) ? sha("script") : "old", issue_digest: bit(4) ? "d" : "old",
-        outcome: bit(5) ? "passed" : "failed", n: bit(6) ? 1 : undefined, exit_code: bit(7) ? 0 : 1, output,
-        files: [{ name, size: bytes.length, sha256: bit(8) ? sha(bytes) : "old" }],
+        tree: bit(2) ? "tree" : "old",
+        script_digest: bit(3) ? sha("script") : "old",
+        issue_digest: bit(4) ? "d" : "old",
+        outcome: bit(5) ? "passed" : "failed",
+        n: bit(6) ? 1 : undefined,
+        exit_code: bit(7) ? 0 : 1,
+        output,
+        files: [
+          { name, size: bytes.length, sha256: bit(8) ? sha(bytes) : "old" },
+        ],
       };
       const stored = { captures: bit(1) ? [shot] : [] };
-      const plan = capture.captureStateOf({ gate: { root: dir, dir }, launchPath: "", launch: { ...launch, capture_required: bit(0) }, stored }, "tree");
+      const plan = capture.captureStateOf(
+        {
+          gate: { root: dir, dir },
+          launchPath: "",
+          launch: { ...launch, capture_required: bit(0) },
+          stored,
+        },
+        "tree",
+      );
       const reused = plan.decision === "reused";
       assert.equal(String(reused), reuse[mask], `reuse mask=${mask}`);
       if (bit(0) && bit(1) && bit(5) && bit(6) && bit(7)) {
-        assert.equal(reused, canReuse(bit(2), bit(3), bit(4), bit(8)), `TLA-ts reuse mask=${mask}`);
+        assert.equal(
+          reused,
+          canReuse(bit(2), bit(3), bit(4), bit(8)),
+          `TLA-ts reuse mask=${mask}`,
+        );
       }
     }
-    console.log(`captureStateOf: ${reuse.length} reuse decisions agree with Lean`);
+    console.log(
+      `captureStateOf: ${reuse.length} reuse decisions agree with Lean`,
+    );
   }
   if (enabled("stack") || enabled("restrictions")) {
     const cwd = join(dir, "history");
     mkdirSync(cwd);
-    for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
+    for (const key of Object.keys(process.env))
+      if (key.startsWith("GIT_")) delete process.env[key];
     process.env.GIT_CONFIG_GLOBAL = "/dev/null";
     process.env.GIT_CONFIG_NOSYSTEM = "1";
-    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=proof", "-c", "user.email=proof@example.invalid", ...args], { cwd, encoding: "utf8" }).trim();
+    const git = (...args: string[]) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=proof",
+          "-c",
+          "user.email=proof@example.invalid",
+          ...args,
+        ],
+        { cwd, encoding: "utf8" },
+      ).trim();
     git("init", "-q");
     if (enabled("restrictions")) {
       const restrictions = table("restrictions", 64);
-      const gateDir = git("rev-parse", "--path-format=absolute", "--git-path", "agent-gate");
+      const gateDir = git(
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "agent-gate",
+      );
       mkdirSync(gateDir);
       const values = [undefined, false, true, "true"];
-      for (const no_publish of values) for (const check_required of values) for (const capture_required of values) {
-        const record = { ...launch, issue_digest: "a".repeat(64), no_publish, check_required, capture_required };
-        writeFileSync(join(gateDir, "launch.json"), JSON.stringify(record));
-        const parsed = state.preparedAt(cwd)?.launch;
-        const actual = parsed ? [parsed.no_publish, parsed.check_required, parsed.capture_required].map(v => v ? "1" : "0").join("") : "invalid";
-        assert.equal(actual, restrictions.shift(), JSON.stringify(record));
-      }
+      for (const no_publish of values)
+        for (const check_required of values)
+          for (const capture_required of values) {
+            const record = {
+              ...launch,
+              issue_digest: "a".repeat(64),
+              no_publish,
+              check_required,
+              capture_required,
+            };
+            writeFileSync(join(gateDir, "launch.json"), JSON.stringify(record));
+            const parsed = state.preparedAt(cwd)?.launch;
+            const actual = parsed
+              ? [
+                  parsed.no_publish,
+                  parsed.check_required,
+                  parsed.capture_required,
+                ]
+                  .map((v) => (v ? "1" : "0"))
+                  .join("")
+              : "invalid";
+            assert.equal(actual, restrictions.shift(), JSON.stringify(record));
+          }
       assert.equal(restrictions.length, 0);
       console.log("preparedAt: 64 restriction combinations agree with Lean");
     }
@@ -201,20 +436,40 @@ try {
       const tree = git("write-tree");
       const commits: string[] = [];
       for (const parents of [[], [0], [1], [0], [1, 3], [2], [3, 1]]) {
-        commits.push(git("commit-tree", tree, ...parents.flatMap(i => ["-p", commits[i]]), "-m", String(commits.length)));
+        commits.push(
+          git(
+            "commit-tree",
+            tree,
+            ...parents.flatMap((i) => ["-p", commits[i]]),
+            "-m",
+            String(commits.length),
+          ),
+        );
       }
       const actual = [];
       for (const publications of [[], [{ commit: commits[1] }]]) {
         for (const commit of commits) {
           git("update-ref", "HEAD", commit);
-          const result = state.worktreeStateOf(cwd, { publications }, { ...launch, base: commits[0] });
+          const result = state.worktreeStateOf(
+            cwd,
+            { publications },
+            { ...launch, base: commits[0] },
+          );
           if (result.done) assert.equal(result.head, commit);
           else assert.equal(result.unreadable, false);
-          actual.push(result.done ? "done" : result.restackOnto ? `restack ${commits.indexOf(result.restackOnto)}` : "uncommitted");
+          actual.push(
+            result.done
+              ? "done"
+              : result.restackOnto
+                ? `restack ${commits.indexOf(result.restackOnto)}`
+                : "uncommitted",
+          );
         }
       }
       assert.deepEqual(actual, heads);
-      console.log(`worktreeStateOf: ${heads.length} Git commit decisions agree with Lean`);
+      console.log(
+        `worktreeStateOf: ${heads.length} Git commit decisions agree with Lean`,
+      );
     }
   }
 } finally {
@@ -225,20 +480,60 @@ if (enabled("resume") || enabled("capture")) {
   const resume = enabled("resume") ? table("resume", primary) : [];
   const route = enabled("capture") ? table("route", plans.length * 256) : [];
   const mediaCase = () => mask >= primary;
-  mock.module("../skills/_lib/gate_record.ts", () => ({ ...gate, treeHash: () => "tree" }));
-  mock.module("../skills/implement/scripts/launch-state.ts", () => ({
-    ...state, worktreeStateOf: () => ({ done: !mediaCase() || bit(4), unreadable: bit(5), head: "head" }),
-    agreedIssueOf: () => mediaCase() || bit(11) ? { found: { title: "title", body: "body" } } : { reason: "requirements-changed" },
+  mock.module("../skills/_lib/gate_record.ts", () => ({
+    ...gate,
+    treeHash: () => "tree",
   }));
-  mock.module("../skills/implement/scripts/check.ts", () => ({ ...checks, checkCommandOf: () => bit(6) ? ["check"] : null }));
+  mock.module("../skills/implement/scripts/launch-state.ts", () => ({
+    ...state,
+    worktreeStateOf: () => ({
+      done: !mediaCase() || bit(4),
+      unreadable: bit(5),
+      head: "head",
+    }),
+    agreedIssueOf: () =>
+      mediaCase() || bit(11)
+        ? { found: { title: "title", body: "body" } }
+        : { reason: "requirements-changed" },
+  }));
+  mock.module("../skills/implement/scripts/check.ts", () => ({
+    ...checks,
+    checkCommandOf: () => (bit(6) ? ["check"] : null),
+  }));
   mock.module("../skills/implement/scripts/capture.ts", () => ({
-    ...capture, captureStateOf: ({ stored }: state.Prepared) => plans[mediaCase() ? (mask - primary) >> 8 : stored.verification || bit(10) ? 0 : 3],
+    ...capture,
+    captureStateOf: ({ stored }: state.Prepared) =>
+      plans[
+        mediaCase()
+          ? (mask - primary) >> 8
+          : stored.verification || bit(10)
+            ? 0
+            : 3
+      ],
   }));
   const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
   const verify = (stored: Record<string, unknown>, running: boolean) => {
-    const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch: { ...launch, check_required: !mediaCase() && bit(12) }, stored }, running);
-    const result = next.kind === "call" ? next.action : mediaCase() && next.kind === "stop" ? next.reason : next.kind;
-    assert.equal(result, mediaCase() ? route[mask - primary] : resume[mask], `mask=${mask}`);
+    const next = nextOf(
+      ".",
+      {
+        gate: { root: ".", dir: "." },
+        launchPath: "launch.json",
+        launch: { ...launch, check_required: !mediaCase() && bit(12) },
+        stored,
+      },
+      running,
+    );
+    const result =
+      next.kind === "call"
+        ? next.action
+        : mediaCase() && next.kind === "stop"
+          ? next.reason
+          : next.kind;
+    assert.equal(
+      result,
+      mediaCase() ? route[mask - primary] : resume[mask],
+      `mask=${mask}`,
+    );
   };
   const joins = enabled("resume") ? table("resumeJoin", 1024) : [];
   const archive = createTempDir("launch-join-");
@@ -246,80 +541,236 @@ if (enabled("resume") || enabled("capture")) {
     mkdirSync(join(archive, ".git"));
     for (mask = 0; mask < joins.length; mask++) {
       const correction = { patch: "tests", findings: [] };
-      const history = bit(4) ? { phase: "rechecked", correction, recheck: { findings: [] } }
-        : { phase: "corrected", correction, attempts: [{ stage: "recheck", count: 1, reason: "exit", code: 7 }] };
-      const seal = state.sha256(JSON.stringify([launch.base, launch.issue_digest, "body", history]));
+      const history = bit(4)
+        ? { phase: "rechecked", correction, recheck: { findings: [] } }
+        : {
+            phase: "corrected",
+            correction,
+            attempts: [{ stage: "recheck", count: 1, reason: "exit", code: 7 }],
+          };
+      const seal = state.sha256(
+        JSON.stringify([launch.base, launch.issue_digest, "body", history]),
+      );
       const stored = {
-        ...launch, agreement_generation: 2,
-        implement: { session_id: "s", at: "now", issue_digest: bit(0) ? "d" : "old", agreement_generation: 2 },
-        pending_implementation: bit(7) ? { session_id: "s", result: "done" } : undefined,
-        verification: { base: launch.base, issue_digest: "d", body: "body", history, seal, patch: bit(4) ? correction.patch : undefined },
-        pending_turn: { base: "base", issue_digest: bit(1) ? "d" : "old", agreement_generation: 2, implemented: "s",
-          reply: { session_id: "s" }, round: { action: bit(2) ? "repair" : "continue" } },
-        integration: bit(3) || bit(5) ? { session: "s", base: launch.base, dir: archive, passed: !bit(3), outcome: bit(3) ? "repair" : "review",
-          tree: bit(8) ? "tree" : "old", seal: bit(9) ? seal : "old",
-          generation: bit(6) ? 2 : 0, evidence: bit(5) ? "checked" : undefined } : undefined,
+        ...launch,
+        agreement_generation: 2,
+        implement: {
+          session_id: "s",
+          at: "now",
+          issue_digest: bit(0) ? "d" : "old",
+          agreement_generation: 2,
+        },
+        pending_implementation: bit(7)
+          ? { session_id: "s", result: "done" }
+          : undefined,
+        verification: {
+          base: launch.base,
+          issue_digest: "d",
+          body: "body",
+          history,
+          seal,
+          patch: bit(4) ? correction.patch : undefined,
+        },
+        pending_turn: {
+          base: "base",
+          issue_digest: bit(1) ? "d" : "old",
+          agreement_generation: 2,
+          implemented: "s",
+          reply: { session_id: "s" },
+          round: { action: bit(2) ? "repair" : "continue" },
+        },
+        integration:
+          bit(3) || bit(5)
+            ? {
+                session: "s",
+                base: launch.base,
+                dir: archive,
+                passed: !bit(3),
+                outcome: bit(3) ? "repair" : "review",
+                tree: bit(8) ? "tree" : "old",
+                seal: bit(9) ? seal : "old",
+                generation: bit(6) ? 2 : 0,
+                evidence: bit(5) ? "checked" : undefined,
+              }
+            : undefined,
       };
-      if (stored.integration) writeFileSync(join(archive, ".git", "integration.json"), JSON.stringify(stored.integration));
-      const next = nextOf(".", { gate: { root: ".", dir: "." }, launchPath: "launch.json", launch, stored }, false);
-      assert.equal(next.kind === "call" && next.action, joins[mask], `resumeJoin mask=${mask}`);
+      if (stored.integration)
+        writeFileSync(
+          join(archive, ".git", "integration.json"),
+          JSON.stringify(stored.integration),
+        );
+      const next = nextOf(
+        ".",
+        {
+          gate: { root: ".", dir: "." },
+          launchPath: "launch.json",
+          launch,
+          stored,
+        },
+        false,
+      );
+      assert.equal(
+        next.kind === "call" && next.action,
+        joins[mask],
+        `resumeJoin mask=${mask}`,
+      );
     }
   } finally {
     removeTempDir(archive);
   }
   if (enabled("resume")) {
-    execFileSync(process.execPath, ["test", "-t", "^recheck resumes after exit 0$", "./skills/implement/tests/verification-no-response.test.ts"], { stdio: "inherit" });
+    execFileSync(
+      process.execPath,
+      [
+        "test",
+        "-t",
+        "^recheck resumes after exit 0$",
+        "./skills/implement/tests/verification-no-response.test.ts",
+      ],
+      { stdio: "inherit" },
+    );
   }
   for (mask = 0; mask < resume.length; mask++) {
-    const implement = { session_id: "s", at: bit(1) ? "now" : undefined, issue_digest: bit(2) ? "d" : "old" };
-    const check = { isolated: true, timed_out: bit(15), outcome: bit(3) ? "failed" : "passed", action: bit(5) ? "continue" : "implement", tree: bit(13) ? "tree" : "old", exit_code: bit(3) ? 1 : 0 };
+    const implement = {
+      session_id: "s",
+      at: bit(1) ? "now" : undefined,
+      issue_digest: bit(2) ? "d" : "old",
+    };
+    const check = {
+      isolated: true,
+      timed_out: bit(15),
+      outcome: bit(3) ? "failed" : "passed",
+      action: bit(5) ? "continue" : "implement",
+      tree: bit(13) ? "tree" : "old",
+      exit_code: bit(3) ? 1 : 0,
+    };
     const key = "1-self-1";
     const reason = "unresolved";
-    const judged = (round: number) => ({ previous: bit(8) && round ? [{ key, state: "open", reason }] : [] });
+    const judged = (round: number) => ({
+      previous: bit(8) && round ? [{ key, state: "open", reason }] : [],
+    });
     const reviews = Array.from({ length: bit(9) ? 3 : 1 }, (_, i) => ({
-      round: i + 1, self: judged(i), independent: judged(i),
-      required: bit(8) ? [{ key, reopened: i ? [{ side: "self", reason }, { side: "independent", reason }] : [] }] : [],
-      ...(bit(14) ? (bit(0) ? { verdict: null } : {}) : { verdict: bit(0) ? "accepted" : "rejected" }),
-      tree: bit(7) ? "tree" : "old", issue_digest: "d",
+      round: i + 1,
+      self: judged(i),
+      independent: judged(i),
+      required: bit(8)
+        ? [
+            {
+              key,
+              reopened: i
+                ? [
+                    { side: "self", reason },
+                    { side: "independent", reason },
+                  ]
+                : [],
+            },
+          ]
+        : [],
+      ...(bit(14)
+        ? bit(0)
+          ? { verdict: null }
+          : {}
+        : { verdict: bit(0) ? "accepted" : "rejected" }),
+      tree: bit(7) ? "tree" : "old",
+      issue_digest: "d",
     }));
-    const repairs = bit(9) && bit(8) ? [{review_round:1},{review_round:2}] : [];
+    const repairs =
+      bit(9) && bit(8) ? [{ review_round: 1 }, { review_round: 2 }] : [];
     verify({ implement, checks: [check], reviews, repairs }, bit(4));
-    verify({ agreement_generation: 2, implement: { ...implement, issue_digest: "d", agreement_generation: bit(2) ? 2 : 0 },
-      checks: [check], reviews: reviews.map(review => ({ ...review, agreement_generation: 2 })), repairs }, bit(4));
+    verify(
+      {
+        agreement_generation: 2,
+        implement: {
+          ...implement,
+          issue_digest: "d",
+          agreement_generation: bit(2) ? 2 : 0,
+        },
+        checks: [check],
+        reviews: reviews.map((review) => ({
+          ...review,
+          agreement_generation: 2,
+        })),
+        repairs,
+      },
+      bit(4),
+    );
   }
   for (mask = primary; mask < primary + route.length; mask++) {
     const stored = {
       implement: { session_id: "s", at: "now", issue_digest: "d" },
-      reviews: [{ round: 1, required: [], verdict: "accepted", tree: bit(0) ? "tree" : "old", issue_digest: bit(1) ? "d" : "old", capture: 1 }],
+      reviews: [
+        {
+          round: 1,
+          required: [],
+          verdict: "accepted",
+          tree: bit(0) ? "tree" : "old",
+          issue_digest: bit(1) ? "d" : "old",
+          capture: 1,
+        },
+      ],
       repairs: bit(2) ? [{ review_round: 1 }] : [],
-      continues: [{ done: false, tree: bit(6) ? "tree" : "old", capture: bit(7) ? 2 : 1 }],
+      continues: [
+        { done: false, tree: bit(6) ? "tree" : "old", capture: bit(7) ? 2 : 1 },
+      ],
     };
     verify(stored, bit(3));
-    verify({ ...stored, agreement_generation: 2, implement: { ...stored.implement, agreement_generation: 2 },
-      reviews: [{ ...stored.reviews[0], issue_digest: "d", agreement_generation: bit(1) ? 2 : 0 }] }, bit(3));
+    verify(
+      {
+        ...stored,
+        agreement_generation: 2,
+        implement: { ...stored.implement, agreement_generation: 2 },
+        reviews: [
+          {
+            ...stored.reviews[0],
+            issue_digest: "d",
+            agreement_generation: bit(1) ? 2 : 0,
+          },
+        ],
+      },
+      bit(3),
+    );
   }
-  console.log(`nextOf: ${2 * (resume.length + route.length) + joins.length} transitions agree with Lean`);
+  console.log(
+    `nextOf: ${2 * (resume.length + route.length) + joins.length} transitions agree with Lean`,
+  );
 }
-const { checksOf, pullDifferences } = await import("../skills/implement/scripts/publish.ts");
+const { checksOf, pullDifferences } =
+  await import("../skills/implement/scripts/publish.ts");
 if (enabled("ci")) {
   const ci = table("ci", 432);
   const buckets = ["pass", "pending", "fail", "cancel", "skipping", "unknown"];
-  for (const a of buckets) for (const b of buckets) for (const c of buckets) {
-    const stdout = JSON.stringify([a, b, c].map(bucket => ({ name: bucket, bucket })));
-    for (const status of [1, 0]) {
-      const result = checksOf(".", { stdout, stderr: "", status });
-      assert.equal(Array.isArray(result) ? "pass" : result.reason, ci.shift(), `${stdout} exit ${status}`);
-    }
-  }
+  for (const a of buckets)
+    for (const b of buckets)
+      for (const c of buckets) {
+        const stdout = JSON.stringify(
+          [a, b, c].map((bucket) => ({ name: bucket, bucket })),
+        );
+        for (const status of [1, 0]) {
+          const result = checksOf(".", { stdout, stderr: "", status });
+          assert.equal(
+            Array.isArray(result) ? "pass" : result.reason,
+            ci.shift(),
+            `${stdout} exit ${status}`,
+          );
+        }
+      }
   assert.equal(ci.length, 0);
   console.log("checksOf: 432 CI results agree with Lean");
 }
 if (enabled("pull")) {
   const observations = table("pull", 16);
   for (mask = 0; mask < 16; mask++) {
-    const pull = { number: bit(0) ? 9 : 10, html_url: bit(1) ? "https://github.com/owner/repo/pull/9" : "other",
-      state: bit(2) ? "open" : "closed", base: { repo: { full_name: bit(3) ? "owner/repo" : "other/repo" } } };
-    assert.equal(String(!pullDifferences(pull, "owner/repo", 9).length), observations[mask], JSON.stringify(pull));
+    const pull = {
+      number: bit(0) ? 9 : 10,
+      html_url: bit(1) ? "https://github.com/owner/repo/pull/9" : "other",
+      state: bit(2) ? "open" : "closed",
+      base: { repo: { full_name: bit(3) ? "owner/repo" : "other/repo" } },
+    };
+    assert.equal(
+      String(!pullDifferences(pull, "owner/repo", 9).length),
+      observations[mask],
+      JSON.stringify(pull),
+    );
   }
   console.log("pullDifferences: 16 PR observations agree with Lean");
 }

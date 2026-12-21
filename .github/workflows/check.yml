@@ -52,6 +52,9 @@ jobs:
       - name: Check TLA-ts models and compare with TypeScript
         run: bun run check:tla
 
+      - name: Simulate Quint traces and compare with TypeScript
+        run: bun run check:quint
+
       - name: Install Lean
         run: |
           sudo apt-get update

@@ -186,6 +186,27 @@ Draft PR を作るときだけ、thkt/tack の最新 main を checkout し、Git
 
 更新後は PR 本文の更新前 SHA を指定して逆方向に比較できる。復旧にも同じ `--draft` 手順を使う。互換性検査自体が動かない場合は gitlink の更新コミットを新規ブランチで revert し、上の初期化と検査を再実行する。
 
+### 変更に合わせて検証を選ぶ
+
+変更で壊れ得る性質に合わせて選ぶ。例えば、再開後の二重計上を直すなら、再現例を bun test に残し、複数の通知と再開の組み合わせを Quint で調べる。6つすべてに同じ例を書く必要はない。
+
+| 確かめたいこと | 道具と実行方法 |
+| --- | --- |
+| 具体的な不具合が再発しないか。Git、ファイル、子プロセスを含めて期待どおり動くか | bun test。対象ファイルを指定して `bun test`、全体は `bun run test` |
+| 入力の長さや値が変わっても実装が性質を守るか | fast-check。[入力を生成するテスト](skills/implement/tests/launch-invariants.test.ts)を bun test で実行し、失敗時は縮小した反例を調べる |
+| 判定規則が仮定を満たすすべての入力で成り立つか | Lean。`bun run check:proofs` で証明を検査し、判定表を実装と照合する |
+| 操作の順序や競合で違反が起きないか | TLA-ts。`bun run check:tla` で有限モデルの到達状態を網羅する |
+| セッションや再開をまたぐ長い操作列でモデルと実装が一致するか | Quint。`bun run check:quint` で操作列を生成し、実装で再生する |
+| 条件の反転や境界値のずれをテストが検出できるか | mutator。`bun run mutation skills/implement/scripts/usage.ts` のように対象を指定し、Rein を通じて検出できなかった変異を調べる |
+
+### Quint で利用量の集計を検証する
+
+Node.js 26 と Bun で `bun install --frozen-lockfile` の後に `bun run check:quint` を実行する。Quint の TypeScript バックエンドを使う。
+
+[モデル](proofs/usage.qnt)は5セッションから届く累積値（0〜10）とレビュー開始、集計処理の再起動を組み合わせる。初回レビュー以降の加算額が、各セッションの最大値から初回レビュー直前の最大値を引いた合計に等しいことを検査する。[照合スクリプト](proofs/verify-quint.ts)は同じ通知を一時ディレクトリに記録し、各手で差分読み取りと全履歴の再集計をモデルと照合する。再起動時には履歴を残して読み取り関数を作り直す。初回レビュー前の集計結果は `null` とする。
+
+固定 seed 144 で64手の操作列を64本調べる。探索範囲外の正しさは保証しない。照合に失敗したら同じコマンドで再現し、表示された trace と step を確認する。
+
 ### 状態遷移の検証
 
 Node.js 26 と Bun を用意し、`bun install --frozen-lockfile` の後に `bun run check:tla` を実行する。TLA-ts は Node.js で実行し、Bun でモデルの判定と実装の戻り値を照合する。
@@ -206,7 +227,7 @@ Node.js 26 と Bun を用意し、`bun install --frozen-lockfile` の後に `bun
 
 - `bun run check:tla` は上の9モデルで操作の順序を探索する。[照合スクリプト](proofs/verify-tla.ts) はセッション ID を含む再開判定、独立レビューの担当、複数セッションの利用量を実装と照合する。
 - `bun run check:proofs` は Lean の証明と判定表を検査する。[照合スクリプト](proofs/verify-launch.ts) と[不変条件テスト](skills/implement/tests/launch-invariants.test.ts) は、合流・撮影結果の再利用・レビュー・手数制限について、実装を各入力で一度だけ呼び、Lean の期待値と TLA-ts の判定規則の両方に照らす。再考済みなら再考を指示しないことは Lean の証明と全16通りの判定で確認する。
-- 両方を変更したときや [共通の判定規則](proofs/tla/rules.ts) を変えたときは両コマンドを実行する。CI の proofs ジョブでも両方を実行する。
+- 両方を変更したときや [共通の判定規則](proofs/tla/rules.ts) を変えたときは両コマンドを実行する。利用量の集計を変えたときは `bun run check:quint` も実行する。CI の proofs ジョブは3つすべてを実行する。
 
 OS や Git の操作は有限個の状態に抽象化し、実際のプロセスと一時リポジトリを使う回帰テストで補う。タイムアウト時は `ps` で追える子孫を対象にする。PID の再利用を確認できない場合は実行中として扱う。
 

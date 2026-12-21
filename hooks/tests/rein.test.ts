@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { GIT_ENV, withTempRepo } from "../../skills/_lib/tests/_git-repo.ts";
@@ -228,5 +229,93 @@ test("registration allows recovery but refuses commits when the checkout cannot 
     check(join(repo, "bin") + ":" + process.env.PATH);
     writeFileSync(join(rein, "untracked"), "");
     check();
+  });
+});
+
+for (const [command, target, event] of [
+  ["cd repos/app; ./release.sh", "app", "PostToolUse"],
+  ["cd repos/app\n./release.sh", "app", "PostToolUseFailure"],
+  ["cd \"$app\" && ./release.sh", "app", "PostToolUse"],
+  ["cd repos/app >/dev/null && ./release.sh", "app", "PostToolUse"],
+  ["./release.sh; cd repos/app", "home", "PostToolUse"],
+  ["./release.sh; cd repos/app; ./release.sh", "both", "PostToolUse"],
+]) {
+  test("reports commits across a cwd change: " + command, { timeout: 20000 }, () => {
+    fixture((repo, app, calls) => {
+      assert.equal(hook(repo, direct), "");
+      git(app, "commit", "-qm", "probe");
+      assert.equal(hook(repo, direct, "PostToolUse"), "");
+      hook(repo, command);
+      const roots = target === "both" ? [repo, app] : [target === "home" ? repo : app];
+      for (const root of roots) {
+        writeFileSync(join(root, "fail"), "");
+        git(root, "add", "fail");
+        git(root, "commit", "-qm", "release");
+      }
+      const result = JSON.parse(hook(app, command, event));
+      assert.equal(result.decision, "block");
+      for (const root of roots) {
+        assert.ok(result.reason.includes(root));
+        assert.ok(result.reason.includes(git(root, "rev-parse", "--short=7", "HEAD")));
+      }
+      assert.deepEqual(calls().sort(), [app, ...roots].sort());
+    });
+  });
+}
+
+test("a cwd change within a worktree consumes the same commit only once", () => {
+  fixture((repo, app, calls) => {
+    const command = "cd repos; ./release.sh";
+    hook(repo, command);
+    git(repo, "commit", "-qm", "release");
+    hook(join(repo, "repos"), command, "PostToolUse");
+    assert.deepEqual(calls(), [repo]);
+    const move = "cd repos/app && git commit -m probe";
+    hook(repo, move);
+    git(app, "commit", "-qm", "probe");
+    assert.equal(hook(app, move, "PostToolUse"), "");
+    assert.deepEqual(calls(), [repo, app]);
+  });
+});
+
+test("a denied commit leaves no starting directory and a missing record uses the reported cwd", () => {
+  fixture((repo, app, calls) => {
+    const denied = "cd repos/app && git commit -m denied";
+    const key = createHash("sha256").update(JSON.stringify([String(process.pid), "call", denied])).digest("hex");
+    const path = join(git(home, "rev-parse", "--absolute-git-dir"), "tack-rein-" + key);
+    hook(app, "ls");
+    const other = "cd repos/app && ls";
+    hook(repo, other);
+    writeFileSync(join(app, "fail"), "");
+    assert.equal(JSON.parse(hook(repo, denied)).hookSpecificOutput.permissionDecision, "deny");
+    assert.equal(existsSync(path), false);
+    const otherKey = createHash("sha256").update(JSON.stringify([String(process.pid), "call", other])).digest("hex");
+    assert.equal(readFileSync(path.replace(key, otherKey), "utf8"), repo);
+    assert.equal(hook(app, other, "PostToolUse"), "");
+    git(app, "commit", "-qm", "release");
+    const result = JSON.parse(hook(app, "cd repos/app; ./release.sh", "PostToolUse"));
+    assert.equal(result.decision, "block");
+    assert.deepEqual(calls(), [app, app]);
+  });
+});
+
+test("the same Bun shim must resolve to the pinned revision in the target", () => {
+  withTempRepo(dir => {
+    const target = realpathSync(dir);
+    writeFileSync(join(dir, "package.json"), '{"packageManager":"bun@1.5.0"}');
+    writeFileSync(join(dir, "bun"), `#!/bin/sh
+if [ "$PWD" = "$TARGET" ] && [ "$1" = --revision ]; then echo "$REV"; exit 0; fi
+exec "${process.execPath}" "$@"
+`, { mode: 0o755 });
+    writeFileSync(join(dir, ".rein.json"), '{"runner":"bun","testGlobs":["*.test.ts"]}');
+    writeFileSync(join(dir, "value.test.ts"), "");
+    const run = (REV: string) => spawnSync(cli, ["--repo", target, "classification", "--json"], {
+      cwd: home, encoding: "utf8", env: { ...process.env, PATH: dir + ":" + process.env.PATH, TARGET: target, REV },
+    });
+    const wrong = run("1.4.5");
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.stderr, /Bun .*1\.4\.5/);
+    const pinned = run("1.5.0+9749a871a");
+    assert.equal(pinned.status, 0, pinned.stderr);
   });
 });

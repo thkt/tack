@@ -72,8 +72,9 @@ if [ "${1-}" = --repo ]; then
     bins=$bins:$entry
   done
   export PATH=$bins
-  if [ "$(command -v bun)" != "$bun" ] && [ "$(bun --revision)" != "$revision" ]; then
-    echo "対象の PATH で Bun が異なります。$bun ($revision) を使えるようにしてください" >&2
+  target_revision=$(bun --revision 2>/dev/null || true)
+  if [ "$target_revision" != "$revision" ]; then
+    echo "対象の Bun (${target_revision:-不明}) が異なります。対象でも $revision を使えるように PATH とバージョン管理設定を確認してください" >&2
     exit 1
   fi
 fi

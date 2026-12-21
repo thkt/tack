@@ -162,7 +162,7 @@ bun run rein --repo "$target" mutation src/example.ts
 
 Rein は同じ repo の別 worktree に互換性のある依存記録があれば再利用する。記録は別 repo からコピーしない。選択の理由は `bun run check:affected --explain` で確認できる。
 
-`./bin/rein --doctor` で index の固定 SHA、CLI・Core・commit hook の絶対パスと Bun の実行先・revision を確認する。通常の CLI と下の hook は起動ごとに submodule の HEAD・変更の有無と Bun を照合する。PATH 上に別の rein があれば診断に出る。素の `rein` は使わず、上の `bun run rein --repo` で対象を指定する。未初期化・版違いは `git -C rein status` で変更を確認し、必要な変更を退避してから `git submodule update --init -- rein` で戻す。Bun がないか異なる場合は上の固定版を PATH の先頭に置き直し、同じシェルからホストを再起動する。
+`./bin/rein --doctor` で index の固定 SHA、CLI・Core・commit hook の絶対パスと Bun の実行先・revision を確認する。通常の CLI と下の hook は起動ごとに submodule の HEAD・変更の有無と Bun を照合する。PATH 上に別の rein があれば診断に出る。素の `rein` は使わず、上の `bun run rein --repo` で対象を指定する。未初期化・版違いは `git -C rein status` で変更を確認し、必要な変更を退避してから `git submodule update --init -- rein` で戻す。Bun がないか異なる場合は上の固定版を PATH の先頭に置き直し、同じシェルからホストを再起動する。mise などの shim は同じ実行パスでも移動先で版が変わるため、`--repo` は移動後にも revision を照合する。
 
 ### コミット前後の hook を登録する
 
@@ -188,9 +188,9 @@ bun "$PWD/hooks/rein.ts" agy > "${backup:?}/agy.json"
 3. Claude Code では Home と別 repo で `claude plugin list --json` を比較し、既存の Rein プラグインが Home だけで無効であることを確認する。登録・承認後、使い捨ての Home と子の両方に変更を置き、子の check:feedback だけが作業場所を記録して失敗する状態で、agent に `git -C repos/app commit -m probe` を単独で実行させる。子だけが1回記録され、子の HEAD が動かないことを確認する。成功に戻して同じ内容の事後検査が増えないことも確認する。承認前、対象不明、実行記録なしは通過扱いにせず、対象で `bun run check:feedback`（npm の場合は `npm run check:feedback`）を直接実行する。agy は異常終了・時間切れでも止まらない場合がある。
 4. 復元時はホストを終了し、登録後の変更を比較する。新規ファイルは候補と一致する場合だけ別名で退避する。既存ファイルは追加分だけを除き、他の変更がなければ退避した原本に戻す。Claude Code のローカル上書きも元の値に戻す。再起動し、旧プラグインの有効状態・実行先・回数を再確認する。
 
-登録コマンドは Node.js で入力を読み、固定版の検査を呼ぶ。初期化前、版違い、rein 内の未追跡ファイル、Bun 不足、hook 非対応の旧ブランチでは、`ls`、`git -C rein status`、`git submodule update --init -- rein` などの復旧操作を通す。git と commit を含む事前コマンドは安全側に倒して拒否し、事後には検査できない旨を通知する。スクリプト内部の commit は判別できないため復旧まで実行せず、既に commit した場合は対象で手動検査する。登録した Node.js 自体を起動できなければ通常の端末でローカル設定を退避して再生成する。
+登録コマンドは Node.js で入力を読み、固定版の検査を呼ぶ。初期化前、版違い、rein 内の未追跡ファイル、Bun 不足、hook 非対応の旧ブランチでは、`ls`、`git -C rein status`、`git submodule update --init -- rein` などの復旧操作を通す。git と commit を含む事前コマンドは安全側に倒して拒否し、事後には検査できない旨を通知する。復旧と `./release.sh` は別々のツール呼び出しに分ける。復旧と commit を同じ呼び出しで行うと、事前に reflog の読み取り位置を記録できず、事後に通知が出ない場合がある。事前記録がない、移動先を特定できない、または前後の hook が動いたか不明なら、対象で `check:feedback` を手動実行し、commit の SHA と内容も確認する。登録した Node.js 自体を起動できなければ通常の端末でローカル設定を退避して再生成する。
 
-macOS の Claude Code 2.1.353 と codex-cli 0.179.0 で、上の子だけの拒否、成功時の1回の検査、間接 commit 後の失敗通知を確認した。Codex ではプロジェクトを信頼した直後は前後とも未承認だった。Claude Code は cd 後の cwd を返すため、cd を含むコマンドでは開始位置を session と tool_use_id ごとに tack の Git ディレクトリに記録し、事後に読み取って消す。中断すると記録が残る場合がある。
+macOS の Claude Code 2.1.353 と codex-cli 0.179.0 で、上の子だけの拒否、成功時の1回の検査、間接 commit 後の失敗通知を確認した。Codex ではプロジェクトを信頼した直後は前後とも未承認だった。Claude Code は cd 後の cwd を返すため、cd を含むコマンドの事前拒否がなければ開始位置を session と tool_use_id ごとに tack の Git ディレクトリに記録し、事後に読み取って消す。開始位置から元のコマンドを解釈し、cwd が変わった場合は移動後の場所も cd を重ねずに確認する。開始位置の記録がなければ通知された cwd を使う。中断すると記録が残る場合がある。
 
 直接の commit は作業ツリーを検査する。部分 stage では commit 内容と異なり得る。前後の入力と reflog で対象を追える `cd repos/app && ./release.sh` などは、事後に失敗した場合に SHA と対象を通知する。commit は残る。同じ session・worktree の事前通過時と内容が変われば再検査する。`commitHook: false` のディレクトリは対象外。変数や複数の移動先、スクリプト内部の別 repo 操作は追えないことがある。通常の端末操作や未承認の hook には適用されない。
 

@@ -11,7 +11,7 @@ import {
 import { dirname, join, relative, resolve } from "node:path";
 import { designCriteria } from "../../_lib/design.ts";
 
-const lenses = Object.fromEntries(
+const shared = Object.fromEntries(
   Object.entries(designCriteria).map(
     ([name, { principle, condition, evidence }]) => [
       name,
@@ -19,6 +19,20 @@ const lenses = Object.fromEntries(
     ],
   ),
 );
+
+const coverage =
+  "Compare guarantees under the same inputs and faults, including failure-path side effects. For each check, name a fault and the observable result that exposes it. Keep any unique failure detector even when successful cases overlap. Only propose removing a duplicate if a named survivor catches every such fault. Describe how to inject each fault and compare the checks separately.";
+
+const lenses: Record<string, string> = {
+  ...shared,
+  state: `${shared.state} Also derive implicit contracts from callers, writes and tests regardless of representation (tags, counts, missing values). Draw a transition table or diagram with source, event, guard, effects and destination. Cite evidence for each candidate invariant. Contrast a reachable violation with a valid trace and distinguish hypothetical states from reachable ones.`,
+  dead: `${shared.dead} ${coverage}`,
+  tests: `${shared.tests} ${coverage}`,
+  instructions:
+    "Inventory AGENTS.md, skills and their references, Cursor rules, design documents and specifications. Measure each file in bytes (wc -c). Classify each claim separately with line evidence as restating code or types, mechanically enforceable (name the check and its coverage), or requiring human judgment. Defer uncertain claims. Never discard a mixed document based on one claim. Flag instructions repeating agent or tool defaults within these classes. Cite the verified version, effective settings, reproduction without that instruction and observed behavior. Defer if the default cannot be verified.",
+  simplify:
+    "Trace TypeScript from callers to observable behavior. Identify a smaller implementation or show how to omit a layer entirely. For each candidate list inputs, outputs, side effects and failure conditions to preserve. Give before/after checks for success, boundaries and failure.",
+};
 
 const [mode, ...args] = process.argv.slice(2);
 const custom = mode === "--focus";

@@ -283,7 +283,11 @@ test("offers all lenses on invalid input and returns just the selected instructi
     ["dead", "async"],
     ["tests", ".", "other"],
   ]) {
-    assert.deepEqual(Object.keys(run(args, 2).lenses), Object.keys(expected));
+    assert.deepEqual(Object.keys(run(args, 2).lenses), [
+      ...Object.keys(expected),
+      "instructions",
+      "simplify",
+    ]);
   }
   for (const lens of Object.keys(expected) as (keyof typeof expected)[]) {
     const [principleTerm, conditionTerm, ...terms] = expected[lens];
@@ -344,4 +348,49 @@ test("sweep stops at the report and hands only selected findings to scoping", ()
     doc,
     /frequency × severity|publish\.ts|git (?:commit|push)|gh pr/i,
   );
+});
+
+test("routes reduction checks only to the selected sweep lens", (t) => {
+  const { run, git, write } = setup(t);
+  write("AGENTS.md", "A human approves each destination.");
+  git("add", "AGENTS.md");
+  git("commit", "-qm", "instructions");
+  write("local.txt", "untracked");
+  write("other", "pending");
+  const before = git("status", "--porcelain");
+  const checks = {
+    instructions: ["AGENTS.md", "bytes", "each claim", "version", "settings"],
+    simplify: [
+      "TypeScript",
+      "inputs",
+      "outputs",
+      "side effects",
+      "failure conditions",
+    ],
+    state: ["implicit contracts", "valid trace"],
+    dead: ["failure-path side effects"],
+    tests: ["failure-path side effects"],
+  };
+  const excluded = [
+    { path: "other", index: " M", head: " M" },
+    { path: "local.txt", index: "??", head: "??" },
+  ];
+  for (const [lens, terms] of Object.entries(checks)) {
+    const result = run([lens]);
+    assert.equal(result.lens, lens);
+    assert.deepEqual(result.files, ["AGENTS.md", "chosen"]);
+    assert.deepEqual(result.excluded, excluded);
+    assert.equal(git("status", "--porcelain"), before);
+    assert.equal(
+      result.instruction.includes("transition table"),
+      lens === "state",
+    );
+    assert.equal(
+      result.instruction.includes("unique failure"),
+      lens === "dead" || lens === "tests",
+    );
+    for (const term of terms)
+      assert.ok(result.instruction.includes(term), term);
+    assert.equal(run(["dead", lens], 2).path_hint, "./" + lens);
+  }
 });

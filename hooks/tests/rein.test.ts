@@ -319,3 +319,29 @@ exec "${process.execPath}" "$@"
     assert.equal(pinned.status, 0, pinned.stderr);
   });
 });
+
+for (const [command, both] of [
+  ["cd repos/app; ./release.sh", false],
+  ["cd repos/app\n./release.sh", false],
+  ["./release.sh; cd repos/app; ./release.sh", true],
+] as const) {
+  test("a first visit without a reflog baseline requests a manual check: " + command, { timeout: 20000 }, () => {
+    fixture((repo, app, calls) => {
+      hook(repo, command);
+      for (const root of both ? [repo, app] : [app]) {
+        writeFileSync(join(root, "fail"), "");
+        git(root, "add", "fail");
+        git(root, "commit", "-qm", "release");
+      }
+      const result = JSON.parse(hook(app, command, "PostToolUse"));
+      assert.equal(result.decision, "block");
+      assert.ok(result.reason.includes(app));
+      assert.match(result.reason, /check:feedback.*手動/);
+      if (both) assert.ok(result.reason.includes(git(repo, "rev-parse", "--short=7", "HEAD")));
+      assert.deepEqual(calls(), both ? [repo] : []);
+      hook(repo, command);
+      assert.equal(hook(app, command, "PostToolUse"), "");
+      assert.deepEqual(calls(), both ? [repo] : []);
+    });
+  });
+}

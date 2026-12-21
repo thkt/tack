@@ -36,7 +36,11 @@ try {
   const launch = { issue: 1, branch: "b", base: "base", base_branch: "main", repository: "a/b", issue_digest: "d", capture_required: true };
   for (let mask = 0; mask < 16; mask++) {
     const [a, b, c, d] = [1, 2, 4, 8].map(bit => (mask & bit) !== 0);
-    assert.equal(joinedOutcome(a, b, c, d) === "review", canJoin(a, b, c, d));
+    for (const confirmed of [false, true]) {
+      for (const defect of [false, true]) {
+        assert.equal(joinedOutcome(a, b, c, d, confirmed, defect) === "review", canJoin(a, b, c, d, confirmed, defect));
+      }
+    }
     for (const changed of [false, true]) {
       assert.equal(reviewRoute(a, b, c, changed, d) === "accept", canAccept(a, b, c, d));
     }

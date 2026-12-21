@@ -11,6 +11,8 @@ let validSession = true;
 let covered = true;
 let executed = true;
 let passed = true;
+let confirmed = true;
+let defect = false;
 let unresolved = false;
 let stale = false;
 
@@ -43,10 +45,15 @@ export function weaken(skip: boolean, remove: boolean) {
   else passed = false;
 }
 
+export function invalidate(found: boolean) {
+  if (found) defect = true;
+  else confirmed = false;
+}
+
 export function resume() {
-  if (validSession && archive && canJoin(generation, covered, executed, passed)
+  if (validSession && archive && canJoin(generation, covered, executed, passed, confirmed, defect)
     && canReuse(tree, script, issueA, media) && canAccept(false, unresolved, false, false)) {
-    stale = !issueA || !generation || !tree || !script || !media || !archive || !validSession || !covered || !executed || !passed || unresolved;
+    stale = !issueA || !generation || !tree || !script || !media || !archive || !validSession || !covered || !executed || !passed || !confirmed || defect || unresolved;
   }
 }
 

@@ -9,8 +9,8 @@ export function decision(failed: boolean, running: boolean, retried: boolean, co
   return agreed && (!required || current) ? "done" : "stop";
 }
 
-export const canJoin = (fresh: boolean, covered: boolean, executed: boolean, passed: boolean) =>
-  fresh && covered && executed && passed;
+export const canJoin = (fresh: boolean, covered: boolean, executed: boolean, passed: boolean, confirmed: boolean, defect: boolean) =>
+  fresh && covered && executed && passed && confirmed && !defect;
 
 export const canAccept = (rejected: boolean, pending: boolean, required: boolean, improvement: boolean) =>
   !rejected && !pending && !required && !improvement;

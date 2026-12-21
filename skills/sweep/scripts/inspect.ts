@@ -5,31 +5,39 @@ import {
   existsSync,
   lstatSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { designCriteria } from "../../_lib/design.ts";
 
-const lenses = Object.fromEntries(
-  Object.entries(designCriteria).map(
-    ([name, { principle, condition, evidence }]) => [
-      name,
-      `${principle} Check the selected files for this problem. ${condition} ${evidence}`,
-    ],
+declare const Bun: {
+  Transpiler: new (options: { loader: "ts" | "tsx" }) => {
+    scan(source: string): { imports: { path: string }[]; exports: string[] };
+  };
+};
+
+const lenses: Record<string, string | null> = {
+  ...Object.fromEntries(
+    Object.entries(designCriteria).map(
+      ([name, { principle, condition, evidence }]) => [
+        name,
+        [principle, condition, evidence].join(" "),
+      ],
+    ),
   ),
-);
+  instructions: null,
+  simplify: null,
+};
 
 const [mode, ...args] = process.argv.slice(2);
 const custom = mode === "--focus";
 const lens = custom ? "custom" : mode;
-const instruction = custom
-  ? args[0]
-  : Object.hasOwn(lenses, mode) && lenses[mode];
+const instruction = custom ? args[0] : lenses[mode];
 const [target, extra] = args.slice(custom ? 1 : 0);
 if (
-  !instruction ||
-  !instruction.trim() ||
+  (custom ? !instruction?.trim() : !Object.hasOwn(lenses, mode)) ||
   args.includes("--focus") ||
   extra !== undefined ||
   Object.hasOwn(lenses, target)
@@ -203,8 +211,54 @@ function inspect(): { root: string; files: string[]; excluded: Exclusion[] } {
   }
 }
 
+function inventory({ root, files }: ReturnType<typeof inspect>) {
+  if (lens === "instructions") {
+    const documents = files.filter((path) =>
+      /\.(?:md|mdx|mdc|markdown|rst|adoc|txt)$|(?:^|\/)\.cursorrules$/i.test(
+        path,
+      ),
+    );
+    return {
+      documents: documents.map((path) => ({
+        path,
+        bytes: lstatSync(join(root, path)).size,
+      })),
+    };
+  }
+  if (lens === "simplify") {
+    const ts = new Bun.Transpiler({ loader: "ts" });
+    const tsx = new Bun.Transpiler({ loader: "tsx" });
+    const modules = files.filter((path) => /\.(?:[cm]?ts|tsx)$/i.test(path));
+    return {
+      modules: modules.map((path) => {
+        const source = readFileSync(join(root, path), "utf8");
+        const parser = /\.tsx$/i.test(path) ? tsx : ts;
+        try {
+          const result = parser.scan(source);
+          return {
+            path,
+            imports: result.imports.map((entry) => entry.path),
+            exports: result.exports,
+          };
+        } catch {
+          return { path, error: "parse-failed" };
+        }
+      }),
+    };
+  }
+}
+
 try {
-  console.log(JSON.stringify({ ok: true, lens, instruction, ...inspect() }));
+  const scope = inspect();
+  console.log(
+    JSON.stringify({
+      ok: true,
+      lens,
+      instruction,
+      ...scope,
+      ...inventory(scope),
+    }),
+  );
 } catch (error) {
   console.log(
     JSON.stringify({

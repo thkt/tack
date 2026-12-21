@@ -220,7 +220,7 @@ macOS の Claude Code 2.1.353 と codex-cli 0.179.0 で、上の子だけの拒�
 
 同じ session で初めて `cd repos/app; ./release.sh` などを実行し、事後に初めて子の reflog の読み取り位置が記録された場合、今回の commit の有無を判定できない。Rein は対象と手動検査の案内を `systemMessage` で返す。Claude Code 2.1.353 の非対話実行ではこの応答を記録できたが、agent の回答に案内は出なかった。初回に対象で commit した場合は表示の有無にかかわらず `check:feedback` を手動で実行する。commit せず移動しただけでもこの案内が出ることがある。次の移動時には前回の記録以降に同じ worktree で他の端末などが作った commit も検査・通知され得る。通知の SHA と対象を確認する。
 
-直接の commit は作業ツリーを検査する。部分 stage では commit 内容と異なり得る。前後の入力と reflog で対象を追える `cd repos/app && ./release.sh` などは、事後に失敗した場合に SHA と対象を通知する。commit は残る。同じ session・worktree の事前通過時と内容が変われば再検査する。`commitHook: false` のディレクトリは対象外。変数や複数の移動先、スクリプト内部の別 repo 操作は追えないことがある。通常の端末操作や未承認の hook には適用されない。
+直接の commit で、検査対象の同じファイルにステージ済みと未ステージの変更がある場合、Rein は `check:feedback` を実行せず commit を拒否する。未ステージの変更が別ファイルにだけ残る場合は、その変更を含む作業ツリーを検査するため、検査内容と commit 内容が異なり得る。前後の入力と reflog で対象を追える `cd repos/app && ./release.sh` などは、事後に失敗した場合に SHA と対象を通知する。commit は残る。同じ session・worktree の事前通過時と内容が変われば再検査する。`commitHook: false` のディレクトリは対象外。変数や複数の移動先、スクリプト内部の別 repo 操作は追えないことがある。通常の端末操作や未承認の hook には適用されない。
 
 `implement` の launch.ts が別 worktree で行う Git 操作は agent の直接の Bash 呼び出しに現れない。合流結果は対象の開発環境と lockfile から依存を入れた隔離コピーの両方で `check:feedback` を実行し、検査した tree と成果物を照合する。子を直接指定した CLI や hook の検査は、この最終検査の代わりにはならない。
 

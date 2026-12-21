@@ -354,3 +354,13 @@ for (const [command, both] of [
     });
   });
 }
+
+test("registered post hook advises manual checks on an old branch or missing cwd", () => {
+  withTempRepo(repo => {
+    for (const [command, cwd] of [[handler.replaceAll(home, repo), repo], [handler, undefined]] as const) {
+      const input = JSON.stringify({ cwd, hook_event_name: "PostToolUse", tool_input: { command: direct } });
+      const output = execFileSync("/bin/sh", ["-c", command], { cwd: repo, input, encoding: "utf8" });
+      assert.match(JSON.parse(output).systemMessage, /check:feedback.*手動/);
+    }
+  });
+});

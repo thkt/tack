@@ -39,24 +39,30 @@ function writerState(path: string) {
     const rows = db.prepare("SELECT id, issued, published FROM verification").all();
     if (rows.length !== 1 || rows[0].id !== 1) return;
     const { issued, published } = rows[0];
-    if (issued === 1 && published === 0) return "initial";
-    if (Number.isSafeInteger(issued) && Number(issued) > 0 && issued === published) return "published";
+    if (typeof issued === "number" && Number.isSafeInteger(issued) && issued > 0 &&
+        typeof published === "number" && Number.isSafeInteger(published) && published >= 0 && published <= issued)
+      return { issued, published };
   } finally {
     db.close();
   }
 }
 
-type Records = Record<string, { mode: number; digest?: string; writer?: string }>;
+type Records = Record<string, { mode: number; digest?: string; writer?: ReturnType<typeof writerState> }>;
 
 export function stableRecords(before: Records, after: Records, check: { outcome: string; log_tail: string; timed_out?: unknown } | null) {
   if (JSON.stringify(before) === JSON.stringify(after)) return true;
   if (!after[".gitignore"] ||
       Object.entries(before).some(([name, prior]) => after[name]?.mode !== prior.mode)) return false;
   const writer = after["writers.sqlite"]?.writer;
-  if (check?.timed_out && writer === "initial" && !Object.keys(before).length &&
-      !after["records.json"] && !after["verified.json"]) return check.log_tail.includes("再実行: bun run check:feedback");
+  if (check?.timed_out === true && writer) {
+    const prior = before["writers.sqlite"]?.writer;
+    return writer.issued === (prior?.issued ?? 0) + 1 && writer.published === (prior?.published ?? 0) &&
+      before["records.json"]?.digest === after["records.json"]?.digest &&
+      before["verified.json"]?.digest === after["verified.json"]?.digest &&
+      check.log_tail.includes("再実行: bun run check:feedback");
+  }
   if (!after["records.json"]) return false;
-  if (check?.outcome === "passed" && writer && writer !== "published") return false;
+  if (check?.outcome === "passed" && writer && writer.issued !== writer.published) return false;
   if (check?.outcome === "passed") return check.log_tail.includes("選択したqualityが成功しました。全体checkの成功ではありません");
   return check?.timed_out === true && check.log_tail.includes("rein未完了:") && !Object.keys(before).length &&
     !after["verified.json"] && after["records.json"].digest === sha256(JSON.stringify({ version: 4, tests: {} }, null, 2) + "\n");

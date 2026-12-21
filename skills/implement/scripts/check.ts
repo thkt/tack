@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { join } from "node:path";
 import { StageTiming } from "./stage-timing.ts";
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
 import { fileURLToPath } from "node:url";
@@ -37,13 +38,27 @@ export const legacyPass = (stored: Record<string, unknown>) => {
     !("isolated" in check || "development" in check || "stage" in check) ? check.tree : null;
 };
 
+function repairEvidence(integration: Record<string, unknown>) {
+  const { measurements, dir } = integration;
+  const archive = join(String(dir), ".git");
+  const failed = listOf(integration, "files").filter(file => objectOf(file)?.code !== 0);
+  const text = JSON.stringify({ files: failed, measurements, originals: join(archive, "runs.json") });
+  if (text.length <= 8000) return text;
+  return JSON.stringify({
+    omitted: "Read files and measurements in integration.json and full output by path in runs.json",
+    archive, failedFiles: failed.length,
+    firstFailures: failed.slice(0, 5).map(file => String(objectOf(file)?.path).slice(0, 200)),
+    measurements: JSON.stringify(measurements ?? []).slice(0, 800),
+  });
+}
+
 export const failedCheckOf = (stored: Record<string, unknown>): CheckRecord | null => {
   const last = lastOf(stored, "checks");
   const integration = objectOf(stored.integration);
   if (stored.verification && integration?.outcome === "repair" && integration.generation === stored.agreement_generation &&
       integration.seal === objectOf(stored.verification)?.seal)
     return { joined: true, tree: integration.tree, action: integration.action, n: 0, outcome: "failed", exit_code: 1,
-      log_tail: "Fix the implementation. Preserve verified expectations. " + JSON.stringify({ files: integration.files, measurements: integration.measurements }) };
+      log_tail: "Fix the implementation. Preserve verified expectations. " + repairEvidence(integration) };
   return last?.outcome === "failed" && !last.joined ? (last as CheckRecord) : null;
 };
 

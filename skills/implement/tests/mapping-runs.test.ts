@@ -1,0 +1,107 @@
+/// <reference types="node" />
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { failedCheckOf } from "../scripts/check.ts";
+import { mappingRuns } from "../scripts/integration.ts";
+import { assertStopped, assertSucceeded, IMPLEMENTED, useLaunchFixture } from "./_launch-fixture.ts";
+import { setup } from "./_verification.ts";
+
+useLaunchFixture();
+
+for (const count of [2, 800]) {
+  test("compact only matching passes across three runs of " + count, () => {
+    const cases = Array.from({ length: count }, (_, i) => ({
+      suite: "suite " + i, name: "same", assertions: "2", nodeAssertions: 1, skipped: false, failed: false,
+    }));
+    const output = "warning: check setup\n" + cases.map(item => "(pass) " + item.suite + " > same [0.01ms]").join("\n");
+    const file = { path: "other.test.ts", cases, code: 0, output };
+    const required = { ...file, path: "required.test.ts" };
+    const failure = { ...file, path: "failed.test.ts", code: 1, cases: [], output: "cannot load module" };
+    const originals = [file, required, failure];
+    const before = JSON.stringify(originals);
+    const runs = mappingRuns(originals, originals, originals, [required.path]);
+    for (const files of Object.values(runs)) {
+      assert.deepEqual(files[0], { path: file.path, identicalPassed: count, code: 0, output: "warning: check setup" });
+      assert.deepEqual(files[1], { ...required, output: "warning: check setup" });
+      assert.deepEqual(files[2], failure);
+    }
+    assert.equal(JSON.stringify(originals), before);
+    for (const difference of [{ skipped: true }, { error: true }, { failed: true }, { suite: "other" }, { nodeAssertions: 0 }, { assertions: "1" }]) {
+      const changed = { ...file, cases: [{ ...cases[0], ...difference }, ...cases.slice(1)] };
+      const details = mappingRuns([file], [changed], [file], []);
+      assert.ok("cases" in details.implementation[0] && "cases" in details.joined[0]);
+      assert.deepEqual(details.implementation[0].cases, changed.cases);
+      assert.deepEqual(details.joined[0].cases, cases);
+    }
+  });
+}
+
+test("a shared skip keeps the skipped identity without repeating 800 successful cases", () => {
+  const passed = Array.from({ length: 800 }, (_, i) => ({ name: "test " + i, failed: false, skipped: false }));
+  const skipped = { name: "later", skipped: true, failed: false };
+  const file = { path: "other.test.ts", code: 0, cases: [...passed, skipped],
+    output: passed.map(item => "(pass) " + item.name).join("\n") + "\nwarning: check setup" };
+  const summary = mappingRuns([file], [file], [file], []);
+  assert.deepEqual(summary.joined, [{ path: file.path, code: 0, identicalPassed: 800, skipped: [skipped], output: "warning: check setup" }]);
+});
+
+test("large failures retain warning, identity and pointers within both prompt budgets", () => {
+  const output = "failure details".repeat(40000) + "\nwarning: check setup\n" + "stack trace".repeat(60000);
+  const file = { path: "broken.test.ts", cases: [{ name: "broken", failed: true, skipped: false }], code: 1, output };
+  const summary = mappingRuns([file], [], [file], [file.path]);
+  assert.ok(JSON.stringify(summary).length < 4000);
+  assert.match(summary.joined[0].output, /omitted.*[\s\S]*warning: check setup/);
+  assert.ok("cases" in summary.joined[0]);
+  assert.deepEqual(summary.joined[0].cases, file.cases);
+  const repair = failedCheckOf({ verification: { seal: "verified" }, integration: {
+    dir: "/copy", outcome: "repair", seal: "verified", files: [file], measurements: [{ evidence: output }],
+  } });
+  assert.ok(repair && repair.log_tail.length < 8000);
+  assert.match(repair.log_tail, /runs.json/);
+  assert.match(repair.log_tail, /broken.test.ts/);
+  assert.equal(file.output, output);
+});
+
+for (const mode of ["intact", "missing", "swapped"]) {
+  test("mapper reads original diagnostics before accepting evidence: " + mode, () => {
+    const { start, f, roles } = setup({}, false, undefined, {
+      "other.test.ts": 'import {test,expect} from "bun:test"; console.warn("warning: inspect me"); for(let i=0;i<800;i++) test("same "+i,()=>expect(1).toBe(1));',
+    });
+    const script = join(f.bin, "claude");
+    writeFileSync(script, readFileSync(script, "utf8").replace('fs.writeFileSync(logs+"/mapping-input"', `
+  const { independent, implementation, joined } = data.references;
+  for (const [key, ref] of Object.entries(data.references)) {
+    const raw = JSON.parse(fs.readFileSync(ref.file, "utf8"));
+    const i = data.runs[key].findIndex(file => file.path === "other.test.ts");
+    if (!ref.tree || raw[i].cases[0].name !== "same 0" || data.runs[key][i].identicalPassed !== 800 || !raw[i].output.includes("warning: inspect me") ||
+        !data.runs[key][i].output.includes("warning: inspect me")) process.exit(1);
+  }
+  if ("${mode}" === "missing") fs.unlinkSync(joined.file);
+  if ("${mode}" === "swapped") fs.copyFileSync(implementation.file, independent.file);
+  fs.writeFileSync(logs+"/mapping-input"`));
+    if (mode === "intact") assertSucceeded(start());
+    else {
+      const stopped = assertStopped(start(), "verification-technical");
+      assert.match(String(stopped.detail), /changed mapping evidence/);
+      assert.ok(!roles().includes("self"));
+    }
+  });
+}
+
+for (const corrupt of [false, true]) {
+  test("oversized mapping input is readable and verified, corrupt=" + corrupt, () => {
+    const { start, f } = setup({ implement: [{ ...IMPLEMENTED, files: { "large.ts": "export const text = '" + "x".repeat(50000) + "';" } }] });
+    const script = join(f.bin, "claude");
+    writeFileSync(script, readFileSync(script, "utf8").replace('fs.writeFileSync(logs+"/mapping-input"', `
+  if (stdin.length > 52000 || !data.omittedInput) process.exit(1);
+  const full = JSON.parse(fs.readFileSync(data.omittedInput, "utf8"));
+  if (full.implementation.length < 50000 || !full.required.includes("result.test.ts")) process.exit(1);
+  if (${corrupt}) fs.writeFileSync(data.omittedInput, "{}");
+  Object.assign(data, full);
+  fs.writeFileSync(logs+"/mapping-input"`));
+    if (corrupt) assert.match(String(assertStopped(start(), "verification-technical").detail), /changed mapping evidence/);
+    else assertSucceeded(start());
+  });
+}

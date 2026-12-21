@@ -240,11 +240,9 @@ for (const host of ["claude", "codex", "agy"]) {
           const global = JSON.parse(
             readFileSync(join(home, "global/settings.json"), "utf8"),
           );
-          assert.equal(global.enabledPlugins["setup-rein@rein"], true);
-          assert.equal(
-            global.extraKnownMarketplaces.rein.source.repo,
-            "thkt/rein",
-          );
+          assert.notEqual(global.enabledPlugins?.["setup-rein@rein"], true);
+          assert.notEqual(global.enabledPlugins?.["rein@rein"], true);
+          assert.equal(global.extraKnownMarketplaces?.rein, undefined);
           assert.deepEqual(JSON.parse(result.stdout).enabledPlugins, {
             "setup-rein@rein": false,
             "rein@rein": false,

@@ -169,12 +169,15 @@ bun run check
 
 `bun run check:static` は `bin`、`hooks`、`proofs`、`skills` の整形を検査し、型情報付きの lint で警告もエラーとして扱い、最後に型を検査する。CI の `bun run check` は毎回全体を型検査する。`bun run check:feedback` は型検査だけを増分実行し、次回のために `tsconfig.bun-check.tsbuildinfo` を保存する。`bun check --no-script` の `--no-script` は同名の `check` スクリプトの再帰呼び出しを防ぐ。
 
+共有コードは Bun と Node.js の両方で動かす。構文の `target` は `ESNext` のまま、標準 API の型は `ES2026` に揃える。たとえば Bun 1.5 の `Promise.allKeyed` は Node.js 26.15.1 にはないため、型検査で検出する。
+
 | 目的 | コマンド |
 | --- | --- |
 | 対象全体を整形する | `bun run format` |
 | 書き換えずに確認する | `bun run format:check` |
 | HEAD との差分に絞って整形を確認する | `bun run format:check --changed=HEAD` |
 | HEAD との差分またはステージしたファイルを lint する | `bun run lint:changed` または `bun run lint:staged` |
+| tack の対象だけで lint 規則の有効状況を調べる | `bun run lint --doctor` |
 | 型検査だけを増分実行する | `bun run typecheck -i` |
 | テストの実行時間を再計測し、並列実行の順序を更新する | `bun run test --update-timings` |
 

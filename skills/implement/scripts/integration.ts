@@ -1,9 +1,10 @@
 /// <reference types="node" />
+import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { runnerOf } from "../../_lib/repository.ts";
-import { runInGroup } from "./command-group.ts";
+import { logTailOf, runInGroup } from "./command-group.ts";
 import { matchingIntegration, nonEmpty, objectOf, parseObject, proofTimeoutMs, resumeWith, sha256, type Prepared, type Problem, writeLaunch } from "./launch-state.ts";
 import { isProofPath, junitReport } from "./proof.ts";
 import { caseKey, joinedChecks, assertionTrace, type MeasuredCase, deferredInventory, comparisonCopies, currentHandoff, joinDecision, joinTests, treeAtBase, type Ask } from "./verification.ts";
@@ -142,7 +143,12 @@ async function measure(dir: string, tree: string, timing: StageTiming, stage: Va
       const counter = assertionTrace(dir, path, xml, command[0] === "bun" && options.trace.has(path));
       if (typeof counter === "string") return counter;
       const ran = await runInGroup([...command, "./" + path, ...(counter ? ["--preload", counter.preload] : []), "--reporter=junit", "--reporter-outfile=" + xml], dir, proofTimeoutMs(), { env: counter?.env });
-      if ("error" in ran || ran.timedOut || ran.code === null) return JSON.stringify(ran);
+      if ("error" in ran) return JSON.stringify({ stage, path, error: logTailOf(ran.error) });
+      if (ran.timedOut || ran.code === null) {
+        const log = join(dir, ".git", "interrupted-" + randomUUID() + ".log");
+        writeFileSync(log, ran.output, { flag: "wx", mode: 0o600 });
+        return JSON.stringify({ stage, path, code: ran.code, signal: ran.signal, timedOut: ran.timedOut, tail: logTailOf(ran.output), log });
+      }
       const { cases, unhandled } = junitReport(existsSync(xml) ? readFileSync(xml, "utf8") : "", path);
       if (unhandled && cases.length && !options.independentBaseline) return "Unhandled error outside a testcase in " + path;
       const traceError = counter?.collect(cases);

@@ -676,13 +676,17 @@ for (const routes of [undefined, [{ ...disposition, evidence: "" }], [{ ...dispo
 }
 
 const limitProbe = 'import {test,expect} from "bun:test"; import {limit} from "../value"; test("limit",()=>expect(limit).toBe(10));';
-const limitRun = (ordinary: boolean, correct: boolean) => {
-  const implementation = (limit: number) => ({ ...IMPLEMENTED, files: { "value.ts": "export const limit = " + limit + ";" } });
+const limitRun = (ordinary: boolean, correct: boolean, variant = "") => {
+  const implementation = (limit: number) => ({ ...IMPLEMENTED, files: { "value.ts": "export const limit = " + limit + ";",
+    ...(variant === "npm" && { "package-lock.json": "{}" }),
+  } });
   const script = handoff([{ ...disposition, clause: "limit is ten", expected: "10", checks: [
     { owner: "mapping", requires: "new export", observation: "limit is ten" },
   ] }]);
-  script.verify![0].files = { "limit.test.ts": ordinary ? limitProbe.replace("../value", "./value") : sampleTest("loads") };
+  script.verify![0].files = { "limit.test.ts": ordinary ? limitProbe.replace("../value", "./value") : sampleTest("loads") +
+    (variant === "skip" ? 'test.skip("later",()=>{});' : variant === "timestamp" ? 'console.log(Date.now());' : "") };
   const run = launch({ ...script, implement: [implementation(correct ? 10 : 9)], continue: [implementation(10)] });
+  if (variant === "npm") writeFileSync(join(run.f.bin, "npm"), '#!/bin/sh\nif [ "$1" = test ]; then shift 2; echo "$PWD"; exec bun test "$@"; fi\n', { mode: 0o755 });
   supplyMeasurement(run.f, correct ? limitProbe.replace("toBe(10)", "toBe(9)") : limitProbe);
   return run;
 };
@@ -705,9 +709,9 @@ for (const ordinary of [true, false]) {
   });
 }
 
-for (const mode of ["correct", "wrong", "unsupported", "stale"]) {
+for (const mode of ["correct", "wrong", "unsupported", "stale", "skip", "npm", "timestamp", "tamper"]) {
   test("probe-only failure requires one evidenced judgment and a measured replacement: " + mode, () => {
-    const { f, root, start, roles } = limitRun(false, true);
+    const { f, root, start, roles } = limitRun(false, true, mode);
     assertStopped(start(), "verification-technical");
     assert.match(readLog(f, "judgments"), /toBe/);
     writeFileSync(join(f.logs, "judgment"), JSON.stringify({
@@ -715,8 +719,14 @@ for (const mode of ["correct", "wrong", "unsupported", "stale"]) {
       verdict: "probe", evidence: mode === "unsupported" ? "" : "expected nine instead of ten",
       source: mode === "wrong" ? limitProbe.replace("toBe(10)", "toBe(8)") : limitProbe,
     }));
+    if (mode === "tamper") {
+      const { references } = JSON.parse(readLog(f, "mapping-input"));
+      writeFileSync(references.joined.file, "[]");
+      assertStopped(run(f, ["resume", root]), "verification-technical");
+      return;
+    }
     const resumed = run(f, ["resume", root]);
-    if (mode === "correct") {
+    if (["correct", "skip", "npm", "timestamp"].includes(mode)) {
       assertSucceeded(resumed);
       assert.deepEqual(roles().sort(), ["compare", "implement", "independent", "self", "verify"]);
     } else {

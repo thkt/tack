@@ -12,7 +12,7 @@ for (const mode of ["signal", "timeout"]) for (const detached of [false, true]) 
   const marker = join(f.logs, "child");
   commitToBase(f, {
     ...checkedPackage("sh check.sh"),
-    "check.sh": 'case "$PWD" in */tack-verify-*/repo) exec bun worker.ts;; esac\n',
+    "check.sh": 'case "$(basename "$(dirname "$PWD")")" in tack-verify-*) exec bun worker.ts;; esac\n',
     "worker.ts": `
       import { spawn } from "node:child_process";
       spawn("sh", ["-c", 'trap "" TERM; echo "$$ $PWD" > "$LOGS/child"; while :; do sleep 1; done'], { detached: ${detached}, stdio: "ignore" });

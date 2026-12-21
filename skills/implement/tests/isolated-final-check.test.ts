@@ -40,3 +40,35 @@ for (const dependency of ["declared", "checkout-only", "home-only"]) {
     assert.equal(git(cwd, "rev-parse", "HEAD"), git(f.repo, "rev-parse", "HEAD"));
   });
 }
+
+for (const [base, override] of [[undefined, undefined], ["main", undefined], ["HEAD", undefined], [undefined, "main"]] as const) {
+  test(`isolated Rein runs all quality tests with configured base ${base ?? "unset"} and override ${override ?? "unset"}`, () => {
+    const f = fixture();
+    const rein = join(import.meta.dirname, "../../../rein/bin/rein");
+    commitToBase(f, {
+      ...checkedPackage(`echo "base=$REIN_BASE full=$REIN_FULL"; "${rein}" affected`),
+      ".rein.json": JSON.stringify({ runner: "bun", testGlobs: ["*.test.ts"], base }),
+      ".gitignore": "node_modules/\n.rein-records/\n",
+      "first.test.ts": 'import {test} from "bun:test"; test("first quality case", () => {});',
+      "second.test.ts": 'import {test} from "bun:test"; test("second quality case", () => {});',
+    });
+    writeFileSync(join(f.repo, "first.test.ts"), 'import {test} from "bun:test"; test("changed quality case", () => {});');
+    const env = { ...process.env };
+    delete env.REIN_FULL;
+    delete env.REIN_BASE;
+    if (override) env.REIN_BASE = override;
+    const module = join(import.meta.dirname, "../scripts/check.ts");
+    const result = spawnSync(process.execPath, ["-e", `
+      import { checkTurn } from ${JSON.stringify(module)};
+      console.log(JSON.stringify(await checkTurn(process.cwd(), process.cwd(), {})));
+    `], { cwd: f.repo, env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const check = JSON.parse(result.stdout);
+    assert.equal(check.development?.outcome, "passed", check.log_tail);
+    assert.match(check.development.log_tail, new RegExp(`^base=${env.REIN_BASE ?? ""} full=$`, "m"));
+    assert.equal(check.outcome, "passed", check.log_tail);
+    assert.match(check.log_tail, /^base=HEAD full=1$/m);
+    assert.match(check.log_tail, /changed quality case/);
+    assert.match(check.log_tail, /second quality case/);
+  });
+}

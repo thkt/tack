@@ -48,7 +48,7 @@ export const failedCheckOf = (stored: Record<string, unknown>): CheckRecord | nu
 };
 
 const runCheck = async (command: string[], worktree: string, tree: string | null, n: number, isolated = false): Promise<CheckRecord> => {
-  const ran = await runInGroup(command, worktree, CHECK_TIMEOUT_MS, isolated ? { supervisor: true, env: { ...process.env, REIN_FULL: "1" } } : {});
+  const ran = await runInGroup(command, worktree, CHECK_TIMEOUT_MS, isolated ? { supervisor: true, env: { ...process.env, REIN_FULL: "1", REIN_BASE: "HEAD" } } : {});
   const at = new Date().toISOString();
   if ("error" in ran) return { n, tree, outcome: "failed", exit_code: null, log_tail: `${command.join(" ")} could not start: ${ran.error}`, at };
   const ended = ran.timedOut ? `\nlaunch.ts ended ${command.join(" ")} at its ${CHECK_TIMEOUT_MS} ms limit.` : "";

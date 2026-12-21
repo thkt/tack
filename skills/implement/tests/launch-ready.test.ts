@@ -194,3 +194,23 @@ test("ready stops at not-done after a soft reset of the published commit", () =>
   git(worktreeOf(f), "reset", "--soft", "HEAD^");
   blocked(f, "not-done", "ask");
 });
+
+test("ready restores draft when the remote head moves during the switch", () => {
+  const f = pushedDraft();
+  const old = headOf(f);
+  fakePublishGh(f, {
+    pr: { number: 9, body: String(builtBodyAt(f, old)) },
+    during: { call: "ready", index: 1, shell: `git -C '${f.origin}' update-ref refs/heads/${BRANCH} ${old}^` },
+  });
+  const stopped = assertStopped(ready(f), "pr-mismatch");
+  assert.match(String(stopped.detail), /Restored draft/);
+  assert.deepEqual(ghCallsOf(f, "ready").map(call => call.args), [["pr", "ready", ...target], ["pr", "ready", ...target, "--undo"]]);
+});
+
+test("ready reports an unconfirmed return to draft and never retries the switch", () => {
+  const changed = { live: { draft: false, head: { ref: BRANCH, sha: "0".repeat(40), repo: { full_name: "owner/repo" } } } };
+  const f = draft({ pulls: ["live", "live", changed, changed] });
+  const stopped = assertStopped(ready(f), "ready-failed", "ask");
+  assert.match(String(stopped.detail), /Could not confirm return to draft/);
+  assert.deepEqual(ghCallsOf(f, "ready").map(call => call.args), [["pr", "ready", ...target], ["pr", "ready", ...target, "--undo"]]);
+});

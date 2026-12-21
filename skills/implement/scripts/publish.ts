@@ -207,8 +207,7 @@ const selectedPullOf = (worktree: string, facts: Pick<PublishFacts, "prepared" |
 
 type PullCheck = { action: "publish" | "ready"; last: Publication } | { action: "pushed"; built: BuiltBody };
 
-const recordedPullOf = (worktree: string, facts: PublishFacts, check: PullCheck): { pull: Record<string, unknown> } | Problem => {
-  const found = selectedPullOf(worktree, facts);
+const recordedPullOf = (worktree: string, facts: PublishFacts, check: PullCheck, found = selectedPullOf(worktree, facts)): { pull: Record<string, unknown> } | Problem => {
   if ("reason" in found) return found;
   const { pull } = found;
   if (!found.differing.length && check.action === "publish" && headShaOf(pull) === facts.head) {
@@ -321,8 +320,20 @@ export const ready = async ({ worktree, mediaChecked }: WorktreeCall, verifyOnly
   const switched = runQuiet("gh", ["pr", "ready", ...target], worktree);
   const verifySwitch = guide("verify", "gh pr view で状態を確認し、まだ draft なら同じ worktree で再開する。", ["resume", worktree]);
   if (switched.status !== 0) return stop({ reason: "ready-failed", next: verifySwitch, detail: `gh pr ready failed: ${outputOf(switched)}` });
-  const after = readPull();
-  if ("reason" in after) return stop(after);
+  const selected = selectedPullOf(worktree, facts);
+  if ("reason" in selected) return stop({ ...selected, next: verifySwitch });
+  const after = recordedPullOf(worktree, facts, { action: "ready", last }, selected);
+  if ("reason" in after || moved()) {
+    const problem = "reason" in after ? after : { reason: "not-published", detail: "Local HEAD changed during ready." };
+    if (selected.differing.length || selected.pull.draft !== false || objectOf(selected.pull.user)?.login !== facts.actor)
+      return stop({ ...problem, next: verifySwitch });
+    const undo = runQuiet("gh", ["pr", "ready", ...target, "--undo"], worktree);
+    const restored = selectedPullOf(worktree, facts);
+    if ("reason" in restored || restored.differing.length || restored.pull.draft !== true)
+      return stop({ reason: "ready-failed", detail: problem.detail + " Could not confirm return to draft. " + outputOf(undo),
+        next: guide("ask", last.url + " の状態を確認し、未検証の変更をマージしない。") });
+    return stop({ ...problem, detail: problem.detail + " Restored draft status.", next: verifySwitch });
+  }
   if (after.pull.draft !== false) return stop({ reason: "ready-failed", next: verifySwitch, detail: `${last.url} is still a draft after gh pr ready.` });
   return { ...fields, switched: true, checks, next: guide("report", "PR の URL と手元の報告を返す。マージは人が決める。") };
 };

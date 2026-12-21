@@ -250,32 +250,6 @@ test("a path matching a second lens requires explicit disambiguation", (t) => {
 
 test("offers all lenses on invalid input and returns just the selected instruction", (t) => {
   const { run } = setup(t);
-  const expected = {
-    async: [
-      "independent work",
-      "sequential waits",
-      "latency and execution order",
-    ],
-    state: ["contradictory states", "boolean flags", "transitions"],
-    modules: ["module-specific decisions", "callers", "responsibilities"],
-    defense: ["plausible failures", "exception handling", "input boundary"],
-    dead: ["supported behavior", "obsolete", "stored data"],
-    tests: [
-      "observable behavior",
-      "implementation details",
-      "remaining test",
-      "same failure under the same conditions",
-      "break the behavior",
-    ],
-    suppressions: [
-      "rule suppressions",
-      "at least two places",
-      "single fix",
-      "@ts-expect-error",
-      "never suggest disabling rules or excluding files",
-    ],
-    races: ["shared state", "across await", "event order"],
-  };
   for (const args of [
     [],
     ["unknown"],
@@ -284,29 +258,20 @@ test("offers all lenses on invalid input and returns just the selected instructi
     ["tests", ".", "other"],
   ]) {
     assert.deepEqual(Object.keys(run(args, 2).lenses), [
-      ...Object.keys(expected),
+      ...Object.keys(designCriteria),
       "instructions",
       "simplify",
     ]);
   }
-  for (const lens of Object.keys(expected) as (keyof typeof expected)[]) {
-    const [principleTerm, conditionTerm, ...terms] = expected[lens];
-    const { principle, condition, evidence } = designCriteria[lens];
-    assert.ok(principle.toLowerCase().includes(principleTerm), lens);
-    assert.ok(condition.toLowerCase().includes(conditionTerm), lens);
+  for (const [lens, criteria] of Object.entries(designCriteria)) {
     const result = run([lens, "chosen"]);
     assert.equal(result.lens, lens);
     assert.deepEqual(result.files, ["chosen"]);
     assert.deepEqual(result.excluded, []);
-    for (const part of [principle, condition, evidence])
-      assert.ok(result.instruction.includes(part), part);
-    for (const term of terms)
-      assert.ok(result.instruction.toLowerCase().includes(term), term);
-    for (const [other, criteria] of Object.entries(designCriteria)) {
-      if (other === lens) continue;
-      for (const part of Object.values(criteria))
-        assert.ok(!result.instruction.includes(part), part);
-    }
+    assert.equal(
+      result.instruction,
+      [criteria.principle, criteria.condition, criteria.evidence].join(" "),
+    );
     assert.equal(result.lenses, undefined);
   }
 });
@@ -350,47 +315,62 @@ test("sweep stops at the report and hands only selected findings to scoping", ()
   );
 });
 
-test("routes reduction checks only to the selected sweep lens", (t) => {
-  const { run, git, write } = setup(t);
-  write("AGENTS.md", "A human approves each destination.");
-  git("add", "AGENTS.md");
-  git("commit", "-qm", "instructions");
-  write("local.txt", "untracked");
-  write("other", "pending");
+test("instructions measures only clean documents in scope using filesystem bytes", (t) => {
+  const { root, git, write, run } = setup(t);
+  mkdirSync(join(root, "app/.cursor/rules"), { recursive: true });
+  mkdirSync(join(root, "app/skills/x"), { recursive: true });
+  write("AGENTS.md", "outside");
+  write("app/AGENTS.md", "日本語\n");
+  write("app/.cursor/rules/x.mdc", "abc");
+  write("app/.cursorrules", "old");
+  write("app/skills/x/SKILL.md", "実行");
+  write("app/spec.md", "");
+  write("app/edited.md", "old");
+  write("app/code.ts", "export {}");
+  symlinkSync("../AGENTS.md", join(root, "app/link.md"));
+  git("add", ".");
+  git("commit", "-qm", "fixture");
+  write("app/edited.md", "pending");
+  write("app/local.md", "local");
   const before = git("status", "--porcelain");
-  const checks = {
-    instructions: ["AGENTS.md", "bytes", "each claim", "version", "settings"],
-    simplify: [
-      "TypeScript",
-      "inputs",
-      "outputs",
-      "side effects",
-      "failure conditions",
-    ],
-    state: ["implicit contracts", "valid trace"],
-    dead: ["failure-path side effects"],
-    tests: ["failure-path side effects"],
-  };
-  const excluded = [
-    { path: "other", index: " M", head: " M" },
-    { path: "local.txt", index: "??", head: "??" },
-  ];
-  for (const [lens, terms] of Object.entries(checks)) {
-    const result = run([lens]);
-    assert.equal(result.lens, lens);
-    assert.deepEqual(result.files, ["AGENTS.md", "chosen"]);
-    assert.deepEqual(result.excluded, excluded);
-    assert.equal(git("status", "--porcelain"), before);
-    assert.equal(
-      result.instruction.includes("transition table"),
-      lens === "state",
-    );
-    assert.equal(
-      result.instruction.includes("unique failure"),
-      lens === "dead" || lens === "tests",
-    );
-    for (const term of terms)
-      assert.ok(result.instruction.includes(term), term);
-    assert.equal(run(["dead", lens], 2).path_hint, "./" + lens);
-  }
+  const result = run(["instructions", "."], 0, join(root, "app"));
+  assert.deepEqual(result.documents, [
+    { path: "app/.cursor/rules/x.mdc", bytes: 3 },
+    { path: "app/.cursorrules", bytes: 3 },
+    { path: "app/AGENTS.md", bytes: 10 },
+    { path: "app/skills/x/SKILL.md", bytes: 6 },
+    { path: "app/spec.md", bytes: 0 },
+  ]);
+  assert.ok(result.files.includes("app/code.ts"));
+  assert.equal(result.modules, undefined);
+  assert.equal(git("status", "--porcelain"), before);
+  assert.equal(run(["dead"]).documents, undefined);
+});
+
+test("simplify reports TypeScript module boundaries without executing sources or hiding parse failures", (t) => {
+  const { git, write, run } = setup(t);
+  write(
+    "api.ts",
+    'import {view} from "./view"; export const render = view; throw Error("never execute")',
+  );
+  write("bad.mts", "export const value = ;");
+  write("view.tsx", "export const view = <div/>");
+  write("empty.cts", "");
+  write("pending.ts", "export const x = 1");
+  git("add", ".");
+  git("commit", "-qm", "fixture");
+  write("pending.ts", "export const x = 2");
+  const result = run(["simplify"]);
+  assert.deepEqual(result.modules, [
+    { path: "api.ts", imports: ["./view"], exports: ["render"] },
+    { path: "bad.mts", error: "parse-failed" },
+    { path: "empty.cts", imports: [], exports: [] },
+    { path: "view.tsx", imports: [], exports: ["view"] },
+  ]);
+  assert.equal(result.documents, undefined);
+  assert.equal(run(["--focus", "simplify"]).modules, undefined);
+  assert.deepEqual(
+    run(["simplify", "api.ts"]).modules,
+    result.modules.slice(0, 1),
+  );
 });

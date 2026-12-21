@@ -5,3 +5,6 @@ node_modules/
 /repos.local.md
 /.claude/worktrees/
 /repos/
+/.claude/settings.local.json
+/.codex/hooks.json
+/.agents/hooks.json

@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+if [ "${1-}" = --hook ]; then
+  CDPATH='' cd -P "$(dirname "$0")/.."
+fi
 cli=$PWD/rein/bin/rein
 if [ ! -x "$cli" ] || [ ! -f rein/.git ]; then
   echo 'Rein を初期化してください: git submodule update --init -- rein' >&2
@@ -13,6 +16,44 @@ if [ "$head" != "$pin" ] || [ -n "$changes" ]; then
   echo "rein の変更を確認し、固定版 $pin に戻してください: git submodule update -- rein" >&2
   exit 1
 fi
+
+bun=$(command -v bun || true)
+revision=$("${bun:-bun}" --revision 2>/dev/null || true)
+if [ "$revision" != '1.5.0+9749a871a' ]; then
+  echo "Bun 1.5.0+9749a871a が必要です (現在: ${bun:-未導入} $revision)。README の固定版を PATH の先頭に置いてください" >&2
+  exit 1
+fi
+hook=$PWD/rein/src/commit-hook.ts
+case "${1-}" in
+  --doctor|--hook)
+    for file in "$hook" "$PWD/rein/src/index.ts"; do
+      if [ ! -f "$file" ]; then
+        echo "$file がありません。git submodule update --init -- rein を確認してください" >&2
+        exit 1
+      fi
+    done
+    if [ "$1" = --doctor ]; then
+      echo "SHA=$pin CLI=$cli Core=$PWD/rein/src/index.ts hook=$hook Bun=$bun $revision"
+      other=$(command -v rein || true)
+      if [ -n "$other" ] && [ "$other" != "$cli" ]; then
+        echo "PATH の別の rein ($other) を避け、./bin/rein を使ってください" >&2
+      fi
+      exit 0
+    fi
+    export PATH=$PWD/rein/bin:$PATH
+    input=$("$bun" --no-env-file -e '
+      const input = await Bun.stdin.text();
+      const cwd = JSON.parse(input)?.cwd;
+      if (typeof cwd !== "string" || !require("node:path").isAbsolute(cwd)) {
+        console.error("cwd が不明です。対象で check:feedback を手動実行してください");
+        process.exit(1);
+      }
+      process.stdout.write(input + ".");
+    ')
+    printf %s "${input%.}" | "$bun" --no-env-file "$hook"
+    exit $?
+    ;;
+esac
 
 if [ "${1-}" = --repo ]; then
   CDPATH='' cd -P "${2:?--repo requires a target directory}"
@@ -41,5 +82,10 @@ if [ "${1-}" = --repo ]; then
     bins=$bins:$entry
   done
   export PATH=$bins
+  target_revision=$(bun --revision 2>/dev/null || true)
+  if [ "$target_revision" != "$revision" ]; then
+    echo "対象の Bun (${target_revision:-不明}) が異なります。対象でも $revision を使えるように PATH とバージョン管理設定を確認してください" >&2
+    exit 1
+  fi
 fi
 exec "$cli" "$@"

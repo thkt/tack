@@ -184,7 +184,45 @@ bun run rein --repo "$target" mutation src/example.ts
 
 Rein は同じ repo の別 worktree に互換性のある依存記録があれば再利用する。記録は別 repo からコピーしない。選択の理由は `bun run check:affected --explain` で確認できる。
 
-PATH の別版は使わない。未初期化や版違いで止まったら `git -C rein status` で変更を確認し、必要な変更を退避してから `git submodule update --init -- rein` を実行する。
+`./bin/rein --doctor` で index の固定 SHA、CLI・Core・commit hook の絶対パスと Bun の実行先・revision を確認する。通常の CLI と下の hook は起動ごとに submodule の HEAD・変更の有無と Bun を照合する。PATH 上に別の rein があれば診断に出る。素の `rein` は使わず、上の `bun run rein --repo` で対象を指定する。未初期化・版違いは `git -C rein status` で変更を確認し、必要な変更を退避してから `git submodule update --init -- rein` で戻す。Bun がないか異なる場合は上の固定版を PATH の先頭に置き直し、同じシェルからホストを再起動する。mise などの shim は同じ実行パスでも移動先で版が変わるため、`--repo` は移動後にも revision を照合する。一方、`--hook` が Bun の版を照合する場所は Home だけ。子の `check:feedback` は子の package ディレクトリを作業場所として起動する。親から引き継いだ PATH と子のバージョン管理設定により、Home と異なる Bun が使われることがある。
+
+### コミット前後の hook を登録する
+
+任意で tack の clone ごとに登録する。Rein プラグインや setup-rein は不要。対象の `.rein.json` と package.json の `check:feedback` があるディレクトリで、そのプロジェクトのスクリプト（独自の静的検査を含む）を実行する。対象のコードを実行するので信頼できる repo に限る。hook は PATH の先頭に固定版の rein/bin を置く。対象が独自の実行ファイルや node_modules/.bin を優先する場合は対象のスクリプトも確認する。
+
+ホストを終了し、tack 直下で利用する行を選ぶ。生成は設定を書き換えない。診断は標準エラーに、登録候補だけが標準出力に出る。
+
+```sh
+backup=$(mktemp -d "$HOME/tack-hooks.XXXXXXXX") && echo "$backup"
+bun "$PWD/hooks/rein.ts" claude > "${backup:?}/claude.json"
+bun "$PWD/hooks/rein.ts" codex > "${backup:?}/codex.json"
+bun "$PWD/hooks/rein.ts" agy > "${backup:?}/agy.json"
+```
+
+| ホスト | 候補 → tack 直下の登録先 | 再起動後の確認 |
+| --- | --- | --- |
+| Claude Code | claude.json → .claude/settings.local.json | プロジェクトを信頼し、`/hooks` で Bash の PreToolUse・PostToolUse・PostToolUseFailure と設定元を確認する。local 設定も読み込む |
+| Codex | codex.json → .codex/hooks.json | プロジェクトを信頼し、`/hooks` か Review hooks で Bash の PreToolUse と PostToolUse の内容を確認して個別に承認する。両方が Active になるまで未確認 |
+| agy | agy.json → .agents/hooks.json | プロジェクトのカスタマイズを許可し、run_command の前後で tack-rein を確認する。1.6.1 でログイン要求まで確認。プロジェクト設定の読み込み・承認・実行は未確認 |
+
+1. 重複候補の表示に加え、Claude Code の `/plugin`、Codex の `/hooks`、`agy plugin list` とユーザー・プロジェクト双方の設定で `setup-rein@rein`、`rein@rein`、旧 commit-hook.ts、手動の check:feedback を探す。候補検出は設定内の文字列照合で、無効な設定も含み、別名や管理設定は漏れ得る。候補があれば有効状態と設定元を記録し、プロジェクト設定を上の退避先に別名でコピーする。ユーザー設定と marketplace は変更しない。Home だけで旧登録を無効にできない場合は重複するホストには追加しない。
+2. 候補に埋め込まれた Node.js・Home の絶対パス、判定処理と `--hook` を確認する。新規なら例として `mkdir -p .codex && cp -n "$backup/codex.json" .codex/hooks.json`。既存ファイルは先に別名で退避し、該当イベントの配列に候補の項目だけを足す。旧版の `bin/rein ... --hook || exit 2` の登録があれば置き換える。Claude Code は候補の `enabledPlugins` 内の `setup-rein@rein` と `rein@rein` の false も .claude/settings.local.json に反映する。他のキーは残す。agy は tack-rein キーを追加する。リンクの場合はリンク先を確認するまで書き込まない。clone を移動したり Node.js の実行先が変わったら再生成・再承認する。
+3. Claude Code では Home と別 repo で `claude plugin list --json` を比較し、既存の Rein プラグインが Home だけで無効であることを確認する。登録・承認後、使い捨ての Home と子の両方に変更を置き、子の check:feedback だけが作業場所を記録して失敗する状態で、agent に `git -C repos/app commit -m probe` を単独で実行させる。子だけが1回記録され、子の HEAD が動かないことを確認する。成功に戻して同じ内容の事後検査が増えないことも確認する。承認前、対象不明、実行記録なしは通過扱いにせず、対象で `bun run check:feedback`（npm の場合は `npm run check:feedback`）を直接実行する。agy は異常終了・時間切れでも止まらない場合がある。
+4. 復元時はホストを終了し、登録後の変更を比較する。新規ファイルは候補と一致する場合だけ別名で退避する。既存ファイルは追加分だけを除き、他の変更がなければ退避した原本に戻す。Claude Code のローカル上書きも元の値に戻す。再起動し、旧プラグインの有効状態・実行先・回数を再確認する。
+
+登録コマンドは Node.js で入力を読み、固定版の検査を呼ぶ。初期化前、版違い、rein 内の未追跡ファイル、Bun 不足、hook 非対応の旧ブランチでは、`ls`、`git -C rein status`、`git submodule update --init -- rein` などの復旧操作を通す。git と commit を含む事前コマンドは安全側に倒して拒否し、事後には検査できない旨を通知する。復旧と `./release.sh` は別々のツール呼び出しに分ける。復旧と commit を同じ呼び出しで行うと、事前に reflog の読み取り位置を記録できず、事後に通知が出ない場合がある。事前記録がない、移動先を特定できない、または前後の hook が動いたか不明なら、対象で `check:feedback` を手動実行し、commit の SHA と内容も確認する。登録した Node.js 自体を起動できなければ通常の端末でローカル設定を退避して再生成する。
+
+macOS の Claude Code 2.1.353 と codex-cli 0.179.0 で、上の子だけの拒否、成功時の1回の検査、間接 commit 後の失敗通知を確認した。Codex ではプロジェクトを信頼した直後は前後とも未承認だった。
+
+旧版の登録コマンドは削除済みの `hooks/commit.ts` を探すため、更新後に候補を再生成し、旧登録を置き換えて再承認する。tack は絶対パスの cwd を確認し、各イベントをそのまま固定版 Rein（99cb56b3）に1回渡す。移動前後の対応付け・検査先・重複防止・通知は Rein が判断する。
+
+呼び出し ID や開始記録がない場合、`cd . && git -C repos/app commit`、移動後に別 repo を絶対・相対パスで指定する `git -C`、`command cd repos/app && ./release.sh` などで事後検査と通知が漏れることがある（[Rein #608](https://github.com/thkt/rein/issues/608)）。直接 commit は移動と組み合わせず、Home から `git -C repos/app commit` を単独で実行する。該当操作後は通知がなくても対象で `check:feedback` を実行し、SHA と内容を確認する。
+
+同じ session で初めて `cd repos/app; ./release.sh` などを実行し、事後に初めて子の reflog の読み取り位置が記録された場合、今回の commit の有無を判定できない。Rein は対象と手動検査の案内を `systemMessage` で返す。Claude Code 2.1.353 の非対話実行ではこの応答を記録できたが、agent の回答に案内は出なかった。初回に対象で commit した場合は表示の有無にかかわらず `check:feedback` を手動で実行する。commit せず移動しただけでもこの案内が出ることがある。次の移動時には前回の記録以降に同じ worktree で他の端末などが作った commit も検査・通知され得る。通知の SHA と対象を確認する。
+
+直接の commit で、検査対象の同じファイルにステージ済みと未ステージの変更がある場合、Rein は `check:feedback` を実行せず commit を拒否する。未ステージの変更が別ファイルにだけ残る場合は、その変更を含む作業ツリーを検査するため、検査内容と commit 内容が異なり得る。前後の入力と reflog で対象を追える `cd repos/app && ./release.sh` などは、事後に失敗した場合に SHA と対象を通知する。commit は残る。同じ session・worktree の事前通過時と内容が変われば再検査する。`commitHook: false` のディレクトリは対象外。変数や複数の移動先、スクリプト内部の別 repo 操作は追えないことがある。通常の端末操作や未承認の hook には適用されない。
+
+`implement` の launch.ts が別 worktree で行う Git 操作は agent の直接の Bash 呼び出しに現れない。合流結果は対象の開発環境と lockfile から依存を入れた隔離コピーの両方で `check:feedback` を実行し、検査した tree と成果物を照合する。子を直接指定した CLI や hook の検査は、この最終検査の代わりにはならない。
 
 ### 独立テストと実装側のテストを比較する
 

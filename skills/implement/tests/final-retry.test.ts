@@ -1,14 +1,16 @@
 /// <reference types="node" />
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { checkedPackage, assertStopped, assertSucceeded, fakeGh, IMPLEMENTED, ISSUE_REPLY, git, launchRecord, run, useLaunchFixture } from "./_launch-fixture.ts";
 import { setup } from "./_verification.ts";
+import { stableRecords } from "../scripts/retry.ts";
 
 useLaunchFixture();
 
-const timeout = (output = "") => {
+const timeout = (output = "", seed = false) => {
   const rein = join(import.meta.dirname, "../../../rein/bin/rein");
   const { f, start, worktree, roles, resume } = setup({
     ...(output === "overflow" && { implement: [{ ...IMPLEMENTED, files: { "large.ts": "export const text = '" + "x".repeat(50000) + "';" } }] }),
@@ -22,6 +24,16 @@ const timeout = (output = "") => {
     }),
     "tsconfig.json": JSON.stringify({ compilerOptions: { noEmit: true }, files: ["value.ts"] }),
   });
+  if (seed) {
+    const script = join(f.bin, "claude");
+    writeFileSync(script, readFileSync(script, "utf8").replace("const role = roleOf();", `
+const role = roleOf();
+if (role === "implement") {
+  for (let i = 0; i < 2; i++) require("node:child_process").execFileSync(${JSON.stringify(rein)}, ["affected", "--base", "HEAD~1"], {
+    cwd: ${JSON.stringify(worktree)}, env: { ...process.env, REIN_FULL: "1", REIN_BASE: undefined },
+  });
+}`));
+  }
   if (output === "overflow") {
     const script = join(f.bin, "claude");
     writeFileSync(script, readFileSync(script, "utf8").replace('fs.writeFileSync(logs+"/mapping-input"', `
@@ -33,6 +45,10 @@ const timeout = (output = "") => {
   case "$PWD" in */tack-verify-*/repo) exec "$NODE" "$@";; esac
   echo final >> "$LOGS/starts"
   result=$(cat "$LOGS/outcome")
+  if [ "${output}" = rein-writer ] && [ "$result" = pass ]; then
+    "$NODE" "$@" || exit 1
+    exec "$NODE" -e 'new (require("node:sqlite").DatabaseSync)(".rein-records/writers.sqlite").exec("INSERT INTO verification VALUES (2, 1, 1)")'
+  fi
   if [ "${output}" = rein-extra ] && [ "$result" = pass ]; then
     mkdir -p .rein-records
     echo mine > .rein-records/unrelated
@@ -264,4 +280,56 @@ test("pinned rein affected cannot hide an unrelated file beside its successful r
   assertStopped(retry(), "tree-changed");
   assert.equal(readFileSync(join(worktree, ".rein-records/unrelated"), "utf8"), "mine\n");
   assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+});
+
+test("pinned rein cannot hide another row in its writer database during a retry", () => {
+  const { worktree, retry, outcome } = timeout("rein-writer");
+  const head = git(worktree, "rev-parse", "HEAD");
+  outcome("pass");
+  assertStopped(retry(), "tree-changed");
+  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+});
+
+for (const seed of [false, true]) {
+  test("only the final check retries after " + (seed ? "a previous publication" : "two timeouts"), () => {
+    const { worktree, retry, outcome, roles, starts } = timeout("rein", seed);
+    const integration = () => (launchRecord(worktree).integration as { dir: string }).dir;
+    const dir = integration();
+    const state = () => {
+      const db = new DatabaseSync(join(worktree, ".rein-records/writers.sqlite"), { readOnly: true });
+      try {
+        return Object.values(db.prepare("SELECT issued, published FROM verification").get()!);
+      } finally {
+        db.close();
+      }
+    };
+    const before = starts();
+    if (!seed) assertStopped(retry(), "check-failed");
+    assert.deepEqual(state(), seed ? [3, 2] : [2, 0]);
+    outcome("pass");
+    assertSucceeded(retry());
+    assert.deepEqual(state(), seed ? [4, 4] : [3, 3]);
+    assert.equal(integration(), dir);
+    assert.ok(!roles().includes("continue"));
+    assert.deepEqual(starts(), [...before, ...(seed ? [] : ["final"]), "final"]);
+  });
+}
+
+test("only a single new ticket can change during a logged Rein timeout", () => {
+  const check = { outcome: "failed", timed_out: true, log_tail: "再実行: bun run check:feedback --base HEAD" };
+  const records = (issued: number, published: number) => ({
+    ".gitignore": { mode: 420, digest: "ignore" },
+    "writers.sqlite": { mode: 420, writer: { issued, published }, digest: String(issued) },
+    "records.json": { mode: 420, digest: "tests" },
+    "verified.json": { mode: 420, digest: "verified" },
+  });
+  const before = records(2, 2);
+  const after = records(3, 2);
+  assert.ok(stableRecords(before, after, check));
+  assert.ok(!stableRecords(before, records(4, 2), check));
+  assert.ok(!stableRecords(before, records(3, 3), check));
+  assert.ok(!stableRecords(before, after, { ...check, log_tail: "" }));
+  for (const name of ["records.json", "verified.json"]) {
+    assert.ok(!stableRecords(before, { ...after, [name]: { mode: 420, digest: "changed" } }, check));
+  }
 });

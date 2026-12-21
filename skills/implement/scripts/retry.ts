@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join, sep } from "node:path";
 import { git } from "../../_lib/gate_record.ts";
 import { checkCommandOf } from "./check.ts";
@@ -30,12 +31,38 @@ function reinOutput(name: string, text: string) {
   });
 }
 
-type Records = Record<string, { mode: number; digest?: string }>;
+function writerState(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const schema = db.prepare("SELECT sql FROM sqlite_schema").all();
+    if (schema.length !== 1 || schema[0].sql !== "CREATE TABLE verification (id INTEGER PRIMARY KEY, issued INTEGER, published INTEGER)") return;
+    const rows = db.prepare("SELECT id, issued, published FROM verification").all();
+    if (rows.length !== 1 || rows[0].id !== 1) return;
+    const { issued, published } = rows[0];
+    if (typeof issued === "number" && Number.isSafeInteger(issued) && issued > 0 &&
+        typeof published === "number" && Number.isSafeInteger(published) && published >= 0 && published <= issued)
+      return { issued, published };
+  } finally {
+    db.close();
+  }
+}
+
+type Records = Record<string, { mode: number; digest?: string; writer?: ReturnType<typeof writerState> }>;
 
 export function stableRecords(before: Records, after: Records, check: { outcome: string; log_tail: string; timed_out?: unknown } | null) {
   if (JSON.stringify(before) === JSON.stringify(after)) return true;
-  if (!after[".gitignore"] || !after["records.json"] ||
+  if (!after[".gitignore"] ||
       Object.entries(before).some(([name, prior]) => after[name]?.mode !== prior.mode)) return false;
+  const writer = after["writers.sqlite"]?.writer;
+  if (check?.timed_out === true && writer) {
+    const prior = before["writers.sqlite"]?.writer;
+    return writer.issued === (prior?.issued ?? 0) + 1 && writer.published === (prior?.published ?? 0) &&
+      before["records.json"]?.digest === after["records.json"]?.digest &&
+      before["verified.json"]?.digest === after["verified.json"]?.digest &&
+      check.log_tail.includes("再実行: bun run check:feedback");
+  }
+  if (!after["records.json"]) return false;
+  if (check?.outcome === "passed" && writer && writer.issued !== writer.published) return false;
   if (check?.outcome === "passed") return check.log_tail.includes("選択したqualityが成功しました。全体checkの成功ではありません");
   return check?.timed_out === true && check.log_tail.includes("rein未完了:") && !Object.keys(before).length &&
     !after["verified.json"] && after["records.json"].digest === sha256(JSON.stringify({ version: 4, tests: {} }, null, 2) + "\n");
@@ -66,8 +93,12 @@ export function retrySnapshot({ gate: { root, dir: gateDir }, stored, launch }: 
             bunBuildInfo(data, root) && git(["check-ignore", "-q", "--", path], root) !== null)
           output = [stat.mode, sha256(data)];
         else if (dirname(path) === directory && stat.nlink === 1 && !(stat.mode & 0o111) &&
-            reinOutput(basename(path), data.toString()) && git(["check-ignore", "-q", "--", path], root) !== null)
-          records[basename(path)] = { mode: stat.mode, digest: sha256(data) };
+            git(["check-ignore", "-q", "--", path], root) !== null) {
+          const name = basename(path);
+          const writer = name === "writers.sqlite" && data.length === 8192 ? writerState(path) : undefined;
+          if (writer || reinOutput(name, data.toString())) records[name] = { mode: stat.mode, digest: sha256(data), writer };
+          else files.push([path, stat.mode, sha256(data)]);
+        }
         else files.push([path, stat.mode, sha256(data)]);
       } else throw new Error("Unresolved check input");
     };

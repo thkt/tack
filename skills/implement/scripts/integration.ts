@@ -170,18 +170,19 @@ const inventory = (files: Run[], joined = false) => {
 const assertionReductions = (files: Run[], originals: Record<string, Run[]>) => {
   const joined = inventory(files, true);
   const reductions = [];
-  if (!files.every(file => file.cases.length && !file.cases.some(c => c.error) &&
-    (file.code !== 0) === file.cases.some(c => c.failed))) return null;
+  const invalid = files.find(file => !file.cases.length || file.cases.some(c => c.error) ||
+    (file.code !== 0) !== file.cases.some(c => c.failed));
+  if (invalid) return "Invalid joined result: " + invalid.path;
   for (const [source, side] of Object.entries(originals)) for (const [key, original] of inventory(side)) {
     const result = joined.get(key);
-    if (!original || !result) return null;
+    if (!original || !result) return source + " to joined: " + key;
     if (result.failed) continue;
     const { path, suite, name } = result;
     for (const field of ["assertions", "nodeAssertions"] as const) {
       const before = Number(original[field] ?? 0);
       const after = Number(result[field] ?? 0);
       if (before <= after) continue;
-      if (!after) return null;
+      if (!after) return source + " lost " + field + ": " + key;
       const kind = field === "assertions" ? "expect" : "assert";
       reductions.push({ id: reductions.length, source, path, suite, name, kind, before, after });
     }
@@ -329,6 +330,7 @@ async function integrate(prepared: Prepared, session: unknown, ask: Ask, drift: 
   if (typeof files === "string") return stop(files, "verification-technical");
   const deferredPaths = new Set(deferred);
   let corrected: Run[];
+  let replayFile: string | undefined;
   if (deferred.length && decision === "conflict") {
     const { dir: copy, finish: finishReplayCopy } = prepareCopy("remeasure");
     if (typeof copy !== "string") return copy;
@@ -340,6 +342,7 @@ async function integrate(prepared: Prepared, session: unknown, ask: Ask, drift: 
     finishReplayCopy("passed");
     const replay = await measure(copy, tree, timing, "remeasure", { selected: deferred, trace: deferredPaths });
     if (typeof replay === "string") return stop(replay, "verification-technical");
+    replayFile = join(copy, ".git", "runs.json");
     corrected = replay;
   } else {
     corrected = deferred.length ? files.filter(file => deferredPaths.has(file.path)) : [];
@@ -348,9 +351,20 @@ async function integrate(prepared: Prepared, session: unknown, ask: Ask, drift: 
   const transition = deferredInventory(history, [...corrected, ...pendingRuns]);
   const previousRuns = Array.isArray(prior?.files) ? prior.files : [];
   const reductions = assertionReductions(files, { independent, implementation: branch, corrected, measured, partial, previous: previousRuns });
+  const references = {
+    independent: { tree: independentTree, file: join(independentDir, ".git", "runs.json") },
+    implementation: { tree: source, file: join(branchDir, ".git", "runs.json") },
+    joined: { tree: joined.tree, file: join(archive, "runs.json") },
+  };
+  if (pendingRuns.length !== pending.size || corrected.length !== deferred.length || transition.issue || typeof reductions === "string") {
+    const issue = transition.issue || (typeof reductions === "string" ? reductions : "Incomplete remeasurement");
+    const record = join(archive, "inventory.json");
+    writeFileSync(record, JSON.stringify({ references, replayFile, deferred, pending: [...pending], changes: transition.changes, reductions, issue }), { flag: "wx" });
+    return stop("Missing, duplicate or unexecuted original cases: " + JSON.stringify({
+      issue: issue.slice(0, 1000), record, references, replayFile,
+    }), "verification-technical");
+  }
   const runs = { independent, implementation: branch, joined: files, corrected, changes: transition.changes, reductions };
-  if (pendingRuns.length !== pending.size || corrected.length !== deferred.length || transition.issue || !reductions)
-    return stop("Missing, duplicate or unexecuted original cases: " + JSON.stringify({ ...runs, issue: transition.issue }), "verification-technical");
   if (decision === "conflict" && delta)
     writeLaunch(checkpoint, { session: sessions.at(-1), delta: resolution.patch, tree: joined.tree, dir });
   const repairDiff = prior && reductions.some(r => r.source === "previous")
@@ -358,11 +372,6 @@ async function integrate(prepared: Prepared, session: unknown, ask: Ask, drift: 
   if (repairDiff === null) return stop("Cannot compare repair inputs.", "verification-technical");
   const checks = joinedChecks(verification, generation, joined.tree);
   const finishMapping = timing.start("mapping");
-  const references = {
-    independent: { tree: independentTree, file: join(independentDir, ".git", "runs.json") },
-    implementation: { tree: source, file: join(branchDir, ".git", "runs.json") },
-    joined: { tree: joined.tree, file: join(archive, "runs.json") },
-  };
   const summary = mappingRuns(independent, branch, files, required);
   const input = JSON.stringify({ ...data, checks, required, decision, references, runs: { ...runs, ...summary }, repairDiff, resolution: delta });
   const overflow = input.length > 48000 ? join(archive, "mapping-input.json") : undefined;
@@ -449,8 +458,15 @@ async function integrate(prepared: Prepared, session: unknown, ask: Ask, drift: 
   const outcome = joinedOutcome(!!fresh() && treeHash(dir) === joined.tree, targets.length > 0,
     executed, passed, confirmed, defect);
   const integration = { ...original, action, submitted: delivered, tree: joined.tree, comparison: reply.session_id, overflow, evidence: result.evidence, targets, files, checks, measurements, outcome, passed: outcome === "review" };
-  writeLaunch(join(archive, "integration.json"), integration);
-  if (outcome !== "review" && outcome !== "repair") return stop(JSON.stringify(integration), "verification-technical");
+  const record = join(archive, "integration.json");
+  writeLaunch(record, integration);
+  if (outcome !== "review" && outcome !== "repair") {
+    const failed = measurements.find(item => !item.passed);
+    return stop(JSON.stringify({
+      outcome, mapping, passed, confirmed, probes: measurements.length, requiredProbes: checks.length,
+      ticket: (failed?.ticket ?? checks[measurements.length]?.ticket)?.slice(0, 200), record, references,
+    }), "verification-technical");
+  }
   if (delta) writeLaunch(applied(joined.tree), integration);
   if (!fresh() || !apply(gate.root, resolution.patch) || treeHash(gate.root) !== joined.tree) return stop("Stale integration.");
   const current = currentHandoff(prepared);

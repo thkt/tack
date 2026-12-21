@@ -678,6 +678,10 @@ for (const routes of [undefined, [{ ...disposition, evidence: "" }], [{ ...dispo
 const limitProbe = 'import {test,expect} from "bun:test"; import {limit} from "../value"; test("limit",()=>expect(limit).toBe(10));';
 const limitRun = (ordinary: boolean, correct: boolean, variant = "") => {
   const implementation = (limit: number) => ({ ...IMPLEMENTED, files: { "value.ts": "export const limit = " + limit + ";",
+    ...((variant === "noisy" || variant === "lost") && {
+      "noisy.test.ts": sampleTest("always") + 'console.log("x".repeat(300000));' +
+        (variant === "lost" ? 'if (!require("node:fs").existsSync(".git/implementation.patch")) test("lost",()=>{});' : ""),
+    }),
     ...(variant === "npm" && { "package-lock.json": "{}" }),
   } });
   const script = handoff([{ ...disposition, clause: "limit is ten", expected: "10", checks: [
@@ -690,6 +694,34 @@ const limitRun = (ordinary: boolean, correct: boolean, variant = "") => {
   supplyMeasurement(run.f, correct ? limitProbe.replace("toBe(10)", "toBe(9)") : limitProbe);
   return run;
 };
+
+for (const variant of ["noisy", "lost"]) {
+  test("bounded integration stop with full original logs: " + variant, () => {
+    const { start, f } = limitRun(false, true, variant);
+    const result = start();
+    const { detail } = assertStopped(result, "verification-technical");
+    const archive = join(String(detail).split(": ")[0], ".git");
+    assert.ok(result.stdout.length < 20000, String(result.stdout.length));
+    const summary = JSON.parse(String(detail).slice(String(detail).indexOf("{")));
+    assert.equal(summary.references.joined.file, join(archive, "runs.json"));
+    const files = JSON.parse(readFileSync(summary.references.joined.file, "utf8"));
+    assert.ok(files.find((file: { path: string }) => file.path === "noisy.test.ts").output.includes("x".repeat(300000)));
+    const record = JSON.parse(readFileSync(summary.record, "utf8"));
+    if (variant === "lost") {
+      assert.match(String(detail), /Missing, duplicate or unexecuted original cases/);
+      assert.match(summary.issue, /implementation.*noisy.test.ts.*lost/);
+      assert.equal(record.issue, summary.issue);
+      const branch = JSON.parse(readFileSync(summary.references.implementation.file, "utf8"));
+      assert.ok(branch.some((file: { output: string }) => file.output.includes("x".repeat(300000))));
+    } else {
+      assert.match(readLog(f, "judgments"), /toBe/);
+      assert.equal(summary.outcome, "unexecuted");
+      assert.equal(summary.record, join(archive, "integration.json"));
+      assert.equal(record.measurements[0].failed, true);
+      assert.equal(summary.ticket, record.measurements[0].ticket);
+    }
+  });
+}
 
 for (const ordinary of [true, false]) {
   test("repair and measure a new tree when " + (ordinary ? "both checks fail" : "only the probe detects the defect"), () => {

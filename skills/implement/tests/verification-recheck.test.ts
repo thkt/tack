@@ -26,6 +26,35 @@ test("integration rejects a failure mixed with an error outside tests", () => {
   assert.ok(!roles().includes("self"));
 });
 
+for (const timedOut of [false, true]) {
+  test("interrupted integration keeps the complete log outside stdout, timedOut=" + timedOut, () => {
+    const path = "interrupted.test.ts";
+    const source = `console.error("begin:" + "x".repeat(300000) + ":end");
+      await Bun.sleep(100);
+      ${timedOut ? "await Bun.sleep(30000);" : 'process.kill(process.pid, "SIGTERM");'}`;
+    const { start, resume } = setup({ implement: [{ ...IMPLEMENTED, files: { [path]: source } }] });
+    const check = (result: ReturnType<typeof start>) => {
+      const { detail } = assertStopped(result, "verification-technical");
+      assert.ok(result.stdout.length < 20000, String(result.stdout.length));
+      const diagnostic = JSON.parse(String(detail).slice(String(detail).indexOf("{")));
+      assert.equal(diagnostic.path, path);
+      assert.equal(diagnostic.stage, "implementation");
+      assert.equal(diagnostic.timedOut, timedOut);
+      if (!timedOut) assert.equal(diagnostic.signal, "SIGTERM");
+      const original = readFileSync(diagnostic.log, "utf8");
+      assert.ok(original.includes("begin:" + "x".repeat(300000) + ":end"));
+      assert.ok(diagnostic.tail.length <= 6000 && diagnostic.tail.includes(":end"));
+      return diagnostic.log;
+    };
+    const first = check(start({ LAUNCH_PROOF_TIMEOUT_MS: "6000" }));
+    if (!timedOut) {
+      const original = readFileSync(first, "utf8");
+      assert.notEqual(check(resume()), first);
+      assert.equal(readFileSync(first, "utf8"), original);
+    }
+  });
+}
+
 for (const skipped of [true, false]) {
   test("partial execution resumes at the interrupted file, skipped=" + skipped, () => {
     const { f, start, resume, worktree, roles } = twoCorrections(skipped ? passing.replace("()=>", "{skip:true},()=>") : passing, passing);

@@ -53,14 +53,11 @@ CLAUDE.md は [ルートの指示](AGENTS.md) にリンクし、そこから [�
 
 ### 参照先を選ぶ
 
-依頼で対象を指定するか、任意でルートの `repos.local.md` に次のように書く。検索・回答前に agent がパスを指定して直接読む。ファイルがなければそのまま進む。Git の対象外だが秘密情報は書かない。
+開発対象を `repos/<名前>/` に独立して clone する。例えば `repos/rein/` を用意すれば、tack のルートから起動した agent に「rein の今の変更をレビューして」と頼める。検査専用の固定版 submodule `rein/` は開発対象に使わない。既存の外部 checkout を使うときは場所を明示する。
 
-| 役割 | 場所 | 最初に読む指示 |
-| --- | --- | --- |
-| 注文 API | /Users/me/src/orders | AGENTS.md、docs/api.md |
-| 管理画面 | /Users/me/src/admin | CONTRIBUTING.md |
+agent は `git -C repos/rein rev-parse --show-toplevel` が `repos/rein/` 自身を指すことを確認する。対象がない、空、Git ルートが違う、候補が複数ある場合は、別の checkout で代用せず利用者に確認する。対象のルートで AGENTS.md、README、作業箇所の規約を読み、レビューではステージ済み・未ステージの差分と未追跡ファイルを確認する。
 
-「注文 API の変更」のように役割を指定する。対象固有の指示と作業ディレクトリの規約も確認し、対象 repo で作業する。
+旧 `repos.local.md` は参照しない。既存のファイルはそのまま Git 管理外に保つ。
 
 ### 対象を配置して作業を始める
 

@@ -4,9 +4,13 @@
   "type": "module",
   "packageManager": "bun@1.5.0",
   "scripts": {
+    "format": "bun fmt --no-script bin hooks proofs skills",
+    "format:check": "bun run format --check",
+    "lint:changed": "bun run lint --changed=HEAD",
+    "lint:staged": "bun run lint --staged",
     "typecheck": "bun check --no-script",
     "lint": "bun lint --no-script --type-aware --max-warnings=0 bin hooks proofs skills",
-    "check:static": "bun run lint && bun run typecheck",
+    "check:static": "bun run format:check && bun run lint && bun run typecheck",
     "test": "bun test --parallel=7 --timings=./test-timings.json ./skills ./hooks",
     "check:proofs": "bun proofs/verify-launch.ts",
     "check:tla": "bun proofs/verify-tla.ts",
@@ -15,7 +19,7 @@
     "update:rein": "bun bin/update-rein.ts",
     "check:affected": "./bin/rein affected",
     "check:classification": "./bin/rein classification",
-    "check:feedback": "bun run check:static && bun run check:affected",
+    "check:feedback": "bun run check:static --incremental && bun run check:affected",
     "check": "bun run check:static && bun run check:classification && bun run test",
     "mutation": "./bin/rein mutation"
   },

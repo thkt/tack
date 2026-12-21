@@ -35,12 +35,17 @@ test("invalid initial draft retains independently readable outstanding items", (
         files: { "known.test.ts": "known" },
         reply: {
           session_id: "v",
-          result: JSON.stringify({ expected: "known", findings: [q, t, { kind: "invalid" }] }),
+          result: JSON.stringify({
+            expected: "known",
+            findings: [q, t, { kind: "invalid" }],
+          }),
         },
       },
     ],
   });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
   const first = run(f, (plan.next as { args: string[] }).args);
   assert.notEqual(first.status, 0);
   const record = JSON.stringify(launchRecord(worktreeOf(f)).verification);

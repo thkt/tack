@@ -11,7 +11,17 @@ test("a new empty review cannot omit the legacy watch that is due", () => {
     issue_digest: "d",
     tree: "a",
     verdict: "rejected",
-    required: [{ ...old, key, side: "self", basis: "quoted", current: failed, base: failed, reopened: [] }],
+    required: [
+      {
+        ...old,
+        key,
+        side: "self",
+        basis: "quoted",
+        current: failed,
+        base: failed,
+        reopened: [],
+      },
+    ],
   };
   const second = {
     round: 2,
@@ -19,7 +29,14 @@ test("a new empty review cannot omit the legacy watch that is due", () => {
     tree: "b",
     verdict: "accepted",
     required: [],
-    rechecks: [{ key, state: "fixed", current: { verdict: "passes", output: "ok" }, reason: "passes" }],
+    rechecks: [
+      {
+        key,
+        state: "fixed",
+        current: { verdict: "passes", output: "ok" },
+        reason: "passes",
+      },
+    ],
   };
   const history = [first, second];
   assert.equal(recordProblem(".", { reviews: history }), null);
@@ -28,9 +45,29 @@ test("a new empty review cannot omit the legacy watch that is due", () => {
     [key],
   );
   const side = { findings: [], treatments: [], previous: [] };
-  const third = { round: 3, tree: "c", issue_digest: "d", self: side, independent: side, required: [], rechecks: [], verdict: "accepted" };
+  const third = {
+    round: 3,
+    tree: "c",
+    issue_digest: "d",
+    self: side,
+    independent: side,
+    required: [],
+    rechecks: [],
+    verdict: "accepted",
+  };
   const changed = { ...third, issue_digest: "other" };
-  assert.equal(recordProblem(".", { reviews: [...history, { ...changed, empty_seal: panelContext(".", {}, changed) }] }), null);
+  assert.equal(
+    recordProblem(".", {
+      reviews: [
+        ...history,
+        { ...changed, empty_seal: panelContext(".", {}, changed) },
+      ],
+    }),
+    null,
+  );
   const saved = { ...third, empty_seal: panelContext(".", {}, third) };
-  assert.equal(recordProblem(".", { reviews: [...history, saved] })?.reason, "review-inconsistent");
+  assert.equal(
+    recordProblem(".", { reviews: [...history, saved] })?.reason,
+    "review-inconsistent",
+  );
 });

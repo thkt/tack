@@ -8,7 +8,10 @@ test("every test file under skills that imports _launch-fixture.ts calls useLaun
   const skills = resolve(import.meta.dirname, "../..");
   const missing: string[] = [];
   let importers = 0;
-  for (const path of readdirSync(skills, { recursive: true, encoding: "utf8" })) {
+  for (const path of readdirSync(skills, {
+    recursive: true,
+    encoding: "utf8",
+  })) {
     if (!/\.test\.[jt]s$/.test(path)) continue;
     const source = readFileSync(join(skills, path), "utf8");
     if (!/from "[^"]*_launch-fixture\.ts"/.test(source)) continue;

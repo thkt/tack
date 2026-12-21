@@ -1,34 +1,81 @@
 #!/usr/bin/env bun
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { designCriteria } from "../../_lib/design.ts";
 
-const lenses = Object.fromEntries(Object.entries(designCriteria).map(([name, { principle, condition, evidence }]) => [
-  name, `${principle} Check the selected files for this problem. ${condition} ${evidence}`,
-]));
+const lenses = Object.fromEntries(
+  Object.entries(designCriteria).map(
+    ([name, { principle, condition, evidence }]) => [
+      name,
+      `${principle} Check the selected files for this problem. ${condition} ${evidence}`,
+    ],
+  ),
+);
 
 const [mode, ...args] = process.argv.slice(2);
 const custom = mode === "--focus";
 const lens = custom ? "custom" : mode;
-const instruction = custom ? args[0] : Object.hasOwn(lenses, mode) && lenses[mode];
+const instruction = custom
+  ? args[0]
+  : Object.hasOwn(lenses, mode) && lenses[mode];
 const [target, extra] = args.slice(custom ? 1 : 0);
-if (!instruction || !instruction.trim() || args.includes("--focus") || extra !== undefined || Object.hasOwn(lenses, target)) {
+if (
+  !instruction ||
+  !instruction.trim() ||
+  args.includes("--focus") ||
+  extra !== undefined ||
+  Object.hasOwn(lenses, target)
+) {
   const path_hint = Object.hasOwn(lenses, target) ? "./" + target : undefined;
-  console.log(JSON.stringify({ ok: false, path_hint, usage: "inspect.ts (LENS | --focus TEXT) [PATH]", lenses }));
+  console.log(
+    JSON.stringify({
+      ok: false,
+      path_hint,
+      usage: "inspect.ts (LENS | --focus TEXT) [PATH]",
+      lenses,
+    }),
+  );
   process.exit(2);
 }
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-const options = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fileMode=true", "-c", "core.symlinks=true", "-c", "core.ignoreCase=false"];
-const status = ["status", "--porcelain=v1", "-z", "--no-renames", "-uall", "--ignore-submodules=none"];
+const options = [
+  "--no-optional-locks",
+  "--literal-pathspecs",
+  "-c",
+  "core.fileMode=true",
+  "-c",
+  "core.symlinks=true",
+  "-c",
+  "core.ignoreCase=false",
+];
+const status = [
+  "status",
+  "--porcelain=v1",
+  "-z",
+  "--no-renames",
+  "-uall",
+  "--ignore-submodules=none",
+];
 
 function git(cwd: string, args: string[], index?: string) {
   const env = index ? { ...process.env, GIT_INDEX_FILE: index } : process.env;
-  const result = spawnSync("git", [...options, ...args], { cwd, env, maxBuffer: 64 * 1024 * 1024 });
+  const result = spawnSync("git", [...options, ...args], {
+    cwd,
+    env,
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (result.error) throw result.error;
-  if (result.status !== 0 || result.stderr.length) throw new Error(result.stderr.toString() || "Git inspection failed");
+  if (result.status !== 0 || result.stderr.length)
+    throw new Error(result.stderr.toString() || "Git inspection failed");
   return utf8.decode(result.stdout);
 }
 
@@ -39,20 +86,37 @@ function entries(repo: string, args: string[], index?: string) {
 type Exclusion = { path: string; index?: string; head?: string; flag?: string };
 
 function inspect(): { root: string; files: string[]; excluded: Exclusion[] } {
-  const override = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"].find(key => process.env[key] !== undefined);
+  const override = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+  ].find((key) => process.env[key] !== undefined);
   if (override) throw new Error(`Unset ${override} before inspection`);
   process.env.GIT_NO_REPLACE_OBJECTS = "1";
   const cwd = process.cwd();
-  const locations = git(cwd, ["rev-parse", "--show-toplevel", "--absolute-git-dir"]).slice(0, -1).split("\n");
-  const [root, gitDir] = locations.length === 2 ? locations : [
-    git(cwd, ["rev-parse", "--show-toplevel"]).slice(0, -1),
-    git(cwd, ["rev-parse", "--absolute-git-dir"]).slice(0, -1),
-  ];
+  const locations = git(cwd, [
+    "rev-parse",
+    "--show-toplevel",
+    "--absolute-git-dir",
+  ])
+    .slice(0, -1)
+    .split("\n");
+  const [root, gitDir] =
+    locations.length === 2
+      ? locations
+      : [
+          git(cwd, ["rev-parse", "--show-toplevel"]).slice(0, -1),
+          git(cwd, ["rev-parse", "--absolute-git-dir"]).slice(0, -1),
+        ];
   let scope = target === undefined ? "" : relative(root, resolve(target));
   if (scope.startsWith("../")) scope = relative(root, realpathSync(target));
-  if (target === "" || scope === ".." || scope.startsWith("../")) throw new Error("Expected a path inside the repository");
-  const inScope = (path: string) => !scope || path === scope || path.startsWith(scope + "/");
-  const relevant = (path: string) => inScope(path) || scope.startsWith(path + "/");
+  if (target === "" || scope === ".." || scope.startsWith("../"))
+    throw new Error("Expected a path inside the repository");
+  const inScope = (path: string) =>
+    !scope || path === scope || path.startsWith(scope + "/");
+  const relevant = (path: string) =>
+    inScope(path) || scope.startsWith(path + "/");
   const files: string[] = [];
   const temp = mkdtempSync(join(gitDir, "sweep-status-"));
   const excluded = new Map<string, Exclusion>();
@@ -63,15 +127,36 @@ function inspect(): { root: string; files: string[]; excluded: Exclusion[] } {
 
   function compareHead(repo: string, prefix: string) {
     const index = join(mkdtempSync(join(temp, "repo-")), "index");
-    const snapshot = ["-c", "core.ignoreStat=false", "-c", "core.sparseCheckout=false", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false"];
+    const snapshot = [
+      "-c",
+      "core.ignoreStat=false",
+      "-c",
+      "core.sparseCheckout=false",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "core.splitIndex=false",
+    ];
     for (const entry of entries(repo, ["ls-files", "-v", "-z"])) {
-      if (/^[a-zS] /.test(entry)) record(join(prefix, entry.slice(2)), { flag: entry[0].toUpperCase() === "S" ? "skip-worktree" : "assume-unchanged" });
+      if (/^[a-zS] /.test(entry))
+        record(join(prefix, entry.slice(2)), {
+          flag:
+            entry[0].toUpperCase() === "S"
+              ? "skip-worktree"
+              : "assume-unchanged",
+        });
     }
     git(repo, [...snapshot, "read-tree", "HEAD"], index);
     for (const entry of entries(repo, [...snapshot, ...status], index)) {
-      record(prefix || entry.slice(3), { head: prefix ? " M" : entry.slice(0, 2) });
+      record(prefix || entry.slice(3), {
+        head: prefix ? " M" : entry.slice(0, 2),
+      });
     }
-    for (const entry of entries(repo, [...snapshot, "ls-files", "--stage", "-z"], index)) {
+    for (const entry of entries(
+      repo,
+      [...snapshot, "ls-files", "--stage", "-z"],
+      index,
+    )) {
       const path = entry.slice(entry.indexOf("\t") + 1);
       const full = join(prefix, path);
       if (entry.startsWith("100")) {
@@ -84,22 +169,35 @@ function inspect(): { root: string; files: string[]; excluded: Exclusion[] } {
       }
       if (!relevant(full)) continue;
       const nested = join(repo, path);
-      if (!lstatSync(nested, { throwIfNoEntry: false })?.isDirectory()) continue;
+      if (!lstatSync(nested, { throwIfNoEntry: false })?.isDirectory())
+        continue;
       if (existsSync(join(nested, ".git"))) compareHead(nested, full);
-      else if (git(repo, ["ls-files", "--others", "--exclude-standard", "-z", "--", path], join(temp, "empty"))) {
+      else if (
+        git(
+          repo,
+          ["ls-files", "--others", "--exclude-standard", "-z", "--", path],
+          join(temp, "empty"),
+        )
+      ) {
         record(full, { head: " M" });
       }
     }
   }
 
   try {
-    for (const entry of entries(root, status)) record(entry.slice(3), { index: entry.slice(0, 2) });
+    for (const entry of entries(root, status))
+      record(entry.slice(3), { index: entry.slice(0, 2) });
     compareHead(root, "");
     function blocked(path: string): boolean {
       return path !== "." && (excluded.has(path) || blocked(dirname(path)));
     }
-    if (scope && !files.length && !excluded.size) throw new Error("No matching Git paths");
-    return { root, files: excluded.size ? files.filter(path => !blocked(path)) : files, excluded: [...excluded.values()] };
+    if (scope && !files.length && !excluded.size)
+      throw new Error("No matching Git paths");
+    return {
+      root,
+      files: excluded.size ? files.filter((path) => !blocked(path)) : files,
+      excluded: [...excluded.values()],
+    };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -108,6 +206,12 @@ function inspect(): { root: string; files: string[]; excluded: Exclusion[] } {
 try {
   console.log(JSON.stringify({ ok: true, lens, instruction, ...inspect() }));
 } catch (error) {
-  console.log(JSON.stringify({ ok: false, reason: "inspect-failed", detail: String(error) }));
+  console.log(
+    JSON.stringify({
+      ok: false,
+      reason: "inspect-failed",
+      detail: String(error),
+    }),
+  );
   process.exitCode = 1;
 }

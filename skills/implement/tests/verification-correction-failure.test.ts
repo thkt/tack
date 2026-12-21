@@ -25,7 +25,10 @@ test("a failed correction retains the unresolved pre-test decision", () => {
   fakeRounds(f, {
     verify: [
       {
-        reply: { session_id: "v", result: JSON.stringify({ expected: "", findings: [question] }) },
+        reply: {
+          session_id: "v",
+          result: JSON.stringify({ expected: "", findings: [question] }),
+        },
       },
       { exit: 1 },
       { exit: 2 },
@@ -34,12 +37,17 @@ test("a failed correction retains the unresolved pre-test decision", () => {
       {
         reply: {
           session_id: "c",
-          result: JSON.stringify({ reason: "V1 is undecided", findings: [question] }),
+          result: JSON.stringify({
+            reason: "V1 is undecided",
+            findings: [question],
+          }),
         },
       },
     ],
   });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
   for (const [index, result] of [
     run(f, (plan.next as { args: string[] }).args),
     run(f, ["resume", worktreeOf(f)]),

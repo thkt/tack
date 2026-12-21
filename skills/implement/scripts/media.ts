@@ -13,7 +13,10 @@ export function isCaptureMedia(name: string, bytes: Buffer): boolean {
     case "jpeg":
       return bytes.subarray(0, JPEG.length).equals(JPEG);
     case "webp":
-      return bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+      return (
+        bytes.toString("ascii", 0, 4) === "RIFF" &&
+        bytes.toString("ascii", 8, 12) === "WEBP"
+      );
     case "mp4":
       return bytes.toString("ascii", 4, 8) === "ftyp";
     case "webm":

@@ -25,10 +25,14 @@ interface TrackedEntry {
 }
 
 function trackedScripts(): TrackedEntry[] {
-  const output = execFileSync("git", ["ls-files", "-s", "--", ":(glob)skills/*/scripts/*.ts"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-  });
+  const output = execFileSync(
+    "git",
+    ["ls-files", "-s", "--", ":(glob)skills/*/scripts/*.ts"],
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+    },
+  );
   return output
     .split("\n")
     .filter((line) => line !== "")
@@ -54,18 +58,24 @@ function scriptModeViolations(
       violations.push(`${path}: not tracked`);
       continue;
     }
-    if (mode !== CLI_MODE) violations.push(`${path}: mode ${mode}, expected ${CLI_MODE}`);
+    if (mode !== CLI_MODE)
+      violations.push(`${path}: mode ${mode}, expected ${CLI_MODE}`);
     const line = firstLine(path);
-    if (line !== CLI_SHEBANG) violations.push(`${path}: first line "${line}", expected "${CLI_SHEBANG}"`);
+    if (line !== CLI_SHEBANG)
+      violations.push(
+        `${path}: first line "${line}", expected "${CLI_SHEBANG}"`,
+      );
   }
   for (const { path, mode } of entries) {
     if (CLI_SCRIPTS.includes(path)) continue;
-    if (mode !== LIB_MODE) violations.push(`${path}: mode ${mode}, expected ${LIB_MODE}`);
+    if (mode !== LIB_MODE)
+      violations.push(`${path}: mode ${mode}, expected ${LIB_MODE}`);
   }
   return violations;
 }
 
-const validEntries = (): TrackedEntry[] => CLI_SCRIPTS.map((path) => ({ mode: CLI_MODE, path }));
+const validEntries = (): TrackedEntry[] =>
+  CLI_SCRIPTS.map((path) => ({ mode: CLI_MODE, path }));
 const shebangOnly = () => CLI_SHEBANG;
 
 test("the skill CLI scripts are tracked with mode 100755 and open with #!/usr/bin/env bun, and every other skill script is tracked with mode 100644", () => {
@@ -87,7 +97,8 @@ test("the mode check reports a CLI script missing from the tracked files", () =>
 });
 
 test("the shebang check reports a CLI script whose first line is not #!/usr/bin/env bun", () => {
-  const firstLine = (path: string) => (path === CLI_SCRIPTS[0] ? "#!/usr/bin/env node" : CLI_SHEBANG);
+  const firstLine = (path: string) =>
+    path === CLI_SCRIPTS[0] ? "#!/usr/bin/env node" : CLI_SHEBANG;
   assert.deepEqual(scriptModeViolations(validEntries(), firstLine), [
     `${CLI_SCRIPTS[0]}: first line "#!/usr/bin/env node", expected "${CLI_SHEBANG}"`,
   ]);

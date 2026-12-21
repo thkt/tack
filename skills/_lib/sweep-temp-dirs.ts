@@ -1,5 +1,15 @@
 /// <reference types="node" />
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
@@ -19,17 +29,20 @@ function privateRoot(place: string, uid: number, create: boolean) {
   const root = join(place, `.tack-${uid}`);
   if (create) mkdirSync(root, { recursive: true, mode: 0o700 });
   const stat = lstatSync(root);
-  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0) throw new Error(`Not a private tack directory: ${root}`);
+  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0)
+    throw new Error(`Not a private tack directory: ${root}`);
   return root;
 }
 
 function identity(path: string) {
   const stat = lstatSync(path, { throwIfNoEntry: false });
-  return stat?.isDirectory() ? `${stat.dev}:${stat.ino}:${stat.birthtimeMs}` : null;
+  return stat?.isDirectory()
+    ? `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`
+    : null;
 }
 
 export function createTempDir(prefix: string, parent = tmpdir()) {
-  const managed = places().some(place => {
+  const managed = places().some((place) => {
     try {
       return realpathSync(place) === realpathSync(parent);
     } catch {
@@ -51,7 +64,8 @@ export function removeTempDir(path: string) {
   try {
     rmSync(path, { recursive: true, force: true });
   } catch (error) {
-    if (record.managed) writeFileSync(path + FINISHED, record.id, { flag: "wx", mode: 0o600 });
+    if (record.managed)
+      writeFileSync(path + FINISHED, record.id, { flag: "wx", mode: 0o600 });
     throw error;
   }
 }
@@ -80,8 +94,17 @@ export function sweepTempDirs() {
         const path = join(root, dir);
         try {
           const record = lstatSync(file);
-          if (!record.isFile() || record.uid !== uid || record.mtimeMs >= cutoff) continue;
-          if (lstatSync(path).uid !== uid || readFileSync(file, "utf8") !== identity(path)) continue;
+          if (
+            !record.isFile() ||
+            record.uid !== uid ||
+            record.mtimeMs >= cutoff
+          )
+            continue;
+          if (
+            lstatSync(path).uid !== uid ||
+            readFileSync(file, "utf8") !== identity(path)
+          )
+            continue;
           rmSync(path, { recursive: true, force: true });
           unlinkSync(file);
         } catch {

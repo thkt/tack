@@ -8,3 +8,4 @@ node_modules/
 /.claude/settings.local.json
 /.codex/hooks.json
 /.agents/hooks.json
+/tsconfig.bun-check.tsbuildinfo

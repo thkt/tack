@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { project, effective, sealPanel, decisionTarget } from "../scripts/decisions.ts";
+import {
+  project,
+  effective,
+  sealPanel,
+  decisionTarget,
+} from "../scripts/decisions.ts";
 import { tokenFor } from "../scripts/evidence.ts";
 import { recordProblem } from "../scripts/rounds.ts";
 import { sha256 } from "../scripts/launch-state.ts";
@@ -11,26 +16,61 @@ test("an invalid proof for a waived conflicting outcome cannot block the confirm
     key: "1-self-" + (i + 1),
     origin: "new" as const,
     side: "self" as const,
-    finding: { ...finding, action: "return " + n, proof: { ...finding.proof, path: n + ".test.ts", content: "assert.equal(read(null)," + n + ")" } },
+    finding: {
+      ...finding,
+      action: "return " + n,
+      proof: {
+        ...finding.proof,
+        path: n + ".test.ts",
+        content: "assert.equal(read(null)," + n + ")",
+      },
+    },
     check: missing.self.treatments[0],
   }));
   const stages = (["initial", "reconsider"] as const).map((phase) => {
     const votes = cases.map((c, i) =>
-      answer({ ...c, token: tokenFor("d", phase, c) }, i ? { expected: "3", duplicate: cases[0].key, valid: false } : required),
+      answer(
+        { ...c, token: tokenFor("d", phase, c) },
+        i ? { expected: "3", duplicate: cases[0].key, valid: false } : required,
+      ),
     );
     return { phase, cases, votes: { self: votes, independent: votes } };
   });
-  const panel = { context: "d", lines: [finding.quote], scope: {}, stages, monitored: [] };
-  const source = { ...missing, self: { findings: cases.map((c) => c.finding), treatments: cases.map((c) => c.check) } };
+  const panel = {
+    context: "d",
+    lines: [finding.quote],
+    scope: {},
+    stages,
+    monitored: [],
+  };
+  const source = {
+    ...missing,
+    self: {
+      findings: cases.map((c) => c.finding),
+      treatments: cases.map((c) => c.check),
+    },
+  };
   const r = { ...source, panel, ...project(panel, [], source) };
-  interface SavedReview extends Record<string, unknown> { decisions?: unknown[] }
+  interface SavedReview extends Record<string, unknown> {
+    decisions?: unknown[];
+  }
   const saved: SavedReview = { ...r, panel_seal: sealPanel(".", {}, r) };
   for (const [i, judgment] of ["require", "waive"].entries()) {
     const key = cases[i].key,
       reason = "only 2 is agreed",
       target = decisionTarget(".", {}, saved);
-    saved.decisions = [...(saved.decisions ?? []), { key, reason, judgment, target, seal: sha256(JSON.stringify([target, key, judgment, reason])) }];
-    if (judgment === "require") assert.deepEqual(effective(saved).repairable, []);
+    saved.decisions = [
+      ...(saved.decisions ?? []),
+      {
+        key,
+        reason,
+        judgment,
+        target,
+        seal: sha256(JSON.stringify([target, key, judgment, reason])),
+      },
+    ];
+    if (judgment === "require")
+      assert.deepEqual(effective(saved).repairable, []);
   }
   const stored = JSON.parse(JSON.stringify({ reviews: [saved] }));
   assert.equal(recordProblem(".", stored), null);

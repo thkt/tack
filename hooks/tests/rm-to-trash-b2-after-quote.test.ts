@@ -13,7 +13,9 @@ function denyReason(command: string): string | null {
   });
   assert.equal(result.status, 0, result.stderr);
   if (!result.stdout) return null;
-  const parsed = JSON.parse(result.stdout) as { hookSpecificOutput?: { permissionDecisionReason?: string } };
+  const parsed = JSON.parse(result.stdout) as {
+    hookSpecificOutput?: { permissionDecisionReason?: string };
+  };
   return parsed.hookSpecificOutput?.permissionDecisionReason ?? null;
 }
 

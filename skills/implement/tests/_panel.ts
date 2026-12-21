@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import type { Report, Vote } from "../scripts/evidence.ts";
 import type { waiversOf } from "../scripts/decisions.ts";
 
-interface TokenizedReport extends Report { token: string }
+interface TokenizedReport extends Report {
+  token: string;
+}
 
 interface Input {
   exchange?: Record<string, Vote[]>;
@@ -17,7 +19,10 @@ interface Input {
 
 export const emptyProof = { kind: "none", path: "", content: "", rule: "" };
 
-export function answer(report: TokenizedReport, choice: Partial<Vote> = {}): Vote {
+export function answer(
+  report: TokenizedReport,
+  choice: Partial<Vote> = {},
+): Vote {
   const { key, token, check, finding } = report;
   return {
     key,
@@ -52,12 +57,23 @@ export function scriptedVotes(input: Input) {
     const claim = finding.evidence;
     const vote = answer(report);
     if (!report.check.quote_valid) vote.quote = "";
-    const regression = finding.proof.kind === "test" && vote.current === "fails" && vote.base === "passes";
-    const open = previous.some((item) => item.key === key && item.state === "open");
+    const regression =
+      finding.proof.kind === "test" &&
+      vote.current === "fails" &&
+      vote.base === "passes";
+    const open = previous.some(
+      (item) => item.key === key && item.state === "open",
+    );
     const exchanged = input.exchange;
-    const retained = open || (exchanged && Object.values(exchanged).some((side) => side[i].priority === "required"));
+    const retained =
+      open ||
+      (exchanged &&
+        Object.values(exchanged).some(
+          (side) => side[i].priority === "required",
+        ));
     const document = claim?.occurrence === "README.md";
-    const explicit = claim?.occurrence === "issue" || claim?.occurrence === "contract.txt";
+    const explicit =
+      claim?.occurrence === "issue" || claim?.occurrence === "contract.txt";
     if (
       vote.current === "passes" ||
       recheck?.state === "fixed" ||
@@ -72,7 +88,9 @@ export function scriptedVotes(input: Input) {
       document ||
       explicit ||
       (retained && finding.quote) ||
-      (recheck?.state === "open" && finding.proof.kind === "ast-grep" && (vote.quote || input.confirmations.some(c => c.key === key)))
+      (recheck?.state === "open" &&
+        finding.proof.kind === "ast-grep" &&
+        (vote.quote || input.confirmations.some((c) => c.key === key)))
     ) {
       vote.priority = "required";
       vote.support = regression ? "regression" : "agreement";
@@ -80,7 +98,13 @@ export function scriptedVotes(input: Input) {
       vote.question = "";
     }
     if (claim?.occurrence === "queue.ts") {
-      const same = cases.slice(0, i).find((item) => item.finding.condition === finding.condition && item.finding.evidence?.impact === claim.impact);
+      const same = cases
+        .slice(0, i)
+        .find(
+          (item) =>
+            item.finding.condition === finding.condition &&
+            item.finding.evidence?.impact === claim.impact,
+        );
       vote.duplicate = same?.key ?? "";
     }
     if (recheck?.current.output.includes("Received: 9")) vote.observed = "9";
@@ -88,7 +112,8 @@ export function scriptedVotes(input: Input) {
       const before = (evidence?.confirmed as Vote[])?.[0];
       const change = verified.join(" ").includes("production invokes")
         ? "verified production route"
-        : existsSync("queue.ts") && readFileSync("queue.ts", "utf8").includes("productionResult")
+        : existsSync("queue.ts") &&
+            readFileSync("queue.ts", "utf8").includes("productionResult")
           ? "source production route"
           : before?.observed !== vote.observed
             ? "observed current difference"
@@ -97,7 +122,12 @@ export function scriptedVotes(input: Input) {
               : target.condition !== finding.condition
                 ? "different input"
                 : "";
-      return { round, key, applies: !change, reason: change || "same input and effect, exception remains" };
+      return {
+        round,
+        key,
+        applies: !change,
+        reason: change || "same input and effect, exception remains",
+      };
     });
     return vote;
   });

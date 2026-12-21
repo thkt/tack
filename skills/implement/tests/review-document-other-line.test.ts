@@ -6,10 +6,24 @@ import { fixture, useLaunchFixture, commitFile } from "./_launch-fixture.ts";
 useLaunchFixture();
 test("a required missing document is checked against the entire agreement", () => {
   const { repo } = fixture();
-  const item = { ...finding, quote: "Document setup", proof: { kind: "none", path: "", content: "", rule: "" },
-    evidence: { ...finding.evidence, occurrence: "missing-doc.md", expected: "Setup", observed: "missing" } };
-  const check = (line: string, absent = false) => assessReport(item,
-    { treatment: "quoted", quote_valid: true, current: null, base: null }, absent ? { ...required, quote: line } : {}, [item.quote, line]);
+  const item = {
+    ...finding,
+    quote: "Document setup",
+    proof: { kind: "none", path: "", content: "", rule: "" },
+    evidence: {
+      ...finding.evidence,
+      occurrence: "missing-doc.md",
+      expected: "Setup",
+      observed: "missing",
+    },
+  };
+  const check = (line: string, absent = false) =>
+    assessReport(
+      item,
+      { treatment: "quoted", quote_valid: true, current: null, base: null },
+      absent ? { ...required, quote: line } : {},
+      [item.quote, line],
+    );
   const rule = "missing-doc.md must contain Setup";
   assert.equal(check(rule, true).priority, "required");
   assert.equal(check(rule, true).specification, rule);

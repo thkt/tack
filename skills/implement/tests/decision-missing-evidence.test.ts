@@ -4,7 +4,13 @@ import { decisionProblem } from "../scripts/decisions.ts";
 import { missing } from "./_evidence.ts";
 
 test("a new review cannot omit a finding assessment from either side", () => {
-  for (const record of [missing, { ...missing, independent: missing.self, self: missing.independent }]) {
-    assert.equal(decisionProblem(".", { reviews: [record] })?.reason, "review-inconsistent");
+  for (const record of [
+    missing,
+    { ...missing, independent: missing.self, self: missing.independent },
+  ]) {
+    assert.equal(
+      decisionProblem(".", { reviews: [record] })?.reason,
+      "review-inconsistent",
+    );
   }
 });

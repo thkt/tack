@@ -1,5 +1,12 @@
 /// <reference types="node" />
-import { callsFor, type ChildOverrides, checkSessionId, childRun, checkSessionCleanup, checkSessionStop } from "./_session-fixture.ts";
+import {
+  callsFor,
+  type ChildOverrides,
+  checkSessionId,
+  childRun,
+  checkSessionCleanup,
+  checkSessionStop,
+} from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -7,19 +14,41 @@ import { codexArgv, codexReplyOf } from "../scripts/codex-child.ts";
 
 checkSessionCleanup();
 
-const SCHEMA = { type: "object", additionalProperties: false, required: ["findings"], properties: { findings: { type: "array" } } };
+const SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["findings"],
+  properties: { findings: { type: "array" } },
+};
 const invoke = callsFor("codex");
 
-const COMMON = ["-c", 'approval_policy="never"', "-c", 'shell_environment_policy.inherit="core"'];
+const COMMON = [
+  "-c",
+  'approval_policy="never"',
+  "-c",
+  'shell_environment_policy.inherit="core"',
+];
 
-const schemaFileOf = (argv: string[]): string => argv[argv.indexOf("--output-schema") + 1];
+const schemaFileOf = (argv: string[]): string =>
+  argv[argv.indexOf("--output-schema") + 1];
 
 function callOf(extra: ChildOverrides) {
-  const given = codexArgv(childRun({ ...extra, model: "gpt-5.5", effort: "high" }), extra.schema ? "schema.json" : null);
+  const given = codexArgv(
+    childRun({ ...extra, model: "gpt-5.5", effort: "high" }),
+    extra.schema ? "schema.json" : null,
+  );
   const at = given.indexOf("-m");
-  assert.deepEqual(given.slice(at, at + 4), ["-m", "gpt-5.5", "-c", 'model_reasoning_effort="high"']);
+  assert.deepEqual(given.slice(at, at + 4), [
+    "-m",
+    "gpt-5.5",
+    "-c",
+    'model_reasoning_effort="high"',
+  ]);
   assert.equal(given.at(-1), "-");
-  for (const setting of ['approval_policy="never"', 'shell_environment_policy.inherit="core"']) {
+  for (const setting of [
+    'approval_policy="never"',
+    'shell_environment_policy.inherit="core"',
+  ]) {
     assert.equal(given[given.indexOf(setting) - 1], "-c", setting);
   }
   return invoke(extra);
@@ -29,47 +58,117 @@ test("report schemas preserve implementation access on initial and resumed turns
   for (const resume of [undefined, "worker"]) {
     const call = await invoke({ schema: SCHEMA, writeReport: true, resume });
     assert.deepEqual(call.schema, SCHEMA);
-    assert.ok(call.argv.includes(resume ? 'sandbox_mode="workspace-write"' : "workspace-write"));
+    assert.ok(
+      call.argv.includes(
+        resume ? 'sandbox_mode="workspace-write"' : "workspace-write",
+      ),
+    );
     assert.ok(!existsSync(schemaFileOf(call.argv)));
   }
 });
 
 test("a new implementing session runs codex exec --json -s workspace-write -C <cwd>, the common settings, and - with the prompt on stdin in cwd", async () => {
   const call = await callOf({});
-  assert.deepEqual(call.argv, ["exec", "--json", "-s", "workspace-write", "-C", call.dir, ...COMMON, "-"]);
+  assert.deepEqual(call.argv, [
+    "exec",
+    "--json",
+    "-s",
+    "workspace-write",
+    "-C",
+    call.dir,
+    ...COMMON,
+    "-",
+  ]);
   assert.equal(call.stdin, "the prompt");
   assert.equal(call.cwd, call.dir);
 });
 
 test("a resumed implementing session runs codex exec resume <id> --json with sandbox_mode workspace-write, the common settings, and -", async () => {
   const call = await callOf({ resume: "t-impl" });
-  assert.deepEqual(call.argv, ["exec", "resume", "t-impl", "--json", "-c", 'sandbox_mode="workspace-write"', ...COMMON, "-"]);
+  assert.deepEqual(call.argv, [
+    "exec",
+    "resume",
+    "t-impl",
+    "--json",
+    "-c",
+    'sandbox_mode="workspace-write"',
+    ...COMMON,
+    "-",
+  ]);
   assert.equal(call.cwd, call.dir);
 });
 
 test("the self review runs codex exec fork <id> --json --output-schema <file> with sandbox_mode read-only, and the file holds the schema", async () => {
   const call = await callOf({ resume: "t-impl", fork: true, schema: SCHEMA });
-  assert.deepEqual(call.argv, ["exec", "fork", "t-impl", "--json", "--output-schema", schemaFileOf(call.argv), "-c", 'sandbox_mode="read-only"', ...COMMON, "-"]);
+  assert.deepEqual(call.argv, [
+    "exec",
+    "fork",
+    "t-impl",
+    "--json",
+    "--output-schema",
+    schemaFileOf(call.argv),
+    "-c",
+    'sandbox_mode="read-only"',
+    ...COMMON,
+    "-",
+  ]);
   assert.deepEqual(call.schema, SCHEMA);
-  assert.ok(!schemaFileOf(call.argv).startsWith(call.dir), "the schema file is outside the working directory");
-  assert.ok(!existsSync(schemaFileOf(call.argv)), "the schema file is removed after the child ends");
+  assert.ok(
+    !schemaFileOf(call.argv).startsWith(call.dir),
+    "the schema file is outside the working directory",
+  );
+  assert.ok(
+    !existsSync(schemaFileOf(call.argv)),
+    "the schema file is removed after the child ends",
+  );
 });
 
 test("the independent review runs codex exec --json -s read-only -C <cwd> --output-schema <file>, the common settings, and -", async () => {
   const call = await callOf({ schema: SCHEMA });
-  assert.deepEqual(call.argv, ["exec", "--json", "-s", "read-only", "-C", call.dir, "--output-schema", schemaFileOf(call.argv), ...COMMON, "-"]);
+  assert.deepEqual(call.argv, [
+    "exec",
+    "--json",
+    "-s",
+    "read-only",
+    "-C",
+    call.dir,
+    "--output-schema",
+    schemaFileOf(call.argv),
+    ...COMMON,
+    "-",
+  ]);
   assert.deepEqual(call.schema, SCHEMA);
 });
 
 test("asking a review again runs codex exec resume <review id> --json --output-schema <file> with sandbox_mode read-only", async () => {
   const call = await callOf({ resume: "t-review", schema: SCHEMA });
-  assert.deepEqual(call.argv, ["exec", "resume", "t-review", "--json", "--output-schema", schemaFileOf(call.argv), "-c", 'sandbox_mode="read-only"', ...COMMON, "-"]);
+  assert.deepEqual(call.argv, [
+    "exec",
+    "resume",
+    "t-review",
+    "--json",
+    "--output-schema",
+    schemaFileOf(call.argv),
+    "-c",
+    'sandbox_mode="read-only"',
+    ...COMMON,
+    "-",
+  ]);
 });
 
 test("runCodexOnce calls onSession once with the thread_id of thread.started while the child is still running", () =>
-  checkSessionId("codex", [{ type: "thread.started", thread_id: "t-9" }], { type: "thread.started", thread_id: "t-other" }, "t-9"));
+  checkSessionId(
+    "codex",
+    [{ type: "thread.started", thread_id: "t-9" }],
+    { type: "thread.started", thread_id: "t-other" },
+    "t-9",
+  ));
 
-test("a codex timeout ends its detached grandchild", { timeout: 20_000 }, (context) => checkSessionStop(context, "codex", "timeout"));
+test(
+  "a codex timeout ends its detached grandchild",
+  { timeout: 20_000 },
+  (context) => checkSessionStop(context, "codex", "timeout"),
+);
 
 test("when one codex exec prints turn.completed twice, the reply usage is the usage of the second", () => {
   const first = { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 };
@@ -78,7 +177,9 @@ test("when one codex exec prints turn.completed twice, the reply usage is the us
     { type: "thread.started", thread_id: "t-1" },
     { type: "turn.completed", usage: first },
     { type: "turn.completed", usage: second },
-  ].map((event) => JSON.stringify(event)).join("\n");
+  ]
+    .map((event) => JSON.stringify(event))
+    .join("\n");
   const reply = codexReplyOf(stdout);
   assert.equal(typeof reply, "object");
   assert.deepEqual((reply as Record<string, unknown>).usage, second);

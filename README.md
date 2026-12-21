@@ -166,7 +166,22 @@ REIN_FULL=1 bun run check:feedback
 bun run check
 ```
 
-開発と再発防止の lint 検証では、`bun --revision` が `1.5.0+9749a871a` を返すことを確認する。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。`bun lint` で組み込みのリンターを型情報付きで実行し、警告もエラーとして扱う。`bun run check:static` は同じ lint に続けて `bun check --no-script` で型を検査する。`--no-script` は同名の `check` スクリプトを呼び出さず、Bun 組み込みの型チェッカーを使うために指定する。
+開発と再発防止の lint 検証では、`bun --revision` が `1.5.0+9749a871a` を返すことを確認する。新しいシェルでは上の `version=` から `bun --revision` までを再実行する。ネットワークを使えない環境で依存を入れ直す場合は、同じ環境で事前に `bun pm fetch` を実行し、`bun install --offline --frozen-lockfile` を使う。隔離検証では毎回キャッシュを分ける。
+
+### Bun で整形・検査する
+
+`bun run check:static` は `bin`、`hooks`、`proofs`、`skills` の整形を検査し、型情報付きの lint で警告もエラーとして扱い、最後に型を検査する。CI の `bun run check` は毎回全体を型検査する。`bun run check:feedback` は型検査だけを増分実行し、次回のために `tsconfig.bun-check.tsbuildinfo` を保存する。`bun check --no-script` の `--no-script` は同名の `check` スクリプトの再帰呼び出しを防ぐ。
+
+| 目的 | コマンド |
+| --- | --- |
+| 対象全体を整形する | `bun run format` |
+| 書き換えずに確認する | `bun run format:check` |
+| HEAD との差分に絞って整形を確認する | `bun run format:check --changed=HEAD` |
+| HEAD との差分またはステージしたファイルを lint する | `bun run lint:changed` または `bun run lint:staged` |
+| 型検査だけを増分実行する | `bun run typecheck -i` |
+| テストの実行時間を再計測し、並列実行の順序を更新する | `bun run test --update-timings` |
+
+通常のテストは `--parallel=7` でファイルごとにグローバル環境を分離する。個別に速度を比較するときは `bun test --isolate=modules --parallel=7 ./skills ./hooks` も使える。この場合は組み込みモジュールの変更が後続ファイルに残り得る。
 
 `/implement` の合流と最終検査の工程記録は、`bun skills/implement/scripts/launch.ts resume <worktree> --inspect local` で時間・回数・試行別の成否を表示する。構造化した履歴は summary の `stage_timing` にある。
 

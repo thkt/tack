@@ -6,13 +6,19 @@ import { quoteReferences } from "../scripts/quote.ts";
 const outsideCodeOf = (text: string): string => {
   const delimiters: { at: number; length: number }[] = [];
   for (const run of text.matchAll(/`+/g)) {
-    const backslashes = (/\\*$/.exec(text.slice(0, run.index)) as RegExpExecArray)[0].length;
-    if (backslashes % 2 === 0) delimiters.push({ at: run.index, length: run[0].length });
+    const backslashes = (
+      /\\*$/.exec(text.slice(0, run.index)) as RegExpExecArray
+    )[0].length;
+    if (backslashes % 2 === 0)
+      delimiters.push({ at: run.index, length: run[0].length });
   }
   let outside = "";
   let copied = 0;
   for (let open = 0; open < delimiters.length; open += 1) {
-    const close = delimiters.findIndex((delimiter, index) => index > open && delimiter.length === delimiters[open].length);
+    const close = delimiters.findIndex(
+      (delimiter, index) =>
+        index > open && delimiter.length === delimiters[open].length,
+    );
     if (close === -1) continue;
     outside += `${text.slice(copied, delimiters[open].at)}\u0000`;
     copied = delimiters[close].at + delimiters[close].length;
@@ -21,7 +27,8 @@ const outsideCodeOf = (text: string): string => {
   return outside + text.slice(copied);
 };
 
-const withoutUrlsOf = (text: string): string => text.replace(/(^|\s)https?:\/\/[^\s<]*/gi, "$1 ");
+const withoutUrlsOf = (text: string): string =>
+  text.replace(/(^|\s)https?:\/\/[^\s<]*/gi, "$1 ");
 
 const linksLeftIn = (quoted: string): string[] => {
   const plain = withoutUrlsOf(outsideCodeOf(quoted));
@@ -34,7 +41,8 @@ const linksLeftIn = (quoted: string): string[] => {
   return [...references, ...mentions.map((found) => found[0])];
 };
 
-const backtickAfterOddBackslashesIn = (text: string): boolean => text.matchAll(/\\*`/g).some((found) => found[0].length % 2 === 0);
+const backtickAfterOddBackslashesIn = (text: string): boolean =>
+  text.matchAll(/\\*`/g).some((found) => found[0].length % 2 === 0);
 
 test("quoteReferences quotes a reference or mention after a slash, dot, hyphen, user name, non-ASCII letter, or underscore, GH-number in any case, a mention whose name holds a GH-number, and words written back to back", () => {
   const cases: [string, string][] = [
@@ -60,7 +68,8 @@ test("quoteReferences quotes a reference or mention after a slash, dot, hyphen, 
     ["@gh-1", "`@gh-1`"],
     ["@foogh-12x", "`@foogh-12x`"],
   ];
-  for (const [input, expected] of cases) assert.equal(quoteReferences(input), expected, input);
+  for (const [input, expected] of cases)
+    assert.equal(quoteReferences(input), expected, input);
 });
 
 test("quoteReferences drops the backslash GitHub removes before a quoted # or @ and joins that word to the word before it, keeps an unquoted one, keeps a prefix from crossing an escape pair, and doubles a lone backslash before an added opening backtick", () => {
@@ -76,7 +85,8 @@ test("quoteReferences drops the backslash GitHub removes before a quoted # or @ 
     ["#1\\#1", "`#1#1`"],
     ["a\\.b#7", "a\\.`b#7`"],
   ];
-  for (const [input, expected] of cases) assert.equal(quoteReferences(input), expected, input);
+  for (const [input, expected] of cases)
+    assert.equal(quoteReferences(input), expected, input);
 });
 
 test("quoteReferences keeps a URL that starts a line or follows a space, also across an escape pair or a code span, and an email address, as they are", () => {
@@ -101,10 +111,14 @@ test("quoteReferences quotes a mention in or after a URL that does not follow a 
     ["ftp://example.com/@someone", "ftp://example.com/`@someone`"],
     ["example.com/@someone", "example.com/`@someone`"],
     ["`x`https://example.com/@someone", "`x`https://example.com/`@someone`"],
-    ["see https://example.com/a\\<b/@someone", "see https://example.com/a\\<b/`@someone`"],
+    [
+      "see https://example.com/a\\<b/@someone",
+      "see https://example.com/a\\<b/`@someone`",
+    ],
     ["`a https://example.com/`@someone", "`a https://example.com/` `@someone`"],
   ];
-  for (const [input, expected] of cases) assert.equal(quoteReferences(input), expected, input);
+  for (const [input, expected] of cases)
+    assert.equal(quoteReferences(input), expected, input);
 });
 
 test("quoteReferences keeps words already in a code span and adds a space between an input code span and a quoted word", () => {
@@ -121,7 +135,10 @@ test("quoteReferences leaves no reference, no linkable mention, and no escaped a
     for (const input of inputs) {
       const quoted = quoteReferences(input);
       const left = linksLeftIn(quoted);
-      if (left.length > 0 || backtickAfterOddBackslashesIn(quoted)) failures.push(`${JSON.stringify(input)} -> ${JSON.stringify(quoted)} leaves ${left.join(", ")}`);
+      if (left.length > 0 || backtickAfterOddBackslashesIn(quoted))
+        failures.push(
+          `${JSON.stringify(input)} -> ${JSON.stringify(quoted)} leaves ${left.join(", ")}`,
+        );
     }
   }
   assert.deepEqual(failures, []);
@@ -142,8 +159,17 @@ test("stray and escaped backticks keep the following mentions and Issue numbers 
 });
 
 test("quoting preserves existing spans and separates adjacent references", () => {
-  const spans = "Running `npm i @types/node` after `gh issue view #12` logs on load.";
+  const spans =
+    "Running `npm i @types/node` after `gh issue view #12` logs on load.";
   assert.equal(quoteReferences(spans), spans);
-  assert.equal(quoteReferences("Running `npm i @types/node` with ` before @owner and #7 logs."), "Running `npm i @types/node` with \\` before ``@owner`` and ``#7`` logs.");
-  assert.equal(quoteReferences("Run `x`@owner and \\#9 now."), "Run `x` `@owner` and `#9` now.");
+  assert.equal(
+    quoteReferences(
+      "Running `npm i @types/node` with ` before @owner and #7 logs.",
+    ),
+    "Running `npm i @types/node` with \\` before ``@owner`` and ``#7`` logs.",
+  );
+  assert.equal(
+    quoteReferences("Run `x`@owner and \\#9 now."),
+    "Run `x` `@owner` and `#9` now.",
+  );
 });

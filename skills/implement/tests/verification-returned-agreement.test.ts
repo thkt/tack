@@ -19,7 +19,9 @@ test("returning to A after interrupted B cannot accept the earlier A review with
   const f = fixture();
   const start = (body: string) => {
     fakeGh(f, { ...ISSUE_REPLY, body });
-    const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+    const plan = assertSucceeded(
+      run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+    );
     return run(f, (plan.next as { args: string[] }).args);
   };
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });

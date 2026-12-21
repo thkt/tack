@@ -11,11 +11,30 @@ test("a disputed original and its agreed duplicate remain pending after reconsid
     finding,
     check: missing.self.treatments[0],
   }));
-  const votes = cases.map((r, i) => answer({ ...r, token: tokenFor("ctx", "reconsider", r) }, i ? { duplicate: cases[0].key } : {}));
-  const stage = { phase: "reconsider" as const, cases, votes: { self: votes, independent: [{ ...votes[0], ...required }, votes[1]] } };
-  const lock = { ...cases[0], key: "lock", finding: { ...finding, condition: "lock()" } };
+  const votes = cases.map((r, i) =>
+    answer(
+      { ...r, token: tokenFor("ctx", "reconsider", r) },
+      i ? { duplicate: cases[0].key } : {},
+    ),
+  );
+  const stage = {
+    phase: "reconsider" as const,
+    cases,
+    votes: {
+      self: votes,
+      independent: [{ ...votes[0], ...required }, votes[1]],
+    },
+  };
+  const lock = {
+    ...cases[0],
+    key: "lock",
+    finding: { ...finding, condition: "lock()" },
+  };
   cases.push(lock);
-  const third = answer({ ...lock, token: tokenFor("ctx", "reconsider", lock) }, required);
+  const third = answer(
+    { ...lock, token: tokenFor("ctx", "reconsider", lock) },
+    required,
+  );
   stage.votes.self.push(third);
   stage.votes.independent.push(third);
   for (const duplicate of [votes[1], { ...votes[1], ...required }]) {

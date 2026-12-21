@@ -28,14 +28,22 @@ test("a malformed sibling finding does not erase an initial pre-test question", 
         files: { "known.test.ts": "known" },
         reply: {
           session_id: "v",
-          result: JSON.stringify({ expected: "known", findings: [q, { kind: "technical" }] }),
+          result: JSON.stringify({
+            expected: "known",
+            findings: [q, { kind: "technical" }],
+          }),
         },
       },
     ],
   });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
   const result = run(f, (plan.next as { args: string[] }).args);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /save or reject require/);
-  assert.match(JSON.stringify(launchRecord(worktreeOf(f)).verification), /save or reject require/);
+  assert.match(
+    JSON.stringify(launchRecord(worktreeOf(f)).verification),
+    /save or reject require/,
+  );
 });

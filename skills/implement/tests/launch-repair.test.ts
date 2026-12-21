@@ -61,19 +61,52 @@ useLaunchFixture();
 const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF };
 
 const FIRST_ROUND_LINES = [
-  JSON.stringify({ key: "1-self-1", side: "self", location: "a.ts:1", condition: "c1", problem: "p1", action: "a1", reopened: [], ...CITED }),
-  JSON.stringify({ key: "1-independent-1", side: "independent", location: "", condition: "c3", problem: "p3", action: "a3", reopened: [], ...CITED }),
+  JSON.stringify({
+    key: "1-self-1",
+    side: "self",
+    location: "a.ts:1",
+    condition: "c1",
+    problem: "p1",
+    action: "a1",
+    reopened: [],
+    ...CITED,
+  }),
+  JSON.stringify({
+    key: "1-independent-1",
+    side: "independent",
+    location: "",
+    condition: "c3",
+    problem: "p3",
+    action: "a3",
+    reopened: [],
+    ...CITED,
+  }),
 ];
 
-const assertRepairPrompt = (stdin: string, base: string, lines = FIRST_ROUND_LINES): void => {
-  assertIncludesAll(stdin, ["reported findings", "#42", `commit ${base}`, "Do not commit. After your turn ends, launch.ts runs"]);
-  const actual = stdin.split("\n").filter(line => line.startsWith('{"key"')).map(line => {
-    const { confirmed, ...original } = JSON.parse(line);
-    assert.equal(confirmed.length, 2);
-    for (const vote of confirmed) assert.equal(vote.quote, SCOPE_LINE);
-    return original;
-  });
-  assert.deepEqual(actual, lines.map(line => JSON.parse(line)));
+const assertRepairPrompt = (
+  stdin: string,
+  base: string,
+  lines = FIRST_ROUND_LINES,
+): void => {
+  assertIncludesAll(stdin, [
+    "reported findings",
+    "#42",
+    `commit ${base}`,
+    "Do not commit. After your turn ends, launch.ts runs",
+  ]);
+  const actual = stdin
+    .split("\n")
+    .filter((line) => line.startsWith('{"key"'))
+    .map((line) => {
+      const { confirmed, ...original } = JSON.parse(line);
+      assert.equal(confirmed.length, 2);
+      for (const vote of confirmed) assert.equal(vote.quote, SCOPE_LINE);
+      return original;
+    });
+  assert.deepEqual(
+    actual,
+    lines.map((line) => JSON.parse(line)),
+  );
 };
 
 test("repair resumes the implement session, appends round 1 to repairs, and reports ok with changed true when the child edits and commits the change", () => {
@@ -101,7 +134,7 @@ test("repair resumes the implement session, appends round 1 to repairs, and repo
   assert.equal(repairs.length, 1);
   assert.ok(!Number.isNaN(Date.parse(String(repairs[0].at))));
   assert.deepEqual(repairs[0], {
-    targets: ["1-self-1","1-independent-1"],
+    targets: ["1-self-1", "1-independent-1"],
     round: 1,
     review_round: 1,
     session_id: "s-1",
@@ -118,7 +151,10 @@ test("repair starts claude in the worktree resuming the implement session withou
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f).status, 0);
   const args = assertResumedSession(f, "repair");
-  assert.equal(flagValue(args, "--allowedTools"), flagValue(implementArgs, "--allowedTools"));
+  assert.equal(
+    flagValue(args, "--allowedTools"),
+    flagValue(implementArgs, "--allowedTools"),
+  );
   const prompt = readFileSync(join(f.logs, "repair-stdin"), "utf8");
   assertRepairPrompt(prompt, baseOf(f));
   assert.match(prompt, /same decision on other paths, including failure/);
@@ -133,7 +169,13 @@ test("repair gives claude the base commit that launch.json records, not HEAD or 
   assert.notEqual(git(f.origin, "rev-parse", "main"), base);
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f, { model: "sonnet" }).status, 0);
-  assert.equal(flagValue(readFileSync(join(f.logs, "repair-args"), "utf8").split("\n"), "--model"), "sonnet");
+  assert.equal(
+    flagValue(
+      readFileSync(join(f.logs, "repair-args"), "utf8").split("\n"),
+      "--model",
+    ),
+    "sonnet",
+  );
   assertRepairPrompt(readFileSync(join(f.logs, "repair-stdin"), "utf8"), base);
 });
 
@@ -201,13 +243,22 @@ test("repair after a new rejected review is round 2 and leaves two records in re
   assert.equal(out.round, 2);
   assert.equal(out.review_round, 2);
   const repairs = (launchRecord(worktreeOf(f)) as Stored).repairs;
-  assert.deepEqual(repairs.map((entry) => [entry.round, entry.review_round]), [[1, 1], [2, 2]]);
+  assert.deepEqual(
+    repairs.map((entry) => [entry.round, entry.review_round]),
+    [
+      [1, 1],
+      [2, 2],
+    ],
+  );
 });
 
 test("repair stops with not-prepared, not-implemented, not-reviewed, or nothing-to-repair, starts no claude, and keeps launch.json", () => {
   const unprepared = fixture();
   fakeRepairer(unprepared, REPAIR_REPLY);
-  assertStopped(run(unprepared, { action: "repair", worktree: unprepared.repo }), "not-prepared");
+  assertStopped(
+    run(unprepared, { action: "repair", worktree: unprepared.repo }),
+    "not-prepared",
+  );
   assert.equal(callCount(unprepared, "repair"), 0);
 
   const prepared = fixture();
@@ -238,8 +289,17 @@ test("repair stops with not-prepared, not-implemented, not-reviewed, or nothing-
 test("repair stops with not-reviewed when reviews is not an array or is empty", () => {
   for (const reviews of [{}, []]) {
     const f = implemented();
-    const dir = git(worktreeOf(f), "rev-parse", "--path-format=absolute", "--git-path", "agent-gate");
-    writeFileSync(join(dir, "launch.json"), `${JSON.stringify({ ...launchRecord(worktreeOf(f)), reviews })}\n`);
+    const dir = git(
+      worktreeOf(f),
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "agent-gate",
+    );
+    writeFileSync(
+      join(dir, "launch.json"),
+      `${JSON.stringify({ ...launchRecord(worktreeOf(f)), reviews })}\n`,
+    );
     fakeRepairer(f, REPAIR_REPLY);
     assertStopped(repair(f), "not-reviewed");
     assert.equal(callCount(f, "repair"), 0);
@@ -247,7 +307,11 @@ test("repair stops with not-reviewed when reviews is not an array or is empty", 
 });
 
 test("repair stops with child-failed and keeps launch.json when claude exits non-zero, prints no JSON, or gives no session_id", () => {
-  for (const body of [`${REPAIR_REPLY}exit 3\n`, "echo 'not json'\n", `echo '{"type":"result","result":"repaired"}'\n`]) {
+  for (const body of [
+    `${REPAIR_REPLY}exit 3\n`,
+    "echo 'not json'\n",
+    `echo '{"type":"result","result":"repaired"}'\n`,
+  ]) {
     const f = rejected();
     const before = launchRecord(worktreeOf(f));
     fakeRepairer(f, body);
@@ -259,25 +323,44 @@ test("repair stops with child-failed and keeps launch.json when claude exits non
 test("repair passes a reopened finding carried from an earlier round with its key and reopened, before the new finding", () => {
   const f = rejected();
   fakeReviewer(f, {
-    self: { reply: judging("self-2", { "1-self-1": "fixed", "1-independent-1": "open" }, [{ ...SELF_REQUIRED, condition: "c9" }]) },
+    self: {
+      reply: judging(
+        "self-2",
+        { "1-self-1": "fixed", "1-independent-1": "open" },
+        [{ ...SELF_REQUIRED, condition: "c9" }],
+      ),
+    },
     independent: { reply: judging("ind-2", allStates("fixed")) },
   });
   reviewOut(f);
   fakeRepairer(f, SESSION_CHANGE + REPAIR_REPLY);
   assert.equal(repair(f).status, 0);
-  assertRepairPrompt(readFileSync(join(f.logs, "repair-stdin"), "utf8"), baseOf(f), [
-    JSON.stringify({
-      key: "1-independent-1",
-      side: "independent",
-      location: "",
-      condition: "c3",
-      problem: "p3",
-      action: "a3",
-      reopened: [{ side: "self", reason: "self-2 saw 1-independent-1 open" }],
-      ...CITED,
-    }),
-    JSON.stringify({ key: "2-self-1", side: "self", location: "a.ts:1", condition: "c9", problem: "p1", action: "a1", reopened: [], ...CITED }),
-  ]);
+  assertRepairPrompt(
+    readFileSync(join(f.logs, "repair-stdin"), "utf8"),
+    baseOf(f),
+    [
+      JSON.stringify({
+        key: "1-independent-1",
+        side: "independent",
+        location: "",
+        condition: "c3",
+        problem: "p3",
+        action: "a3",
+        reopened: [{ side: "self", reason: "self-2 saw 1-independent-1 open" }],
+        ...CITED,
+      }),
+      JSON.stringify({
+        key: "2-self-1",
+        side: "self",
+        location: "a.ts:1",
+        condition: "c9",
+        problem: "p1",
+        action: "a1",
+        reopened: [],
+        ...CITED,
+      }),
+    ],
+  );
 });
 
 test("repair stops with not-reviewed when the last record has no required array and with nothing-to-repair when it is empty, and starts no claude", () => {
@@ -290,7 +373,12 @@ test("repair stops with not-reviewed when the last record has no required array 
     const f = rejected();
     rewriteLaunch(f, (stored) => {
       const reviews = (stored as Stored).reviews;
-      return { ...stored, reviews: [{ ...legacyReview(reviews[0]), verdict: "rejected", required }] };
+      return {
+        ...stored,
+        reviews: [
+          { ...legacyReview(reviews[0]), verdict: "rejected", required },
+        ],
+      };
     });
     const before = launchRecord(worktreeOf(f));
     fakeRepairer(f, REPAIR_REPLY);
@@ -310,8 +398,15 @@ test("repair records an empty reply for missing and non-string results", () => {
     fakeRepairer(f, SESSION_CHANGE + body);
     const result = repair(f);
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(!("reply" in outputOf(result)), "the success JSON keeps its fields");
-    assert.equal((launchRecord(worktreeOf(f)) as Stored).repairs[0].reply, reply, body);
+    assert.ok(
+      !("reply" in outputOf(result)),
+      "the success JSON keeps its fields",
+    );
+    assert.equal(
+      (launchRecord(worktreeOf(f)) as Stored).repairs[0].reply,
+      reply,
+      body,
+    );
   }
 });
 
@@ -350,17 +445,30 @@ test("repair, reread, and continue each record the results of both turns joined 
   const repaired = rejected();
   fakeRepairer(repaired, SESSION_CHANGE + printing(repaired, TWO_TURNS));
   assert.equal(repair(repaired).status, 0);
-  assert.equal((launchRecord(worktreeOf(repaired)) as Stored).repairs[0].reply, JOINED_REPLY);
+  assert.equal(
+    (launchRecord(worktreeOf(repaired)) as Stored).repairs[0].reply,
+    JOINED_REPLY,
+  );
 
   const rereadAt = agreedAfterChange();
   fakeRereader(rereadAt, SESSION_CHANGE + printing(rereadAt, TWO_TURNS));
   assert.equal(reread(rereadAt).status, 0);
-  assert.equal((launchRecord(worktreeOf(rereadAt)) as { rereads: Record<string, unknown>[] }).rereads[0].reply, JOINED_REPLY);
+  assert.equal(
+    (
+      launchRecord(worktreeOf(rereadAt)) as {
+        rereads: Record<string, unknown>[];
+      }
+    ).rereads[0].reply,
+    JOINED_REPLY,
+  );
 
   const continued = unfinished();
   fakeContinuer(continued, SESSION_CHANGE + printing(continued, TWO_TURNS));
   assert.equal(continueWork(continued).status, 0);
-  assert.equal((launchRecord(worktreeOf(continued)) as Continued).continues[0].reply, JOINED_REPLY);
+  assert.equal(
+    (launchRecord(worktreeOf(continued)) as Continued).continues[0].reply,
+    JOINED_REPLY,
+  );
 });
 
 test("repair rejects changing the comparison base after assessment", () => {

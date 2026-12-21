@@ -21,8 +21,13 @@ test("a resolved pre-test doubt permits writing the first test", async () => {
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { verify: [{ exit: 1 }] });
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo, "--no-publish"]));
-  assertStopped(run(f, (plan.next as { args: string[] }).args), "verification-failed");
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
+  assertStopped(
+    run(f, (plan.next as { args: string[] }).args),
+    "verification-failed",
+  );
   const p = preparedAt(worktreeOf(f))!;
   let n = 0;
   const result = await verify(p, ISSUE_REPLY.body, async (dir) => {

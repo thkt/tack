@@ -56,5 +56,7 @@ export function readBack(undoSucceeded: boolean) {
 }
 
 export const once = () => creates <= 1;
-export const safeSuccess = () => !verified || (recorded && checked && !closed && !changedBase && !moved && ready);
+export const safeSuccess = () =>
+  !verified ||
+  (recorded && checked && !closed && !changedBase && !moved && ready);
 export const report = () => !reportedFailure || !verified;

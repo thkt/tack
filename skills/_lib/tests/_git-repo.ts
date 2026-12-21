@@ -15,8 +15,14 @@ export const GIT_ENV: Record<string, string> = {
 export function withTempRepo<T>(fn: (repo: string) => T): T {
   const repo = mkdtempSync(join(tmpdir(), "git-repo-test-"));
   try {
-    spawnSync("git", ["-C", repo, "init", "-q"], { encoding: "utf8", env: GIT_ENV });
-    spawnSync("git", ["-C", repo, "config", "gc.auto", "0"], { encoding: "utf8", env: GIT_ENV });
+    spawnSync("git", ["-C", repo, "init", "-q"], {
+      encoding: "utf8",
+      env: GIT_ENV,
+    });
+    spawnSync("git", ["-C", repo, "config", "gc.auto", "0"], {
+      encoding: "utf8",
+      env: GIT_ENV,
+    });
     spawnSync("git", ["-C", repo, "config", "maintenance.auto", "false"], {
       encoding: "utf8",
       env: GIT_ENV,

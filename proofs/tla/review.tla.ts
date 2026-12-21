@@ -51,9 +51,27 @@ export function invalidate(found: boolean) {
 }
 
 export function resume() {
-  if (validSession && archive && canJoin(generation, covered, executed, passed, confirmed, defect)
-    && canReuse(tree, script, issueA, media) && canAccept(false, unresolved, false, false)) {
-    stale = !issueA || !generation || !tree || !script || !media || !archive || !validSession || !covered || !executed || !passed || !confirmed || defect || unresolved;
+  if (
+    validSession &&
+    archive &&
+    canJoin(generation, covered, executed, passed, confirmed, defect) &&
+    canReuse(tree, script, issueA, media) &&
+    canAccept(false, unresolved, false, false)
+  ) {
+    stale =
+      !issueA ||
+      !generation ||
+      !tree ||
+      !script ||
+      !media ||
+      !archive ||
+      !validSession ||
+      !covered ||
+      !executed ||
+      !passed ||
+      !confirmed ||
+      defect ||
+      unresolved;
   }
 }
 

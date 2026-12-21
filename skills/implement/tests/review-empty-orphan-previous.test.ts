@@ -16,10 +16,15 @@ test("a sealed empty round rejects orphan judgments", () => {
       independent: side,
       [reviewer]: { ...side, previous },
     };
-    return recordProblem(".", { reviews: [{ ...r, empty_seal: panelContext(".", {}, r) }] });
+    return recordProblem(".", {
+      reviews: [{ ...r, empty_seal: panelContext(".", {}, r) }],
+    });
   };
   assert.equal(check([]), null);
   for (const state of ["fixed", "withdrawn", "open"])
     for (const reviewer of ["self", "independent"])
-      assert.equal(check([{ key: "unknown", state, reason: "checked" }], reviewer)?.reason, "review-inconsistent");
+      assert.equal(
+        check([{ key: "unknown", state, reason: "checked" }], reviewer)?.reason,
+        "review-inconsistent",
+      );
 });

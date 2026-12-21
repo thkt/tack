@@ -20,7 +20,11 @@ export function replaceImplementation(worktree: boolean) {
   if (worktree === savedTree) replaced = true;
 }
 
-export function restore(worktree: boolean, sameBase: boolean, sameIssue: boolean) {
+export function restore(
+  worktree: boolean,
+  sameBase: boolean,
+  sameIssue: boolean,
+) {
   const sameSession = savedTree === worktree && !replaced;
   if (pending && sameBase && sameIssue && sameSession) {
     pending = false;
@@ -29,7 +33,8 @@ export function restore(worktree: boolean, sameBase: boolean, sameIssue: boolean
 }
 
 export function review(implementation: boolean, self: boolean, hasId: boolean) {
-  if (separate(hasId, implementation, self)) sharedReview = !hasId || implementation || self;
+  if (separate(hasId, implementation, self))
+    sharedReview = !hasId || implementation || self;
 }
 
 export const isolated = () => !wrongResume && !sharedReview;

@@ -29,19 +29,33 @@ const FUNCTION_KINDS = [
   "method_definition",
 ];
 const FUNCTION_RULE = ["TypeScript", "Tsx", "JavaScript"]
-  .map((language) => `id: function-${language}\nlanguage: ${language}\nrule:\n  any:\n${FUNCTION_KINDS.map((kind) => `    - kind: ${kind}\n`).join("")}`)
+  .map(
+    (language) =>
+      `id: function-${language}\nlanguage: ${language}\nrule:\n  any:\n${FUNCTION_KINDS.map((kind) => `    - kind: ${kind}\n`).join("")}`,
+  )
   .join("---\n");
 
-const ESCAPES: Record<string, string> = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r" };
+const ESCAPES: Record<string, string> = {
+  a: "\x07",
+  b: "\b",
+  t: "\t",
+  n: "\n",
+  v: "\v",
+  f: "\f",
+  r: "\r",
+};
 
 export const pathOfHeader = (header: string): string => {
   const pair = header.slice("diff --git ".length);
   const first = pair.slice(0, (pair.length - 1) / 2);
   if (first[0] !== '"') return first.slice(2);
-  return first.slice(3, -1).replace(
-    /\\([0-7]{3}|.)/g,
-    (_, code: string) => code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : ESCAPES[code] ?? code,
-  );
+  return first
+    .slice(3, -1)
+    .replace(/\\([0-7]{3}|.)/g, (_, code: string) =>
+      code.length === 3
+        ? String.fromCharCode(parseInt(code, 8))
+        : (ESCAPES[code] ?? code),
+    );
 };
 
 export const changedIn = (diff: string): Map<string, Changed> => {
@@ -66,7 +80,9 @@ export const changedIn = (diff: string): Map<string, Changed> => {
 };
 
 const innermost = (functions: Match[], from: number, to: number): Lines[] => {
-  const containing = functions.filter(({ line, end_line }) => line <= from && end_line >= to);
+  const containing = functions.filter(
+    ({ line, end_line }) => line <= from && end_line >= to,
+  );
   return containing.filter((fn, i) => {
     const next = containing[i + 1];
     return !next || fn.byteOffset!.end <= next.byteOffset!.start;
@@ -77,45 +93,86 @@ const mergeRanges = (ranges: Lines[]): Lines[] => {
   const merged: Lines[] = [];
   for (const { line, end_line } of ranges.sort((a, b) => a.line - b.line)) {
     const last = merged.at(-1);
-    if (last && line <= last.end_line + 1) last.end_line = Math.max(last.end_line, end_line);
+    if (last && line <= last.end_line + 1)
+      last.end_line = Math.max(last.end_line, end_line);
     else merged.push({ line, end_line });
   }
   return merged;
 };
 
 export const diffOf = (repo: string, base: string, tree: string) => {
-  const args = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, tree];
-  const diff = spawnSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: DIFF_BUFFER });
-  if (diff.error) return { failed: `Cannot read git diff from ${base} to ${tree}: ${diff.error.message}` };
-  if (diff.status !== 0) return { failed: `git diff from ${base} to ${tree} did not exit with 0: ${outputOf(diff)}` };
+  const args = [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--text",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "-U0",
+    base,
+    tree,
+  ];
+  const diff = spawnSync("git", args, {
+    cwd: repo,
+    encoding: "utf8",
+    maxBuffer: DIFF_BUFFER,
+  });
+  if (diff.error)
+    return {
+      failed: `Cannot read git diff from ${base} to ${tree}: ${diff.error.message}`,
+    };
+  if (diff.status !== 0)
+    return {
+      failed: `git diff from ${base} to ${tree} did not exit with 0: ${outputOf(diff)}`,
+    };
   return diff.stdout;
 };
 
-export const scopeOf = async (repo: string, base: string, tree: string, scan = scanTree): Promise<Found> => {
+export const scopeOf = async (
+  repo: string,
+  base: string,
+  tree: string,
+  scan = scanTree,
+): Promise<Found> => {
   const diff = diffOf(repo, base, tree);
   if (typeof diff !== "string") return diff;
   const changed = changedIn(diff);
-  const sources = [...changed.keys()].filter(path => FUNCTION_SOURCE.test(path));
-  const scanned = sources.length === 0 ? null : await scan(repo, tree, FUNCTION_RULE, sources);
+  const sources = [...changed.keys()].filter((path) =>
+    FUNCTION_SOURCE.test(path),
+  );
+  const scanned =
+    sources.length === 0
+      ? null
+      : await scan(repo, tree, FUNCTION_RULE, sources);
   if (scanned?.verdict === "unrunnable") {
-    return { failed: `ast-grep scan of the functions in ${tree} could not run (${scanned.reason}): ${scanned.output}` };
+    return {
+      failed: `ast-grep scan of the functions in ${tree} could not run (${scanned.reason}): ${scanned.output}`,
+    };
   }
   const functions = Map.groupBy(scanned?.matches ?? [], (match) => match.file);
   const scope: Scope = new Map();
   for (const [path, { lines, gaps }] of changed) {
     const own = functions.get(path) ?? [];
     own.sort((a, b) => a.byteOffset!.start - b.byteOffset!.start);
-    scope.set(path, mergeRanges([
-      ...lines.map((line) => ({ line, end_line: line })),
-      ...lines.flatMap((line) => innermost(own, line, line)),
-      ...gaps.flatMap((gap) => innermost(own, gap, gap + 1)),
-    ]));
+    scope.set(
+      path,
+      mergeRanges([
+        ...lines.map((line) => ({ line, end_line: line })),
+        ...lines.flatMap((line) => innermost(own, line, line)),
+        ...gaps.flatMap((gap) => innermost(own, gap, gap + 1)),
+      ]),
+    );
   }
   return { scope };
 };
 
 function intersectsMergedRanges(ranges: Lines[], match: Match) {
-  let low = 0, high = ranges.length;
+  let low = 0,
+    high = ranges.length;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
     if (ranges[mid].end_line < match.line) low = mid + 1;

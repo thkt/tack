@@ -5,7 +5,12 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { exactRoot, workspaceOf, workspacePaths, sourceOf } from "../scripts/workspace.ts";
+import {
+  exactRoot,
+  workspaceOf,
+  workspacePaths,
+  sourceOf,
+} from "../scripts/workspace.ts";
 
 test("independent targets keep same issue separate and reject inherited Git roots", () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "workspace-"));
@@ -43,14 +48,33 @@ test("legacy and sibling worktrees retain their own clone and refuse competing c
       const repo = join(root, name);
       mkdirSync(repo);
       run(repo, "init", "-q");
-      run(repo, "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "--allow-empty", "-qm", "initial");
+      run(
+        repo,
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@localhost",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "initial",
+      );
       const [fresh, legacy] = workspacePaths(repo, 42);
       run(repo, "worktree", "add", "-qb", "legacy-42", legacy);
       assert.equal(workspaceOf(repo, 42), legacy);
-      const before = spawnSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" }).stdout;
+      const before = spawnSync("git", ["status", "--porcelain"], {
+        cwd: repo,
+        encoding: "utf8",
+      }).stdout;
       run(repo, "worktree", "add", "-qb", "new-42", fresh);
       assert.equal(workspaceOf(repo, 42), null);
-      assert.equal(spawnSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" }).stdout, before);
+      assert.equal(
+        spawnSync("git", ["status", "--porcelain"], {
+          cwd: repo,
+          encoding: "utf8",
+        }).stdout,
+        before,
+      );
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

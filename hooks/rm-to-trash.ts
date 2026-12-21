@@ -8,16 +8,21 @@ const FIND_DELETE_TAIL = String.raw`(?:\S*/)?find(?=[ \t])[^;&|\n]*[ \t]-delete(
 const DELETE_VERB = new RegExp(COMMAND_HEAD + DELETE_VERB_TAIL);
 const FIND_DELETE = new RegExp(COMMAND_HEAD + FIND_DELETE_TAIL);
 const SHELL_SCRIPT = String.raw`(?:/[^\s;&|()]*/|/)?(?:bash|sh|zsh)(?:\s+(?:--norc|--noprofile|--login|--posix|-[a-bd-zA-Z]+))*\s+-[A-Za-z]*c[A-Za-z]*\s+''`;
-const SHELL_TOKEN = /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(^|[ \t;&|(<>\n])(?:\\\n)*#[^\n]*|\\[\s\S]/g;
+const SHELL_TOKEN =
+  /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(^|[ \t;&|(<>\n])(?:\\\n)*#[^\n]*|\\[\s\S]/g;
 const NESTED_SCRIPT = new RegExp(
   COMMAND_HEAD +
     String.raw`(?:${SHELL_SCRIPT}|eval\s+(?:--\s+)?(?:(?<find>${FIND_DELETE_TAIL})|(?<verb>${DELETE_VERB_TAIL})|''))`,
   "g",
 );
-const FIND_DELETE_REASON = "rm-to-trash: find -delete はファイルを消す。`find ... -exec trash {} +` に置き換える。";
+const FIND_DELETE_REASON =
+  "rm-to-trash: find -delete はファイルを消す。`find ... -exec trash {} +` に置き換える。";
 const TRASH_REASON = "rm-to-trash: 削除は `trash <path>` でゴミ箱へ移す。";
 
-function unquote(text: string): { unquoted: string; quotedAt: Map<number, string> } {
+function unquote(text: string): {
+  unquoted: string;
+  quotedAt: Map<number, string>;
+} {
   const quotedAt = new Map<number, string>();
   let unquoted = "";
   let last = 0;
@@ -37,7 +42,11 @@ function unquote(text: string): { unquoted: string; quotedAt: Map<number, string
 }
 
 function deleteReason(unquoted: string): string | null {
-  return FIND_DELETE.test(unquoted) ? FIND_DELETE_REASON : DELETE_VERB.test(unquoted) ? TRASH_REASON : null;
+  return FIND_DELETE.test(unquoted)
+    ? FIND_DELETE_REASON
+    : DELETE_VERB.test(unquoted)
+      ? TRASH_REASON
+      : null;
 }
 
 export function denyReason(command: string): string | null {
@@ -55,11 +64,17 @@ export function denyReason(command: string): string | null {
 }
 
 if (import.meta.main) {
-  const payload = JSON.parse(readFileSync(0, "utf8")) as { tool_input?: { command?: unknown } };
+  const payload = JSON.parse(readFileSync(0, "utf8")) as {
+    tool_input?: { command?: unknown };
+  };
   const command = payload.tool_input?.command;
   const reason = typeof command === "string" && denyReason(command);
   if (reason) {
-    const hookSpecificOutput = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason };
+    const hookSpecificOutput = {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: reason,
+    };
     process.stdout.write(JSON.stringify({ hookSpecificOutput }));
   }
 }

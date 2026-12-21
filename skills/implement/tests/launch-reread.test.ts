@@ -36,7 +36,13 @@ import {
 useLaunchFixture();
 
 const assertRereadPrompt = (stdin: string, base: string): void => {
-  assertIncludesAll(stdin, ["changed after you last read it", "#42", "owner/repo", `git diff ${base}`, "Do not commit. After your turn ends, launch.ts runs"]);
+  assertIncludesAll(stdin, [
+    "changed after you last read it",
+    "#42",
+    "owner/repo",
+    `git diff ${base}`,
+    "Do not commit. After your turn ends, launch.ts runs",
+  ]);
   assertIssueInPrompt(stdin, CHANGED_BODY);
 };
 
@@ -46,7 +52,10 @@ test("reread after agree resumes the implement session without a fork in the wor
   const result = reread(f);
   assert.equal(result.status, 0, result.stderr);
   assertResumedSession(f, "reread");
-  assertRereadPrompt(readFileSync(join(f.logs, "reread-stdin"), "utf8"), baseOf(f));
+  assertRereadPrompt(
+    readFileSync(join(f.logs, "reread-stdin"), "utf8"),
+    baseOf(f),
+  );
 });
 
 test("reread gives claude the base commit that launch.json records, not HEAD or origin's main", () => {
@@ -64,10 +73,18 @@ test("reread appends round 1 to rereads and reports it, with changed true when t
   ];
   for (const [label, body, changed] of cases) {
     const f = agreedAfterChange();
-    const before = launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> };
+    const before = launchRecord(worktreeOf(f)) as {
+      implement: Record<string, unknown>;
+    };
     fakeRereader(f, body);
     const out = assertSucceeded(reread(f, { model: "sonnet" }));
-    assert.equal(flagValue(readFileSync(join(f.logs, "reread-args"), "utf8").split("\n"), "--model"), "sonnet");
+    assert.equal(
+      flagValue(
+        readFileSync(join(f.logs, "reread-args"), "utf8").split("\n"),
+        "--model",
+      ),
+      "sonnet",
+    );
     assert.deepEqual(
       out,
       {
@@ -85,12 +102,24 @@ test("reread appends round 1 to rereads and reports it, with changed true when t
       label,
     );
     assert.equal(out.tree === before.implement.tree, !changed, label);
-    const { rereads, ...rest } = launchRecord(worktreeOf(f)) as { rereads: Record<string, unknown>[] };
+    const { rereads, ...rest } = launchRecord(worktreeOf(f)) as {
+      rereads: Record<string, unknown>[];
+    };
     assert.deepEqual(rest, before, label);
     assert.ok(!Number.isNaN(Date.parse(String(rereads[0]?.at))), label);
     assert.deepEqual(
       rereads,
-      [{ round: 1, session_id: "s-1", tree: out.tree, changed, issue_digest: AGREED_DIGEST, reply: "reread", at: rereads[0].at }],
+      [
+        {
+          round: 1,
+          session_id: "s-1",
+          tree: out.tree,
+          changed,
+          issue_digest: AGREED_DIGEST,
+          reply: "reread",
+          at: rereads[0].at,
+        },
+      ],
       label,
     );
   }
@@ -118,7 +147,10 @@ test("reread stops with requirements-changed and starts no claude when the Issue
   fakeGh(f, { ...CHANGED_BODY, body: "changed once more" });
   fakeRereader(f, REREAD_REPLY);
   const out = assertStopped(reread(f), "requirements-changed");
-  assert.equal(out.detail, "The title, body, or state of Issue #42 of owner/repo changed after the agreed version was recorded.");
+  assert.equal(
+    out.detail,
+    "The title, body, or state of Issue #42 of owner/repo changed after the agreed version was recorded.",
+  );
   assert.equal(callCount(f, "reread"), 0);
   assert.equal(launchFile(f), before);
 });
@@ -126,7 +158,10 @@ test("reread stops with requirements-changed and starts no claude when the Issue
 test("reread stops with not-prepared, not-implemented, issue-unreadable, child-failed, or not-done and leaves launch.json as it was", () => {
   const unprepared = fixture();
   fakeRereader(unprepared, REREAD_REPLY);
-  assertStopped(run(unprepared, { action: "reread", worktree: unprepared.repo }), "not-prepared");
+  assertStopped(
+    run(unprepared, { action: "reread", worktree: unprepared.repo }),
+    "not-prepared",
+  );
   assert.equal(callCount(unprepared, "reread"), 0);
 
   const cases: [string, () => Fixture, string][] = [
@@ -142,8 +177,16 @@ test("reread stops with not-prepared, not-implemented, issue-unreadable, child-f
     ],
     ["child-failed", agreedAfterChange, `${REREAD_REPLY}exit 3\n`],
     ["child-failed", agreedAfterChange, "echo 'not json'\n"],
-    ["child-failed", agreedAfterChange, `echo '{"type":"result","result":"reread"}'\n`],
-    ["not-done", agreedAfterChange, `git reset -q --hard HEAD^\n${REREAD_REPLY}`],
+    [
+      "child-failed",
+      agreedAfterChange,
+      `echo '{"type":"result","result":"reread"}'\n`,
+    ],
+    [
+      "not-done",
+      agreedAfterChange,
+      `git reset -q --hard HEAD^\n${REREAD_REPLY}`,
+    ],
   ];
   for (const [reason, arrange, body] of cases) {
     const f = arrange();

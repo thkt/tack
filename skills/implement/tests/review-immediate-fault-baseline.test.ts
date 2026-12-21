@@ -4,11 +4,26 @@ import { answer } from "./_panel.ts";
 import { finding, missing, optional, failed } from "./_evidence.ts";
 import { project, sealPanel } from "../scripts/decisions.ts";
 import { recordProblem } from "../scripts/rounds.ts";
-import { tokenFor, type Stage, type Report, type Vote } from "../scripts/evidence.ts";
+import {
+  tokenFor,
+  type Stage,
+  type Report,
+  type Vote,
+} from "../scripts/evidence.ts";
 test("an immediate fault needs a passing normal control to demonstrate detection", () => {
-  const c = { key: "1-self-1", origin: "new" as const, side: "self" as const, finding, check: missing.self.treatments[0] };
+  const c = {
+    key: "1-self-1",
+    origin: "new" as const,
+    side: "self" as const,
+    finding,
+    check: missing.self.treatments[0],
+  };
   const fault = { path: "queue.ts", before: "return 2", after: "return 1" };
-  const stage = (phase: Stage["phase"], item: Report, choice: Partial<Vote>) => {
+  const stage = (
+    phase: Stage["phase"],
+    item: Report,
+    choice: Partial<Vote>,
+  ) => {
     const v = answer({ ...item, token: tokenFor("d", phase, item) }, choice);
     return { phase, cases: [item], votes: { self: [v], independent: [v] } };
   };
@@ -17,7 +32,14 @@ test("an immediate fault needs a passing normal control to demonstrate detection
     lines: [finding.quote],
     scope: {},
     monitored: [],
-    stages: [stage("initial", c, { ...optional, fault }), stage("verification", { ...c, fault: { change: fault, result: failed } }, optional)],
+    stages: [
+      stage("initial", c, { ...optional, fault }),
+      stage(
+        "verification",
+        { ...c, fault: { change: fault, result: failed } },
+        optional,
+      ),
+    ],
   };
   const record = { ...missing, panel, ...project(panel, [], missing) };
   const saved = { ...record, panel_seal: sealPanel(".", {}, record) };

@@ -1,7 +1,15 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
@@ -27,7 +35,10 @@ function markdownFiles(root: string): string[] {
       .filter((path) => path.endsWith(".md"))
       .map((path) => join(dir, path));
   });
-  assert.ok(files.length > 0, `no .md files under skills/ or global/ in ${root}`);
+  assert.ok(
+    files.length > 0,
+    `no .md files under skills/ or global/ in ${root}`,
+  );
   return files.sort();
 }
 
@@ -35,7 +46,11 @@ function skillFiles(root: string): string[] {
   const dir = join(root, "skills");
   const files = existsSync(dir)
     ? readdirSync(dir, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && existsSync(join(dir, entry.name, "SKILL.md")))
+        .filter(
+          (entry) =>
+            entry.isDirectory() &&
+            existsSync(join(dir, entry.name, "SKILL.md")),
+        )
         .map((entry) => join(dir, entry.name, "SKILL.md"))
     : [];
   assert.ok(files.length > 0, `no skills/*/SKILL.md in ${root}`);
@@ -53,12 +68,16 @@ function frontmatterViolations(root: string): string[] {
       .filter((key): key is string => key !== undefined);
     const violations: string[] = [];
     if (keys.join(",") !== ALLOWED_FRONTMATTER_KEYS.join(",")) {
-      violations.push(`${where}: frontmatter keys are [${keys.join(", ")}], expected [name, description]`);
+      violations.push(
+        `${where}: frontmatter keys are [${keys.join(", ")}], expected [name, description]`,
+      );
     }
     const name = /^name:\s*(.*)$/m.exec(match[1] ?? "")?.[1]?.trim();
     const directory = relative(join(root, "skills"), dirname(file));
     if (name !== directory) {
-      violations.push(`${where}: name "${name}" differs from directory "${directory}"`);
+      violations.push(
+        `${where}: name "${name}" differs from directory "${directory}"`,
+      );
     }
     return violations;
   });
@@ -76,9 +95,19 @@ function hostSpecificTermViolations(root: string): string[] {
 function brokenLinkViolations(root: string): string[] {
   return markdownFiles(root).flatMap((file) => {
     const text = readFileSync(file, "utf8");
-    return Array.from(text.matchAll(/\]\(([^)\s]+)\)/g), (match) => match[1] ?? "")
-      .filter((target) => !/^(https?:\/\/|#)/.test(target) && !existsSync(join(dirname(file), target.split("#", 1)[0] ?? "")))
-      .map((target) => `${relative(root, file)}: link target ${target} does not exist`);
+    return Array.from(
+      text.matchAll(/\]\(([^)\s]+)\)/g),
+      (match) => match[1] ?? "",
+    )
+      .filter(
+        (target) =>
+          !/^(https?:\/\/|#)/.test(target) &&
+          !existsSync(join(dirname(file), target.split("#", 1)[0] ?? "")),
+      )
+      .map(
+        (target) =>
+          `${relative(root, file)}: link target ${target} does not exist`,
+      );
   });
 }
 
@@ -96,7 +125,10 @@ function lineLimitViolations(root: string): string[] {
 
 function boldViolations(root: string): string[] {
   const readme = join(root, "README.md");
-  return [...markdownFiles(root), ...(existsSync(readme) ? [readme] : [])].flatMap((file) => {
+  return [
+    ...markdownFiles(root),
+    ...(existsSync(readme) ? [readme] : []),
+  ].flatMap((file) => {
     let close: RegExp | null = null;
     return readFileSync(file, "utf8")
       .split(/\r\n?|\n/)
@@ -107,12 +139,17 @@ function boldViolations(root: string): string[] {
         }
         close = closingFenceOf(raw);
         if (close) return [];
-        return /\*\*[^*]+\*\*/.test(raw.replace(/`[^`]*`/g, "")) ? [`${relative(root, file)}:${index + 1}: contains bold`] : [];
+        return /\*\*[^*]+\*\*/.test(raw.replace(/`[^`]*`/g, ""))
+          ? [`${relative(root, file)}:${index + 1}: contains bold`]
+          : [];
       });
   });
 }
 
-function withTempRepo(files: Record<string, string>, run: (root: string) => void): void {
+function withTempRepo(
+  files: Record<string, string>,
+  run: (root: string) => void,
+): void {
   const root = mkdtempSync(join(tmpdir(), "skill-conventions-"));
   try {
     for (const [path, content] of Object.entries(files)) {
@@ -125,7 +162,8 @@ function withTempRepo(files: Record<string, string>, run: (root: string) => void
   }
 }
 
-const CLEAN_SKILL = "---\nname: sample\ndescription: A sample skill.\n---\n\n# sample\n";
+const CLEAN_SKILL =
+  "---\nname: sample\ndescription: A sample skill.\n---\n\n# sample\n";
 
 test("every SKILL.md frontmatter holds only name and description, and name equals its directory", () => {
   assert.deepEqual(frontmatterViolations(REPO_ROOT), []);
@@ -147,7 +185,10 @@ test("frontmatter check accepts a skill with only name and description matching 
 
 test("frontmatter check reports an extra key", () => {
   withTempRepo(
-    { "skills/sample/SKILL.md": "---\nname: sample\ndescription: A sample skill.\nallowed-tools: Read\n---\n" },
+    {
+      "skills/sample/SKILL.md":
+        "---\nname: sample\ndescription: A sample skill.\nallowed-tools: Read\n---\n",
+    },
     (root) => {
       assert.equal(frontmatterViolations(root).length, 1);
     },
@@ -155,14 +196,20 @@ test("frontmatter check reports an extra key", () => {
 });
 
 test("frontmatter check reports a missing description", () => {
-  withTempRepo({ "skills/sample/SKILL.md": "---\nname: sample\n---\n" }, (root) => {
-    assert.equal(frontmatterViolations(root).length, 1);
-  });
+  withTempRepo(
+    { "skills/sample/SKILL.md": "---\nname: sample\n---\n" },
+    (root) => {
+      assert.equal(frontmatterViolations(root).length, 1);
+    },
+  );
 });
 
 test("frontmatter check reports a name that differs from the directory", () => {
   withTempRepo(
-    { "skills/sample/SKILL.md": "---\nname: other\ndescription: A sample skill.\n---\n" },
+    {
+      "skills/sample/SKILL.md":
+        "---\nname: other\ndescription: A sample skill.\n---\n",
+    },
     (root) => {
       assert.equal(frontmatterViolations(root).length, 1);
     },
@@ -177,7 +224,10 @@ test("frontmatter check reports a SKILL.md without frontmatter", () => {
 
 test("frontmatter check fails when no SKILL.md exists", () => {
   withTempRepo({ "global/a.md": "# a\n" }, (root) => {
-    assert.throws(() => frontmatterViolations(root), /no skills\/\*\/SKILL\.md/);
+    assert.throws(
+      () => frontmatterViolations(root),
+      /no skills\/\*\/SKILL\.md/,
+    );
   });
 });
 
@@ -192,16 +242,25 @@ test("term check reports each host-specific term in skills and global", () => {
   for (const [index, body] of documents.entries()) {
     for (const path of ["skills/sample/references/a.md", "global/AGENTS.md"]) {
       withTempRepo({ [path]: `# a\n\n${body}\n` }, (root) => {
-        assert.equal(hostSpecificTermViolations(root).length, 1, `document ${index} at ${path}`);
+        assert.equal(
+          hostSpecificTermViolations(root).length,
+          1,
+          `document ${index} at ${path}`,
+        );
       });
     }
   }
 });
 
 test("term check accepts a document without host-specific terms", () => {
-  withTempRepo({ "skills/sample/SKILL.md": `${CLEAN_SKILL}\nAsk the user what to build.\n` }, (root) => {
-    assert.deepEqual(hostSpecificTermViolations(root), []);
-  });
+  withTempRepo(
+    {
+      "skills/sample/SKILL.md": `${CLEAN_SKILL}\nAsk the user what to build.\n`,
+    },
+    (root) => {
+      assert.deepEqual(hostSpecificTermViolations(root), []);
+    },
+  );
 });
 
 test("term check fails when no markdown file exists", () => {
@@ -215,7 +274,8 @@ test("every skill document is within 100 lines, not counting frontmatter", () =>
 });
 
 test("line check reports a SKILL.md body and a reference of 101 lines, and accepts 100 lines after the frontmatter", () => {
-  const lines = (count: number) => Array.from({ length: count }, (_, index) => `line ${index + 1}`).join("\n");
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, index) => `line ${index + 1}`).join("\n");
   withTempRepo(
     {
       "skills/long/SKILL.md": `---\nname: long\ndescription: A sample skill.\n---\n\n${lines(101)}\n`,
@@ -296,9 +356,14 @@ test("bold check skips fenced blocks and inline code, and accepts a lone asteris
 });
 
 test("only the matching fence ends a Markdown example", () => {
-  withTempRepo({ "global/AGENTS.md": "~~~~md\n~~~\n**example**\n~~~~\n**outside**\n" }, root => {
-    assert.deepEqual(boldViolations(root), ["global/AGENTS.md:5: contains bold"]);
-  });
+  withTempRepo(
+    { "global/AGENTS.md": "~~~~md\n~~~\n**example**\n~~~~\n**outside**\n" },
+    (root) => {
+      assert.deepEqual(boldViolations(root), [
+        "global/AGENTS.md:5: contains bold",
+      ]);
+    },
+  );
 });
 
 test("code comments in skills and hooks are lint or type directives", () => {
@@ -310,12 +375,20 @@ test("code comments in skills and hooks are lint or type directives", () => {
       message: "Keep only lint and type directives in code comments.",
       rule: {
         kind: "comment",
-        not: { regex: String.raw`^//(/\s*<reference\s+[^>]+/>$|\s*(@ts-(expect-error|ignore|check|nocheck)|oxlint-(disable(-next-line|-line)?|enable))\b)` },
+        not: {
+          regex: String.raw`^//(/\s*<reference\s+[^>]+/>$|\s*(@ts-(expect-error|ignore|check|nocheck)|oxlint-(disable(-next-line|-line)?|enable))\b)`,
+        },
       },
     };
-    const result = spawnSync(join(REPO_ROOT, "node_modules/.bin/ast-grep"), [
-      "scan", "--inline-rules", JSON.stringify(rule), "skills", "hooks",
-    ], { cwd: REPO_ROOT, encoding: "utf8" });
-    assert.equal(result.status, 0, result.error?.message || result.stdout + result.stderr);
+    const result = spawnSync(
+      join(REPO_ROOT, "node_modules/.bin/ast-grep"),
+      ["scan", "--inline-rules", JSON.stringify(rule), "skills", "hooks"],
+      { cwd: REPO_ROOT, encoding: "utf8" },
+    );
+    assert.equal(
+      result.status,
+      0,
+      result.error?.message || result.stdout + result.stderr,
+    );
   }
 });

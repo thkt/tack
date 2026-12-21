@@ -10,11 +10,30 @@ test("a specification supplied during assessment preserves the checked match sco
   const item = {
     ...finding,
     quote: "",
-    proof: { kind: "ast-grep", path: "", content: "", rule: "id: read\nlanguage: TypeScript\nrule:\n  pattern: read(null)" },
+    proof: {
+      kind: "ast-grep",
+      path: "",
+      content: "",
+      rule: "id: read\nlanguage: TypeScript\nrule:\n  pattern: read(null)",
+    },
   };
-  const check = { current: both, base: both, quote_valid: false, treatment: "in-scope" as const, in_scope: [a], out_of_scope: [b] };
-  const assess = (specification: string) => targetOf("1-self-1", "self", item, check, { priority: "required", specification });
-  const rerun = (specification: string) => recheckOf(assess(specification), { ...both, matches: [b] }, async () => ({ scope: new Map() }));
+  const check = {
+    current: both,
+    base: both,
+    quote_valid: false,
+    treatment: "in-scope" as const,
+    in_scope: [a],
+    out_of_scope: [b],
+  };
+  const assess = (specification: string) =>
+    targetOf("1-self-1", "self", item, check, {
+      priority: "required",
+      specification,
+    });
+  const rerun = (specification: string) =>
+    recheckOf(assess(specification), { ...both, matches: [b] }, async () => ({
+      scope: new Map(),
+    }));
   assert.equal((await rerun("")).state, "fixed");
   assert.equal((await rerun("Prevent wrong reads")).state, "fixed");
 });

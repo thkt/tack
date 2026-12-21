@@ -3,12 +3,23 @@ import { mkdtempSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
-const conditions = ["executable", "version", "bun-lint", "bun-check", "baseline", "cache", "feature"];
+const conditions = [
+  "executable",
+  "version",
+  "bun-lint",
+  "bun-check",
+  "baseline",
+  "cache",
+  "feature",
+];
 
 export const conditionOf = (value: unknown) =>
   typeof value === "string" && conditions.includes(value) ? value : null;
 
-export const tackCommand = (script: string) => [process.execPath, script].map(path => "'" + path.replaceAll("'", "'\\''") + "'").join(" ");
+export const tackCommand = (script: string) =>
+  [process.execPath, script]
+    .map((path) => "'" + path.replaceAll("'", "'\\''") + "'")
+    .join(" ");
 
 export const preflight = (implementation: boolean) =>
   `Before any edits or checks identify only checks required here by the agreement and repo, including underlying scripts. In the exact shell, cwd and environment used for each, run ${tackCommand(import.meta.filename)} with one of these argument lists per prerequisite:
@@ -17,14 +28,31 @@ Use version with the pinned runtime version or full revision for Bun checks (res
 If blocked, skip only dependent checks. Before submitting work return ONLY ${implementation ? 'the report with outside="preflight:CODE" and both other fields "none"' : '{"preflight":"CODE"}'} using the failed probe code (version for runtime mismatch, bun-lint or bun-check for missing native support) (feature for other missing capabilities). Never use this for test failures, gaps, missing specification evidence or questions. Preserve those in the normal response.\n`;
 
 const output = (command: string, args: string[], cwd?: string) => {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] });
+  const result = spawnSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 10000,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
   return result.status === 0 ? result.stdout.trim() : "";
 };
 
 function available(kind: string, value: string) {
   switch (kind) {
-    case "executable": return !!value && !!output("sh", ["-c", 'command -v "$1"', "probe", value]);
-    case "baseline": return !!value && !!output("git", ["rev-parse", "--verify", "--end-of-options", value + "^{commit}"]);
+    case "executable":
+      return (
+        !!value && !!output("sh", ["-c", 'command -v "$1"', "probe", value])
+      );
+    case "baseline":
+      return (
+        !!value &&
+        !!output("git", [
+          "rev-parse",
+          "--verify",
+          "--end-of-options",
+          value + "^{commit}",
+        ])
+      );
     case "cache":
       if (!value) return false;
       try {
@@ -35,15 +63,23 @@ function available(kind: string, value: string) {
       }
     case "version": {
       const revision = output("bun", ["--revision"]);
-      return !!value && (revision === value || revision.split("+")[0] === value);
+      return (
+        !!value && (revision === value || revision.split("+")[0] === value)
+      );
     }
     case "bun-lint":
     case "bun-check": {
       const command = kind.slice(4);
       const binary = output("bun", ["-e", "console.log(process.execPath)"]);
-      return binary.startsWith("/") && stripVTControlCharacters(output(binary, [command, "--no-script", "--help"], "/")).startsWith("Usage: bun " + command + " ");
+      return (
+        binary.startsWith("/") &&
+        stripVTControlCharacters(
+          output(binary, [command, "--no-script", "--help"], "/"),
+        ).startsWith("Usage: bun " + command + " ")
+      );
     }
-    default: return false;
+    default:
+      return false;
   }
 }
 

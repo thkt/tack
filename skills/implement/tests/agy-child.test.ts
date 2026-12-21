@@ -1,16 +1,41 @@
 /// <reference types="node" />
-import { callsFor, type ChildOverrides, checkSessionId, childRun, checkSessionCleanup, checkSessionStop, withProvider } from "./_session-fixture.ts";
+import {
+  callsFor,
+  type ChildOverrides,
+  checkSessionId,
+  childRun,
+  checkSessionCleanup,
+  checkSessionStop,
+  withProvider,
+} from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ChildOutcome } from "../scripts/claude-child.ts";
-import { agyArgv, agyConversationLost, agyReplyOf, runAgyOnce } from "../scripts/agy-child.ts";
+import {
+  agyArgv,
+  agyConversationLost,
+  agyReplyOf,
+  runAgyOnce,
+} from "../scripts/agy-child.ts";
 
 checkSessionCleanup();
 
-const SCHEMA = { type: "object", additionalProperties: false, required: ["findings"], properties: { findings: { type: "array" } } };
+const SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["findings"],
+  properties: { findings: { type: "array" } },
+};
 const invoke = callsFor("agy");
 
-const COMMON = ["--input-format", "stream-json", "--output-format", "stream-json", "--sandbox", "--disable-slash-commands"];
+const COMMON = [
+  "--input-format",
+  "stream-json",
+  "--output-format",
+  "stream-json",
+  "--sandbox",
+  "--disable-slash-commands",
+];
 
 const DENIED = ["read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"];
 
@@ -30,112 +55,224 @@ const REVIEWING_SETTINGS = {
   permissions: { allow: ["read_file(*)"], deny: ["write_file(*)", ...DENIED] },
 };
 
-const settingsArgs = (settings: Record<string, unknown>) => ["--settings", JSON.stringify(settings)];
+const settingsArgs = (settings: Record<string, unknown>) => [
+  "--settings",
+  JSON.stringify(settings),
+];
 
 function callOf(extra: ChildOverrides) {
   const given = agyArgv(childRun({ ...extra, model: "gemini-3-pro" }));
   assert.equal(given[given.indexOf("--model") + 1], "gemini-3-pro");
   assert.ok(!given.includes("--effort"));
-  const both = agyArgv(childRun({ ...extra, model: "gemini-3-pro", effort: "high" }));
+  const both = agyArgv(
+    childRun({ ...extra, model: "gemini-3-pro", effort: "high" }),
+  );
   const at = both.indexOf("--model");
-  assert.deepEqual(both.slice(at, at + 4), ["--model", "gemini-3-pro", "--effort", "high"]);
+  assert.deepEqual(both.slice(at, at + 4), [
+    "--model",
+    "gemini-3-pro",
+    "--effort",
+    "high",
+  ]);
   assert.equal(both[both.length - 2], "--settings");
-  for (const flag of ["--sandbox", "--disable-slash-commands"]) assert.ok(both.includes(flag), flag);
+  for (const flag of ["--sandbox", "--disable-slash-commands"])
+    assert.ok(both.includes(flag), flag);
   return invoke(extra);
 }
 
 test("report schemas preserve implementation access on initial and resumed turns", async () => {
   for (const resume of [undefined, "worker"]) {
     const call = await invoke({ schema: SCHEMA, writeReport: true, resume });
-    assert.equal(call.argv[call.argv.indexOf("--json-schema") + 1], JSON.stringify(SCHEMA));
+    assert.equal(
+      call.argv[call.argv.indexOf("--json-schema") + 1],
+      JSON.stringify(SCHEMA),
+    );
     assert.deepEqual(call.argv.slice(-2), settingsArgs(IMPLEMENTING_SETTINGS));
   }
 });
 
 test("a new implementing session runs agy with the common flags and the implementing settings, in cwd, with the prompt as one NDJSON user event on stdin", async () => {
   const call = await callOf({});
-  assert.deepEqual(call.argv, [...COMMON, ...settingsArgs(IMPLEMENTING_SETTINGS)]);
-  assert.equal(call.stdin, `${JSON.stringify({ event: "user", message: { content: "the prompt" } })}\n`);
+  assert.deepEqual(call.argv, [
+    ...COMMON,
+    ...settingsArgs(IMPLEMENTING_SETTINGS),
+  ]);
+  assert.equal(
+    call.stdin,
+    `${JSON.stringify({ event: "user", message: { content: "the prompt" } })}\n`,
+  );
   assert.equal(call.cwd, call.dir);
 });
 
 test("agy adds only the assigned evaluation directory to its read-only workspace", async () => {
-  const call = await invoke({ schema: SCHEMA, evidenceDir: "/evidence for self" });
-  assert.deepEqual(call.argv, [...COMMON, "--add-dir", "/evidence for self", "--json-schema", JSON.stringify(SCHEMA), ...settingsArgs(REVIEWING_SETTINGS)]);
+  const call = await invoke({
+    schema: SCHEMA,
+    evidenceDir: "/evidence for self",
+  });
+  assert.deepEqual(call.argv, [
+    ...COMMON,
+    "--add-dir",
+    "/evidence for self",
+    "--json-schema",
+    JSON.stringify(SCHEMA),
+    ...settingsArgs(REVIEWING_SETTINGS),
+  ]);
 });
 
 test("a resumed implementing session adds --conversation <id> after the common flags and keeps the implementing settings", async () => {
   const call = await callOf({ resume: "c-impl" });
-  assert.deepEqual(call.argv, [...COMMON, "--conversation", "c-impl", ...settingsArgs(IMPLEMENTING_SETTINGS)]);
+  assert.deepEqual(call.argv, [
+    ...COMMON,
+    "--conversation",
+    "c-impl",
+    ...settingsArgs(IMPLEMENTING_SETTINGS),
+  ]);
 });
 
 test("the self review resumes the implementing conversation with --conversation <id>, passes the schema inline, and uses the reviewing settings", async () => {
   const call = await callOf({ resume: "c-impl", fork: true, schema: SCHEMA });
-  assert.deepEqual(call.argv, [...COMMON, "--conversation", "c-impl", "--json-schema", JSON.stringify(SCHEMA), ...settingsArgs(REVIEWING_SETTINGS)]);
+  assert.deepEqual(call.argv, [
+    ...COMMON,
+    "--conversation",
+    "c-impl",
+    "--json-schema",
+    JSON.stringify(SCHEMA),
+    ...settingsArgs(REVIEWING_SETTINGS),
+  ]);
 });
 
 test("the independent review starts a new conversation with --json-schema and the reviewing settings", async () => {
   const call = await callOf({ schema: SCHEMA });
-  assert.deepEqual(call.argv, [...COMMON, "--json-schema", JSON.stringify(SCHEMA), ...settingsArgs(REVIEWING_SETTINGS)]);
+  assert.deepEqual(call.argv, [
+    ...COMMON,
+    "--json-schema",
+    JSON.stringify(SCHEMA),
+    ...settingsArgs(REVIEWING_SETTINGS),
+  ]);
 });
 
 test("asking a review again resumes its conversation with --conversation <id> and --json-schema", async () => {
   const call = await callOf({ resume: "c-review", schema: SCHEMA });
-  assert.deepEqual(call.argv, [...COMMON, "--conversation", "c-review", "--json-schema", JSON.stringify(SCHEMA), ...settingsArgs(REVIEWING_SETTINGS)]);
+  assert.deepEqual(call.argv, [
+    ...COMMON,
+    "--conversation",
+    "c-review",
+    "--json-schema",
+    JSON.stringify(SCHEMA),
+    ...settingsArgs(REVIEWING_SETTINGS),
+  ]);
 });
 
 test("runAgyOnce calls onSession once with the conversation_id of the first init event while the child is still running", () =>
-  checkSessionId("agy", [{ event: "init", conversation_id: "" }, { event: "init", conversation_id: "c-9" }],
-    { event: "init", conversation_id: "c-other" }, "c-9"));
+  checkSessionId(
+    "agy",
+    [
+      { event: "init", conversation_id: "" },
+      { event: "init", conversation_id: "c-9" },
+    ],
+    { event: "init", conversation_id: "c-other" },
+    "c-9",
+  ));
 
-test("when onSession throws, runAgyOnce ends agy and returns a sessionError naming the conversation id", { timeout: 20_000 }, async () => {
-  await withProvider("agy",
-    `fs.readFileSync(0, "utf8");
+test(
+  "when onSession throws, runAgyOnce ends agy and returns a sessionError naming the conversation id",
+  { timeout: 20_000 },
+  async () => {
+    await withProvider(
+      "agy",
+      `fs.readFileSync(0, "utf8");
 process.stdout.write(JSON.stringify({ event: "init", conversation_id: "c-lost" }) + "\\n");
 setTimeout(() => {}, 30000);
 `,
-    async (dir) => {
-      const outcome = await runAgyOnce({
-        prompt: "p", model: undefined, effort: undefined, schema: undefined, cwd: dir, timeoutMs: 60_000,
-        onSession: () => {
-          throw new Error("disk full");
-        },
-      });
-      assert.equal(outcome.timedOut, false);
-      assert.equal(outcome.code, null);
-      assert.match(String(outcome.sessionError), /could not write the conversation id c-lost to launch\.json: disk full/);
-    },
-  );
+      async (dir) => {
+        const outcome = await runAgyOnce({
+          prompt: "p",
+          model: undefined,
+          effort: undefined,
+          schema: undefined,
+          cwd: dir,
+          timeoutMs: 60_000,
+          onSession: () => {
+            throw new Error("disk full");
+          },
+        });
+        assert.equal(outcome.timedOut, false);
+        assert.equal(outcome.code, null);
+        assert.match(
+          String(outcome.sessionError),
+          /could not write the conversation id c-lost to launch\.json: disk full/,
+        );
+      },
+    );
+  },
+);
+
+test(
+  "an agy timeout ends its detached grandchild",
+  { timeout: 20_000 },
+  (context) => checkSessionStop(context, "agy", "timeout"),
+);
+
+test(
+  "endAll ends a running agy and its detached grandchild",
+  { timeout: 20_000 },
+  (context) => checkSessionStop(context, "agy", "endAll"),
+);
+
+const ndjson = (events: unknown[]): string =>
+  events.map((event) => JSON.stringify(event)).join("\n");
+
+const RAW_USAGE = {
+  input_tokens: 30,
+  output_tokens: 12,
+  thinking_tokens: 5,
+  cache_read_tokens: 8,
+  total_tokens: 42,
+};
+
+const resultEvent = (result: Record<string, unknown>) => ({
+  event: "result",
+  result,
 });
-
-test("an agy timeout ends its detached grandchild", { timeout: 20_000 }, (context) => checkSessionStop(context, "agy", "timeout"));
-
-test("endAll ends a running agy and its detached grandchild", { timeout: 20_000 }, (context) => checkSessionStop(context, "agy", "endAll"));
-
-const ndjson = (events: unknown[]): string => events.map((event) => JSON.stringify(event)).join("\n");
-
-const RAW_USAGE = { input_tokens: 30, output_tokens: 12, thinking_tokens: 5, cache_read_tokens: 8, total_tokens: 42 };
-
-const resultEvent = (result: Record<string, unknown>) => ({ event: "result", result });
 
 test("agyReplyOf reads the conversation_id, response, and usage of a SUCCESS result, mapping cache_read_tokens to cached_input_tokens", () => {
   const reply = agyReplyOf(
-    ndjson([{ event: "init", conversation_id: "c-1" }, resultEvent({ status: "SUCCESS", conversation_id: "c-1", response: "done", usage: RAW_USAGE })]),
+    ndjson([
+      { event: "init", conversation_id: "c-1" },
+      resultEvent({
+        status: "SUCCESS",
+        conversation_id: "c-1",
+        response: "done",
+        usage: RAW_USAGE,
+      }),
+    ]),
     false,
   );
-  assert.deepEqual(reply, { session_id: "c-1", result: "done", structured_output: null, usage: { input_tokens: 30, cached_input_tokens: 8, output_tokens: 12 } });
+  assert.deepEqual(reply, {
+    session_id: "c-1",
+    result: "done",
+    structured_output: null,
+    usage: { input_tokens: 30, cached_input_tokens: 8, output_tokens: 12 },
+  });
 });
 
 test("agyReplyOf takes the session_id from the first init event when the result has no conversation_id", () => {
   const reply = agyReplyOf(
-    ndjson([{ event: "init", conversation_id: "c-first" }, { event: "init", conversation_id: "c-second" }, resultEvent({ status: "SUCCESS", response: "ok" })]),
+    ndjson([
+      { event: "init", conversation_id: "c-first" },
+      { event: "init", conversation_id: "c-second" },
+      resultEvent({ status: "SUCCESS", response: "ok" }),
+    ]),
     false,
   ) as Record<string, unknown>;
   assert.equal(reply.session_id, "c-first");
 });
 
 test("agyReplyOf returns an error naming agy when neither the result nor an init event has a conversation_id", () => {
-  const reply = agyReplyOf(ndjson([resultEvent({ status: "SUCCESS", response: "ok" })]), false);
+  const reply = agyReplyOf(
+    ndjson([resultEvent({ status: "SUCCESS", response: "ok" })]),
+    false,
+  );
   assert(typeof reply === "string");
   assert.match(reply, /agy/);
 });
@@ -145,28 +282,54 @@ test("agyReplyOf reads the last result event when agy prints more than one", () 
     ndjson([
       { event: "init", conversation_id: "c-1" },
       resultEvent({ status: "ERROR", error: "first" }),
-      resultEvent({ status: "SUCCESS", response: "second", usage: { input_tokens: 2, output_tokens: 1 } }),
+      resultEvent({
+        status: "SUCCESS",
+        response: "second",
+        usage: { input_tokens: 2, output_tokens: 1 },
+      }),
     ]),
     false,
   ) as Record<string, unknown>;
   assert.equal(reply.result, "second");
-  assert.deepEqual(reply.usage, { input_tokens: 2, cached_input_tokens: 0, output_tokens: 1 });
+  assert.deepEqual(reply.usage, {
+    input_tokens: 2,
+    cached_input_tokens: 0,
+    output_tokens: 1,
+  });
 });
 
 test("agyReplyOf returns an error with the status and error of a result whose status is not SUCCESS", () => {
-  const reply = agyReplyOf(ndjson([{ event: "init", conversation_id: "c-1" }, resultEvent({ status: "ERROR", error: "invalid model selection x" })]), false);
+  const reply = agyReplyOf(
+    ndjson([
+      { event: "init", conversation_id: "c-1" },
+      resultEvent({ status: "ERROR", error: "invalid model selection x" }),
+    ]),
+    false,
+  );
   assert(typeof reply === "string");
   assert.match(reply, /agy/);
   assert.match(reply, /ERROR/);
   assert.match(reply, /invalid model selection x/);
-  assert.equal(typeof agyReplyOf(ndjson([resultEvent({ conversation_id: "c-1", response: "no status" })]), false), "string");
+  assert.equal(
+    typeof agyReplyOf(
+      ndjson([resultEvent({ conversation_id: "c-1", response: "no status" })]),
+      false,
+    ),
+    "string",
+  );
 });
 
 test("agyReplyOf returns an error naming agy when the result event is missing or its result is not an object", () => {
   for (const stdout of [
     ndjson([{ event: "init", conversation_id: "c-1" }]),
-    ndjson([{ event: "init", conversation_id: "c-1" }, { event: "result", result: "SUCCESS" }]),
-    ndjson([{ event: "init", conversation_id: "c-1" }, { event: "result", result: [1] }]),
+    ndjson([
+      { event: "init", conversation_id: "c-1" },
+      { event: "result", result: "SUCCESS" },
+    ]),
+    ndjson([
+      { event: "init", conversation_id: "c-1" },
+      { event: "result", result: [1] },
+    ]),
     ndjson([{ event: "init", conversation_id: "c-1" }, { event: "result" }]),
     "",
   ]) {
@@ -178,18 +341,44 @@ test("agyReplyOf returns an error naming agy when the result event is missing or
 
 test("agyReplyOf counts a usage key that is missing or not a finite number as 0", () => {
   const reply = agyReplyOf(
-    ndjson([resultEvent({ status: "SUCCESS", conversation_id: "c-1", response: "", usage: { input_tokens: Number.POSITIVE_INFINITY, output_tokens: "7" } })]),
+    ndjson([
+      resultEvent({
+        status: "SUCCESS",
+        conversation_id: "c-1",
+        response: "",
+        usage: { input_tokens: Number.POSITIVE_INFINITY, output_tokens: "7" },
+      }),
+    ]),
     false,
   ) as Record<string, unknown>;
-  assert.deepEqual(reply.usage, { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 });
-  const none = agyReplyOf(ndjson([resultEvent({ status: "SUCCESS", conversation_id: "c-1" })]), false) as Record<string, unknown>;
-  assert.deepEqual(none.usage, { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 });
+  assert.deepEqual(reply.usage, {
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    output_tokens: 0,
+  });
+  const none = agyReplyOf(
+    ndjson([resultEvent({ status: "SUCCESS", conversation_id: "c-1" })]),
+    false,
+  ) as Record<string, unknown>;
+  assert.deepEqual(none.usage, {
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    output_tokens: 0,
+  });
   assert.equal(none.result, "");
 });
 
 test("without expectSchema, agyReplyOf returns a null structured_output even when the result carries one", () => {
   const reply = agyReplyOf(
-    ndjson([resultEvent({ status: "SUCCESS", conversation_id: "c-1", response: '{"findings":[]}', structured_output: { findings: [] }, json_schema: SCHEMA })]),
+    ndjson([
+      resultEvent({
+        status: "SUCCESS",
+        conversation_id: "c-1",
+        response: '{"findings":[]}',
+        structured_output: { findings: [] },
+        json_schema: SCHEMA,
+      }),
+    ]),
     false,
   ) as Record<string, unknown>;
   assert.equal(reply.structured_output, null);
@@ -198,12 +387,28 @@ test("without expectSchema, agyReplyOf returns a null structured_output even whe
 test("with expectSchema, agyReplyOf reads structured_output when the result has a json_schema, and falls back to parsing the response", () => {
   const given = { findings: [{ problem: "p" }] };
   const withSchema = agyReplyOf(
-    ndjson([resultEvent({ status: "SUCCESS", conversation_id: "c-1", response: `${JSON.stringify(given)}\n${JSON.stringify(given)}`, structured_output: given, json_schema: SCHEMA })]),
+    ndjson([
+      resultEvent({
+        status: "SUCCESS",
+        conversation_id: "c-1",
+        response: `${JSON.stringify(given)}\n${JSON.stringify(given)}`,
+        structured_output: given,
+        json_schema: SCHEMA,
+      }),
+    ]),
     true,
   ) as Record<string, unknown>;
   assert.deepEqual(withSchema.structured_output, given);
   const parsed = agyReplyOf(
-    ndjson([resultEvent({ status: "SUCCESS", conversation_id: "c-1", response: JSON.stringify(given), structured_output: "not an object", json_schema: SCHEMA })]),
+    ndjson([
+      resultEvent({
+        status: "SUCCESS",
+        conversation_id: "c-1",
+        response: JSON.stringify(given),
+        structured_output: "not an object",
+        json_schema: SCHEMA,
+      }),
+    ]),
     true,
   ) as Record<string, unknown>;
   assert.deepEqual(parsed.structured_output, given);
@@ -211,32 +416,128 @@ test("with expectSchema, agyReplyOf reads structured_output when the result has 
 
 test("with expectSchema, agyReplyOf ignores a structured_output left from an earlier turn when the result has no json_schema", () => {
   const stale = agyReplyOf(
-    ndjson([resultEvent({ status: "SUCCESS", conversation_id: "c-1", response: "prose, not JSON", structured_output: { findings: [] } })]),
+    ndjson([
+      resultEvent({
+        status: "SUCCESS",
+        conversation_id: "c-1",
+        response: "prose, not JSON",
+        structured_output: { findings: [] },
+      }),
+    ]),
     true,
   ) as Record<string, unknown>;
   assert.equal(stale.structured_output, null);
   const fromResponse = agyReplyOf(
-    ndjson([resultEvent({ status: "SUCCESS", conversation_id: "c-1", response: '{"findings":[]}', structured_output: { findings: [{ problem: "old" }] } })]),
+    ndjson([
+      resultEvent({
+        status: "SUCCESS",
+        conversation_id: "c-1",
+        response: '{"findings":[]}',
+        structured_output: { findings: [{ problem: "old" }] },
+      }),
+    ]),
     true,
   ) as Record<string, unknown>;
   assert.deepEqual(fromResponse.structured_output, { findings: [] });
 });
 
-const lostOutcome = (extra: Partial<ChildOutcome>): ChildOutcome => ({ code: 0, stdout: "", stderr: "", timedOut: false, durationMs: 1, ...extra });
+const lostOutcome = (extra: Partial<ChildOutcome>): ChildOutcome => ({
+  code: 0,
+  stdout: "",
+  stderr: "",
+  timedOut: false,
+  durationMs: 1,
+  ...extra,
+});
 
 const NOT_FOUND = 'conversation "c-gone" not found';
 
 test("agyConversationLost is true only for an unsuccessful, untimed agy run whose stderr or result error says the expected conversation was not found", () => {
-  const errorResult = ndjson([resultEvent({ status: "ERROR", error: NOT_FOUND })]);
-  assert.equal(agyConversationLost(lostOutcome({ stdout: errorResult, stderr: `error: ${NOT_FOUND}\n` }), "c-gone"), true);
-  assert.equal(agyConversationLost(lostOutcome({ stdout: errorResult }), "c-gone"), true);
-  assert.equal(agyConversationLost(lostOutcome({ code: 1, stderr: `error: ${NOT_FOUND}\n` }), "c-gone"), true);
-  assert.equal(agyConversationLost(lostOutcome({ stdout: ndjson([resultEvent({ status: "ERROR", error: { message: NOT_FOUND } })]) }), "c-gone"), false);
-  assert.equal(agyConversationLost(lostOutcome({ stdout: errorResult }), "c-other"), false);
-  assert.equal(agyConversationLost(lostOutcome({ stdout: errorResult, timedOut: true, code: null }), "c-gone"), false);
-  assert.equal(agyConversationLost(lostOutcome({ stdout: errorResult, sessionError: "could not write" }), "c-gone"), false);
-  const succeeded = ndjson([resultEvent({ status: "SUCCESS", conversation_id: "c-gone", response: "ok" })]);
-  assert.equal(agyConversationLost(lostOutcome({ stdout: succeeded, stderr: `error: ${NOT_FOUND}\n` }), "c-gone"), false);
-  assert.equal(agyConversationLost(lostOutcome({ code: 1, stdout: succeeded, stderr: `error: ${NOT_FOUND}\n` }), "c-gone"), true);
-  assert.equal(agyConversationLost(lostOutcome({ stdout: ndjson([resultEvent({ status: "ERROR", error: "invalid model selection x" })]), stderr: "error: invalid model selection x\n" }), "c-gone"), false);
+  const errorResult = ndjson([
+    resultEvent({ status: "ERROR", error: NOT_FOUND }),
+  ]);
+  assert.equal(
+    agyConversationLost(
+      lostOutcome({ stdout: errorResult, stderr: `error: ${NOT_FOUND}\n` }),
+      "c-gone",
+    ),
+    true,
+  );
+  assert.equal(
+    agyConversationLost(lostOutcome({ stdout: errorResult }), "c-gone"),
+    true,
+  );
+  assert.equal(
+    agyConversationLost(
+      lostOutcome({ code: 1, stderr: `error: ${NOT_FOUND}\n` }),
+      "c-gone",
+    ),
+    true,
+  );
+  assert.equal(
+    agyConversationLost(
+      lostOutcome({
+        stdout: ndjson([
+          resultEvent({ status: "ERROR", error: { message: NOT_FOUND } }),
+        ]),
+      }),
+      "c-gone",
+    ),
+    false,
+  );
+  assert.equal(
+    agyConversationLost(lostOutcome({ stdout: errorResult }), "c-other"),
+    false,
+  );
+  assert.equal(
+    agyConversationLost(
+      lostOutcome({ stdout: errorResult, timedOut: true, code: null }),
+      "c-gone",
+    ),
+    false,
+  );
+  assert.equal(
+    agyConversationLost(
+      lostOutcome({ stdout: errorResult, sessionError: "could not write" }),
+      "c-gone",
+    ),
+    false,
+  );
+  const succeeded = ndjson([
+    resultEvent({
+      status: "SUCCESS",
+      conversation_id: "c-gone",
+      response: "ok",
+    }),
+  ]);
+  assert.equal(
+    agyConversationLost(
+      lostOutcome({ stdout: succeeded, stderr: `error: ${NOT_FOUND}\n` }),
+      "c-gone",
+    ),
+    false,
+  );
+  assert.equal(
+    agyConversationLost(
+      lostOutcome({
+        code: 1,
+        stdout: succeeded,
+        stderr: `error: ${NOT_FOUND}\n`,
+      }),
+      "c-gone",
+    ),
+    true,
+  );
+  assert.equal(
+    agyConversationLost(
+      lostOutcome({
+        stdout: ndjson([
+          resultEvent({ status: "ERROR", error: "invalid model selection x" }),
+        ]),
+        stderr: "error: invalid model selection x\n",
+      }),
+      "c-gone",
+    ),
+    false,
+  );
 });

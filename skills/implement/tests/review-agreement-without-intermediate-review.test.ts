@@ -12,13 +12,39 @@ test("an agreement change without an intervening review ends the old period", ()
     tree: "t" + n,
     issue_digest: "A",
     verdict: "rejected",
-    required: [{ ...f, key: i + 1 + "-self-1", basis: "quoted", side: "self" as const, current: failed, base: failed, reopened: [] }],
-    rechecks: i ? [{ key: i + "-self-1", current: { verdict: "passes" as const, output: "ok" }, state: "fixed" as const }] : [],
+    required: [
+      {
+        ...f,
+        key: i + 1 + "-self-1",
+        basis: "quoted",
+        side: "self" as const,
+        current: failed,
+        base: failed,
+        reopened: [],
+      },
+    ],
+    rechecks: i
+      ? [
+          {
+            key: i + "-self-1",
+            current: { verdict: "passes" as const, output: "ok" },
+            state: "fixed" as const,
+          },
+        ]
+      : [],
   }));
-  const rereads = ["B", "A"].map((issue_digest, i) => ({ issue_digest, at: new Date((3 + i) * 1000).toISOString(), round: i + 1 }));
+  const rereads = ["B", "A"].map((issue_digest, i) => ({
+    issue_digest,
+    at: new Date((3 + i) * 1000).toISOString(),
+    round: i + 1,
+  }));
   assert.equal(recordProblem(".", { reviews, rereads }), null);
   assert.equal(convergenceStop(".", { reviews, rereads }, reviews[2]), null);
-  const control = convergenceStop(".", { reviews, rereads: rereads.slice(1) }, reviews[2]);
+  const control = convergenceStop(
+    ".",
+    { reviews, rereads: rereads.slice(1) },
+    reviews[2],
+  );
   assert.ok(control?.kind === "stop" && control.reason === "not-settling");
   assert.equal(
     convergenceStop(

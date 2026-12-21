@@ -39,7 +39,11 @@ export function runCli(
     cwd: options.cwd,
     env: { ...process.env, HOME: home, PATH: "", ...options.env },
   });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+  };
 }
 
 export function withTempHome<T>(fn: (home: string) => T): T {
@@ -57,9 +61,16 @@ function assertRowShape(
   shapeChecks: Record<string, RegExp>,
   label: string,
 ): void {
-  assert.deepEqual(Object.keys(actual), Object.keys(expected), `${label}: key order`);
+  assert.deepEqual(
+    Object.keys(actual),
+    Object.keys(expected),
+    `${label}: key order`,
+  );
   for (const [key, expectedValue] of Object.entries(expected)) {
-    const shape = typeof expectedValue === "string" ? shapeChecks[expectedValue] : undefined;
+    const shape =
+      typeof expectedValue === "string"
+        ? shapeChecks[expectedValue]
+        : undefined;
     if (shape) {
       assert.match(String(actual[key]), shape, `${label}.${key}: shape`);
     } else {
@@ -79,7 +90,11 @@ export function assertStdoutShape(
     assert.equal(actualStdout, "", `${label}: stdout`);
     return;
   }
-  assert.equal(actualStdout.endsWith("\n"), true, `${label}: stdout ends with a newline`);
+  assert.equal(
+    actualStdout.endsWith("\n"),
+    true,
+    `${label}: stdout ends with a newline`,
+  );
   const expected = JSON.parse(expectedStdout) as Record<string, unknown>;
   for (const [key, value] of Object.entries(expected)) {
     if (typeof value === "string" && value in placeholders) {
@@ -94,7 +109,10 @@ export function assertStdoutShape(
   );
 }
 
-export function fixture<T extends { name: string }>(fixtures: readonly T[], name: string): T {
+export function fixture<T extends { name: string }>(
+  fixtures: readonly T[],
+  name: string,
+): T {
   const found = fixtures.find((entry) => entry.name === name);
   assert.ok(found, `fixture case ${name} exists in the loaded fixtures`);
   return found as T;

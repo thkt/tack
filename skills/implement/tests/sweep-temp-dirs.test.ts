@@ -1,11 +1,27 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { createTempDir, removeTempDir, sweepAgeOf, sweepPlacesOf, sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
+import {
+  createTempDir,
+  removeTempDir,
+  sweepAgeOf,
+  sweepPlacesOf,
+  sweepTempDirs,
+} from "../../_lib/sweep-temp-dirs.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -17,7 +33,10 @@ function withPlace(body: (place: string) => void) {
     delete process.env.LAUNCH_SWEEP_AGE_MS;
     body(place);
   } finally {
-    for (const [key, value] of Object.entries({ LAUNCH_SWEEP_PLACES, LAUNCH_SWEEP_AGE_MS })) {
+    for (const [key, value] of Object.entries({
+      LAUNCH_SWEEP_PLACES,
+      LAUNCH_SWEEP_AGE_MS,
+    })) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
@@ -45,7 +64,7 @@ function ageRecord(dir: string) {
 }
 
 test("only completed tack directories with failed cleanup are retried after the waiting period", () => {
-  withPlace(place => {
+  withPlace((place) => {
     const failed = leftAfterCleanup(place);
     const active = createTempDir("launch-proof-", place);
     const unrelated = join(dirname(active), "backup-ABC123");
@@ -67,7 +86,7 @@ test("only completed tack directories with failed cleanup are retried after the 
 });
 
 test("a replacement directory, symlink, or invalid completion record is left alone", () => {
-  withPlace(place => {
+  withPlace((place) => {
     for (const kind of ["directory", "symlink", "record"]) {
       const dir = leftAfterCleanup(place);
       if (kind === "record") writeFileSync(dir + ".finished", "invalid");
@@ -84,7 +103,7 @@ test("a replacement directory, symlink, or invalid completion record is left alo
 });
 
 test("immediate cleanup ignores unregistered paths and replaced scratch directories", () => {
-  withPlace(place => {
+  withPlace((place) => {
     const dir = createTempDir("launch-proof-", place);
     renameSync(dir, dir + ".saved");
     mkdirSync(dir);
@@ -97,7 +116,7 @@ test("immediate cleanup ignores unregistered paths and replaced scratch director
 });
 
 test("a symlink or shared directory cannot serve as the private tack root", () => {
-  withPlace(place => {
+  withPlace((place) => {
     const root = join(place, `.tack-${userInfo().uid}`);
     symlinkSync(place, root);
     assert.throws(() => createTempDir("launch-proof-", place));
@@ -109,7 +128,7 @@ test("a symlink or shared directory cannot serve as the private tack root", () =
 });
 
 test("unconfigured parents retain normal immediate cleanup", () => {
-  withPlace(place => {
+  withPlace((place) => {
     delete process.env.LAUNCH_SWEEP_PLACES;
     const dir = createTempDir("launch-proof-", place);
     assert.equal(dirname(dir), place);
@@ -131,7 +150,7 @@ test("the age threshold is 24 hours when LAUNCH_SWEEP_AGE_MS is unset or not all
 });
 
 test("an interrupt cleans later scratch directories even if the first cannot be removed", () => {
-  withPlace(place => {
+  withPlace((place) => {
     const code = `
       import { execute } from "../scripts/launch.ts";
       import { createTempDir } from "../../_lib/sweep-temp-dirs.ts";
@@ -144,7 +163,10 @@ test("an interrupt cleans later scratch directories even if the first cannot be 
         process.emit("SIGTERM");
       }, false);
     `;
-    const child = spawnSync(process.execPath, ["-e", code, place], { cwd: new URL(".", import.meta.url), encoding: "utf8" });
+    const child = spawnSync(process.execPath, ["-e", code, place], {
+      cwd: new URL(".", import.meta.url),
+      encoding: "utf8",
+    });
     const [blocked, media] = JSON.parse(child.stdout);
     chmodSync(blocked, 0o700);
     assert.equal(child.status, 143, child.stderr);

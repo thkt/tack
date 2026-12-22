@@ -10,7 +10,8 @@ import {
   ISSUE_REPLY,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
-import { setup, verified } from "./_verification.ts";
+import { verified } from "./_verification-replies.ts";
+import { setup } from "./_verification.ts";
 
 useLaunchFixture();
 

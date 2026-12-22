@@ -5,8 +5,8 @@ import {
   fakeGh,
   fakeRounds,
   ISSUE_REPLY,
-  assertSucceeded,
-  run,
+  implementAt,
+  prepareVerification,
   roundCalls,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
@@ -24,6 +24,7 @@ test("structured pre-test doubts reach comparison when no outcome is settled", (
     reason: "同順位の規則が矛盾する",
     remaining: "人に確認する",
   };
+  prepareVerification(f);
   fakeRounds(f, {
     verify: [
       {
@@ -35,9 +36,6 @@ test("structured pre-test doubts reach comparison when no outcome is settled", (
     ],
     compare: [{ exit: 1 }],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  run(f, (plan.next as { args: string[] }).args);
+  implementAt(f);
   assert.ok(roundCalls(f).some((x) => x.role === "compare"));
 });

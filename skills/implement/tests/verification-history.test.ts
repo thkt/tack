@@ -20,12 +20,14 @@ import {
 } from "./_launch-fixture.ts";
 import {
   rechecked,
-  completedVerification,
-  setup,
   finding,
   draft,
   comparison,
   resolved,
+} from "./_verification-replies.ts";
+import {
+  completedVerification,
+  setup,
   passing,
   legacyMatch,
 } from "./_verification.ts";

@@ -3,6 +3,11 @@ import test from "node:test";
 import { checksOf } from "../scripts/publish.ts";
 import * as fc from "fast-check";
 import {
+  fakePublishGh,
+  ghCallsOf,
+  type PublishGh,
+} from "./_publish-fixture.ts";
+import {
   BRANCH,
   CLEAN,
   ISSUE,
@@ -11,10 +16,8 @@ import {
   agreedAfterChange,
   assertStopped,
   builtBodyAt,
-  fakePublishGh,
   fakeRereader,
   fakeReviewer,
-  ghCallsOf,
   git,
   headOf,
   launchFile,
@@ -26,7 +29,6 @@ import {
   rewriteLaunch,
   run,
   type Fixture,
-  type PublishGh,
   useLaunchFixture,
   worktreeOf,
 } from "./_launch-fixture.ts";

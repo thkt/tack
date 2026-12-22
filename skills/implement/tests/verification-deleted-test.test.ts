@@ -3,18 +3,17 @@ import assert from "node:assert/strict";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { assessments } from "./_verification.ts";
+import { assessments } from "./_verification-replies.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { pendingVerification, verify } from "../scripts/verification.ts";
 import {
   editId,
   assertStopped,
-  assertSucceeded,
-  fakeGh,
   fakeRounds,
   fixture,
   ISSUE_REPLY,
-  run,
+  implementAt,
+  prepareVerification,
   useLaunchFixture,
   worktreeOf,
 } from "./_launch-fixture.ts";
@@ -25,15 +24,9 @@ const passing = 'test("measured",()=>{});';
 
 test("a correction that deletes a test with an unsupported expectation reaches the recheck without rerunning the deleted file", async () => {
   const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
+  prepareVerification(f);
   fakeRounds(f, { verify: [{ exit: 1 }] });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertStopped(
-    run(f, (plan.next as { args: string[] }).args),
-    "verification-failed",
-  );
+  assertStopped(implementAt(f), "verification-failed");
   const root = worktreeOf(f);
   const roles: string[] = [];
   const problem = await verify(

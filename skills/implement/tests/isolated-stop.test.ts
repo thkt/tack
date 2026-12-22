@@ -28,7 +28,7 @@ for (const mode of ["signal", "timeout"])
             'case "$(basename "$(dirname "$PWD")")" in tack-verify-*) exec bun worker.ts;; esac\n',
           "worker.ts": `
       import { spawn } from "node:child_process";
-      spawn("sh", ["-c", 'trap "" TERM; echo "$$ $PWD" > "$LOGS/child"; while :; do sleep 1; done'], { detached: ${detached}, stdio: "ignore" });
+      spawn("sh", ["-c", 'trap "" TERM; echo "$$ $PWD" > "$LOGS/child.tmp" && mv "$LOGS/child.tmp" "$LOGS/child" || exit 1; while :; do sleep 1; done'], { detached: ${detached}, stdio: "ignore" });
       setInterval(() => {}, 1000);
     `,
         });
@@ -54,10 +54,13 @@ for (const mode of ["signal", "timeout"])
         );
         assert.ok(await waitFor(() => existsSync(marker), 10000));
         const [id, ...parts] = readFileSync(marker, "utf8").trim().split(" ");
+        const pid = Number(id);
+        assert.ok(Number.isSafeInteger(pid) && pid > 1 && pid <= 0x7fffffff);
         const cwd = parts.join(" ");
+        assert.ok(cwd.startsWith("/"));
         const alive = () => {
           try {
-            process.kill(Number(id), 0);
+            process.kill(pid, 0);
             return true;
           } catch {
             return false;
@@ -70,7 +73,7 @@ for (const mode of ["signal", "timeout"])
             await waitFor(() => !alive() && !existsSync(dirname(cwd)), 1500),
           );
         } finally {
-          if (alive()) process.kill(Number(id), "SIGKILL");
+          if (alive()) process.kill(pid, "SIGKILL");
         }
       },
     );

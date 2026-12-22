@@ -2,11 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fixture,
-  fakeGh,
   fakeRounds,
-  ISSUE_REPLY,
-  assertSucceeded,
-  run,
+  implementAt,
+  prepareVerification,
   worktreeOf,
   launchRecord,
   useLaunchFixture,
@@ -14,7 +12,6 @@ import {
 useLaunchFixture();
 test("invalid initial draft retains independently readable outstanding items", () => {
   const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
   const q = {
     kind: "question",
     clause: "V1",
@@ -29,6 +26,7 @@ test("invalid initial draft retains independently readable outstanding items", (
     reason: "missing table",
     remaining: "recover the table",
   };
+  prepareVerification(f);
   fakeRounds(f, {
     verify: [
       {
@@ -43,10 +41,7 @@ test("invalid initial draft retains independently readable outstanding items", (
       },
     ],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  const first = run(f, (plan.next as { args: string[] }).args);
+  const first = implementAt(f);
   assert.notEqual(first.status, 0);
   const record = JSON.stringify(launchRecord(worktreeOf(f)).verification);
   for (const item of [q, t]) {

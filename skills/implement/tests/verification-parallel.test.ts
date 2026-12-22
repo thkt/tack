@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { assessments, rechecked } from "./_verification.ts";
+import { assessments, rechecked } from "./_verification-replies.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {

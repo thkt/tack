@@ -3,6 +3,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  fakePublishGh,
+  ghCallsOf,
+  originBranchOf,
+} from "./_publish-fixture.ts";
+import {
   assertSucceeded,
   fakeReviewer,
   logLines,
@@ -16,13 +21,10 @@ import {
   ISSUE_REPLY,
   assertStopped,
   fakeGh,
-  fakePublishGh,
   fakeRounds,
   fixture,
   refusing,
-  ghCallsOf,
   launchRecord,
-  originBranchOf,
   outputOf,
   run,
   useLaunchFixture,

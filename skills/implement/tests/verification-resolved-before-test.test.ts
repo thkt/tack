@@ -4,30 +4,23 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   fixture,
-  fakeGh,
   fakeRounds,
   ISSUE_REPLY,
-  run,
-  assertSucceeded,
+  implementAt,
+  prepareVerification,
   assertStopped,
   useLaunchFixture,
   worktreeOf,
 } from "./_launch-fixture.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
-import { resolved } from "./_verification.ts";
+import { resolved } from "./_verification-replies.ts";
 import { verify } from "../scripts/verification.ts";
 useLaunchFixture();
 test("a resolved pre-test doubt permits writing the first test", async () => {
   const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
+  prepareVerification(f);
   fakeRounds(f, { verify: [{ exit: 1 }] });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertStopped(
-    run(f, (plan.next as { args: string[] }).args),
-    "verification-failed",
-  );
+  assertStopped(implementAt(f), "verification-failed");
   const p = preparedAt(worktreeOf(f))!;
   let n = 0;
   const result = await verify(p, ISSUE_REPLY.body, async (dir) => {

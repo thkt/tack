@@ -43,13 +43,23 @@ case "${1-}" in
     export PATH=$PWD/rein/bin:$PATH
     input=$("$bun" --no-env-file -e '
       const input = await Bun.stdin.text();
-      const cwd = JSON.parse(input)?.cwd;
+      const event = JSON.parse(input);
+      const cwd = event?.cwd;
       if (typeof cwd !== "string" || !require("node:path").isAbsolute(cwd)) {
         console.error("cwd が不明です。対象で check:feedback を手動実行してください");
         process.exit(1);
       }
-      process.stdout.write(input + ".");
+      const session = event.session_id ?? event.conversationId;
+      const call = event.tool_use_id ?? event.toolCall?.id;
+      const kind = event.hook_event_name ?? event.hookEventName;
+      const key = [session, call].every(v => typeof v === "string" && v.trim())
+        ? require("node:crypto").createHash("sha256").update(JSON.stringify([session, call])).digest("hex")
+        : "";
+      const phase = kind === "PreToolUse" ? "pre" : kind === "PostToolUse" ? "post" : "";
+      process.stdout.write(phase + key + ":" + input + ".");
     ')
+    export TACK_FEEDBACK_CALL=${input%%:*}
+    input=${input#*:}
     printf %s "${input%.}" | "$bun" --no-env-file "$hook"
     exit $?
     ;;

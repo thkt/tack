@@ -25,12 +25,14 @@ import {
 } from "./_launch-fixture.ts";
 import {
   draft,
-  limitEvidence,
   assessments,
-  setup,
   verified,
   finding,
   comparison,
+} from "./_verification-replies.ts";
+import {
+  limitEvidence,
+  setup,
   boundary,
   limitSource,
 } from "./_verification.ts";

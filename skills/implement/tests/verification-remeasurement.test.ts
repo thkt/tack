@@ -18,13 +18,15 @@ import {
 } from "./_launch-fixture.ts";
 import {
   rechecked,
-  setup,
-  freshVerification,
   verified,
   finding,
   draft,
   comparison,
   resolved,
+} from "./_verification-replies.ts";
+import {
+  setup,
+  freshVerification,
   twoCorrections,
   passing,
   legacyMatch,

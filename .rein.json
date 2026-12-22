@@ -1,12 +1,12 @@
 {
   "runner": "bun",
-  "bunWorkers": 6,
+  "bunWorkers": 7,
   "testArgs": ["--timings=./test-timings.json"],
   "testGlobs": ["skills/**/*.test.ts", "hooks/**/*.test.ts"],
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
   "dependencies": [
     {
-      "inputs": ["bin/rein", "hooks/rein.ts", "hooks/dispatch.cjs", "global/settings.json"],
+      "inputs": ["bin/feedback.ts", "bin/rein", "hooks/rein.ts", "hooks/dispatch.cjs", "global/settings.json"],
       "tests": ["hooks/tests/rein.test.ts", "skills/_lib/tests/rein.test.ts"]
     },
     {

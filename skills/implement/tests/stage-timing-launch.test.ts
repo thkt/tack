@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { limitEvidence, assessments } from "./_verification.ts";
+import { assessments } from "./_verification-replies.ts";
+import { limitEvidence } from "./_verification.ts";
 import { gateLocation } from "../../_lib/gate_record.ts";
 import { stageTimingOf } from "../scripts/stage-timing.ts";
 import {

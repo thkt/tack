@@ -16,7 +16,7 @@ import {
   verify,
 } from "../scripts/verification.ts";
 import {
-  assertSucceeded,
+  prepareVerification,
   assertStopped,
   commitToBase,
   fakeRounds,
@@ -25,7 +25,7 @@ import {
   git,
   ISSUE_REPLY,
   replayFixture,
-  run,
+  implementAt,
   useLaunchFixture,
   worktreeOf,
 } from "./_launch-fixture.ts";
@@ -69,14 +69,9 @@ const interruptedDraft = (body: string) => {
       'export const stops = (rounds: string[]) => rounds.filter(r => r === "fails").length >= 3;\n',
   });
   fakeGh(f, { ...ISSUE_REPLY, body });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
+  prepareVerification(f);
   fakeRounds(f, { verify: [{ exit: 1 }] });
-  assertStopped(
-    run(f, (plan.next as { args: string[] }).args),
-    "verification-failed",
-  );
+  assertStopped(implementAt(f), "verification-failed");
   return f;
 };
 

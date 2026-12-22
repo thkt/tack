@@ -114,3 +114,36 @@ export function fixtureGate(read: typeof gateLocation): typeof gateLocation {
     return gate;
   };
 }
+
+export function fixtureGit(
+  read: typeof import("../../_lib/gate_record.ts").git,
+): typeof read {
+  const detached = new Map<string, string>();
+  return (args, root, env, input) => {
+    if (
+      env ||
+      input !== undefined ||
+      args.length !== 2 ||
+      args[0] !== "rev-parse" ||
+      args[1] !== "HEAD"
+    )
+      return read(args, root, env, input);
+    const dir = join(root, ".git");
+    const last = detached.get(root);
+    if (last) {
+      try {
+        if (
+          readFileSync(join(dir, "HEAD"), "utf8") === last + "\n" &&
+          existsSync(join(dir, "objects")) &&
+          existsSync(join(dir, "refs"))
+        )
+          return last;
+      } catch {
+        detached.delete(root);
+      }
+    }
+    const head = read(args, root);
+    if (head && /^[a-f0-9]{40}$/.test(head)) detached.set(root, head);
+    return head;
+  };
+}

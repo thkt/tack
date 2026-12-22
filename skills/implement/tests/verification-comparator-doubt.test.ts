@@ -1,5 +1,5 @@
 import test from "node:test";
-import { rechecked } from "./_verification.ts";
+import { rechecked } from "./_verification-replies.ts";
 import {
   fixture,
   fakeGh,

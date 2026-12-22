@@ -23,8 +23,8 @@ import {
   draft,
   finding,
   rechecked,
-  setup,
-} from "./_verification.ts";
+} from "./_verification-replies.ts";
+import { setup } from "./_verification.ts";
 
 useLaunchFixture();
 

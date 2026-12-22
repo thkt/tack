@@ -530,7 +530,7 @@ export const commitAll = (
       const oid = git(["rev-parse", "HEAD"], worktree, candidate);
       if (
         !oid ||
-        git(["rev-parse", oid + "^{tree}"], worktree) !== expectedTree ||
+        commitOf(worktree, oid)?.tree !== expectedTree ||
         treeHash(worktree) !== expectedTree
       )
         return {

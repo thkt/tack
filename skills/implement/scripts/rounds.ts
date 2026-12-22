@@ -41,6 +41,7 @@ import {
   treeHash,
   gateLocation,
   headCommitOf,
+  commitOf,
   headOf,
 } from "../../_lib/gate_record.ts";
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
@@ -692,7 +693,7 @@ const restorable = (
 ) => {
   const { tree, base } = appliedImplementation(stored);
   if (tree && base === launch.base) return current === tree;
-  const clean = git(["rev-parse", launch.base + "^{tree}"], root);
+  const clean = commitOf(root, launch.base)?.tree;
   if (!tree) return current === (tree ?? clean);
   if (!nonEmpty(tree) || !nonEmpty(base)) return false;
   if (current === clean) return true;

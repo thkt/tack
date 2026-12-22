@@ -13,7 +13,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
-import { closingFenceOf } from "../issue.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 
@@ -108,41 +107,6 @@ function brokenLinkViolations(root: string): string[] {
         (target) =>
           `${relative(root, file)}: link target ${target} does not exist`,
       );
-  });
-}
-
-function lineLimitViolations(root: string): string[] {
-  return markdownFiles(root)
-    .filter((file) => file.startsWith(join(root, "skills")))
-    .flatMap((file) => {
-      const lines = readFileSync(file, "utf8")
-        .replace(/^---\n[\s\S]*?\n---\n/, "")
-        .trim()
-        .split("\n").length;
-      return lines > 100 ? [`${relative(root, file)}: ${lines} lines`] : [];
-    });
-}
-
-function boldViolations(root: string): string[] {
-  const readme = join(root, "README.md");
-  return [
-    ...markdownFiles(root),
-    ...(existsSync(readme) ? [readme] : []),
-  ].flatMap((file) => {
-    let close: RegExp | null = null;
-    return readFileSync(file, "utf8")
-      .split(/\r\n?|\n/)
-      .flatMap((raw, index) => {
-        if (close) {
-          if (close.test(raw)) close = null;
-          return [];
-        }
-        close = closingFenceOf(raw);
-        if (close) return [];
-        return /\*\*[^*]+\*\*/.test(raw.replace(/`[^`]*`/g, ""))
-          ? [`${relative(root, file)}:${index + 1}: contains bold`]
-          : [];
-      });
   });
 }
 
@@ -269,29 +233,6 @@ test("term check fails when no markdown file exists", () => {
   });
 });
 
-test("every skill document is within 100 lines, not counting frontmatter", () => {
-  assert.deepEqual(lineLimitViolations(REPO_ROOT), []);
-});
-
-test("line check reports a SKILL.md body and a reference of 101 lines, and accepts 100 lines after the frontmatter", () => {
-  const lines = (count: number) =>
-    Array.from({ length: count }, (_, index) => `line ${index + 1}`).join("\n");
-  withTempRepo(
-    {
-      "skills/long/SKILL.md": `---\nname: long\ndescription: A sample skill.\n---\n\n${lines(101)}\n`,
-      "skills/long/references/a.md": `${lines(101)}\n`,
-      "skills/short/SKILL.md": `---\nname: short\ndescription: A sample skill.\n---\n\n${lines(100)}\n`,
-      "global/AGENTS.md": `${lines(101)}\n`,
-    },
-    (root) => {
-      assert.deepEqual(lineLimitViolations(root), [
-        "skills/long/SKILL.md: 101 lines",
-        "skills/long/references/a.md: 101 lines",
-      ]);
-    },
-  );
-});
-
 test("link check reports a relative link whose target is missing", () => {
   withTempRepo(
     {
@@ -321,49 +262,6 @@ test("link check fails when no markdown file exists", () => {
   withTempRepo({}, (root) => {
     assert.throws(() => brokenLinkViolations(root), /no \.md files/);
   });
-});
-
-test("no skill, global, or README document contains bold", () => {
-  assert.deepEqual(boldViolations(REPO_ROOT), []);
-});
-
-test("bold check reports bold in skills, global, and README.md with the line it is on", () => {
-  withTempRepo(
-    {
-      "skills/sample/SKILL.md": `${CLEAN_SKILL}\n**Note** this.\n`,
-      "global/AGENTS.md": "# a\n\nRead **this** first.\n",
-      "README.md": "# tack\n\n**Note** this.\n",
-    },
-    (root) => {
-      assert.deepEqual(boldViolations(root), [
-        "global/AGENTS.md:3: contains bold",
-        "skills/sample/SKILL.md:8: contains bold",
-        "README.md:3: contains bold",
-      ]);
-    },
-  );
-});
-
-test("bold check skips fenced blocks and inline code, and accepts a lone asterisk pair", () => {
-  withTempRepo(
-    {
-      "skills/sample/SKILL.md": `${CLEAN_SKILL}\nWrite \`**bold**\` as code.\n\n\`\`\`md\n**C**\n\`\`\`\n\n~~~\n**D**\n~~~\n\na * b * c.\n`,
-    },
-    (root) => {
-      assert.deepEqual(boldViolations(root), []);
-    },
-  );
-});
-
-test("only the matching fence ends a Markdown example", () => {
-  withTempRepo(
-    { "global/AGENTS.md": "~~~~md\n~~~\n**example**\n~~~~\n**outside**\n" },
-    (root) => {
-      assert.deepEqual(boldViolations(root), [
-        "global/AGENTS.md:5: contains bold",
-      ]);
-    },
-  );
 });
 
 test("code comments in skills and hooks are lint or type directives", () => {

@@ -37,6 +37,7 @@ import {
   sampleTest,
   SCRIPT,
   useLaunchFixture,
+  replay,
   waitFor,
   worktreeOf,
   writeCommand,
@@ -44,27 +45,32 @@ import {
 
 useLaunchFixture();
 
+const mappingFailed = replay(() => {
+  const f = fixture();
+  commitToBase(f, {
+    "existing.test.ts": sampleTest("existing"),
+    ...checkedPackage("exit 0", "fixture"),
+  });
+  writeCommand(
+    join(f.bin, "bun"),
+    `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`,
+  );
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
+  const first = assertStopped(
+    run(f, (plan.next as { args: string[] }).args),
+    "verification-failed",
+  );
+  return { f, first };
+});
+
 for (const unavailable of [false, true]) {
   test(`mapping failure followed by resume preserves the gate outcome with timing unavailable=${unavailable}`, () => {
-    const f = fixture();
-    commitToBase(f, {
-      "existing.test.ts": sampleTest("existing"),
-      ...checkedPackage("exit 0", "fixture"),
-    });
-    writeCommand(
-      join(f.bin, "bun"),
-      `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`,
-    );
-    fakeGh(f, ISSUE_REPLY);
-    fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-    writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-    const plan = assertSucceeded(
-      run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-    );
-    const first = assertStopped(
-      run(f, (plan.next as { args: string[] }).args),
-      "verification-failed",
-    );
+    const { f, first } = mappingFailed();
     assert.match(String(first.detail), /Independent mapping required/);
     const root = worktreeOf(f);
     const directory = gateLocation(root)!.dir;

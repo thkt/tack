@@ -11,16 +11,13 @@ import {
 } from "../scripts/verification.ts";
 import {
   assertStopped,
-  assertSucceeded,
-  fakeGh,
-  fakeRounds,
-  fixture,
   git,
   ISSUE_REPLY,
-  run,
+  replay,
   useLaunchFixture,
   worktreeOf,
 } from "./_launch-fixture.ts";
+import { setup } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -45,20 +42,16 @@ const question = (example: string) => ({
 const file = "known.test.ts";
 const passing = 'import test from "node:test"; test("measured",()=>{});\n';
 
+const beforeRetry = replay(() => {
+  const { f, start } = setup({ implement: undefined, verify: [{ exit: 1 }] });
+  assertStopped(start(), "verification-failed");
+  return { f };
+});
+
 for (const [index, stage] of stages.entries())
   for (const fault of faults) {
     test(stage + " / " + fault, async () => {
-      const f = fixture();
-      fakeGh(f, ISSUE_REPLY);
-      fakeRounds(f, { verify: [{ exit: 1 }] });
-      const plan = assertSucceeded(
-        run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-      );
-      assertStopped(
-        run(f, (plan.next as { args: string[] }).args),
-        "verification-failed",
-      );
-      const root = worktreeOf(f);
+      const root = worktreeOf(beforeRetry().f);
       const state = () => preparedAt(root)!;
       const markers = new Set<string>();
       const dirs: string[] = [];

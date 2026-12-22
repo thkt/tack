@@ -187,23 +187,29 @@ const layoutOf = (root: string): Fixture => ({
   logs: join(root, "logs"),
 });
 
-export function replayFixture<T extends Fixture>(build: () => T): () => T {
-  let saved: { fixture: T; backup: string } | undefined;
+export function replay<T extends { f: Fixture }>(build: () => T): () => T {
+  let saved: { arranged: T; backup: string } | undefined;
   return () => {
     if (!saved) {
-      const fixture = build();
+      const arranged = build();
       const backup = newRoot();
-      cpSync(fixture.root, backup, { recursive: true, verbatimSymlinks: true });
-      saved = { fixture, backup };
-    } else {
-      rmSync(saved.fixture.root, { recursive: true, force: true });
-      cpSync(saved.backup, saved.fixture.root, {
+      cpSync(arranged.f.root, backup, {
         recursive: true,
         verbatimSymlinks: true,
       });
+      saved = { arranged, backup };
+    } else {
+      const { root } = saved.arranged.f;
+      rmSync(root, { recursive: true, force: true });
+      cpSync(saved.backup, root, { recursive: true, verbatimSymlinks: true });
     }
-    return { ...saved.fixture };
+    return saved.arranged;
   };
+}
+
+export function replayFixture<T extends Fixture>(build: () => T): () => T {
+  const restore = replay(() => ({ f: build() }));
+  return () => ({ ...restore().f });
 }
 
 export function plannedFixture(f: Fixture): PlannedFixture {

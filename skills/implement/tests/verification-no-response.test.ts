@@ -13,6 +13,7 @@ import {
   fakeProvider,
   fakeRounds,
   providerCalls,
+  replay,
   replayStart,
   fixture,
   IMPLEMENTED,
@@ -23,6 +24,7 @@ import {
   sampleTest,
   useLaunchFixture,
   worktreeOf,
+  type Fixture,
   type Turn,
 } from "./_launch-fixture.ts";
 
@@ -59,14 +61,17 @@ const recheck = {
   }),
 };
 
-function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
-  const f = replayStart(["no-response"], fixture);
+const script = (f: Fixture, verify: Turn[], compare: Turn[]) =>
   fakeRounds(f, {
-    verify: verifyTurns,
-    compare: compareTurns,
+    verify,
+    compare,
     implement: [IMPLEMENTED],
     ...CLEAN_REVIEWS,
   });
+
+function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
+  const f = replayStart(["no-response"], fixture);
+  script(f, verifyTurns, compareTurns);
   const { plan } = f;
   const root = worktreeOf(f);
   const roles = () =>
@@ -95,7 +100,7 @@ function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
     }
     assert.ok(!existsSync(join(root, "abandoned.test.ts")));
   };
-  return { root, roles, start, resume, record, checkTree };
+  return { f, root, roles, start, resume, record, checkTree };
 }
 
 const absent = [
@@ -216,6 +221,12 @@ for (const stage of ["correction", "recheck"]) {
   }
 }
 
+const beforeRetry = replay(() => {
+  const arranged = setup([{ exit: 1 }], []);
+  assertStopped(arranged.start(), "verification-failed");
+  return arranged;
+});
+
 for (const stage of ["correction", "recheck"])
   for (const reason of ["interrupt", "timeout", "launch"]) {
     test(
@@ -223,11 +234,12 @@ for (const stage of ["correction", "recheck"])
       { timeout: 60000 },
       async () => {
         const correcting = stage === "correction";
-        const { root, start, resume, roles, checkTree, record } = setup(
+        const { f, root, resume, roles, checkTree, record } = beforeRetry();
+        script(
+          f,
           [{ exit: 1 }, { files: extra, reply: correction }],
           [{ reply: recheck }],
         );
-        assertStopped(start(), "verification-failed");
         checkTree(false);
         const dirs: string[] = [];
         const inject = () =>

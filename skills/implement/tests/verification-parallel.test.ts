@@ -20,6 +20,9 @@ import {
   IMPLEMENTED,
   ISSUE_REPLY,
   launchRecord,
+  replay,
+  replayFixture,
+  replayStart,
   roundCalls,
   run,
   sampleTest,
@@ -32,12 +35,9 @@ import {
 useLaunchFixture();
 
 function launch(script: Script = {}) {
-  const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
+  const f = replayStart(["parallel"], fixture);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS, ...script });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
+  const { plan } = f;
   const root = worktreeOf(f);
   const roles = () => roundCalls(f).map((call) => call.role);
   const start = () => run(f, (plan.next as { args: string[] }).args);
@@ -804,6 +804,15 @@ if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + rol
   );
 }
 
+const beforeLateWork = replayFixture(() => {
+  const f = fixture();
+  commitToBase(f, { "edition.txt": "old base" });
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, { verify: [{ exit: 1 }], implement: [{ exit: 1 }] });
+  assert.notEqual(run(f, planFor(f)).status, 0);
+  return f;
+});
+
 for (const late of ["implement", "verify"]) {
   for (const drift of ["agreement", "base"]) {
     test(
@@ -815,11 +824,7 @@ for (const late of ["implement", "verify"]) {
       async () => {
         const { launchEnv, waitFor, rewriteLaunch } =
           await import("./_launch-fixture.ts");
-        const f = fixture();
-        commitToBase(f, { "edition.txt": "old base" });
-        fakeGh(f, ISSUE_REPLY);
-        fakeRounds(f, { verify: [{ exit: 1 }], implement: [{ exit: 1 }] });
-        assert.notEqual(run(f, planFor(f)).status, 0);
+        const f = beforeLateWork();
         const previousCalls = (role: string) =>
           roundCalls(f).filter((call) => call.role === role).length;
         const lateIndex = previousCalls(late);
@@ -1393,6 +1398,18 @@ for (const ordinary of [true, false]) {
   );
 }
 
+const judgeless = replay(() => {
+  const arranged = limitRun(false, true);
+  assertStopped(arranged.start(), "verification-technical");
+  return arranged;
+});
+const awaitingJudgment = (mode: string) => {
+  if (!["skip", "npm", "timestamp"].includes(mode)) return judgeless();
+  const arranged = limitRun(false, true, mode);
+  assertStopped(arranged.start(), "verification-technical");
+  return arranged;
+};
+
 for (const mode of [
   "correct",
   "wrong",
@@ -1407,8 +1424,7 @@ for (const mode of [
     "probe-only failure requires one evidenced judgment and a measured replacement: " +
       mode,
     () => {
-      const { f, root, start, roles } = limitRun(false, true, mode);
-      assertStopped(start(), "verification-technical");
+      const { f, root, roles } = awaitingJudgment(mode);
       assert.match(readLog(f, "judgments"), /toBe/);
       writeFileSync(
         join(f.logs, "judgment"),

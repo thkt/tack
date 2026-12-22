@@ -21,6 +21,7 @@ import {
   interceptGit,
   ISSUE_REPLY,
   launchRecord,
+  replay,
   useLaunchFixture,
   writeCommand,
 } from "./_launch-fixture.ts";
@@ -38,68 +39,74 @@ import {
 
 useLaunchFixture();
 
+const joinedLimit = (complete: boolean) => {
+  const path = "limit.test.ts";
+  const testSource =
+    boundary.replace(
+      'test("limit"',
+      'const check = globalThis.process.env.HIDE ? test.skip : test; check("limit"',
+    ) + 'if (process.env.DUPLICATE) test("limit",()=>{});';
+  const arranged = setup(
+    {
+      verify: [
+        { files: { [path]: "wrong" }, reply: verified },
+        {
+          files: { [path]: testSource },
+          reply: {
+            session_id: "v2",
+            result: JSON.stringify({
+              expected: "limit is ten",
+              findings: [],
+              correctedCases: { [path]: ["limit"] },
+            }),
+          },
+        },
+      ],
+      compare: [
+        comparison("c", finding("test", "limit", [path])),
+        {
+          reply: {
+            session_id: "c2",
+            result: JSON.stringify({
+              reason: "new API",
+              outsideEvidence: limitEvidence(path),
+              assessments: assessments(),
+              expectedFailures: {
+                [path]: "value.ts lacks the agreed limit export",
+              },
+              findings: [],
+            }),
+          },
+        },
+      ],
+      implement: [
+        {
+          ...IMPLEMENTED,
+          files: {
+            "value.ts": complete
+              ? limitSource
+              : "export const allowed = () => true;",
+            "package.json": checkedPackage("bun test ./implementation.test.ts")[
+              "package.json"
+            ],
+          },
+        },
+      ],
+    },
+    true,
+    "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.",
+  );
+  assertStopped(arranged.start(), "verification-technical");
+  return arranged;
+};
+const completeLimit = replay(() => joinedLimit(true));
+
 for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
   test(
     "joined copy requires the formerly unloaded limit case once: " + mode,
     () => {
-      const path = "limit.test.ts";
-      const testSource =
-        boundary.replace(
-          'test("limit"',
-          'const check = globalThis.process.env.HIDE ? test.skip : test; check("limit"',
-        ) + 'if (process.env.DUPLICATE) test("limit",()=>{});';
-      const { start, resume, worktree, roles, f } = setup(
-        {
-          verify: [
-            { files: { [path]: "wrong" }, reply: verified },
-            {
-              files: { [path]: testSource },
-              reply: {
-                session_id: "v2",
-                result: JSON.stringify({
-                  expected: "limit is ten",
-                  findings: [],
-                  correctedCases: { [path]: ["limit"] },
-                }),
-              },
-            },
-          ],
-          compare: [
-            comparison("c", finding("test", "limit", [path])),
-            {
-              reply: {
-                session_id: "c2",
-                result: JSON.stringify({
-                  reason: "new API",
-                  outsideEvidence: limitEvidence(path),
-                  assessments: assessments(),
-                  expectedFailures: {
-                    [path]: "value.ts lacks the agreed limit export",
-                  },
-                  findings: [],
-                }),
-              },
-            },
-          ],
-          implement: [
-            {
-              ...IMPLEMENTED,
-              files: {
-                "value.ts":
-                  mode === "load"
-                    ? "export const allowed = () => true;"
-                    : limitSource,
-                "package.json": checkedPackage(
-                  "bun test ./implementation.test.ts",
-                )["package.json"],
-              },
-            },
-          ],
-        },
-        true,
-        "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.",
-      );
-      assertStopped(start(), "verification-technical");
+      const { resume, worktree, roles, f } =
+        mode === "load" ? joinedLimit(false) : completeLimit();
       const bun = join(f.bin, "bun");
       if (mode !== "pass" && mode !== "load") {
         const action =

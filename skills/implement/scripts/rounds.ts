@@ -2323,6 +2323,26 @@ type ResumedRound =
   | { action: "reread" }
   | { action: "continue"; failed?: Record<string, unknown> };
 
+const pendingWork = ({ stored, launch }: Prepared, reread = false) => {
+  const legacy = reread && objectOf(stored.pending_reread);
+  const pending = legacy || objectOf(stored.pending_turn);
+  const round = legacy ? { action: "reread" } : objectOf(pending?.round);
+  const reply = objectOf(pending?.reply);
+  if (
+    !pending ||
+    !round ||
+    !stored.verification ||
+    pending.base !== launch.base ||
+    pending.issue_digest !== launch.issue_digest ||
+    pending.agreement_generation !== stored.agreement_generation ||
+    pending.implemented !== objectOf(stored.implement)?.session_id ||
+    !reply ||
+    !nonEmpty(reply.session_id)
+  )
+    return null;
+  return { round, reply, before: pending.before };
+};
+
 const resumeRound = async (
   prepared: Implemented,
   prompt: string,
@@ -2343,23 +2363,13 @@ const resumeRound = async (
   const baseline = baselineOf(stored, implemented);
   const key = `${action}s`;
   const earlier = listOf(stored, key);
-  const pending = objectOf(
-    action === "reread" ? stored.pending_reread : stored.pending_turn,
-  );
-  const saved =
-    pending &&
-    pending.base === launch.base &&
-    pending.issue_digest === launch.issue_digest &&
-    pending.agreement_generation === stored.agreement_generation &&
-    pending.implemented === implemented
-      ? objectOf(pending.reply)
-      : null;
+  const pending = pendingWork(prepared, action === "reread");
   let reply: Record<string, unknown>;
   if (trial) {
     reply = trial.reply ?? { session_id: implemented, result: trial.reason };
-  } else if (saved && nonEmpty(saved.session_id)) {
-    reply = saved;
-    if (nonEmpty(pending?.before)) before = pending.before;
+  } else if (pending?.round.action === action) {
+    reply = pending.reply;
+    if (nonEmpty(pending.before)) before = pending.before;
   } else {
     const replied = sessionReplyOf(
       await resumeImplementing(call, prompt, implemented, launchPath, {
@@ -2377,8 +2387,6 @@ const resumeRound = async (
           reason: "verification-failed",
           detail: "Verification handoff changed during work.",
         });
-      const pendingKey =
-        action === "reread" ? "pending_reread" : "pending_turn";
       const turn = {
         round,
         base: launch.base,
@@ -2388,8 +2396,13 @@ const resumeRound = async (
         before,
         reply,
       };
-      writeLaunch(launchPath, { ...current, [pendingKey]: turn });
-      Object.assign(stored, current, { [pendingKey]: turn });
+      const updated = {
+        ...current,
+        pending_turn: turn,
+        pending_reread: undefined,
+      };
+      writeLaunch(launchPath, updated);
+      Object.assign(stored, updated);
     }
   }
 
@@ -2453,8 +2466,7 @@ const resumeRound = async (
   writeLaunch(launchPath, {
     ...stored,
     ...(trial && { trial: undefined, trial_seal: undefined }),
-    pending_turn: undefined,
-    ...(action === "reread" && recorded && { pending_reread: undefined }),
+    ...(recorded && { pending_turn: undefined, pending_reread: undefined }),
     ...checks,
     ...latestThreadUsage(launchPath),
     ...(recorded ? { [key]: [...earlier, entry] } : {}),
@@ -2465,21 +2477,9 @@ const resumeRound = async (
     : { action, ok: true, ...shown };
 };
 
-const pendingRound = ({ stored, launch }: Prepared) => {
-  const pending = objectOf(stored.pending_turn);
-  const round = objectOf(pending?.round);
-  if (
-    !pending ||
-    !round ||
-    !stored.verification ||
-    pending.base !== launch.base ||
-    pending.issue_digest !== launch.issue_digest ||
-    pending.agreement_generation !== stored.agreement_generation ||
-    pending.implemented !== objectOf(stored.implement)?.session_id ||
-    !nonEmpty(objectOf(pending.reply)?.session_id)
-  )
-    return null;
-  return round.action === "repair" || round.action === "continue"
+const pendingRound = (prepared: Prepared) => {
+  const round = pendingWork(prepared)?.round;
+  return round?.action === "repair" || round?.action === "continue"
     ? (round as ResumedRound)
     : null;
 };

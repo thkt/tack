@@ -26,7 +26,7 @@
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
     },
     {
-      "inputs": ["skills/implement/scripts/capture-runner.ts", "skills/implement/scripts/media.ts"],
+      "inputs": ["skills/implement/scripts/capture-runner.ts", "skills/implement/scripts/capture.ts"],
       "tests": [
         "skills/implement/tests/capture-adapter.test.ts",
         "skills/implement/tests/launch-capture.test.ts"

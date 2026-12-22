@@ -266,9 +266,7 @@ const verificationDirs = (record: Record<string, unknown>): string[] => {
   ].filter(nonEmpty);
 };
 
-export const invalidatedVerificationDirs = (
-  stored: Record<string, unknown>,
-) => {
+const invalidatedVerificationDirs = (stored: Record<string, unknown>) => {
   const record = objectOf(stored.verification);
   const dirs = listOf(stored, "invalidated_verification_dirs").filter(nonEmpty);
   if (record) dirs.push(...verificationDirs(record));

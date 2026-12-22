@@ -232,7 +232,7 @@ Report each independent outstanding cause separately in findings as {"kind":"sum
 
 const draftFormat = `Add only acceptance and regression tests, in a new test file by default. Explain each necessary existing-file edit in expected. Run your tests on the base and inspect the diff before submitting. Do not commit. Continue on all determined conditions even with pre-test doubts. Record every unresolved condition. Reply only with JSON {"expected":"observable results and supporting evidence","findings":[]}.`;
 
-export const verificationPrompt = (input: {
+const verificationPrompt = (input: {
   body: string;
   base: string;
   rejectedFindings?: Finding[];
@@ -1882,15 +1882,15 @@ export const currentHandoff = ({ launchPath, launch, stored }: Prepared) => {
       JSON.stringify(current.verification) ===
         JSON.stringify(stored.verification),
     ) &&
-    JSON.stringify(current.parallel_runs) ===
-      JSON.stringify(stored.parallel_runs) &&
-    JSON.stringify(current.implement) === JSON.stringify(stored.implement) &&
-    JSON.stringify(current.pending_implementation) ===
-      JSON.stringify(stored.pending_implementation) &&
-    JSON.stringify(current.pending_turn) ===
-      JSON.stringify(stored.pending_turn) &&
-    JSON.stringify(current.pending_reread) ===
-      JSON.stringify(stored.pending_reread)
+    [
+      "parallel_runs",
+      "implement",
+      "pending_implementation",
+      "pending_turn",
+      "pending_reread",
+    ].every(
+      (key) => JSON.stringify(current[key]) === JSON.stringify(stored[key]),
+    )
     ? current
     : null;
 };
@@ -1919,21 +1919,39 @@ const persist = (
   return null;
 };
 
-const retryAfter = (
-  state: Extract<History, { phase: "reconsidering" | "rechecking" }>,
-  absence: Absence,
-) => {
-  const { dir, ...prior } = state;
+type InFlight = Extract<History, { phase: "reconsidering" | "rechecking" }>;
+
+const beforeAttempt = ({ dir: _dir, ...prior }: InFlight) =>
+  prior.phase === "reconsidering"
+    ? { ...prior, phase: "compared" as const }
+    : { ...prior, phase: "corrected" as const };
+
+const retryAfter = (state: InFlight, absence: Absence) => {
   const stage = state.phase === "reconsidering" ? "correction" : "recheck";
   const attempts = state.attempts ?? [];
   const count = 1 + attempts.filter((item) => item.stage === stage).length;
-  const attempt: Attempt = { stage, count, dir, ...absence };
-  const updated = [...attempts, attempt];
-  const history =
-    prior.phase === "reconsidering"
-      ? { ...prior, phase: "compared" as const, attempts: updated }
-      : { ...prior, phase: "corrected" as const, attempts: updated };
+  const attempt: Attempt = { stage, count, dir: state.dir, ...absence };
+  const history = { ...beforeAttempt(state), attempts: [...attempts, attempt] };
   return { history, attempt };
+};
+
+const historyProblem = (
+  { history, seal, rejectedDrafts }: Record<string, unknown>,
+  { base, issue_digest }: Prepared["launch"],
+  body: string,
+) => {
+  if (
+    history !== undefined &&
+    seal !== historySeal(base, issue_digest, body, history)
+  )
+    return "Stale verification history.";
+  if (
+    !history &&
+    rejectedDrafts !== undefined &&
+    (!Array.isArray(rejectedDrafts) ||
+      seal !== historySeal(base, issue_digest, body, rejectedDrafts))
+  )
+    return "Stale rejected drafts.";
 };
 
 type Checked = (
@@ -1954,19 +1972,8 @@ const advanceVerification = async (
   const previous = objectOf(stored.verification);
   if (!previous || previous.base !== base)
     return failed(gate.root, "Invalid verification handoff.");
-  if (
-    previous.history !== undefined &&
-    previous.seal !== historySeal(base, issue_digest, body, previous.history)
-  )
-    return failed(gate.root, "Stale verification history.");
-  if (
-    !previous.history &&
-    previous.rejectedDrafts !== undefined &&
-    (!Array.isArray(previous.rejectedDrafts) ||
-      previous.seal !==
-        historySeal(base, issue_digest, body, previous.rejectedDrafts))
-  )
-    return failed(gate.root, "Stale rejected drafts.");
+  const problem = historyProblem(previous, launch, body);
+  if (problem) return failed(gate.root, problem);
   const saved =
     previous.issue_digest === issue_digest && nonEmpty(previous.patch);
   if (saved && reviewedDraft(previous, base, issue_digest)) return null;
@@ -2249,25 +2256,11 @@ export const verify = async (
     (record.issue_digest !== undefined && record.issue_digest !== issue_digest)
   )
     return failure;
+  if (historyProblem(record, prepared.launch, body)) return failure;
   let history = record.history as History | undefined;
-  if (history && record.seal !== historySeal(base, issue_digest, body, history))
-    return failure;
-  if (
-    !history &&
-    record.rejectedDrafts !== undefined &&
-    (!Array.isArray(record.rejectedDrafts) ||
-      record.seal !==
-        historySeal(base, issue_digest, body, record.rejectedDrafts))
-  )
-    return failure;
   if (failure.reason === "check-environment") {
-    if (history?.phase === "reconsidering" || history?.phase === "rechecking") {
-      const { dir: _dir, ...prior } = history;
-      history =
-        prior.phase === "reconsidering"
-          ? { ...prior, phase: "compared" }
-          : { ...prior, phase: "corrected" };
-    }
+    if (history?.phase === "reconsidering" || history?.phase === "rechecking")
+      history = beforeAttempt(history);
     const stop = {
       ...failure,
       next: resumeWith(

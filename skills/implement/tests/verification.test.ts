@@ -345,6 +345,41 @@ for (const legacy of [false, true])
     },
   );
 
+test("explicit continue keeps an interrupted reread for the next resume", () => {
+  const { start, resume, f, worktree, roles, read } = setup({
+    verify: [
+      { files: { "first.test.ts": sampleTest("original") }, reply: verified },
+      { files: { "second.spec.ts": sampleTest("new") }, reply: verified },
+    ],
+    compare: [comparison("other"), comparison("other")],
+    reread: [
+      { ...IMPLEMENTED, files: { "feature.ts": "revised" } },
+      { ...IMPLEMENTED, files: { "feature.ts": "repeated" } },
+    ],
+    continue: [IMPLEMENTED],
+    self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
+    independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
+  });
+  assertSucceeded(start());
+  fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " revised" });
+  const revised = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
+  writeFileSync(join(f.logs, "interrupt-mapping"), "reread");
+  assertStopped(
+    run(f, (revised.next as { args: string[] }).args),
+    "verification-failed",
+  );
+  assertSucceeded(run(f, ["resume", worktree, "--recover", "continue"]));
+  assertSucceeded(resume());
+  assert.equal(roles().filter((role) => role === "reread").length, 1);
+  assert.equal(read("feature.ts"), "revised");
+  const record = launchRecord(worktree);
+  assert.equal((record.rereads as unknown[]).length, 1);
+  assert.equal(record.pending_turn, undefined);
+  assert.equal(record.pending_reread, undefined);
+});
+
 test("reconsideration keeps a correct test and resumes comparison without recreating the draft", () => {
   const { start, resume, worktree, roles, read } = setup({
     verify: [

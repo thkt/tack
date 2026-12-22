@@ -85,9 +85,15 @@ test("scoping uses the reviewed search or Issue and confirmed target for publica
     "--search",
     "--save",
     "Publish only with approval",
+    "no permission to post",
     "Never start implementation",
   ]);
   assert.doesNotMatch(scoping, /gh issue (create|edit)/);
+});
+
+test("new libraries require a human decision", () => {
+  const global = readFileSync(join(root, "global/AGENTS.md"), "utf8");
+  includesAll(global, ["外部ライブラリを足すかは人が決める"]);
 });
 
 test("each documented Issue title produces the expected branch type", () => {

@@ -17,7 +17,7 @@ Read the target repo’s rules, README and prior decisions. From there run [veri
 ## Bound the change
 
 - Agree on inputs, outputs, failures (including silent errors), scope and exclusions. Prefer existing components, standard APIs or installed libraries when they suffice.
-- Investigate only gaps that could change the decision, scope or checks. If intent or compatibility is unclear, use `--trace` and verify the relevant history, PRs, Issues and callers.
+- Investigate only gaps that could change the decision, scope or checks. For every removal or rename, and whenever intent or compatibility is unclear, use `--trace` and verify the relevant history, PRs, Issues and callers.
 - For bugs, trace a failing input to a causal `file:line`. Check related cases when the cause is shared. If the cause is unknown, scope an investigation and report findings in the PR body.
 - For UI, inspect screens and agree on layout, widths, interactions, keyboard, focus, states and navigation. For shared or persistent state, agree on transitions, invariants and assumptions. Before approving these designs, get an independent search for counterexamples without disclosing your conclusions.
 - Before proposing a dependency use `--package`. Trial outside the repo with install scripts disabled and clean up. Skip and report if offline or scripts cannot be disabled. Wait for human approval and the dependency and required lockfile on the default branch. Record the commit and checks.

@@ -2364,6 +2364,11 @@ const resumeRound = async (
   const key = `${action}s`;
   const earlier = listOf(stored, key);
   const pending = pendingWork(prepared, action === "reread");
+  const heldReread =
+    action !== "reread" &&
+    pendingWork(prepared, true)?.round.action === "reread"
+      ? (stored.pending_reread ?? stored.pending_turn)
+      : undefined;
   let reply: Record<string, unknown>;
   if (trial) {
     reply = trial.reply ?? { session_id: implemented, result: trial.reason };
@@ -2399,7 +2404,7 @@ const resumeRound = async (
       const updated = {
         ...current,
         pending_turn: turn,
-        pending_reread: undefined,
+        pending_reread: heldReread,
       };
       writeLaunch(launchPath, updated);
       Object.assign(stored, updated);
@@ -2466,7 +2471,7 @@ const resumeRound = async (
   writeLaunch(launchPath, {
     ...stored,
     ...(trial && { trial: undefined, trial_seal: undefined }),
-    ...(recorded && { pending_turn: undefined, pending_reread: undefined }),
+    ...(recorded && { pending_turn: undefined, pending_reread: heldReread }),
     ...checks,
     ...latestThreadUsage(launchPath),
     ...(recorded ? { [key]: [...earlier, entry] } : {}),

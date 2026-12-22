@@ -87,7 +87,7 @@ Git と Bun を PATH に置き、対象 repo で同じ検査を版ごとに実�
 
 ## 独立テストと実装側のテストを比較する
 
-明示依頼時に対象のルートで実行する。`launch.json` の `base` と合流後の tree は完全な SHA を使い、続けて `verification.paths` を渡す。実装記録は更新しない。
+明示依頼時に対象のルートで実行する。`launch.json` の `base`、合流後の tree を示す `integration.tree`、`verification.paths` の順に渡す。SHA は省略しない。実装記録は更新しない。
 
 ```sh
 bun /path/to/tack/skills/implement/scripts/compare-tests.ts "$base" "$tree" "$test_path"

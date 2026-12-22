@@ -40,6 +40,8 @@ import {
   LAUNCH_FILE,
   readJson,
   treeHash,
+  gateLocation,
+  headCommitOf,
 } from "../../_lib/gate_record.ts";
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import {
@@ -870,7 +872,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     earlierWork?.dir &&
     (dirname(directory) !== gate.dir ||
       !existsSync(directory) ||
-      git(["rev-parse", "--show-toplevel"], directory) !== directory)
+      gateLocation(directory)?.root !== directory)
   )
     return stop({
       reason: "verification-failed",
@@ -3924,7 +3926,7 @@ export const inspect = ({ worktree, runId }: WorktreeCall): Result => {
     branch: launch.branch,
     base: launch.base,
     worktree: prepared.gate.root,
-    head: git(["rev-parse", "HEAD"], prepared.gate.root),
+    head: headCommitOf(prepared.gate.root),
     last_publication: lastOf(stored, "publications"),
     verified: {
       self: objectOf(last?.self)?.verified ?? null,

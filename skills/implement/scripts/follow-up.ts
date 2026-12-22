@@ -8,7 +8,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { git, treeHash } from "../../_lib/gate_record.ts";
+import {
+  git,
+  treeHash,
+  gateLocation,
+  headCommitOf,
+} from "../../_lib/gate_record.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { decisionProblem } from "./decisions.ts";
 import { nextOf } from "./rounds.ts";
@@ -409,7 +414,7 @@ function closedByMerge(
     launch.base_branch !== branch ||
     publication.url !==
       `https://github.com/${launch.repository}/pull/${publication.number}` ||
-    publication.commit !== git(["rev-parse", "HEAD"], root) ||
+    publication.commit !== headCommitOf(root) ||
     publication.tree !== git(["rev-parse", base + "^{tree}"], root)
   )
     return false;
@@ -540,10 +545,7 @@ export function deliverFollowUp(
         ),
     );
   };
-  const common = git(
-    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    root,
-  );
+  const common = gateLocation(root)?.common;
   assert(common);
   const dir = join(common, "tack-follow-ups");
   mkdirSync(dir, { recursive: true });

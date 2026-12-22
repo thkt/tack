@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 export function indexEntries(
   path: string,
@@ -79,4 +80,49 @@ export function sameIndexEntries(
       if (!before.has(name) && !excluded.has(name)) return false;
   }
   return true;
+}
+
+export function writtenTree(
+  entries: Map<string, string>,
+  objects: string,
+): string | null {
+  const write = (items: [path: string, value: string][]): string | null => {
+    const parts: Buffer[] = [];
+    let algorithm = "sha1";
+    for (let i = 0; i < items.length;) {
+      const [path, value] = items[i]!;
+      const slash = path.indexOf("/");
+      let name = path;
+      let mode = Number.parseInt(value.slice(0, 8), 16).toString(8);
+      let id: string | null = value.slice(8);
+      if (slash < 0) i++;
+      else {
+        const prefix = path.slice(0, slash + 1);
+        const inner: typeof items = [];
+        for (; items[i]?.[0].startsWith(prefix); i++)
+          inner.push([items[i]![0].slice(prefix.length), items[i]![1]]);
+        name = path.slice(0, slash);
+        mode = "40000";
+        id = write(inner);
+        if (!id) return null;
+      }
+      algorithm = id.length === 40 ? "sha1" : "sha256";
+      parts.push(
+        Buffer.from(`${mode} ${name}\0`, "latin1"),
+        Buffer.from(id, "hex"),
+      );
+    }
+    const body = Buffer.concat(parts);
+    const id = createHash(algorithm)
+      .update(`tree ${body.length}\0`)
+      .update(body)
+      .digest("hex");
+    return existsSync(join(objects, id.slice(0, 2), id.slice(2))) ? id : null;
+  };
+  return write(
+    Array.from(entries, ([name, value]) => [
+      Buffer.from(name, "hex").toString("latin1"),
+      value,
+    ]),
+  );
 }

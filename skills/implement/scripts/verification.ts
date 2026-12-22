@@ -26,7 +26,12 @@ import { runnerOf } from "../../_lib/repository.ts";
 import { isProofPath, junitReport, type JUnitCase, proofEnv } from "./proof.ts";
 import { readBlobs } from "../../_lib/git-blobs.ts";
 import { conditionOf, tackCommand } from "./preflight.ts";
-import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
+import {
+  git,
+  readJson,
+  treeHash,
+  headCommitOf,
+} from "../../_lib/gate_record.ts";
 import {
   matchingIntegration,
   fetchSubmodules,
@@ -427,7 +432,7 @@ const comparisonCopy = (
   }
   if (
     git(["checkout", "--quiet", "--detach", base], dir) === null ||
-    git(["rev-parse", "HEAD"], dir) !== base
+    headCommitOf(dir) !== base
   ) {
     return failed(dir, "Cannot prepare comparison commit.");
   }
@@ -472,7 +477,7 @@ const workerCopy = (checkout: Checkout, patch?: string) => {
 
 export const treeAtBase = (dir: string, base: string) => {
   const tree = treeHash(dir);
-  return tree && git(["rev-parse", "HEAD"], dir) === base ? tree : null;
+  return tree && headCommitOf(dir) === base ? tree : null;
 };
 
 export const snapshot = (dir: string, base: string) => {
@@ -2134,7 +2139,7 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check }
     const { correction } = state;
     const fresh = () =>
       treeHash(correction.dir) === correction.tree &&
-      git(["rev-parse", "HEAD"], correction.dir) === base;
+      headCommitOf(correction.dir) === base;
     if (
       state.changed.length >
       (state.execution?.files.filter(readyForRecheck).length ?? 0)

@@ -146,13 +146,10 @@ test("treeHash includes tracked files later ignored, unstaged portions and delet
   });
 });
 
-test("a corrupted temporary Git index cannot produce a successful wrong tree", (context) => {
+test("a corrupted temporary Git index cannot produce a successful wrong tree", () => {
   withTempRepo((root) => {
     writeFileSync(join(root, "tracked"), "old\n");
     git(root, ["add", "."]);
-    const expected = expectedTree(root, [
-      { name: "tracked", content: "new\n" },
-    ]);
     const bin = join(root, ".git", "corrupting-bin");
     const marker = join(root, ".git", "corruption-observed");
     mkdirSync(bin);
@@ -196,12 +193,10 @@ exec "$TREE_HASH_REAL_GIT" "$@"
     ) as { tree?: string | null; rejected?: boolean };
     assert.deepEqual(readFileSync(join(root, ".git", "index")), index);
     assert.equal(readFileSync(join(root, "tracked"), "utf8"), "new\n");
-    if (!existsSync(marker)) {
-      context.skip(
-        "No temporary GIT_INDEX_FILE reached write-tree; corruption was not exercised",
-      );
-      return;
-    }
+    assert.ok(existsSync(marker), "write-tree received the temporary index");
+    const expected = expectedTree(root, [
+      { name: "tracked", content: "new\n" },
+    ]);
     assert.ok(
       result.rejected === true ||
         result.tree === null ||

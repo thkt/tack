@@ -505,10 +505,7 @@ export const commitAll = (
       renameSync(lock, index);
       locked = false;
     }
-    const common = git(
-      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-      worktree,
-    );
+    const common = gateLocation(worktree)?.common;
     if (!common) return failed("Cannot locate Git's common directory.");
     const scratch = createTempDir("launch-commit-");
     try {

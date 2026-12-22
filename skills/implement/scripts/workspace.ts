@@ -1,10 +1,10 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { git } from "../../_lib/gate_record.ts";
+import { gateLocation } from "../../_lib/gate_record.ts";
 
 export const exactRoot = (directory: string): string | null => {
   try {
-    const root = git(["rev-parse", "--show-toplevel"], directory);
+    const root = gateLocation(directory)?.root;
     return root && realpathSync(root) === realpathSync(directory) ? root : null;
   } catch {
     return null;
@@ -39,11 +39,7 @@ export const workspaceOf = (repo: string, issue: number): string | null => {
       return null;
     }
   } else {
-    const common = (directory: string) =>
-      git(
-        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        directory,
-      );
+    const common = (directory: string) => gateLocation(directory)?.common;
     const source = common(repo);
     if (!source || exactRoot(path) !== path || common(path) !== source)
       return null;

@@ -4,10 +4,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -18,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { sameIndexEntries } from "../git-index.ts";
-import { git, treeHash } from "../gate_record.ts";
+import { gateLocation, git, headCommitOf, treeHash } from "../gate_record.ts";
 import { referenceTree } from "./_reference-tree.ts";
 import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
 
@@ -29,6 +31,82 @@ const checkedGit = (root: string, ...args: string[]) => {
   assert.notEqual(result, null, args.join(" "));
   return result!;
 };
+
+test("a gate location follows a worktree that is moved, removed or replaced at the same path", () => {
+  withTempRepo((temporary) => {
+    const root = realpathSync(temporary);
+    writeFileSync(join(root, "file"), "base");
+    checkedGit(root, "add", ".");
+    checkedGit(root, "commit", "-qm", "base");
+    const [work, away] = [join(root, "work"), join(root, "away")];
+    const located = (path: string) => {
+      const [top, dir, common] = checkedGit(
+        path,
+        "rev-parse",
+        "--show-toplevel",
+        "--path-format=absolute",
+        "--git-path",
+        "agent-gate",
+        "--git-common-dir",
+      ).split("\n");
+      const gate = gateLocation(path);
+      assert.deepEqual(gate, { root: top, dir, common });
+      assert.deepEqual(gateLocation(path), gate);
+      return gate!.dir;
+    };
+    located(root);
+    located(join(root, ".git", ".."));
+    checkedGit(root, "worktree", "add", "-q", "--detach", work);
+    const first = located(work);
+    checkedGit(root, "worktree", "move", work, away);
+    assert.equal(gateLocation(work), null);
+    assert.equal(located(away), first);
+    checkedGit(root, "worktree", "add", "-q", "--detach", work);
+    assert.notEqual(located(work), first);
+    checkedGit(root, "worktree", "remove", "--force", work);
+    assert.equal(gateLocation(work), null);
+    mkdirSync(work);
+    assert.equal(
+      gateLocation(work)?.root,
+      checkedGit(work, "rev-parse", "--show-toplevel"),
+    );
+  });
+});
+
+for (const format of ["files", "reftable"])
+  test(`HEAD matches Git for branches, packed refs, detached work and an unborn branch in ${format}`, () => {
+    withTempRepo((parent) => {
+      const root = join(parent, "repository");
+      checkedGit(parent, "init", "-q", "--ref-format=" + format, root);
+      const same = () => {
+        const expected = git(["rev-parse", "HEAD"], root);
+        assert.equal(headCommitOf(root), expected);
+        return expected;
+      };
+      assert.equal(same(), null);
+      const commit = (name: string) => {
+        checkedGit(root, "commit", "-q", "--allow-empty", "-m", name);
+        return same();
+      };
+      const first = commit("first");
+      assert.notEqual(commit("second"), first);
+      checkedGit(root, "pack-refs", "--all");
+      same();
+      assert.notEqual(commit("third"), first);
+      checkedGit(root, "switch", "-qc", "topic/nested", first!);
+      assert.equal(same(), first);
+      checkedGit(root, "switch", "-q", "--detach");
+      assert.equal(same(), first);
+      const work = join(parent, "work");
+      checkedGit(root, "worktree", "add", "-qb", "other", work);
+      checkedGit(work, "commit", "-q", "--allow-empty", "-m", "other");
+      assert.equal(headCommitOf(work), checkedGit(work, "rev-parse", "HEAD"));
+      assert.notEqual(headCommitOf(work), first);
+      checkedGit(root, "symbolic-ref", "refs/heads/alias", "refs/heads/other");
+      checkedGit(root, "symbolic-ref", "HEAD", "refs/heads/alias");
+      assert.equal(same(), headCommitOf(work));
+    });
+  });
 
 test("index comparison ignores only excluded paths on either side", () => {
   const before = new Map([
@@ -246,6 +324,8 @@ test(
   () => {
     withTempRepo((root) => {
       writeFileSync(join(root, "ignored"), "content");
+      mkdirSync(join(root, "nested"));
+      writeFileSync(join(root, "nested", "file"), "content");
       checkedGit(root, "add", ".");
       writeFileSync(join(root, ".gitignore"), "ignored\n");
       const expected = treeHash(root);
@@ -293,14 +373,32 @@ exec ${quote(realGit)} "$@"
         );
         return JSON.parse(result.stdout) as string | null;
       };
+      const unwritten = () =>
+        writeFileSync(join(root, "edited"), String(edits++));
+      let edits = 0;
       for (const stage of ["ls-files", "add", "update-index", "write-tree"]) {
+        unwritten();
         assert.equal(invoke({ FAIL_GIT: stage }), null, stage);
-        assert.equal(invoke({}), expected, stage + " recovery");
+        assert.equal(invoke({}), referenceTree(root), stage + " recovery");
       }
+      unwritten();
+      assert.equal(invoke({ CORRUPT_INDEX: "1" }), null);
+      rmSync(join(root, "edited"));
       assert.equal(invoke({ FAIL_GIT: "read-tree" }), expected);
       assert.equal(invoke({ DROP_ONCE: join(bin, "lost-index") }), null);
-      assert.equal(invoke({ CORRUPT_INDEX: "1" }), null);
       assert.equal(invoke({}), expected);
+      assert.equal(invoke({ FAIL_GIT: "write-tree" }), expected);
+      const subtree = checkedGit(root, "rev-parse", expected + ":nested");
+      const object = join(
+        root,
+        ".git/objects",
+        subtree.slice(0, 2),
+        subtree.slice(2),
+      );
+      rmSync(object);
+      assert.equal(invoke({ FAIL_GIT: "write-tree" }), null);
+      assert.equal(invoke({}), expected);
+      assert.ok(existsSync(object));
     });
   },
 );

@@ -297,7 +297,7 @@ test("without installation the first rerun uses one preflight tree after the cor
   });
   interceptGit(
     f,
-    'if echo " $* " | grep -q " write-tree " && [ -f .git/tests.patch ] && [ -f case.test.ts ] && [ ! -d .git/execution-* ]; then echo tree >> "$LOGS/preflight"; fi',
+    'if echo " $* " | grep -q " add -A " && [ -f .git/tests.patch ] && [ -f case.test.ts ] && [ ! -d .git/execution-* ]; then echo tree >> "$LOGS/preflight"; fi',
   );
   assertSucceeded(start());
   assert.equal(readFileSync(join(f.logs, "preflight"), "utf8"), "tree\n");

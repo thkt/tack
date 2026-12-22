@@ -8,7 +8,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
+import {
+  git,
+  readJson,
+  treeHash,
+  headCommitOf,
+} from "../../_lib/gate_record.ts";
 import { runnerOf } from "../../_lib/repository.ts";
 import { logTailOf, runInGroup } from "./command-group.ts";
 import {
@@ -520,7 +525,7 @@ async function integrate(
     ),
   });
   const source = treeHash(gate.root);
-  const head = git(["rev-parse", "HEAD"], gate.root);
+  const head = headCommitOf(gate.root);
   const implementation =
     source &&
     git(
@@ -557,7 +562,7 @@ async function integrate(
   const fresh = () =>
     currentHandoff(prepared) &&
     treeHash(gate.root) === source &&
-    git(["rev-parse", "HEAD"], gate.root) === head;
+    headCommitOf(gate.root) === head;
   const applied = (tree: string) =>
     join(
       gate.dir,

@@ -6,7 +6,7 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { git } from "../../_lib/gate_record.ts";
+import { gateLocation, headCommitOf } from "../../_lib/gate_record.ts";
 import {
   agreedIssueOf,
   invalidateWork,
@@ -512,7 +512,7 @@ export const ready = async (
       launch: { issue, repository },
     },
   } = facts;
-  const moved = () => git(["rev-parse", "HEAD"], worktree) !== facts.head;
+  const moved = () => headCommitOf(worktree) !== facts.head;
   const notPublished = (next: Problem["next"]) =>
     stop({
       reason: "not-published",
@@ -1167,11 +1167,8 @@ const publicTextOf = (roots: string[]) => {
 };
 
 const repoRootOf = (worktree: string): string[] => {
-  const common = git(
-    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    worktree,
-  );
-  return common === null ? [] : [dirname(common)];
+  const common = gateLocation(worktree)?.common;
+  return common ? [dirname(common)] : [];
 };
 
 interface BodyDocument {

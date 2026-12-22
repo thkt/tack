@@ -56,6 +56,7 @@ test("gate paths from a subdirectory preserve spaces and embedded newlines", () 
       assert.deepEqual(gateLocation(nested), {
         root: realpathSync(root),
         dir: join(realpathSync(root), ".git", "agent-gate"),
+        common: join(realpathSync(root), ".git"),
       });
     }
   });

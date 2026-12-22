@@ -17,6 +17,7 @@ import {
   git,
   treeHash,
   LAUNCH_FILE,
+  headCommitOf,
 } from "../../_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
@@ -275,8 +276,7 @@ const createWorktree = (
     ["-C", repo, "worktree", "add", "-b", branch, worktree, base],
     repo,
   );
-  if (added.status === 0 && git(["rev-parse", "HEAD"], worktree) === base)
-    return base;
+  if (added.status === 0 && headCommitOf(worktree) === base) return base;
   return prepareStop(issue, {
     reason: "worktree-failed",
     next: keepWorktree,

@@ -331,6 +331,7 @@ export const fixture = reused(
     git(f.root, "init", "--template=", "-q", "--bare", "-b", "main", f.origin);
     git(f.origin, "config", "receive.autogc", "false");
     git(f.root, "clone", "--template=", "-q", f.origin, f.repo);
+    git(f.repo, "config", "maintenance.auto", "false");
     mkdirSync(join(f.repo, ".git", "hooks"));
     commitFile(f.repo, "README.md", "readme\n");
     commitFile(f.repo, "base.txt", "base\n");

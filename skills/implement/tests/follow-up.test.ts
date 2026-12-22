@@ -13,10 +13,12 @@ import { diagnosticLocator } from "../scripts/recurrence.ts";
 import { prepareFollowUp, type FollowUpPlan } from "../scripts/follow-up.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import {
+  type Fixture,
   fixture,
   git,
   launchEnv,
   REPO_REPLY,
+  reused,
   useLaunchFixture,
   writeCommand,
 } from "./_launch-fixture.ts";
@@ -37,13 +39,15 @@ const investigation = {
   options: "cache or remove",
 } as const;
 
-function setup() {
+const added = "parse.test.ts";
+const staged = reused("staged", () => {
   const f = fixture();
-  const state = join(f.logs, "state");
-  const save = (entries: unknown[]) =>
-    writeFileSync(state, JSON.stringify(entries));
-  const entries = () => JSON.parse(readFileSync(state, "utf8"));
-  save([{ number: 40, title: "Original", body: "", state: "open" }]);
+  writeFileSync(
+    join(f.logs, "state"),
+    JSON.stringify([
+      { number: 40, title: "Original", body: "", state: "open" },
+    ]),
+  );
   writeCommand(
     join(f.bin, "gh"),
     `#!${process.execPath}
@@ -76,6 +80,19 @@ else if (kind === "api") {
 else { writeFileSync(file,"unexpected action"); process.exit(1); }
 `,
   );
+  writeFileSync(
+    join(f.repo, added),
+    "test('empty', () => expect(parse([])).toEqual([]));",
+  );
+  git(f.repo, "add", added);
+  return f;
+});
+
+function publisher(f: Fixture) {
+  const state = join(f.logs, "state");
+  const save = (entries: unknown[]) =>
+    writeFileSync(state, JSON.stringify(entries));
+  const entries = () => JSON.parse(readFileSync(state, "utf8"));
   const run = (plan: FollowUpPlan, mode = "", grant?: string) => {
     const { permission, digest } = prepareFollowUp(f.repo, plan);
     const file = join(f.logs, "plan");
@@ -97,14 +114,13 @@ else { writeFileSync(file,"unexpected action"); process.exit(1); }
       return JSON.parse(result.stdout);
     }
   };
+  return { f, run, entries, save };
+}
+
+function setup() {
+  const f = staged();
   const base = git(f.repo, "rev-parse", "HEAD");
   const before = git(f.repo, "rev-parse", "HEAD^{tree}");
-  const path = "parse.test.ts";
-  writeFileSync(
-    join(f.repo, path),
-    "test('empty', () => expect(parse([])).toEqual([]));",
-  );
-  git(f.repo, "add", path);
   const tree = git(f.repo, "write-tree");
   const report = (failed: string[]) => [
     {
@@ -112,7 +128,7 @@ else { writeFileSync(file,"unexpected action"); process.exit(1); }
       request: {
         module: "base.txt",
         hash: sha256("base\n"),
-        test: path,
+        test: added,
         faults: [{ from: "base", to: "broken", filter: "" }],
       },
       results: [{ tests: ["empty"], failed }],
@@ -121,7 +137,7 @@ else { writeFileSync(file,"unexpected action"); process.exit(1); }
   const fault = {
     kind: "fault" as const,
     module: "base.txt",
-    test: path,
+    test: added,
     before,
     after: tree,
     initial: report([]),
@@ -136,7 +152,7 @@ else { writeFileSync(file,"unexpected action"); process.exit(1); }
     retained: true,
     verified: [fault],
   };
-  return { f, run, entries, save, plan, fault };
+  return { ...publisher(f), plan, fault };
 }
 
 test("recover issue and draft after lost replies, with only final additional detection and a single clean commit", () => {
@@ -303,6 +319,77 @@ test("a linked checkout of a bare repository can prepare an investigation", () =
   assert.equal(prepareFollowUp(path, investigation).permission, "issue");
 });
 
+const commit = (f: Fixture, path: string, value: string) => {
+  writeFileSync(join(f.repo, path), value);
+  git(f.repo, "add", path);
+  git(f.repo, "commit", "-qm", "change " + path);
+  return git(f.repo, "rev-parse", "HEAD");
+};
+const cause = "cleanup masks primary failure";
+const corrections = (f: Fixture, violation: string) =>
+  [11, 12].map((pr) => {
+    const path = pr + ".ts";
+    const before = {
+      path,
+      revision: commit(
+        f,
+        path,
+        "try { run" + pr + "() } finally { " + violation + " }\n",
+      ),
+    };
+    const after = {
+      path,
+      revision: commit(
+        f,
+        path,
+        "try { run" + pr + "() } finally { close() }\n",
+      ),
+    };
+    return {
+      pr,
+      issue: pr + 10,
+      before,
+      after,
+      confirmed: true,
+      cause,
+      correction: "removed throw",
+    };
+  });
+
+const corrected = reused(
+  "corrected",
+  (existing: boolean, reverted: boolean, violation: string) => {
+    const f = staged();
+    const incidents = corrections(f, violation);
+    writeFileSync(join(f.logs, "incidents"), JSON.stringify(incidents));
+    commit(
+      f,
+      "package.json",
+      JSON.stringify({
+        scripts: {
+          lint: "exit 1",
+          "check:feedback": 'test -z "$FAIL_FEEDBACK"',
+        },
+      }),
+    );
+    commit(f, "AGENTS.md", "Allow cleanup by default.");
+    commit(f, "sgconfig.yml", "ruleDirs: [rules]\n");
+    if (existing)
+      commit(f, "old.ts", "try { run() } finally { " + violation + " }\n");
+    if (reverted)
+      git(
+        f.repo,
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "Revert cleanup\n\nThis reverts commit " +
+          incidents[0].after.revision +
+          ".",
+      );
+    return f;
+  },
+);
+
 function recurrence(
   existing = false,
   reverted = false,
@@ -318,38 +405,10 @@ function recurrence(
     }[];
   } = { rules: { "no-debugger": "error" } },
 ) {
-  const setupResult = setup();
-  const { f } = setupResult;
-  const commit = (path: string, value: string) => {
-    writeFileSync(join(f.repo, path), value);
-    git(f.repo, "add", path);
-    git(f.repo, "commit", "-qm", "change " + path);
-    return git(f.repo, "rev-parse", "HEAD");
-  };
-  const cause = "cleanup masks primary failure";
-  const incidents = [11, 12].map((pr) => {
-    const path = pr + ".ts";
-    const before = {
-      path,
-      revision: commit(
-        path,
-        "try { run" + pr + "() } finally { " + violation + " }\n",
-      ),
-    };
-    const after = {
-      path,
-      revision: commit(path, "try { run" + pr + "() } finally { close() }\n"),
-    };
-    return {
-      pr,
-      issue: pr + 10,
-      before,
-      after,
-      confirmed: true,
-      cause,
-      correction: "removed throw",
-    };
-  });
+  const f = corrected(existing, reverted, violation);
+  const incidents: ReturnType<typeof corrections> = JSON.parse(
+    readFileSync(join(f.logs, "incidents"), "utf8"),
+  );
   const history = Object.fromEntries(
     incidents.map((i) => [
       i.pr,
@@ -370,28 +429,8 @@ function recurrence(
   const saveHistory = () =>
     writeFileSync(join(f.logs, "history"), JSON.stringify(history));
   saveHistory();
-  commit(
-    "package.json",
-    JSON.stringify({
-      scripts: { lint: "exit 1", "check:feedback": 'test -z "$FAIL_FEEDBACK"' },
-    }),
-  );
-  commit("AGENTS.md", "Allow cleanup by default.");
-  commit("sgconfig.yml", "ruleDirs: [rules]\n");
-  if (existing)
-    commit("old.ts", "try { run() } finally { " + violation + " }\n");
   const file = ".oxlintrc.json";
-  if (reverted)
-    git(
-      f.repo,
-      "commit",
-      "--allow-empty",
-      "-qm",
-      "Revert cleanup\n\nThis reverts commit " +
-        incidents[0].after.revision +
-        ".",
-    );
-  const base = commit(file, JSON.stringify(settings));
+  const base = commit(f, file, JSON.stringify(settings));
   git(f.repo, "push", "origin", "HEAD:main");
   const parent = join(f.root, "parent");
   git(f.repo, "worktree", "add", "-qb", "parent", parent);
@@ -473,7 +512,7 @@ function recurrence(
   const restore = () =>
     git(f.repo, "restore", "--source=HEAD", "--staged", "--worktree", file);
   return {
-    ...setupResult,
+    ...publisher(f),
     plan,
     lint,
     verify,

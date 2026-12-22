@@ -31,7 +31,7 @@ import {
 import { stageTimingOf } from "../scripts/stage-timing.ts";
 import { treeHash } from "../../_lib/gate_record.ts";
 import { commitAll, preparedAt } from "../scripts/launch-state.ts";
-import { nextOf } from "../scripts/rounds.ts";
+import { nextOf } from "../scripts/next.ts";
 
 useLaunchFixture();
 

@@ -10,7 +10,7 @@ import {
   sealPanel,
   tracked,
 } from "../scripts/decisions.ts";
-import { convergenceStop, recordProblem } from "../scripts/rounds.ts";
+import { convergenceStop, recordProblem } from "../scripts/next.ts";
 import { finding, failed, required, optional } from "./_evidence.ts";
 import { answer } from "./_panel.ts";
 test("confirmation retains the specification line both reviewers cited", () => {

@@ -13,7 +13,7 @@ import {
   sealPanel,
 } from "../scripts/decisions.ts";
 import { sha256 } from "../scripts/launch-state.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 test("a disagreement about duplication cannot make passing proofs repairable", () => {
   const check = {
     ...missing.self.treatments[0],

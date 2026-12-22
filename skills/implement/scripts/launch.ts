@@ -60,14 +60,13 @@ import {
 } from "../../_lib/repository.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
 import { decide } from "./decisions.ts";
+import { recordProblem, reviewOrderProblem } from "./next.ts";
 import {
-  recordProblem,
   continueWork,
   implement,
   inspect,
   repair,
   review,
-  reviewOrderProblem,
   runFields,
   runRounds,
 } from "./rounds.ts";

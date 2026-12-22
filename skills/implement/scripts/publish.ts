@@ -47,12 +47,8 @@ import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { PASSED_CHECK, passedCheckFor } from "./check.ts";
 import { captureStateOf } from "./capture.ts";
-import {
-  currentReviewOf,
-  nextOf,
-  generatePublication,
-  publishedUnaccepted,
-} from "./rounds.ts";
+import { currentReviewOf, nextOf } from "./next.ts";
+import { generatePublication, publishedUnaccepted } from "./rounds.ts";
 
 const parseArray = (text: string): unknown[] | null => {
   try {

@@ -8,7 +8,7 @@ import {
   effective,
   sealPanel,
 } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { type Report, type Vote, tokenFor } from "../scripts/evidence.ts";
 test("two relapsing watches retain their dependency", () => {
   const check = missing.self.treatments[0],

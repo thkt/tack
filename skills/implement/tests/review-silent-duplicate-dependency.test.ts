@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { dependencyHistory } from "./_dependency.ts";
 import { effective } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { finding, optional, required } from "./_evidence.ts";
 test("a silent duplicate cannot hide a pending dependency", () => {
   const { history, add, bad, good } = dependencyHistory(true);

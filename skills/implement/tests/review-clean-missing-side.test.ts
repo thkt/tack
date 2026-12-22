@@ -4,7 +4,7 @@ import { finding, missing } from "./_evidence.ts";
 import { answer } from "./_panel.ts";
 import { tokenFor } from "../scripts/evidence.ts";
 import { project, sealPanel } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 test("a clean round after re-agreement still needs both complete reviews", () => {
   const item = {
     key: "1-self-1",

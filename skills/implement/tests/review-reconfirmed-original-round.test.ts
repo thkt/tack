@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { convergenceStop } from "../scripts/rounds.ts";
+import { convergenceStop } from "../scripts/next.ts";
 import { finding, failed } from "./_evidence.ts";
 test("a required finding that becomes pending and is reconfirmed counts only once", () => {
   const entry = {

@@ -9,7 +9,7 @@ import {
   decisionHistory,
   confirmationsOf,
 } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { finding, missing } from "./_evidence.ts";
 import { answer, emptyProof } from "./_panel.ts";
 import { type Report, type Vote, tokenFor } from "../scripts/evidence.ts";

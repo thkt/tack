@@ -78,7 +78,7 @@ mock.module("../skills/implement/scripts/capture.ts", () => ({
   captureStateOf: () => ({ decision: "not_required" }),
 }));
 const { nextOf, separateReviewer } =
-  await import("../skills/implement/scripts/rounds.ts");
+  await import("../skills/implement/scripts/next.ts");
 
 for (const id of [undefined, "", "worker", "self", "independent"]) {
   assert.equal(

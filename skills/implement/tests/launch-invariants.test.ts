@@ -23,11 +23,8 @@ import {
   type Judgment,
   type Match,
 } from "../scripts/proof.ts";
-import {
-  boundedNext,
-  convergenceStop,
-  reviewOrderProblem,
-} from "../scripts/rounds.ts";
+import { convergenceStop, reviewOrderProblem } from "../scripts/next.ts";
+import { boundedNext } from "../scripts/rounds.ts";
 import { trialRoute } from "../scripts/improvements.ts";
 import { priorityOf } from "../scripts/evidence.ts";
 import { effective, reviewRoute } from "../scripts/decisions.ts";

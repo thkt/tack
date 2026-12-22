@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { finding, failed } from "./_evidence.ts";
 test("legacy reviewer open votes survive an unrunnable recheck", () => {
   const key = "1-self-1";

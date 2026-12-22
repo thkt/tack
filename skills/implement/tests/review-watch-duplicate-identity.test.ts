@@ -8,7 +8,7 @@ import {
   effective,
   sealPanel,
 } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import {
   exchangeNeeded,
   tokenFor,

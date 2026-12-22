@@ -8,7 +8,7 @@ import {
   decisionTarget,
 } from "../scripts/decisions.ts";
 import { tokenFor, type Report, type Vote } from "../scripts/evidence.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import { answer, emptyProof } from "./_panel.ts";
 import { finding, required } from "./_evidence.ts";

@@ -7,7 +7,7 @@ import {
 } from "./_evidence.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 
 test("an open recheck cannot disappear from the accepted round", () => {
   const key = "1-self-1";

@@ -1,4 +1,4 @@
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { dirname, join } from "node:path";

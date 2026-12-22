@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { effective } from "../scripts/decisions.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
-import { nextOf, convergenceStop } from "../scripts/rounds.ts";
+import { nextOf, convergenceStop } from "../scripts/next.ts";
 import {
   checkedPackage,
   commitToBase,

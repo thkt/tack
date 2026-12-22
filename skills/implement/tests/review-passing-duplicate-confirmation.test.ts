@@ -9,7 +9,7 @@ import {
 import { tokenFor } from "../scripts/evidence.ts";
 import { finding, missing, required, optional } from "./_evidence.ts";
 import { answer } from "./_panel.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 test("confirming a disputed duplicate does not turn a valid passing proof into a repair target", () => {
   const checks = [

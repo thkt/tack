@@ -4,7 +4,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runProof } from "../scripts/proof.ts";
-import { convergenceStop } from "../scripts/rounds.ts";
+import { convergenceStop } from "../scripts/next.ts";
 import {
   commitFile,
   fakeClaude,

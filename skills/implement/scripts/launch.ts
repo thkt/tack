@@ -58,17 +58,15 @@ import {
 } from "../../_lib/repository.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
 import { decide } from "./decisions.ts";
+import { recordProblem, reviewOrderProblem } from "./review-history.ts";
 import {
-  recordProblem,
   continueWork,
   implement,
   inspect,
   repair,
   review,
-  reviewOrderProblem,
   runFields,
-  runRounds,
-} from "./rounds.ts";
+} from "./turns.ts";
 import {
   agree,
   body,
@@ -428,6 +426,7 @@ export const runLogged = async (
     writeSync(2, `${JSON.stringify({ run_id, next })}\n`);
   };
   process.once("exit", onExit);
+  const { runRounds } = await import("./rounds.ts");
   const result = await runRounds(call, join(dir, "progress.jsonl")).finally(
     () => process.off("exit", onExit),
   );

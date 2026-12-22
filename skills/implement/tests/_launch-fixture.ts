@@ -200,14 +200,34 @@ export function plannedFixture(f: Fixture): PlannedFixture {
 export function replayStart(
   inputs: unknown[],
   build: () => Fixture,
+  arrange = plannedFixture,
 ): PlannedFixture {
   const key = JSON.stringify([tmpdir(), ...inputs]);
   const restore = planned.getOrInsertComputed(key, () =>
-    replayFixture(() => plannedFixture(build())),
+    replayFixture(() => arrange(build())),
   );
   const f = restore();
   f.plan = structuredClone(f.plan);
   return f;
+}
+
+export function replayVerification(inputs: unknown[], build: () => Fixture) {
+  return replayStart(["verification-ready", ...inputs], build, (fixture) => {
+    const started = plannedFixture(fixture);
+    const { plan } = started;
+    assertSucceeded(
+      prepare(started, {
+        base: String(plan.base),
+        restrictions: { no_publish: true },
+        expected: {
+          repository: String(plan.repository),
+          issueDigest: String(plan.issue_digest),
+          verification: plan.verification,
+        },
+      }),
+    );
+    return started;
+  });
 }
 
 function copierOf(template: Fixture): () => Fixture {
@@ -292,7 +312,16 @@ export const fixture = reused(
     mkdirSync(f.logs);
     git(f.root, "init", "--template=", "-q", "--bare", "-b", "main", f.origin);
     git(f.origin, "config", "receive.autogc", "false");
-    git(f.root, "clone", "--template=", "-q", f.origin, f.repo);
+    git(
+      f.root,
+      "clone",
+      "--template=",
+      "-c",
+      "maintenance.auto=false",
+      "-q",
+      f.origin,
+      f.repo,
+    );
     mkdirSync(join(f.repo, ".git", "hooks"));
     commitFile(f.repo, "README.md", "readme\n");
     commitFile(f.repo, "base.txt", "base\n");
@@ -354,17 +383,22 @@ export function fakeGh(
   const repoBody = answer("gh-repo-reply.json", repoReply);
   if (reply !== null) writeFileSync(ghReplyPath(f), JSON.stringify(reply));
   const body = reply === null ? FAIL : `exec cat "$LOGS/${GH_REPLY}"\n`;
-  executable(
-    f,
-    "gh",
-    `#!/bin/sh\n${onAdjacent("api", "user", userBody)}${onPulls(pullsBody)}${onAdjacent("repo", "view", repoBody)}${body}`,
-  );
+  const script = `#!/bin/sh\n${onAdjacent("api", "user", userBody)}${onPulls(pullsBody)}${onAdjacent("repo", "view", repoBody)}${body}`;
+  executable(f, "gh", script);
+  const fixed = join(f.logs, "fixed-gh");
+  if (reply && repoReply && user !== null && pulls !== null)
+    writeFileSync(fixed, script);
+  else rmSync(fixed, { force: true });
 }
 
 export function fakeGit(f: Fixture, remotes: string | null): void {
   if (remotes === null) rmSync(remotesPath(f), { force: true });
   else writeFileSync(remotesPath(f), remotes);
   interceptGit(f, "", "remote/git");
+  writeFileSync(
+    join(f.logs, "fixed-remote"),
+    readFileSync(join(f.bin, "remote/git")),
+  );
 }
 
 export function interceptGit(f: Fixture, before: string, name = "git"): void {
@@ -435,30 +469,39 @@ export function run(
   env: Record<string, string> = {},
 ): SpawnSyncReturns<string> {
   const options = { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 } as const;
+  const custom = existsSync(join(f.bin, "git"));
+  const preloads = ["--preload", join(HERE, "_remote-preload.ts")];
+  if (
+    !custom &&
+    existsSync(join(f.logs, "fixed-gh")) &&
+    !existsSync(join(f.logs, "publish-gh-plan.json"))
+  )
+    preloads.push("--preload", join(HERE, "_tree-preload.ts"));
   if (!Array.isArray(args)) {
     const remote =
       "repo" in args ||
       ["body", "publish", "publishable", "published", "ready"].includes(
         args.action,
       );
-    return spawnSync(process.execPath, stepArgs(args), {
+    return spawnSync(process.execPath, [...preloads, ...stepArgs(args)], {
       ...options,
-      env: launchEnv(f, env, remote),
+      env: launchEnv(
+        f,
+        {
+          ...env,
+          LAUNCH_TEST_REMOTE_GIT:
+            remote && !custom ? join(f.bin, "remote", "git") : "",
+        },
+        false,
+      ),
     });
   }
-  if (
-    (args[0] === "start" || args[0] === "resume") &&
-    !existsSync(join(f.bin, "git"))
-  ) {
+  if ((args[0] === "start" || args[0] === "resume") && !custom) {
     const remote = join(f.bin, "remote", "git");
-    return spawnSync(
-      "bun",
-      ["--preload", join(HERE, "_remote-preload.ts"), SCRIPT, ...args],
-      {
-        ...options,
-        env: launchEnv(f, { ...env, LAUNCH_TEST_REMOTE_GIT: remote }, false),
-      },
-    );
+    return spawnSync("bun", [...preloads, SCRIPT, ...args], {
+      ...options,
+      env: launchEnv(f, { ...env, LAUNCH_TEST_REMOTE_GIT: remote }, false),
+    });
   }
   return spawnSync(SCRIPT, args, { ...options, env: launchEnv(f, env) });
 }
@@ -2250,6 +2293,16 @@ if (call === "issue") {
 }
 `,
   );
+  if (!plan.during) {
+    writeFileSync(
+      join(f.logs, "publish-reader"),
+      readFileSync(join(f.bin, "gh")),
+    );
+    writeFileSync(
+      join(f.logs, "publish-repo"),
+      JSON.stringify(plan.repo ?? REPO_REPLY),
+    );
+  } else rmSync(join(f.logs, "publish-reader"), { force: true });
 }
 
 export const ghCallsOf = (f: Fixture, call: GhCall): RecordedGh[] =>

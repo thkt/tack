@@ -11,7 +11,7 @@
     "typecheck": "bun check --no-script",
     "lint": "bun lint --no-script --type-aware --max-warnings=0 bin hooks proofs skills",
     "check:static": "bun run format:check && bun run lint && bun run typecheck",
-    "test": "bun test --parallel=7 --timings=./test-timings.json ./skills ./hooks",
+    "test": "bun test --parallel=4 --timings=./test-timings.json ./skills ./hooks",
     "check:proofs": "bun proofs/verify-launch.ts",
     "check:tla": "bun proofs/verify-tla.ts",
     "rein": "./bin/rein",

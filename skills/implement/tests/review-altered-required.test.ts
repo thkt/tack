@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 import { requiredReview } from "./_evidence.ts";
 
 test("an active finding must retain the proof that established it", () => {

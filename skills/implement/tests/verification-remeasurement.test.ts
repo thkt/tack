@@ -19,6 +19,7 @@ import {
 import {
   rechecked,
   setup,
+  freshVerification,
   verified,
   finding,
   draft,
@@ -186,7 +187,7 @@ test("mixed notice retains both assessments and resumes once", () => {
 
 for (const result of ["failure", "error", "pass"]) {
   test("zero exit preserves JUnit " + result, () => {
-    const { f } = setup({
+    const { f } = freshVerification({
       verify: [
         { files: { "check.test.ts": "wrong" }, reply: verified },
         { files: { "check.test.ts": passing }, reply: draft("v2", "correct") },

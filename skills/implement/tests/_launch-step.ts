@@ -15,8 +15,7 @@ import {
   reread,
   continueWork,
   inspect,
-  runRounds,
-} from "../scripts/rounds.ts";
+} from "../scripts/turns.ts";
 import {
   agree,
   body,
@@ -34,7 +33,8 @@ const steps = {
   reread,
   continue: continueWork,
   inspect,
-  run: runRounds,
+  run: async (call: WorktreeCall) =>
+    (await import("../scripts/rounds.ts")).runRounds(call),
   agree,
   body,
   publish,
@@ -44,13 +44,14 @@ const steps = {
   capture,
 } satisfies Record<string, (call: WorktreeCall) => Result | Promise<Result>>;
 
-export type PrepareOptions = Partial<PrepareCall>;
+export type PrepareOptions = Partial<Omit<PrepareStep, "action">>;
 export interface WorktreeStep extends Partial<WorktreeCall> {
   action: keyof typeof steps;
   worktree: string;
 }
 interface PrepareStep extends PrepareCall {
   action: "prepare";
+  expected?: Parameters<typeof prepare>[1];
 }
 export type LaunchStep =
   WorktreeStep | { action: "preflight"; repo: string } | PrepareStep;
@@ -60,7 +61,7 @@ export function exercise(input: LaunchStep) {
     if ("repo" in input) {
       return input.action === "preflight"
         ? preflight(input.repo)
-        : prepare(input);
+        : prepare(input, input.expected);
     }
     const { action } = input;
     const call = input;

@@ -9,7 +9,7 @@ import {
 } from "../scripts/decisions.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 for (const scoped of [true, false])
   test(
     "a persistent match cannot be recorded as fixed, scoped=" + scoped,

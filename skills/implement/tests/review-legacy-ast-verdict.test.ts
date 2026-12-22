@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { consistentRecheck } from "../scripts/rechecks.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 test("a passing AST recheck cannot retain a reported match", () => {
   const key = "1-self-1",
     matches = [{ file: "a.ts", text: "foo()", line: 1, end_line: 1 }];

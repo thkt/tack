@@ -4,7 +4,7 @@ import { project, tracked, sealPanel } from "../scripts/decisions.ts";
 import { tokenFor } from "../scripts/evidence.ts";
 import { finding, missing, required, optional } from "./_evidence.ts";
 import { answer } from "./_panel.ts";
-import { convergenceStop, recordProblem } from "../scripts/rounds.ts";
+import { convergenceStop, recordProblem } from "../scripts/review-history.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
 for (const relapse of [true, false])
   test(

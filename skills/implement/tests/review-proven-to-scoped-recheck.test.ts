@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { project, tracked } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
 import { finding, missing, optional, failed } from "./_evidence.ts";
 import { answer } from "./_panel.ts";

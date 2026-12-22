@@ -24,6 +24,7 @@ import {
   run,
   sampleTest,
   useLaunchFixture,
+  replayVerification,
   worktreeOf,
   type Script,
 } from "./_launch-fixture.ts";
@@ -31,15 +32,11 @@ import {
 useLaunchFixture();
 
 function launch(script: Script = {}) {
-  const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
+  const f = replayVerification(["parallel"], fixture);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS, ...script });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
   const root = worktreeOf(f);
   const roles = () => roundCalls(f).map((call) => call.role);
-  const start = () => run(f, (plan.next as { args: string[] }).args);
+  const start = () => run(f, ["resume", root]);
   return { f, root, roles, start };
 }
 

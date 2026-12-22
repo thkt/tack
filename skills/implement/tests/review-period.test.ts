@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { confirmationsOf, tracked, waiversOf } from "../scripts/decisions.ts";
-import { convergenceStop } from "../scripts/rounds.ts";
+import { convergenceStop } from "../scripts/review-history.ts";
 import { finding, failed } from "./_evidence.ts";
 
 const item = (key: string) => ({

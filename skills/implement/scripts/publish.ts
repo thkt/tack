@@ -52,7 +52,7 @@ import {
   nextOf,
   generatePublication,
   publishedUnaccepted,
-} from "./rounds.ts";
+} from "./turns.ts";
 
 const parseArray = (text: string): unknown[] | null => {
   try {

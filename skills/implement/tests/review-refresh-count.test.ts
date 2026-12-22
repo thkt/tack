@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { convergenceStop } from "../scripts/rounds.ts";
+import { convergenceStop } from "../scripts/review-history.ts";
 import { effective } from "../scripts/decisions.ts";
 import { finding, failed } from "./_evidence.ts";
 

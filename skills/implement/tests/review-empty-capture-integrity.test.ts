@@ -2,7 +2,7 @@ import { sha256 } from "../scripts/launch-state.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { panelContext } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 test("an empty review cannot be reassigned to a later capture", () => {
   const side = { findings: [], treatments: [], previous: [] };
   const stored = { base: "b" };

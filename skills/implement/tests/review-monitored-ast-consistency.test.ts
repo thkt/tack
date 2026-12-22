@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { project, tracked, sealPanel } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 import { finding } from "./_evidence.ts";
 test("a silent passing syntax watch cannot retain a match", () => {
   const pass = {

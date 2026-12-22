@@ -245,7 +245,7 @@ test(
     const { root, start, roles } = launch({
       implement: [{ ...IMPLEMENTED, files }],
     });
-    assert.notEqual(start().status, 0);
+    assertStopped(start(), "test-conflict");
     assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
     const record = launchRecord(root).verification as { dir: string };
     assert.equal(
@@ -497,7 +497,7 @@ test("equal rules remain a question after exchange without a patch and on resume
 test("unread agreement, interrupted verification and blocked integration resume different work", () => {
   const unread = launch();
   fakeGh(unread.f, null);
-  assert.notEqual(unread.start().status, 0);
+  assertStopped(unread.start(), "issue-unreadable");
   assert.deepEqual(unread.roles(), []);
   const initial = existsSync(unread.root)
     ? launchRecord(unread.root)
@@ -518,7 +518,7 @@ test("unread agreement, interrupted verification and blocked integration resume 
   const interrupted = launch({
     verify: [{ exit: 1 }, { files, reply: accepted("retry") }],
   });
-  assert.notEqual(interrupted.start().status, 0);
+  assertStopped(interrupted.start(), "verification-failed");
   const pending = launchRecord(interrupted.root);
   assert.notDeepEqual(pending.verification, initial?.verification);
   assertSucceeded(run(interrupted.f, ["resume", interrupted.root]));
@@ -532,11 +532,11 @@ test("unread agreement, interrupted verification and blocked integration resume 
   ]);
 
   const blocked = launch({ implement: [{ ...IMPLEMENTED, files }] });
-  assert.notEqual(blocked.start().status, 0);
+  assertStopped(blocked.start(), "test-conflict");
   const conflict = launchRecord(blocked.root);
   assert.match(JSON.stringify(conflict.verification), /verify 0/);
   assert.notDeepEqual(conflict.verification, pending.verification);
-  assert.notEqual(run(blocked.f, ["resume", blocked.root]).status, 0);
+  assertStopped(run(blocked.f, ["resume", blocked.root]), "test-conflict");
   assert.deepEqual(blocked.roles().sort(), ["compare", "implement", "verify"]);
 });
 

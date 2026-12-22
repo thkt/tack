@@ -198,16 +198,29 @@ test("checks ignored submodules, hidden edits and files in a deinitialized check
 
 test("rejects Git overrides and former commands without inspecting or changing the checkout", (t) => {
   const { run, root } = setup(t);
+  const trace = join(root, "../rejected.trace");
+  const env = { GIT_TRACE: trace };
+  assert.deepEqual(run(["dead"], 0, root, env).files.sort(), [
+    "chosen",
+    "other",
+  ]);
+  assert.ok(readFileSync(trace, "utf8").length > 0);
+  writeFileSync(trace, "");
   for (const key of [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
     "GIT_COMMON_DIR",
   ]) {
-    run(["dead"], 1, root, { [key]: root });
+    const reply = run(["dead"], 1, root, { ...env, [key]: root });
+    assert.equal(reply.reason, "inspect-failed");
+    assert.ok(reply.detail.includes(key), reply.detail);
   }
-  for (const command of ["start", "check", "tree", "publish"])
-    run([command], 2);
+  for (const command of ["start", "check", "tree", "publish"]) {
+    const reply = run([command], 2, root, env);
+    assert.match(reply.usage, /inspect[.]ts/);
+  }
+  assert.equal(readFileSync(trace, "utf8"), "");
 });
 
 test("selects clean files in the requested scope and reports only relevant exclusions", (t) => {

@@ -216,7 +216,12 @@ test("a dynamic suite ends at its own argument and template prefixes bind the co
     name: "a x",
     id: editId(numbersPath, original, "expect(2).toBe(2)"),
   };
-  assert.ok(Array.isArray(rangesOf(numbersPath, original, [first, second])));
+  const ranges = rangesOf(numbersPath, original, [first, second]);
+  assert.ok(Array.isArray(ranges));
+  assert.deepEqual(
+    ranges.map(({ start, end }) => original.slice(start, end)),
+    ["expect(1).toBe(2)", "expect(2).toBe(2)"],
+  );
   assert.match(
     JSON.stringify(
       rangesOf(numbersPath, original, [{ ...second, name: "b x" }]),

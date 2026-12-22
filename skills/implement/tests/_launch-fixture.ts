@@ -884,8 +884,13 @@ export const callOf = (
 ): { cwd: string; args: string[]; stdin: string } =>
   JSON.parse(readFileSync(join(f.logs, `${name}.json`), "utf8"));
 
-export const flagValue = (args: string[], flag: string): string =>
-  args[args.indexOf(flag) + 1];
+export const flagValue = (args: string[], flag: string): string => {
+  const index = args.indexOf(flag);
+  assert.ok(index >= 0, `Missing ${flag}`);
+  const value = args[index + 1];
+  assert.ok(value && !value.startsWith("--"), `Missing value for ${flag}`);
+  return value;
+};
 
 export function assertStream(args: string[]) {
   assert.equal(flagValue(args, "--output-format"), "stream-json");

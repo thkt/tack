@@ -22,8 +22,12 @@ test("a defensive label cannot hide another explicit requirement in the agreemen
       [item.quote, line],
     );
   for (const line of ["read(null) => 2", "read(null) は 2 を返す。"]) {
-    assert.equal(check(line).priority, "required");
-    assert.ok(check(line).confirmed.every((v) => v.quote === line));
+    const result = check(line);
+    assert.equal(result.priority, "required");
+    assert.deepEqual(
+      result.confirmed.map((vote) => vote.quote),
+      [line, line],
+    );
   }
   assert.equal(check("read(0) => 2", false).priority, "optional");
 });

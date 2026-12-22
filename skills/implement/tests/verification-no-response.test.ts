@@ -101,6 +101,10 @@ const absent = [
   { reason: "missing-result", turn: { reply: { session_id: "empty" } } },
   { reason: "missing-session", turn: { reply: { result: "{}" } } },
   { reason: "missing-result", turn: { reply: {} } },
+  {
+    reason: "missing-session",
+    turn: { reply: { session_id: "", result: "{}" } },
+  },
 ];
 
 for (const stage of ["correction", "recheck"]) {

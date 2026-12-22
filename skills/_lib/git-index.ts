@@ -8,6 +8,7 @@ import {
   readlinkSync,
 } from "node:fs";
 import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 
 export function indexEntries(
   path: string,
@@ -78,6 +79,7 @@ const MAX_BYTES = 16 * 1024 * 1024;
 export function workingEntries(
   root: string,
   algorithm: "sha1" | "sha256",
+  withReturns: string[] = [],
 ): Map<string, string> | null {
   const entries = new Map<string, string>();
   let bytes = 0;
@@ -95,6 +97,7 @@ export function workingEntries(
       const content = link
         ? readlinkSync(file, { encoding: "buffer" })
         : readFileSync(file);
+      if (content.includes("\r")) withReturns.push(path);
       const mode = link ? 0o120000 : stat.mode & 0o100 ? 0o100755 : 0o100644;
       entries.set(
         Buffer.from(path).toHex(),
@@ -132,6 +135,21 @@ export function sameIndexEntries(
 const loosePath = (objects: string, id: string) =>
   join(objects, id.slice(0, 2), id.slice(2));
 
+export function looseCommit(objects: string, id: string) {
+  const path = loosePath(objects, id);
+  if (!existsSync(path)) return null;
+  const data = inflateSync(readFileSync(path));
+  const algorithm = id.length === 40 ? "sha1" : "sha256";
+  if (createHash(algorithm).update(data).digest("hex") !== id) return null;
+  const [, tree, parents] =
+    /^commit \d+\0tree ([0-9a-f]+)\n((?:parent [0-9a-f]+\n)*)/.exec(
+      data.toString("latin1"),
+    ) ?? [];
+  return tree === undefined || parents === undefined
+    ? null
+    : { tree, parents: parents.match(/[0-9a-f]{40,}/g) ?? [] };
+}
+
 export const storedBlobs = (
   entries: Map<string, string>,
   objects: string,
@@ -142,7 +160,7 @@ export const storedBlobs = (
 
 export function writtenTree(
   entries: Map<string, string>,
-  objects: string,
+  objects: string | null,
 ): string | null {
   const write = (items: [path: string, value: string][]): string | null => {
     const parts: Buffer[] = [];
@@ -175,7 +193,7 @@ export function writtenTree(
       .update(`tree ${body.length}\0`)
       .update(body)
       .digest("hex");
-    return existsSync(loosePath(objects, id)) ? id : null;
+    return !objects || existsSync(loosePath(objects, id)) ? id : null;
   };
   return write(
     Array.from(entries, ([name, value]) => [

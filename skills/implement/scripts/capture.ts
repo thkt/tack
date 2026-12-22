@@ -134,6 +134,26 @@ const scriptDigest = (path: string) => {
   }
 };
 
+const withoutScreen = new Set<string>();
+
+const changesNoScreen = (root: string, base: string, tree: string) => {
+  const key = [root, base, tree].join("\n");
+  if (withoutScreen.has(key)) return true;
+  const diff = runQuiet(
+    "git",
+    ["diff", "--no-renames", "--name-only", "-z", base, tree, "--"],
+    root,
+  );
+  const screen = /\.(tsx|jsx|vue|svelte|astro|html|css|scss|sass|less)$/;
+  if (
+    diff.status !== 0 ||
+    diff.stdout.split("\0").some((path) => screen.test(path))
+  )
+    return false;
+  withoutScreen.add(key);
+  return true;
+};
+
 export const captureStateOf = (
   { gate, stored, launch }: Prepared,
   tree: string,
@@ -146,16 +166,7 @@ export const captureStateOf = (
     !last &&
     !lstatSync(script, { throwIfNoEntry: false })
   ) {
-    const diff = runQuiet(
-      "git",
-      ["diff", "--no-renames", "--name-only", "-z", launch.base, tree, "--"],
-      gate.root,
-    );
-    const screen = /\.(tsx|jsx|vue|svelte|astro|html|css|scss|sass|less)$/;
-    if (
-      diff.status === 0 &&
-      !diff.stdout.split("\0").some((path) => screen.test(path))
-    )
+    if (changesNoScreen(gate.root, launch.base, tree))
       return { decision: "not_required" };
   }
   const same =

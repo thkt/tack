@@ -47,6 +47,7 @@ import {
   git,
   headCommitOf,
   LAUNCH_FILE,
+  matchesHead,
   readJson,
   treeHash,
 } from "../../_lib/gate_record.ts";
@@ -423,6 +424,7 @@ export const commitOntoOf = (
 export const uncommittedOf = (
   worktree: string,
 ): string | { unreadable: string } => {
+  if (matchesHead(worktree)) return "";
   const status = spawnSync("git", ["status", "--porcelain"], {
     cwd: worktree,
     encoding: "utf8",

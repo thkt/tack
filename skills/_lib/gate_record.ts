@@ -2,10 +2,17 @@
 import { createTempDir, removeTempDir } from "./sweep-temp-dirs.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import {
   indexEntries,
+  looseCommit,
   sameIndexEntries,
   storedBlobs,
   workingEntries,
@@ -39,7 +46,7 @@ export function gateLocation(cwd: string): Repository | null {
   const pointer = gitPointer(cwd);
   const known = located.get(cwd);
   if (known && known.pointer === pointer) return known.gate;
-  const gate = locateGate(cwd);
+  const gate = storedLocation(cwd) ?? locateGate(cwd);
   if (gate?.root === cwd && pointer) located.set(cwd, { pointer, gate });
   return gate;
 }
@@ -71,6 +78,38 @@ function gitDirs(root: string): { own: string; common: string } | null {
     ? resolve(own, readFileSync(shared, "utf8").trim())
     : own;
   return { own, common };
+}
+
+function storedLocation(cwd: string): Repository | null {
+  const dirs = gitDirs(cwd);
+  if (!dirs || process.env.GIT_WORK_TREE) return null;
+  try {
+    const root = realpathSync(cwd);
+    const own = realpathSync(dirs.own);
+    const common = realpathSync(dirs.common);
+    const user = process.getuid?.();
+    const config = readFileSync(join(common, "config"), "utf8");
+    const plain =
+      /^\s*repositoryformatversion = 0$/m.test(config) &&
+      !/worktree|\bbare\b(?!\s*=\s*false\s*$)|\[\s*(?:extensions|include)/im.test(
+        config,
+      );
+    return user &&
+      plain &&
+      [root, join(root, ".git"), own, common].every(
+        (path) => statSync(path).uid === user,
+      ) &&
+      /^(?:ref: refs\/|[0-9a-f]{40}\n$)/.test(
+        readFileSync(join(own, "HEAD"), "utf8"),
+      ) &&
+      ["objects", "refs"].every((name) =>
+        statSync(join(common, name)).isDirectory(),
+      )
+      ? { root, dir: join(own, GATE_DIR_NAME), common }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function locateGate(cwd: string): Repository | null {
@@ -117,10 +156,37 @@ export const headCommitOf = (root: string): string | null =>
 
 const commits = new Map<string, { tree: string; parents: string[] }>();
 
+function storedCommit(root: string, commit: string) {
+  const dirs = gitDirs(root);
+  if (!dirs) return null;
+  const read = (name: string) => {
+    const path = join(dirs.common, name);
+    return existsSync(path) ? readFileSync(path, "utf8") : "";
+  };
+  try {
+    const replaced = join(dirs.common, "refs", "replace");
+    if (
+      read("info/grafts") ||
+      read("packed-refs").includes(" refs/replace/") ||
+      (existsSync(replaced) && readdirSync(replaced).length)
+    )
+      return null;
+    const stored = looseCommit(join(dirs.common, "objects"), commit);
+    return stored && read("shallow").split("\n").includes(commit)
+      ? { ...stored, parents: [] }
+      : stored;
+  } catch {
+    return null;
+  }
+}
+
 export function commitOf(root: string, commit: string) {
   const key = `${root}\n${commit}`;
-  const known = commits.get(key);
-  if (known) return known;
+  const known = commits.get(key) ?? storedCommit(root, commit);
+  if (known) {
+    commits.set(key, known);
+    return known;
+  }
   const [tree, ...parents] =
     git(
       ["rev-list", "-n", "1", "--no-commit-header", "--format=%T %P", commit],
@@ -169,16 +235,38 @@ const contentKey = (rules: string, content: Entries) =>
     .update(JSON.stringify([rules, ...content]))
     .digest("hex");
 
+function inspectTree(root: string, dirs: GitDirs) {
+  const rules = rulesOf(dirs);
+  if (!rules) return null;
+  const sha256 = /objectformat\s*=\s*sha256/i.test(rules);
+  const returns: string[] = [];
+  const content = workingEntries(root, sha256 ? "sha256" : "sha1", returns);
+  return (
+    content && {
+      content,
+      key: contentKey(rules, content),
+      unixLines: !returns.length,
+    }
+  );
+}
+
+export function matchesHead(root: string): boolean {
+  const dirs = gitDirs(root);
+  const now = dirs && inspectTree(root, dirs);
+  const known = now && measured.get(now.key);
+  if (!known) return false;
+  const head = headCommitOf(root);
+  return (
+    head !== null &&
+    commitOf(root, head)?.tree === known.tree &&
+    sameIndexEntries(known.entries, indexEntries(join(dirs.own, "index")))
+  );
+}
+
 export function treeHash(root: string, paths?: string[]): string | null {
   const dirs = gitDirs(root);
   const objects = dirs && join(dirs.common, "objects");
-  const inspect = () => {
-    const rules = dirs && rulesOf(dirs);
-    if (!rules) return null;
-    const sha256 = /objectformat\s*=\s*sha256/i.test(rules);
-    const content = workingEntries(root, sha256 ? "sha256" : "sha1");
-    return content && { content, key: contentKey(rules, content) };
-  };
+  const inspect = () => dirs && inspectTree(root, dirs);
   const before = inspect();
   const known = before && measured.get(before.key);
   if (known && objects) {
@@ -195,7 +283,11 @@ export function treeHash(root: string, paths?: string[]): string | null {
     }
   }
   const names: string[] = [];
-  const result = measureTree(root, names);
+  const result =
+    (before?.unixLines &&
+      dirs &&
+      unchangedTree(root, dirs, before.content, names)) ||
+    measureTree(root, names);
   if (!result) return null;
   paths?.push(...names);
   if (
@@ -214,6 +306,32 @@ export function treeHash(root: string, paths?: string[]): string | null {
       ]),
     });
   return result.tree;
+}
+
+function unchangedTree(
+  root: string,
+  { own, common }: GitDirs,
+  content: Entries,
+  names: string[],
+): Omit<Measured, "names"> | null {
+  const listed: string[] = [];
+  const entries = indexEntries(join(own, "index"), listed);
+  if (!entries || !sameIndexEntries(entries, content)) return null;
+  const configured = ["info/attributes", "config"].map((name) => {
+    const path = join(common, name);
+    return existsSync(path) ? readFileSync(path, "utf8") : "";
+  });
+  if (
+    configured[0] ||
+    /attributesfile|filemode\s*=\s*false/i.test(configured[1]!) ||
+    listed.some((path) => /(?:^|\/)\.gitattributes$/.test(path))
+  )
+    return null;
+  const head = headCommitOf(root);
+  const tree = head && commitOf(root, head)?.tree;
+  if (!tree || writtenTree(entries, null) !== tree) return null;
+  names.push(...listed);
+  return { tree, entries };
 }
 
 function measureTree(

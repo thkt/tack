@@ -27,6 +27,7 @@ import {
   git,
   headCommitOf,
   headOf,
+  matchesHead,
   treeHash,
 } from "../gate_record.ts";
 import { referenceTree } from "./_reference-tree.ts";
@@ -262,6 +263,221 @@ const withPath = <T>(path: string, run: () => T): T => {
 const looseObject = (root: string, id: string) =>
   join(root, ".git", "objects", id.slice(0, 2), id.slice(2));
 
+test("a plain repository is located without Git, and any other layout is left to Git", () => {
+  withTempRepo((temporary) => {
+    const parent = realpathSync(temporary);
+    const layout = (
+      name: string,
+      change: (root: string) => void,
+      plain = false,
+    ) => {
+      const root = join(parent, name);
+      checkedGit(parent, "init", "-q", root);
+      checkedGit(root, "commit", "-q", "--allow-empty", "-m", "base");
+      change(root);
+      const ask = (...query: string[]) =>
+        git(["rev-parse", "--path-format=absolute", ...query], root);
+      const top = ask("--show-toplevel");
+      const dir = ask("--git-path", "agent-gate");
+      const common = ask("--git-common-dir");
+      const expected = top && dir && common ? { root: top, dir, common } : null;
+      const alone = withPath("/nonexistent", () => gateLocation(root));
+      assert.deepEqual(alone, plain ? expected : null, name);
+      assert.deepEqual(gateLocation(root), expected, name);
+      return root;
+    };
+    const plain = layout("plain", () => {}, true);
+    symlinkSync(plain, join(parent, "linked"));
+    assert.equal(gateLocation(join(parent, "linked"))?.root, plain);
+    assert.equal(gateLocation(join(plain, ".git"))?.root, undefined);
+    mkdirSync(join(plain, "sub"));
+    assert.equal(gateLocation(join(plain, "sub"))?.root, plain);
+    const config =
+      (...values: string[]) =>
+      (root: string) => {
+        checkedGit(root, "config", ...values);
+      };
+    const inGit = (root: string, name: string) => join(root, ".git", name);
+    layout("elsewhere", config("core.worktree", plain));
+    layout("bare", config("core.bare", "true"));
+    layout("newer", config("core.repositoryformatversion", "5"));
+    layout("extended", config("extensions.partialClone", "origin"));
+    layout("included", config("include.path", inGit(plain, "config")));
+    layout("no head", (root) => writeFileSync(inGit(root, "HEAD"), "broken"));
+    layout("no objects", (root) =>
+      rmSync(inGit(root, "objects"), { recursive: true }),
+    );
+    process.env.GIT_WORK_TREE = plain;
+    try {
+      layout("environment", () => {});
+    } finally {
+      delete process.env.GIT_WORK_TREE;
+    }
+  });
+});
+
+test("a stored commit is read without Git, and altered history or a damaged object is left to Git", () => {
+  withTempRepo((temporary) => {
+    const parent = realpathSync(temporary);
+    const origin = join(parent, "origin");
+    checkedGit(parent, "init", "-q", origin);
+    for (const name of ["first", "second", "third"]) {
+      writeFileSync(join(origin, "file"), name);
+      checkedGit(origin, "add", ".");
+      checkedGit(origin, "commit", "-qm", name + "\n\nparent " + name);
+    }
+    const head = checkedGit(origin, "rev-parse", "HEAD");
+    const copy = (name: string, ...options: string[]) => {
+      const root = join(parent, name);
+      checkedGit(parent, "init", "-q", root);
+      checkedGit(root, "fetch", "-q", ...options, origin, "HEAD");
+      return root;
+    };
+    const expected = (root: string) =>
+      git(["log", "-1", "--no-show-signature", "--format=%T %P", head], root)
+        ?.trim()
+        .split(" ");
+    const flat = (found: ReturnType<typeof commitOf>) =>
+      found ? [found.tree, ...found.parents] : undefined;
+    const alone = (root: string) =>
+      flat(withPath("/nonexistent", () => commitOf(root, head)));
+    for (const [name, options] of [
+      ["full", []],
+      ["shallow", ["--depth=1"]],
+    ] as [string, string[]][]) {
+      const root = copy(name, ...options);
+      assert.deepEqual(alone(root), expected(root), name);
+      assert.equal(expected(root)!.length, name === "full" ? 2 : 1);
+    }
+    const changes: [string, (root: string) => void][] = [
+      [
+        "replaced",
+        (root) => checkedGit(root, "replace", "--graft", head, head + "~2"),
+      ],
+      [
+        "packed replacement",
+        (root) => {
+          checkedGit(root, "replace", "--graft", head, head + "~2");
+          checkedGit(root, "pack-refs", "--all");
+        },
+      ],
+      [
+        "grafted",
+        (root) => writeFileSync(join(root, ".git/info/grafts"), head + "\n"),
+      ],
+      [
+        "damaged",
+        (root) => {
+          const path = looseObject(root, head);
+          chmodSync(path, 0o644);
+          writeFileSync(path, readFileSync(path).subarray(1));
+        },
+      ],
+      [
+        "another object",
+        (root) => {
+          const path = looseObject(root, head);
+          chmodSync(path, 0o644);
+          const other = checkedGit(root, "rev-parse", head + "~");
+          writeFileSync(path, readFileSync(looseObject(root, other)));
+        },
+      ],
+    ];
+    for (const [name, change] of changes) {
+      const root = copy(name);
+      change(root);
+      assert.equal(alone(root), undefined, name);
+      assert.deepEqual(flat(commitOf(root, head)), expected(root), name);
+    }
+  });
+});
+
+test("committed work is measured without Git only when adding every file could not change it", () => {
+  const filters = "*.txt filter=upper\n";
+  const cases: [
+    name: string,
+    alone: boolean,
+    files: Record<string, string>,
+    change: (root: string) => void,
+  ][] = [
+    ["committed", true, {}, () => {}],
+    ["edited", false, {}, (root) => writeFileSync(join(root, "a.txt"), "b")],
+    ["untracked", false, {}, (root) => writeFileSync(join(root, "b"), "b")],
+    ["executable", false, {}, (root) => chmodSync(join(root, "a.txt"), 0o755)],
+    ["removed", false, {}, (root) => rmSync(join(root, "a.txt"))],
+    [
+      "staged only",
+      false,
+      {},
+      (root) => {
+        writeFileSync(join(root, "a.txt"), "staged");
+        checkedGit(root, "add", ".");
+      },
+    ],
+    [
+      "line endings",
+      false,
+      { "a.txt": "crlf\r\n" },
+      (root) => checkedGit(root, "config", "core.autocrlf", "true"),
+    ],
+    [
+      "file modes",
+      false,
+      {},
+      (root) => {
+        chmodSync(join(root, "a.txt"), 0o755);
+        checkedGit(root, "commit", "-qam", "mode");
+        checkedGit(root, "config", "core.fileMode", "false");
+      },
+    ],
+    [
+      "tracked attributes",
+      false,
+      { ".gitattributes": filters },
+      (root) => checkedGit(root, "config", "filter.upper.clean", "tr a-z A-Z"),
+    ],
+    [
+      "private attributes",
+      false,
+      {},
+      (root) => {
+        writeFileSync(join(root, ".git/info/attributes"), filters);
+        checkedGit(root, "config", "filter.upper.clean", "tr a-z A-Z");
+      },
+    ],
+    [
+      "configured attributes",
+      false,
+      {},
+      (root) => {
+        const path = join(root, ".git", "other-attributes");
+        writeFileSync(path, filters);
+        checkedGit(root, "config", "core.attributesFile", path);
+        checkedGit(root, "config", "filter.upper.clean", "tr a-z A-Z");
+      },
+    ],
+  ];
+  for (const [name, alone, files, change] of cases) {
+    withTempRepo((root) => {
+      mkdirSync(join(root, "sub"));
+      writeFileSync(join(root, "a.txt"), name);
+      writeFileSync(join(root, "sub", "file"), name);
+      for (const [path, text] of Object.entries(files))
+        writeFileSync(join(root, path), text);
+      checkedGit(root, "add", ".");
+      checkedGit(root, "commit", "-qm", name);
+      change(root);
+      const paths: string[] = [];
+      const tree = withPath("/nonexistent", () => treeHash(root, paths));
+      assert.equal(tree !== null, alone, name);
+      if (alone)
+        assert.deepEqual(paths, checkedGit(root, "ls-files").split("\n"));
+      assert.equal(treeHash(root), referenceTree(root), name);
+      if (alone) assert.equal(tree, referenceTree(root));
+    });
+  }
+});
+
 test("identical content returns its measured tree and paths without Git, and any edit needs Git again", () => {
   withTempRepo((root) => {
     mkdirSync(join(root, "sub"));
@@ -337,6 +553,45 @@ test("the same files give a new tree when exclusions, attributes, configuration 
     changed();
     checkedGit(root, "config", "core.autocrlf", "input");
     changed();
+  });
+});
+
+test("work matches HEAD exactly when Git reports nothing to commit for measured work", () => {
+  withTempRepo((root) => {
+    const file = join(root, "file");
+    const write = (text: string) => () => writeFileSync(file, text);
+    const run =
+      (...args: string[]) =>
+      () => {
+        checkedGit(root, ...args);
+      };
+    writeFileSync(join(root, ".gitignore"), "ignored\n");
+    write("base")();
+    run("add", ".")();
+    run("commit", "-qm", "base")();
+    assert.equal(matchesHead(root), false);
+    const steps: [string, boolean, () => void][] = [
+      ["committed", true, () => {}],
+      ["edited", false, write("next")],
+      ["staged", false, run("add", ".")],
+      ["restored with a staged edit", false, write("base")],
+      ["unstaged", true, run("reset", "-q")],
+      ["executable", false, () => chmodSync(file, 0o755)],
+      ["mode restored", true, () => chmodSync(file, 0o644)],
+      ["ignored", true, () => writeFileSync(join(root, "ignored"), "x")],
+      ["untracked", false, () => writeFileSync(join(root, "extra"), "x")],
+      ["added", false, run("add", ".")],
+      ["committed again", true, run("commit", "-qm", "extra")],
+      ["HEAD moved", false, run("reset", "-q", "--soft", "HEAD~")],
+      ["branch moved back", true, run("reset", "-q", "--soft", "ORIG_HEAD")],
+      ["removed", false, () => rmSync(join(root, "extra"))],
+    ];
+    for (const [name, clean, change] of steps) {
+      change();
+      assert.ok(treeHash(root), name);
+      assert.equal(checkedGit(root, "status", "--porcelain") === "", clean);
+      assert.equal(matchesHead(root), clean, name);
+    }
   });
 });
 

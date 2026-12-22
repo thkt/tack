@@ -126,7 +126,6 @@
     ]
   },
   "effortLevel": "high",
-  "advisorModel": "fable",
   "autoMemoryEnabled": false,
   "showThinkingSummaries": true,
   "autoMode": {

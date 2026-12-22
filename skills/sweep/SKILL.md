@@ -5,15 +5,15 @@ description: Inspect a repository or path from one angle. Report findings, evide
 
 # /sweep
 
-Run [inspect.ts](scripts/inspect.ts) with Bun from the target repo. With no focus, run it without arguments and offer its lenses or a custom focus. Ask which one if ambiguous. Preserve the user’s wording for `--focus`. Treat `path_hint` as a path only when intended. Explain inspection failures and stop.
+Run [inspect.ts](scripts/inspect.ts) with Bun in the target repo. Without a focus, run it without arguments and offer the lenses or a custom focus. Clarify ambiguity. Preserve the wording of `--focus`. Use `path_hint` only for intended paths. Stop and explain inspection failures.
 
-Use the selected lens on `files` and apply `instruction` when present. Check callers or tests. Report in Japanese unless asked otherwise. Give file:line, trigger, impact, evidence, fix and verification. Separate assumptions and unknowns. Even with no findings, report coverage, `excluded` paths with reasons and unexamined areas.
+Apply the lens and any `instruction` to `files`. Check callers and tests. Report in Japanese unless asked otherwise. Give file:line, trigger, impact, evidence, fix and verification. Separate assumptions and unknowns. Always state coverage, `excluded` paths with reasons and unexamined areas.
 
-- `instructions` — Judge each relevant claim separately. `documents` gives paths and bytes for common documentation extensions and .cursorrules. Other files such as extensionless README remain in `files`. Distinguish restatements of code or types, enforceable rules (which check covers what?), human decisions and unresolved claims. Keep mixed documents when only one claim is redundant. A repeated default needs evidence of the tool version, effective settings and behavior without the instruction.
-- `simplify` — Treat `modules` as leads. Bun can miss type-only references, `require()` calls and names behind `export *`. Empty results cannot establish that code is unused. Explain how a smaller design preserves inputs, outputs, side effects and failure conditions. Identify gaps such as `parse-failed`.
-- `state` — Include implicit contracts beyond flags. Show a transition table or diagram with guards and effects. Ground each invariant in callers, writes or tests and distinguish reachable violations from valid traces and hypothetical states.
-- `dead` and `tests` — Keep unique failure detectors, including failure-path effects. A proposed deletion needs a surviving check that detects the same faults under the same inputs.
+- `instructions` — Judge claims individually against code, checks and human decisions. Keep unique guidance. Look beyond `documents` for extensionless files. Verify defaults against the version, effective settings and behavior without the rule.
+- `simplify` — `modules` can miss types, `require()` and re-exports. Report `parse-failed` gaps. Explain how inputs, outputs, side effects and failures are preserved.
+- `state` — Include implicit contracts. Show transitions, guards and effects in a table or diagram. Ground invariants in callers, writes or tests. Distinguish reachable violations from valid or hypothetical traces.
+- `dead` and `tests` — Identify what still detects the same faults and failure effects under the same inputs.
 
-For any reduction, cite the user goal from a specification or agreement. Check whether omitting the current structure still meets it. If the goal or evidence is unclear, defer the recommendation and say what would resolve it. For each candidate kept, cite the behavior lost or failure no longer prevented without that code, rule or test.
+For reductions cite the agreed goal and show why it still holds. For retained items identify what would break. Defer uncertain recommendations and say how to resolve them.
 
-Stay read-only. Describe verification inputs and expected observations. Leave edits, deletions, fault injection, formal verification and blind evaluation for separate work. Hand only the findings the user selects to `/scoping` with evidence and verification. Publication needs a separate request.
+Stay read-only. Describe verification inputs and expected results. Hand only the findings the user selects to `/scoping` with evidence and verification. Publication needs a separate request.

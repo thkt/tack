@@ -17,7 +17,6 @@ import {
 import { isDeepStrictEqual } from "node:util";
 import { checkDetailsOf, runnerOf } from "../../_lib/repository.ts";
 import { integrateCopy } from "./integration.ts";
-import { compareTests } from "./compare-tests.ts";
 import { parallelFields, parallelRun, resumeTree } from "./parallel.ts";
 import {
   type Ask,
@@ -725,23 +724,6 @@ const integrate = (
     action,
   );
 
-const comparisonOf = async (
-  { gate, stored, launch }: Prepared,
-  tree: string | null,
-) => {
-  const paths = objectOf(stored.verification)?.paths;
-  return Array.isArray(paths)
-    ? {
-        test_comparison: await compareTests(
-          gate.root,
-          launch.base,
-          tree,
-          paths.filter(nonEmpty),
-        ),
-      }
-    : {};
-};
-
 const restorable = (
   { gate: { root }, launch, stored }: Prepared,
   current: string,
@@ -1214,16 +1196,15 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     ...recordedUsageOf(provider, reply),
     at: new Date().toISOString(),
   };
-  const comparison = await comparisonOf(prepared, tree);
   if (
     !unsettled &&
-    "test_comparison" in comparison &&
+    Array.isArray(objectOf(stored.verification)?.paths) &&
     treeHash(gate.root) !== tree
   ) {
     writeLaunch(launchPath, { ...child.base, ...checks });
     return stop({
       reason: "tree-changed",
-      detail: "The working tree changed during final comparison.",
+      detail: "The working tree changed during final checks.",
       next: resumeWith(worktree),
     });
   }
@@ -1234,7 +1215,6 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     });
   writeLaunch(launchPath, {
     ...child.base,
-    ...comparison,
     ...checks,
     ...latestThreadUsage(launchPath),
     implement:
@@ -2343,6 +2323,26 @@ type ResumedRound =
   | { action: "reread" }
   | { action: "continue"; failed?: Record<string, unknown> };
 
+const pendingWork = ({ stored, launch }: Prepared, reread = false) => {
+  const legacy = reread && objectOf(stored.pending_reread);
+  const pending = legacy || objectOf(stored.pending_turn);
+  const round = legacy ? { action: "reread" } : objectOf(pending?.round);
+  const reply = objectOf(pending?.reply);
+  if (
+    !pending ||
+    !round ||
+    !stored.verification ||
+    pending.base !== launch.base ||
+    pending.issue_digest !== launch.issue_digest ||
+    pending.agreement_generation !== stored.agreement_generation ||
+    pending.implemented !== objectOf(stored.implement)?.session_id ||
+    !reply ||
+    !nonEmpty(reply.session_id)
+  )
+    return null;
+  return { round, reply, before: pending.before };
+};
+
 const resumeRound = async (
   prepared: Implemented,
   prompt: string,
@@ -2363,23 +2363,18 @@ const resumeRound = async (
   const baseline = baselineOf(stored, implemented);
   const key = `${action}s`;
   const earlier = listOf(stored, key);
-  const pending = objectOf(
-    action === "reread" ? stored.pending_reread : stored.pending_turn,
-  );
-  const saved =
-    pending &&
-    pending.base === launch.base &&
-    pending.issue_digest === launch.issue_digest &&
-    pending.agreement_generation === stored.agreement_generation &&
-    pending.implemented === implemented
-      ? objectOf(pending.reply)
-      : null;
+  const pending = pendingWork(prepared, action === "reread");
+  const heldReread =
+    action !== "reread" &&
+    pendingWork(prepared, true)?.round.action === "reread"
+      ? (stored.pending_reread ?? stored.pending_turn)
+      : undefined;
   let reply: Record<string, unknown>;
   if (trial) {
     reply = trial.reply ?? { session_id: implemented, result: trial.reason };
-  } else if (saved && nonEmpty(saved.session_id)) {
-    reply = saved;
-    if (nonEmpty(pending?.before)) before = pending.before;
+  } else if (pending?.round.action === action) {
+    reply = pending.reply;
+    if (nonEmpty(pending.before)) before = pending.before;
   } else {
     const replied = sessionReplyOf(
       await resumeImplementing(call, prompt, implemented, launchPath, {
@@ -2397,8 +2392,6 @@ const resumeRound = async (
           reason: "verification-failed",
           detail: "Verification handoff changed during work.",
         });
-      const pendingKey =
-        action === "reread" ? "pending_reread" : "pending_turn";
       const turn = {
         round,
         base: launch.base,
@@ -2408,8 +2401,13 @@ const resumeRound = async (
         before,
         reply,
       };
-      writeLaunch(launchPath, { ...current, [pendingKey]: turn });
-      Object.assign(stored, current, { [pendingKey]: turn });
+      const updated = {
+        ...current,
+        pending_turn: turn,
+        pending_reread: heldReread,
+      };
+      writeLaunch(launchPath, updated);
+      Object.assign(stored, updated);
     }
   }
 
@@ -2457,27 +2455,23 @@ const resumeRound = async (
     action !== "reread" ||
     problem === null ||
     problem.reason === "check-failed";
-  const comparison =
-    action === "reread" && recorded
-      ? { ...(await comparisonOf(prepared, tree)), pending_reread: undefined }
-      : {};
   if (
+    action === "reread" &&
     !problem &&
-    "test_comparison" in comparison &&
+    Array.isArray(objectOf(stored.verification)?.paths) &&
     treeHash(gate.root) !== tree
   ) {
     writeLaunch(launchPath, { ...stored, ...checks });
     return stopped(action, {
       reason: "tree-changed",
-      detail: "The working tree changed during final comparison.",
+      detail: "The working tree changed during final checks.",
       next: resumeWith(call.worktree),
     });
   }
   writeLaunch(launchPath, {
     ...stored,
     ...(trial && { trial: undefined, trial_seal: undefined }),
-    pending_turn: undefined,
-    ...comparison,
+    ...(recorded && { pending_turn: undefined, pending_reread: heldReread }),
     ...checks,
     ...latestThreadUsage(launchPath),
     ...(recorded ? { [key]: [...earlier, entry] } : {}),
@@ -2488,21 +2482,9 @@ const resumeRound = async (
     : { action, ok: true, ...shown };
 };
 
-const pendingRound = ({ stored, launch }: Prepared) => {
-  const pending = objectOf(stored.pending_turn);
-  const round = objectOf(pending?.round);
-  if (
-    !pending ||
-    !round ||
-    !stored.verification ||
-    pending.base !== launch.base ||
-    pending.issue_digest !== launch.issue_digest ||
-    pending.agreement_generation !== stored.agreement_generation ||
-    pending.implemented !== objectOf(stored.implement)?.session_id ||
-    !nonEmpty(objectOf(pending.reply)?.session_id)
-  )
-    return null;
-  return round.action === "repair" || round.action === "continue"
+const pendingRound = (prepared: Prepared) => {
+  const round = pendingWork(prepared)?.round;
+  return round?.action === "repair" || round?.action === "continue"
     ? (round as ResumedRound)
     : null;
 };

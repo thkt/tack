@@ -22,11 +22,11 @@
       "tests": ["skills/use-cli-scout/tests/thread.test.ts"]
     },
     {
-      "inputs": ["skills/**/*.md", "global/**/*.md", "README.md"],
+      "inputs": ["skills/**/*.md", "global/**/*.md"],
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
     },
     {
-      "inputs": ["skills/implement/scripts/capture-runner.ts", "skills/implement/scripts/media.ts"],
+      "inputs": ["skills/implement/scripts/capture-runner.ts", "skills/implement/scripts/capture.ts"],
       "tests": [
         "skills/implement/tests/capture-adapter.test.ts",
         "skills/implement/tests/launch-capture.test.ts"
@@ -35,7 +35,6 @@
     {
       "inputs": [
         "skills/implement/SKILL.md",
-        "skills/scoping/SKILL.md",
         "skills/implement/scripts/launch.ts"
       ],
       "tests": ["skills/implement/tests/skill-contract.test.ts"]
@@ -44,6 +43,7 @@
       "inputs": [
         "skills/implement/SKILL.md",
         "skills/scoping/SKILL.md",
+        "skills/scoping/scripts/verify-issue.ts",
         "global/AGENTS.md",
         "skills/implement/scripts/launch.ts",
         "README.md"

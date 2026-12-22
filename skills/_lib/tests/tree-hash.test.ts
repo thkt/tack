@@ -19,8 +19,10 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { sameIndexEntries } from "../git-index.ts";
 import { git, treeHash } from "../gate_record.ts";
-import { candidate, userIndex } from "../benchmarks/tree-hash-candidates.ts";
+import { referenceTree } from "./_reference-tree.ts";
 import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
+
+const userIndex = (root: string) => readFileSync(join(root, ".git", "index"));
 
 const checkedGit = (root: string, ...args: string[]) => {
   const result = git(args, root, GIT_ENV);
@@ -71,8 +73,6 @@ test("tree paths match recursive Git inventory including ignored tracked and unt
 
 test("fresh and tree-seeded indexes agree across working tree transitions without changing the user index", () => {
   withTempRepo((root) => {
-    const baseline = candidate(false);
-    const seeded = candidate(true);
     writeFileSync(join(root, "tracked"), "base");
     writeFileSync(join(root, "ignored"), "base");
     checkedGit(root, "add", ".");
@@ -80,10 +80,10 @@ test("fresh and tree-seeded indexes agree across working tree transitions withou
     const original = userIndex(root);
     let previous = "";
     const compare = (changed: boolean) => {
-      const expected = baseline.hash(root);
+      const expected = referenceTree(root);
       assert.ok(expected);
       assert.equal(treeHash(root), expected);
-      assert.equal(seeded.hash(root), expected);
+      assert.equal(referenceTree(root, previous), expected);
       if (previous) assert.equal(expected !== previous, changed);
       assert.deepEqual(userIndex(root), original);
       previous = expected;
@@ -135,16 +135,15 @@ test("partial staging preserves working content; tree seeding is rejected when t
     const staged = checkedGit(root, "write-tree");
     const index = userIndex(root);
     const first = treeHash(root);
-    assert.equal(first, candidate(false).hash(root));
+    assert.ok(first);
     assert.notEqual(first, staged);
     assert.deepEqual(userIndex(root), index);
-    const seeded = candidate(true);
-    assert.equal(seeded.hash(root), first);
+    assert.equal(referenceTree(root), first);
     writeFileSync(join(root, ".gitignore"), "file\n");
     checkedGit(root, "rm", "--cached", "-f", "file");
     const untracked = userIndex(root);
-    assert.notEqual(seeded.hash(root), treeHash(root));
-    assert.equal(treeHash(root), candidate(false).hash(root));
+    assert.notEqual(referenceTree(root, first), treeHash(root));
+    assert.equal(treeHash(root), referenceTree(root));
     assert.notEqual(treeHash(root), first);
     assert.deepEqual(userIndex(root), untracked);
     assert.equal(readFileSync(join(root, "file"), "utf8"), "working");
@@ -168,9 +167,9 @@ test("submodule HEAD changes use the same gitlink as a fresh index and preserve 
         "module",
       );
       const index = userIndex(root);
-      const seeded = candidate(true);
       const first = treeHash(root);
-      assert.equal(seeded.hash(root), first);
+      assert.ok(first);
+      assert.equal(referenceTree(root), first);
       const nested = join(root, "module");
       writeFileSync(join(nested, "file"), "edit");
       assert.equal(treeHash(root), first);
@@ -178,8 +177,8 @@ test("submodule HEAD changes use the same gitlink as a fresh index and preserve 
       checkedGit(nested, "commit", "-qm", "edit");
       const next = treeHash(root);
       assert.notEqual(next, first);
-      assert.equal(next, candidate(false).hash(root));
-      assert.equal(seeded.hash(root), next);
+      assert.equal(next, referenceTree(root));
+      assert.equal(referenceTree(root, first), next);
       assert.deepEqual(userIndex(root), index);
       assert.equal(readFileSync(join(nested, "file"), "utf8"), "edit");
     }),
@@ -198,7 +197,7 @@ test("Git failures never reuse a previous successful tree", () => {
     assert.equal(treeHash(root), null);
     assert.deepEqual(userIndex(root), index);
     checkedGit(root, "config", "filter.broken.clean", "cat");
-    assert.equal(treeHash(root), candidate(false).hash(root));
+    assert.equal(treeHash(root), referenceTree(root));
   });
 });
 

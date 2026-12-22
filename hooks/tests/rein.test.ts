@@ -556,3 +556,17 @@ test("registered post hook advises manual checks on an old branch or missing cwd
     }
   });
 });
+
+test("registration without a host explains where to merge the output", () => {
+  const result = spawnSync(process.execPath, [join(home, "hooks/rein.ts")], {
+    encoding: "utf8",
+  });
+  assert.notEqual(result.status, 0);
+  assert.equal(result.stdout, "");
+  for (const file of [
+    ".claude/settings.local.json",
+    ".codex/hooks.json",
+    ".agents/hooks.json",
+  ])
+    assert.ok(result.stderr.includes(file), file);
+});

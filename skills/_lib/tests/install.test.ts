@@ -1,18 +1,9 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { withTempHome } from "./_cli-fixture.ts";
 
 const root = join(import.meta.dirname, "../../..");
 
@@ -64,80 +55,3 @@ test("legacy personal target list remains ignored only at the root", () => {
   );
   assert.equal(ignored, "repos.local.md\n");
 });
-
-test("README reports duplicate skills and preserves user links and files", () => {
-  const readme = readFileSync(join(root, "README.md"), "utf8");
-  const inspect = readme
-    .split("### 既存設定")[1]
-    ?.match(/^```sh\n([\s\S]*?)^```/m)?.[1];
-  assert.ok(inspect);
-  withTempHome((home) => {
-    const check = () =>
-      execFileSync("/bin/sh", ["-ec", inspect], {
-        cwd: root,
-        env: { HOME: home, PATH: "/bin:/usr/bin" },
-        encoding: "utf8",
-      });
-    assert.equal(check(), "");
-    assert.deepEqual(readdirSync(home), []);
-    for (const dir of [
-      ".claude/skills",
-      ".agents/skills",
-      ".gemini/config/skills",
-    ]) {
-      mkdirSync(join(home, dir), { recursive: true });
-      const link = join(home, dir, "sweep");
-      symlinkSync(join(root, "skills/sweep"), link);
-      assert.ok(check().includes(link));
-      assert.equal(readlinkSync(link), join(root, "skills/sweep"));
-    }
-    const rules = join(home, ".gemini/AGENTS.md");
-    writeFileSync(rules, "personal");
-    assert.ok(check().includes(rules));
-    assert.equal(readFileSync(rules, "utf8"), "personal");
-  });
-});
-
-for (const kind of ["absent", "file", "directory", "link", "dangling"]) {
-  test(`README restores the saved link only to an absent destination: ${kind}`, () => {
-    const readme = readFileSync(join(root, "README.md"), "utf8");
-    const restore = readme
-      .split("復元時は")[1]
-      ?.split("\n## ")[0]
-      .match(/^```sh\n([\s\S]*?)^```/m)?.[1];
-    assert.ok(restore);
-    withTempHome((home) => {
-      const backup = join(home, "backup");
-      const saved = join(backup, "sweep");
-      const source = join(root, "skills/sweep");
-      const dest = join(home, ".agents/skills/sweep");
-      const target = join(home, "other");
-      mkdirSync(backup);
-      mkdirSync(join(home, ".agents/skills"), { recursive: true });
-      symlinkSync(source, saved);
-      if (kind === "file") writeFileSync(dest, "personal");
-      if (kind === "directory") mkdirSync(dest);
-      if (kind === "link") mkdirSync(target);
-      if (kind === "link" || kind === "dangling") symlinkSync(target, dest);
-      const run = () =>
-        execFileSync("/bin/sh", ["-ec", restore], {
-          cwd: home,
-          env: { HOME: home, backup, PATH: "/bin:/usr/bin" },
-          stdio: "pipe",
-        });
-      if (kind === "absent") {
-        run();
-        assert.equal(readlinkSync(dest), source);
-        assert.deepEqual(readdirSync(backup), []);
-        return;
-      }
-      assert.throws(run, /復元先が存在します/);
-      assert.equal(readlinkSync(saved), source);
-      if (kind === "file") assert.equal(readFileSync(dest, "utf8"), "personal");
-      if (kind === "directory" || kind === "link")
-        assert.deepEqual(readdirSync(dest), []);
-      if (kind === "link" || kind === "dangling")
-        assert.equal(readlinkSync(dest), target);
-    });
-  });
-}

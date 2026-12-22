@@ -59,10 +59,7 @@ process.exit(result.status??1);
             `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(worker)} "$@"\n`,
             { mode: 0o755 },
           );
-          const module = process.env.TACK259_LEGACY
-            ? "../benchmarks/legacy-tree-hash-259.ts"
-            : "../gate_record.ts";
-          const source = `import * as module from ${JSON.stringify(resolve(import.meta.dirname, module))}; const hash=module.treeHash??module.legacyTreeHash; console.log(JSON.stringify(hash(process.argv[1])));`;
+          const source = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(JSON.stringify(treeHash(process.argv[1])));`;
           const result = spawnSync(process.execPath, ["-e", source, root], {
             encoding: "utf8",
             env: { ...process.env, PATH: shim + ":" + process.env.PATH },
@@ -121,9 +118,9 @@ for (const setting of ["index.skipHash", "core.splitIndex"]) {
       writeFileSync(
         source,
         `import {treeHash, git} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))};
-import {legacyTreeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../benchmarks/legacy-tree-hash-259.ts"))};
+import {referenceTree} from ${JSON.stringify(resolve(import.meta.dirname, "./_reference-tree.ts"))};
 const root = process.cwd();
-console.log(JSON.stringify([git(["config","--get",${JSON.stringify(setting)}],root), legacyTreeHash(root), treeHash(root)]));`,
+console.log(JSON.stringify([git(["config","--get",${JSON.stringify(setting)}],root), referenceTree(root), treeHash(root)]));`,
       );
       const result = git(
         [
@@ -136,10 +133,10 @@ console.log(JSON.stringify([git(["config","--get",${JSON.stringify(setting)}],ro
         root,
       );
       assert.ok(result);
-      const [inherited, legacy, current] = JSON.parse(result);
+      const [inherited, expected, current] = JSON.parse(result);
       assert.equal(inherited, "true");
-      assert.ok(legacy);
-      assert.equal(current, legacy);
+      assert.ok(expected);
+      assert.equal(current, expected);
       assert.deepEqual(readFileSync(join(root, ".git", "index")), index);
       assert.deepEqual(readFileSync(join(root, ".git", "config")), config);
     }));

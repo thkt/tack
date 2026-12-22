@@ -57,12 +57,7 @@ test("verification compares concrete tests without hypotheses and survives imple
   assert.doesNotMatch(prompt("compare"), /wrong hypothesis/);
   assert.match(prompt("implement"), /wrong hypothesis/);
   assertSucceeded(resume());
-  assert.match(
-    String(
-      (launchRecord(worktree).test_comparison as { skipped: string }).skipped,
-    ),
-    /No separate changed tests/,
-  );
+  assert.equal(launchRecord(worktree).test_comparison, undefined);
   assert.equal(read("result.test.ts"), sampleTest("verify 0"));
   assert.equal(git(worktree, "status", "--porcelain"), "");
   const calls = roles().slice(0, 4);
@@ -158,6 +153,7 @@ test("verification rejects Issue drift after implementation without committing e
   );
   assertSucceeded(run(f, (revised.next as { args: string[] }).args));
   assert.equal(read("result.spec.ts"), sampleTest("verify 1"));
+  assert.equal(launchRecord(worktree).test_comparison, undefined);
   assert.equal(
     (launchRecord(worktree).verification as { issue_digest: string })
       .issue_digest,
@@ -280,22 +276,87 @@ test("resume checks the saved patch even when its path list claims only tests", 
   assert.equal(read("CHANGE.md"), "implement 1\n");
 });
 
-test("a newly agreed Issue still rejects a mixed reread without losing earlier work", () => {
-  const { start, f, worktree, read } = setup({
+for (const legacy of [false, true])
+  test(
+    "a newly agreed Issue resumes a mixed reread without losing earlier work, legacy=" +
+      legacy,
+    () => {
+      const { start, f, worktree, read } = setup({
+        verify: [
+          {
+            files: { "first.test.ts": sampleTest("original") },
+            reply: verified,
+          },
+          {
+            files: {
+              "second.spec.ts": sampleTest("new"),
+              "source.ts": "invalid",
+            },
+            reply: verified,
+          },
+        ],
+        compare: [0, 1].map(() => ({
+          reply: {
+            session_id: "other",
+            result: JSON.stringify({ reason: "covered", findings: [] }),
+          },
+        })),
+        reread: [{ ...IMPLEMENTED, files: { "feature.ts": "revised" } }],
+        self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
+        independent: [
+          ...CLEAN_REVIEWS.independent,
+          ...CLEAN_REVIEWS.independent,
+        ],
+      });
+      assertSucceeded(start());
+      fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " revised" });
+      const revised = assertSucceeded(
+        run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+      );
+      const stopped = assertStopped(
+        run(f, (revised.next as { args: string[] }).args),
+        "verification-non-test",
+        "resume",
+      );
+      assert.match(String(stopped.detail), /source.ts/);
+      assert.equal(read("first.test.ts"), sampleTest("original"));
+      assert.equal(read("feature.ts"), "revised");
+      for (const path of ["source.ts", "second.spec.ts"])
+        assert.equal(existsSync(join(worktree, path)), false);
+      const saved = launchRecord(worktree);
+      assert.equal(saved.pending_reread, undefined);
+      assert.deepEqual((saved.pending_turn as { round: unknown }).round, {
+        action: "reread",
+      });
+      if (legacy)
+        rewriteLaunch(f, ({ pending_turn, ...record }) => ({
+          ...record,
+          pending_reread: { ...(pending_turn as object), round: undefined },
+        }));
+      assertSucceeded(run(f, ["resume", worktree]));
+      assert.equal(launchRecord(worktree).pending_turn, undefined);
+      assert.equal(launchRecord(worktree).pending_reread, undefined);
+      assert.equal(read("feature.ts"), "revised");
+      assert.equal(read("second.spec.ts"), sampleTest("new"));
+      assert.equal(
+        roundCalls(f).filter((call) => call.role === "reread").length,
+        1,
+      );
+    },
+  );
+
+test("explicit continue keeps an interrupted reread for the next resume", () => {
+  const { start, resume, f, worktree, roles, read } = setup({
     verify: [
       { files: { "first.test.ts": sampleTest("original") }, reply: verified },
-      {
-        files: { "second.spec.ts": sampleTest("new"), "source.ts": "invalid" },
-        reply: verified,
-      },
+      { files: { "second.spec.ts": sampleTest("new") }, reply: verified },
     ],
-    compare: [0, 1].map(() => ({
-      reply: {
-        session_id: "other",
-        result: JSON.stringify({ reason: "covered", findings: [] }),
-      },
-    })),
-    reread: [{ ...IMPLEMENTED, files: { "feature.ts": "revised" } }],
+    compare: [comparison("other"), comparison("other")],
+    reread: [
+      { ...IMPLEMENTED, files: { "feature.ts": "revised" } },
+      { ...IMPLEMENTED, files: { "feature.ts": "repeated" } },
+    ],
+    continue: [IMPLEMENTED],
     self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
     independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
   });
@@ -304,23 +365,19 @@ test("a newly agreed Issue still rejects a mixed reread without losing earlier w
   const revised = assertSucceeded(
     run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
   );
-  const stopped = assertStopped(
+  writeFileSync(join(f.logs, "interrupt-mapping"), "reread");
+  assertStopped(
     run(f, (revised.next as { args: string[] }).args),
-    "verification-non-test",
-    "resume",
+    "verification-failed",
   );
-  assert.match(String(stopped.detail), /source.ts/);
-  assert.equal(read("first.test.ts"), sampleTest("original"));
+  assertSucceeded(run(f, ["resume", worktree, "--recover", "continue"]));
+  assertSucceeded(resume());
+  assert.equal(roles().filter((role) => role === "reread").length, 1);
   assert.equal(read("feature.ts"), "revised");
-  for (const path of ["source.ts", "second.spec.ts"])
-    assert.equal(existsSync(join(worktree, path)), false);
-  assertSucceeded(run(f, ["resume", worktree]));
-  assert.equal(read("feature.ts"), "revised");
-  assert.equal(read("second.spec.ts"), sampleTest("new"));
-  assert.equal(
-    roundCalls(f).filter((call) => call.role === "reread").length,
-    1,
-  );
+  const record = launchRecord(worktree);
+  assert.equal((record.rereads as unknown[]).length, 1);
+  assert.equal(record.pending_turn, undefined);
+  assert.equal(record.pending_reread, undefined);
 });
 
 test("reconsideration keeps a correct test and resumes comparison without recreating the draft", () => {

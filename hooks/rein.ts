@@ -9,7 +9,7 @@ const cli = join(home, "bin/rein");
 const host = process.argv[2];
 assert(
   host === "claude" || host === "codex" || host === "agy",
-  "Specify claude, codex or agy",
+  "Usage: bun hooks/rein.ts <claude|codex|agy>\nMerge the output into .claude/settings.local.json, .codex/hooks.json or .agents/hooks.json, then approve it in the host.",
 );
 execFileSync(cli, ["--doctor"], { cwd: home, stdio: ["ignore", 2, 2] });
 

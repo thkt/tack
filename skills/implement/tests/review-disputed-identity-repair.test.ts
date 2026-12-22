@@ -9,7 +9,7 @@ import {
   sealPanel,
   decisionTarget,
 } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 import { tokenFor } from "../scripts/evidence.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 test("a disputed duplicate cannot authorize conflicting repairs", () => {

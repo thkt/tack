@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { git, treeHash } from "../../_lib/gate_record.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { decisionProblem } from "./decisions.ts";
-import { nextOf } from "./rounds.ts";
+import { nextOf } from "./turns.ts";
 import { quoteReferences } from "./quote.ts";
 import { approved, touchesTargets, type Trial } from "./improvements.ts";
 import {

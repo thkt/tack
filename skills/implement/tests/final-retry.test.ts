@@ -21,13 +21,14 @@ import {
   launchRecord,
   run,
   useLaunchFixture,
+  replayFixture,
 } from "./_launch-fixture.ts";
 import { setup } from "./_verification.ts";
 import { stableRecords } from "../scripts/retry.ts";
 
 useLaunchFixture();
 
-const timeout = (output = "", seed = false) => {
+const buildTimeout = (output = "", seed = false) => {
   const rein = join(import.meta.dirname, "../../../rein/bin/rein");
   const { f, start, worktree, roles, resume } = setup(
     {
@@ -149,8 +150,17 @@ exec `,
     run(f, ["resume", worktree, "--recover", "continue"], { ...env, ...extra });
   const starts = () =>
     readFileSync(join(f.logs, "starts"), "utf8").trim().split("\n");
-  return { f, worktree, roles, resume, retry, starts, outcome };
+  return { ...f, f, worktree, roles, resume, retry, starts, outcome };
 };
+
+const standardTimeout = replayFixture(() => buildTimeout());
+const overflowTimeout = replayFixture(() => buildTimeout("overflow"));
+const timeout = (output = "", seed = false) =>
+  output === ""
+    ? standardTimeout()
+    : output === "overflow"
+      ? overflowTimeout()
+      : buildTimeout(output, seed);
 
 test("only explicit recovery repeats the final check on unchanged integration", () => {
   const { worktree, roles, retry, starts, outcome, resume } = timeout();

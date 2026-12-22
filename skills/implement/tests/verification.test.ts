@@ -29,6 +29,7 @@ import {
   assessments,
   rechecked,
   setup,
+  freshVerification,
   verified,
   finding,
   draft,
@@ -801,7 +802,7 @@ test("a successful return to A repeats verification, integration and review even
 });
 
 test("an npm script ignoring the corrected file cannot provide evidence", () => {
-  const { f, roles } = setup({
+  const { f, roles } = freshVerification({
     verify: [
       { files: { "check.test.ts": "wrong" }, reply: draft("v", "known") },
       { files: { "check.test.ts": "corrected" }, reply: draft("v2", "known") },

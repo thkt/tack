@@ -1,15 +1,93 @@
 /// <reference types="node" />
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 
 const remote = process.env.LAUNCH_TEST_REMOTE_GIT;
-if (remote) {
+const logs = process.env.LOGS;
+function fixedGh(dir: string, args: string[]) {
+  const fixed = dir + "/fixed-gh";
+  const gh = dir + "/../bin/gh";
+  if (!existsSync(gh)) return;
+  const script = readFileSync(gh);
+  const reader = dir + "/publish-reader";
+  if (existsSync(reader) && script.equals(readFileSync(reader))) {
+    const call =
+      args[0] === "issue" && args[1] === "view"
+        ? "issue"
+        : args[0] === "api" && args[1] === "user"
+          ? "user"
+          : args[0] === "repo" && args[1] === "view"
+            ? "repo"
+            : null;
+    if (!call) return;
+    const path = dir + "/publish-gh-state.json";
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    state.counts[call] = (state.counts[call] ?? 0) + 1;
+    writeFileSync(path, JSON.stringify(state));
+    const stdout =
+      call === "user"
+        ? "launch-test\n"
+        : readFileSync(
+            dir + (call === "repo" ? "/publish-repo" : "/gh-reply.json"),
+            "utf8",
+          );
+    return { status: 0, stdout, stderr: "", signal: null };
+  }
+  if (!existsSync(fixed) || !script.equals(readFileSync(fixed))) return;
+  const adjacent = (a: string, b: string) =>
+    args.some((arg, i) => arg === a && args[i + 1] === b);
+  const pulls =
+    args.includes("api") && args.some((arg) => arg.endsWith("/pulls"));
+  if (pulls) writeFileSync(dir + "/gh-pulls-args", args.join("\n") + "\n");
+  const name = adjacent("api", "user")
+    ? "gh-user-reply.txt"
+    : pulls
+      ? "gh-pulls-reply.json"
+      : adjacent("repo", "view")
+        ? "gh-repo-reply.json"
+        : "gh-reply.json";
+  const path = dir + "/" + name;
+  if (!existsSync(path)) return;
+  return {
+    status: 0,
+    stdout: readFileSync(path, "utf8"),
+    stderr: "",
+    signal: null,
+  };
+}
+
+if (logs) {
   childProcess.spawnSync = new Proxy(childProcess.spawnSync, {
     apply(spawn, receiver, args) {
       const [file, argv] = args;
-      if (file === "git" && argv?.at(-2) === "remote" && argv.at(-1) === "-v")
+      if (file === "gh" && argv && args[2]?.encoding === "utf8") {
+        const result = fixedGh(logs, argv);
+        if (result) return result;
+      }
+      if (
+        remote &&
+        file === "git" &&
+        argv?.at(-2) === "remote" &&
+        argv.at(-1) === "-v"
+      ) {
+        const fixture = logs + "/fixed-remote";
+        const path = logs + "/git-remotes.txt";
+        if (
+          existsSync(fixture) &&
+          existsSync(remote) &&
+          existsSync(path) &&
+          args[2]?.encoding === "utf8" &&
+          readFileSync(remote).equals(readFileSync(fixture))
+        )
+          return {
+            status: 0,
+            stdout: readFileSync(path, "utf8"),
+            stderr: "",
+            signal: null,
+          };
         args[0] = remote;
+      }
       return Reflect.apply(spawn, receiver, args);
     },
   });

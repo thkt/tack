@@ -8,7 +8,7 @@ import {
   effective,
   sealPanel,
 } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 import { tokenFor, type Report, type Stage } from "../scripts/evidence.ts";
 test("an independent repair cannot erase a disputed duplicate relationship", () => {
   const empty = { findings: [], treatments: [], previous: [] };

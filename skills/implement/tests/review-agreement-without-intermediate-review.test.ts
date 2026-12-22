@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recordProblem, convergenceStop } from "../scripts/rounds.ts";
+import { recordProblem, convergenceStop } from "../scripts/review-history.ts";
 import { finding, failed, missing } from "./_evidence.ts";
 test("an agreement change without an intervening review ends the old period", () => {
   const { evidence: _, ...f } = finding;

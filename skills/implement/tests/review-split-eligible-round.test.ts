@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { finding, failed } from "./_evidence.ts";
-import { convergenceStop } from "../scripts/rounds.ts";
+import { convergenceStop } from "../scripts/review-history.ts";
 test("a separated counterexample restores its own eligible round", () => {
   const item = (key: string) => ({
     ...finding,

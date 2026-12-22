@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { dependencyHistory } from "./_dependency.ts";
 import { effective } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 import { optional, required } from "./_evidence.ts";
 test("a relapsing duplicate stays blocked through its silently monitored leader", () => {
   const { history, add, bad, good, fresh } = dependencyHistory();

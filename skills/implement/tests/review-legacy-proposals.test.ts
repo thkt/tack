@@ -8,7 +8,7 @@ import {
   sealPanel,
   type Panel,
 } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 import type { Assessment } from "../scripts/evidence.ts";
 import {
   CLEAN,

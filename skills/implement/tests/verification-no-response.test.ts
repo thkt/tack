@@ -13,7 +13,7 @@ import {
   fakeProvider,
   fakeRounds,
   providerCalls,
-  replayStart,
+  replayVerification,
   fixture,
   IMPLEMENTED,
   ISSUE_REPLY,
@@ -60,20 +60,18 @@ const recheck = {
 };
 
 function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
-  const f = replayStart(["no-response"], fixture);
+  const f = replayVerification(["no-response"], fixture);
   fakeRounds(f, {
     verify: verifyTurns,
     compare: compareTurns,
     implement: [IMPLEMENTED],
     ...CLEAN_REVIEWS,
   });
-  const { plan } = f;
   const root = worktreeOf(f);
   const roles = () =>
     roundCalls(f)
       .map((call) => call.role)
       .filter((role) => role !== "implement");
-  const start = () => run(f, (plan.next as { args: string[] }).args);
   const resume = () => run(f, ["resume", root]);
   const record = () =>
     launchRecord(root).verification as {
@@ -95,7 +93,7 @@ function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
     }
     assert.ok(!existsSync(join(root, "abandoned.test.ts")));
   };
-  return { root, roles, start, resume, record, checkTree };
+  return { root, roles, start: resume, resume, record, checkTree };
 }
 
 const absent = [

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 import { finding, failed } from "./_evidence.ts";
 test("an omitted mandatory recheck cannot authorize a clean legacy round", () => {
   const key = "1-self-1";

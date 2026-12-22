@@ -183,7 +183,7 @@ const launch = {
   issue_digest: "d",
 };
 if (enabled("check")) {
-  const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
+  const { nextOf } = await import("../skills/implement/scripts/turns.ts");
   const blocked = (
     checks: unknown,
     check_required: boolean,
@@ -511,7 +511,7 @@ if (enabled("resume") || enabled("capture")) {
             : 3
       ],
   }));
-  const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
+  const { nextOf } = await import("../skills/implement/scripts/turns.ts");
   const verify = (stored: Record<string, unknown>, running: boolean) => {
     const next = nextOf(
       ".",

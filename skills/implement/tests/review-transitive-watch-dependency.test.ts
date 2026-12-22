@@ -6,7 +6,7 @@ import {
   effective,
   sealPanel,
 } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/review-history.ts";
 import { type Report, type Vote, tokenFor } from "../scripts/evidence.ts";
 import { answer } from "./_panel.ts";
 import { finding, missing, optional, required } from "./_evidence.ts";

@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approved, candidates, trialProblem } from "../scripts/improvements.ts";
 import { prepareFollowUp, type DesignPlan } from "../scripts/follow-up.ts";
-import { nextOf } from "../scripts/rounds.ts";
+import { nextOf } from "../scripts/turns.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import {
   ISSUE_REPLY,
@@ -333,7 +333,7 @@ else process.exit(1);
 `,
   );
   const ordinary = (mode: string) => {
-    const script = `import { nextOf } from "${join(import.meta.dirname, "../scripts/rounds.ts")}";
+    const script = `import { nextOf } from "${join(import.meta.dirname, "../scripts/turns.ts")}";
       import { preparedAt } from "${join(import.meta.dirname, "../scripts/launch-state.ts")}";
       const next = nextOf(".", preparedAt("."));
       console.log(next.reason ?? next.kind);`;

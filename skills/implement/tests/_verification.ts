@@ -7,7 +7,7 @@ import {
   type PlannedFixture,
   plannedFixture,
   replayFixture,
-  replayStart,
+  replayVerification,
   reused,
   editId,
   assertStopped,
@@ -65,12 +65,16 @@ function verificationBase(
   return f;
 }
 
-const scripted = (f: PlannedFixture, script: Script) => {
+const scripted = (f: PlannedFixture, script: Script, prepared = false) => {
   const { plan } = f;
   fakeRounds(f, { ...CLEAN_REVIEWS, implement: [IMPLEMENTED], ...script });
   const worktree = worktreeOf(f);
   const start = (env = {}) =>
-    run(f, (plan.next as { args: string[] }).args, env);
+    run(
+      f,
+      prepared ? ["resume", worktree] : (plan.next as { args: string[] }).args,
+      env,
+    );
   const resume = () => run(f, ["resume", worktree]);
   const roles = () => roundCalls(f).map((call) => call.role);
   const read = (name: string) => readFileSync(join(worktree, name), "utf8");
@@ -84,13 +88,17 @@ export const setup = (
   baseFiles?: Record<string, string>,
 ) =>
   scripted(
-    replayStart(["verification", check, body, baseFiles], () =>
+    replayVerification([check, body, baseFiles], () =>
       verificationBase(check, body, baseFiles),
     ),
     script,
+    true,
   );
 
-const fresh = (script: Script, files?: Record<string, string>) =>
+export const freshVerification = (
+  script: Script,
+  files?: Record<string, string>,
+) =>
   scripted(
     plannedFixture(verificationBase(false, ISSUE_REPLY.body, files)),
     script,
@@ -98,7 +106,7 @@ const fresh = (script: Script, files?: Record<string, string>) =>
 
 export const completedVerification = (script: Script) =>
   replayFixture(() => {
-    const { f, start } = fresh(script);
+    const { f, start } = freshVerification(script);
     assertSucceeded(start());
     return f;
   });
@@ -106,7 +114,10 @@ export const completedVerification = (script: Script) =>
 const beforeRetry = reused(
   "verification-before-retry",
   (baseFiles?: Record<string, string>) => {
-    const { f, start } = fresh({ verify: [{ exit: 1 }] }, baseFiles);
+    const { f, start } = freshVerification(
+      { verify: [{ exit: 1 }] },
+      baseFiles,
+    );
     assertStopped(start(), "verification-failed");
     return f;
   },

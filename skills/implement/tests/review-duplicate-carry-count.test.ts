@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { convergenceStop } from "../scripts/rounds.ts";
+import { convergenceStop } from "../scripts/review-history.ts";
 import { finding, failed } from "./_evidence.ts";
 test("an agreed duplicate of a carried finding is not a third new counterexample", () => {
   const item = (key: string) => ({

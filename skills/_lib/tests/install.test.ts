@@ -65,10 +65,10 @@ test("legacy personal target list remains ignored only at the root", () => {
   assert.equal(ignored, "repos.local.md\n");
 });
 
-test("README reports duplicate skills and preserves user links and files", () => {
-  const readme = readFileSync(join(root, "README.md"), "utf8");
-  const inspect = readme
-    .split("### 既存設定")[1]
+test("setup guide reports duplicate skills and preserves user links and files", () => {
+  const guide = readFileSync(join(root, "docs/setup.md"), "utf8");
+  const inspect = guide
+    .split("## 既存設定")[1]
     ?.match(/^```sh\n([\s\S]*?)^```/m)?.[1];
   assert.ok(inspect);
   withTempHome((home) => {
@@ -99,9 +99,9 @@ test("README reports duplicate skills and preserves user links and files", () =>
 });
 
 for (const kind of ["absent", "file", "directory", "link", "dangling"]) {
-  test(`README restores the saved link only to an absent destination: ${kind}`, () => {
-    const readme = readFileSync(join(root, "README.md"), "utf8");
-    const restore = readme
+  test(`setup guide restores the saved link only to an absent destination: ${kind}`, () => {
+    const guide = readFileSync(join(root, "docs/setup.md"), "utf8");
+    const restore = guide
       .split("復元時は")[1]
       ?.split("\n## ")[0]
       .match(/^```sh\n([\s\S]*?)^```/m)?.[1];

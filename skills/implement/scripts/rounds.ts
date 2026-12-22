@@ -42,6 +42,7 @@ import {
   treeHash,
   gateLocation,
   headCommitOf,
+  headOf,
 } from "../../_lib/gate_record.ts";
 import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
 import {
@@ -1551,17 +1552,12 @@ const repairReplyTo = (
   return toReview !== "" ? toReview : null;
 };
 
-const headOf = (root: string): string | null => {
-  const result = git(
-    ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD", "--"],
-    root,
+const headTextOf = (root: string): string | null => {
+  const head = headOf(root);
+  return (
+    head &&
+    `${head.commit} on ${head.ref === "HEAD" ? "a detached HEAD" : head.ref}`
   );
-  const match = result?.match(
-    /^([0-9a-f]{40}|[0-9a-f]{64})\n(HEAD|refs\/[^\n]+)\n--$/,
-  );
-  if (!match) return null;
-  const [, commit, branch] = match;
-  return `${commit} on ${branch === "HEAD" ? "a detached HEAD" : branch}`;
 };
 
 const verifyChange = (worktree: string) =>
@@ -1589,7 +1585,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     worktreeStateOf(worktree, stored, launch),
   );
   if (notDone !== null) return stop(notDone);
-  const head = headOf(gate.root);
+  const head = headTextOf(gate.root);
   const unreadable = {
     reason: "worktree-unreadable",
     next: retryRead,
@@ -1597,7 +1593,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   };
   if (!head) return stop(unreadable);
   const headMoved = (): Problem | null => {
-    const after = headOf(gate.root);
+    const after = headTextOf(gate.root);
     if (!after) return unreadable;
     if (head === after) return null;
     return {

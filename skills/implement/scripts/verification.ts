@@ -27,6 +27,7 @@ import { isProofPath, junitReport, type JUnitCase, proofEnv } from "./proof.ts";
 import { readBlobs } from "../../_lib/git-blobs.ts";
 import { conditionOf, tackCommand } from "./preflight.ts";
 import {
+  commitOf,
   git,
   readJson,
   treeHash,
@@ -466,7 +467,8 @@ const workerCopy = (checkout: Checkout, patch?: string) => {
   const problem = installDependencies(dir);
   if (problem) return failed(dir, problem);
   const clean = treeHash(dir);
-  if (!clean || clean !== git(["rev-parse", "HEAD^{tree}"], dir))
+  const head = headCommitOf(dir);
+  if (!clean || !head || clean !== commitOf(dir, head)?.tree)
     return failed(dir, "Installation changed the comparison copy.");
   if (!patch) return { dir, tree: clean };
   if (git(["apply", "-"], dir, process.env, patch) === null)

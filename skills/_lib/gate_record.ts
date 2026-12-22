@@ -81,7 +81,7 @@ function locateGate(cwd: string): Repository | null {
   return root && dir && common ? { root, dir, common } : null;
 }
 
-export function headCommitOf(root: string): string | null {
+export function headOf(root: string): { commit: string; ref: string } | null {
   const dirs = gitDirs(root);
   const id = /^(?:[0-9a-f]{40}|[0-9a-f]{64})\n$/;
   const read = (dir: string, name: string) => {
@@ -95,9 +95,35 @@ export function headCommitOf(root: string): string | null {
     const head = read(dirs.own, "HEAD");
     const branch = /^ref: (refs\/heads\/.+)\n$/.exec(head)?.[1];
     const value = branch ? read(dirs.common, branch) : head;
-    if (id.test(value)) return value.trim();
+    if (id.test(value)) return { commit: value.trim(), ref: branch ?? "HEAD" };
   }
-  return git(["rev-parse", "HEAD"], root);
+  const [, commit, ref] =
+    git(
+      ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD", "--"],
+      root,
+    )?.match(/^([0-9a-f]{40}|[0-9a-f]{64})\n(HEAD|refs\/[^\n]+)\n--$/) ?? [];
+  return commit && ref ? { commit, ref } : null;
+}
+
+export const headCommitOf = (root: string): string | null =>
+  headOf(root)?.commit ?? null;
+
+const commits = new Map<string, { tree: string; parents: string[] }>();
+
+export function commitOf(root: string, commit: string) {
+  const key = `${root}\n${commit}`;
+  const known = commits.get(key);
+  if (known) return known;
+  const [tree, ...parents] =
+    git(
+      ["rev-list", "-n", "1", "--no-commit-header", "--format=%T %P", commit],
+      root,
+    )
+      ?.trim()
+      .split(/\s+/) ?? [];
+  if (!tree) return null;
+  commits.set(key, { tree, parents });
+  return { tree, parents };
 }
 
 export function treeHash(root: string, paths?: string[]): string | null {

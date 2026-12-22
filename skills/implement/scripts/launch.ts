@@ -18,6 +18,7 @@ import {
   treeHash,
   LAUNCH_FILE,
   headCommitOf,
+  headOf,
 } from "../../_lib/gate_record.ts";
 import { endAll } from "./claude-child.ts";
 import { type HolderStop, hold } from "./holders.ts";
@@ -454,7 +455,7 @@ const currentWorktree = (worktree: string) => {
   if (
     !prepared ||
     prepared.gate.root !== worktree ||
-    git(["branch", "--show-current"], worktree) !== prepared.launch.branch
+    headOf(worktree)?.ref !== `refs/heads/${prepared.launch.branch}`
   )
     return null;
   return prepared;

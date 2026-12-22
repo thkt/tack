@@ -20,7 +20,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { sameIndexEntries } from "../git-index.ts";
-import { gateLocation, git, headCommitOf, treeHash } from "../gate_record.ts";
+import {
+  commitOf,
+  gateLocation,
+  git,
+  headCommitOf,
+  headOf,
+  treeHash,
+} from "../gate_record.ts";
 import { referenceTree } from "./_reference-tree.ts";
 import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
 
@@ -81,6 +88,19 @@ for (const format of ["files", "reftable"])
       const same = () => {
         const expected = git(["rev-parse", "HEAD"], root);
         assert.equal(headCommitOf(root), expected);
+        const ref = git(["rev-parse", "--symbolic-full-name", "HEAD"], root);
+        assert.deepEqual(
+          headOf(root),
+          expected && { commit: expected, ref: ref || "HEAD" },
+        );
+        if (expected) {
+          const read = commitOf(root, expected)!;
+          const format = ["log", "-1", "--format=%T %P", expected];
+          assert.equal(
+            [read.tree, ...read.parents].join(" "),
+            checkedGit(root, ...format).trim(),
+          );
+        }
         return expected;
       };
       assert.equal(same(), null);

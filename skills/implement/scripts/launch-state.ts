@@ -42,8 +42,10 @@ export {
 } from "../../_lib/repository.ts";
 import {
   type GateLocation,
+  commitOf,
   gateLocation,
   git,
+  headCommitOf,
   LAUNCH_FILE,
   readJson,
   treeHash,
@@ -580,18 +582,16 @@ export const worktreeStateOf = (
       detail: `The worktree ${worktree} has uncommitted changes: ${oneLine(uncommitted)}`,
     };
   }
-  const listed = runQuiet(
-    "git",
-    ["rev-list", "-n", "1", "--no-commit-header", "--format=%H %T %P", "HEAD"],
-    worktree,
-  );
-  if (listed.status !== 0) return unreadableOf(worktree, outputOf(listed));
-  const [head, tree, ...parents] = listed.stdout.trim().split(/\s+/);
-  if (!head || !tree)
+  const head = headCommitOf(worktree);
+  const commit = head && commitOf(worktree, head);
+  if (!commit)
     return unreadableOf(
       worktree,
-      `git rev-list printed no commit or tree for HEAD: ${outputOf(listed)}`,
+      outputOf(
+        runQuiet("git", ["rev-parse", "--verify", "HEAD^{commit}"], worktree),
+      ),
     );
+  const { tree, parents } = commit;
   const published = publishedCommitOf(stored);
   const onto = published ?? launch.base;
   if (head === published || (parents.length === 1 && parents[0] === onto))

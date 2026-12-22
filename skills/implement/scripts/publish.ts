@@ -48,7 +48,7 @@ import { quoteReferences } from "./quote.ts";
 import { PASSED_CHECK, passedCheckFor } from "./check.ts";
 import { captureStateOf } from "./capture.ts";
 import { currentReviewOf, nextOf } from "./next.ts";
-import { generatePublication, publishedUnaccepted } from "./rounds.ts";
+import { publishedUnaccepted } from "./publication-fields.ts";
 
 const parseArray = (text: string): unknown[] | null => {
   try {
@@ -1391,6 +1391,7 @@ export const body = async (
   if (input.reason !== undefined) return stop(input);
   let built = bodyTextOf(worktree, facts, input);
   if ("reason" in built && generate) {
+    const { generatePublication } = await import("./rounds.ts");
     const result = await generatePublication(
       call,
       input.evidence,

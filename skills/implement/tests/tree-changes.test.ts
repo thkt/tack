@@ -10,7 +10,7 @@ import {
 import { join } from "node:path";
 import test from "node:test";
 import { withTempRepo } from "../../_lib/tests/_git-repo.ts";
-import { publishedUnaccepted } from "../scripts/rounds.ts";
+import { publishedUnaccepted } from "../scripts/publication-fields.ts";
 import { patchBetween, treeChanges } from "../scripts/tree-changes.ts";
 import { preservesRestoredTests } from "../scripts/verification.ts";
 

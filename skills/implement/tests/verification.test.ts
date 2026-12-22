@@ -39,6 +39,8 @@ import {
   draft,
   comparison,
   summary,
+  passing,
+  twoCorrections,
 } from "./_verification.ts";
 
 useLaunchFixture();
@@ -763,4 +765,76 @@ test("mixed draft stays out of all comparison and correction inputs", async () =
   assert.equal((await assess())?.reason, "verification-non-test");
   assert.equal(await assess(), null);
   assert.equal(count, 4);
+});
+
+for (const skipped of [true, false]) {
+  test(
+    "partial execution resumes at the interrupted file, skipped=" + skipped,
+    () => {
+      const { f, start, resume, worktree, roles } = twoCorrections(
+        skipped ? passing.replace("()=>", "{skip:true},()=>") : passing,
+        passing,
+      );
+      const bun = join(f.bin, "bun");
+      const script = readFileSync(bun, "utf8");
+      writeCommand(
+        bun,
+        script.replace("exec ", '[ "$2" = ./b.test.ts ] && sleep 6\nexec '),
+      );
+      const stopped = assertStopped(
+        start({ LAUNCH_PROOF_TIMEOUT_MS: "1000" }),
+        "verification-technical",
+      );
+      assert.match(String(stopped.detail), /Timed out/);
+      const run = (
+        stopped.parallel_runs as {
+          verification: { stage: string; reason: string; check_ms: number };
+        }[]
+      )[0]!;
+      assert.equal(run.verification.stage, "execution");
+      assert.equal(run.verification.reason, "test-timeout");
+      assert.ok(run.verification.check_ms >= 900);
+      assert.match(String(stopped.detail), /b.test.ts/);
+      if (skipped) assert.match(String(stopped.detail), /a.test.ts/);
+      const files = () =>
+        (
+          launchRecord(worktree).verification as {
+            history: { execution: { files: unknown[] } };
+          }
+        ).history.execution.files;
+      const first = files();
+      assert.equal(first.length, 1);
+      writeCommand(bun, script);
+      if (skipped) assertStopped(resume(), "verification-technical");
+      else assertSucceeded(resume());
+      assert.equal(files().length, 2);
+      if (skipped) {
+        assert.notDeepEqual(files()[0], first[0]);
+        assert.equal(roles().filter((role) => role === "compare").length, 1);
+      } else assert.deepEqual(files()[0], first[0]);
+    },
+  );
+}
+
+test("comparison baseline timeout records the check separately from the correction worker", () => {
+  const { f, start } = twoCorrections(passing, passing);
+  const bun = join(f.bin, "bun");
+  writeCommand(
+    bun,
+    readFileSync(bun, "utf8").replace(
+      "exec ",
+      '[ "$2" = ./a.test.ts ] && grep -q wrong a.test.ts && sleep 6\nexec ',
+    ),
+  );
+  const stopped = assertStopped(
+    start({ LAUNCH_PROOF_TIMEOUT_MS: "1000" }),
+    "verification-failed",
+  );
+  assert.match(String(stopped.detail), /Timed out/);
+  const [run] = stopped.parallel_runs as {
+    verification: { stage: string; reason: string; check_ms: number };
+  }[];
+  assert.equal(run.verification.stage, "baseline");
+  assert.equal(run.verification.reason, "test-timeout");
+  assert.ok(run.verification.check_ms >= 900);
 });

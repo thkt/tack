@@ -96,8 +96,8 @@ writeFileSync(${JSON.stringify(join(f.logs, "application-edit-observed"))},"yes"
 fi`
           : ""
       }
+if [ "$1" = fetch ]; then echo "$PWD" >> "$LOGS/fetches"; fi
 if [ -f "$LOGS/integration-started" ]; then
-  if [ "$1" = fetch ]; then echo "$PWD" >> "$LOGS/fetches"; fi
   if [ "$1" = checkout ]; then
     [ ! -e .git/checkout-marker ] && [ ! -e tracked-0 ] || exit 93
     echo "$PWD" > .git/checkout-marker

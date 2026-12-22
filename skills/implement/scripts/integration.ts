@@ -505,14 +505,14 @@ async function integrate(
       : { reason: "verification-failed", detail: "Invalid verification." };
   const blocked = drift() ?? joinTests(prepared, session);
   if (blocked) return blocked;
-  using copies = comparisonCopies(
+  const checkout = comparisonCopies(
     prepared.gate.root,
     prepared.gate.dir,
     prepared.launch.base,
   );
   const prepareCopy = (variant: Variant) => {
     const finish = timing.start("copy", variant);
-    return { dir: copies.checkout(), finish };
+    return { dir: checkout(), finish };
   };
   const { dir, finish: finishCopy } = prepareCopy("joined");
   if (typeof dir !== "string") return dir;

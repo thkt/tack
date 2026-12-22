@@ -868,7 +868,7 @@ test("checkout failure before recheck resumes without using another correction",
   });
   interceptGit(
     f,
-    'if [ "$1" = fetch ] && [ -f "$LOGS/verify-1-stdin" ]; then exit 1; fi',
+    'if [ "$1" = checkout ] && [ -f "$LOGS/verify-1-stdin" ]; then exit 1; fi',
   );
   assertStopped(start(), "verification-failed");
   interceptGit(f, "");

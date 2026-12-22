@@ -378,20 +378,33 @@ const unresolved = (
 
 type Checkout = (parent?: string) => string | Problem;
 
-export function comparisonCopies(root: string, parent: string, base: string) {
-  let seed: string | undefined;
-  return {
-    checkout: (destination = parent): string | Problem => {
-      if (!seed) {
-        seed = createTempDir("tack-integration-");
-        if (!fetchBase(seed, root, base))
-          return failed(root, "Cannot prepare comparison commit.");
-      }
-      return comparisonCopy(root, destination, base, seed);
-    },
-    [Symbol.dispose]() {
-      if (seed) removeTempDir(seed);
-    },
+const seeds = new Map<string, string>();
+process.on("exit", () => seeds.values().forEach(removeTempDir));
+
+function seedOf(root: string, base: string): string | null {
+  const known = seeds.get(base);
+  if (known && existsSync(join(known, ".git")) && commitOf(root, base))
+    return known;
+  const seed = createTempDir("tack-integration-");
+  if (!fetchBase(seed, root, base)) {
+    removeTempDir(seed);
+    return null;
+  }
+  seeds.set(base, seed);
+  return seed;
+}
+
+export function comparisonCopies(
+  root: string,
+  parent: string,
+  base: string,
+): Checkout {
+  let seed: string | null = null;
+  return (destination = parent) => {
+    seed ??= seedOf(root, base);
+    return seed
+      ? comparisonCopy(root, destination, base, seed)
+      : failed(root, "Cannot prepare comparison commit.");
   };
 }
 
@@ -1337,14 +1350,14 @@ const inspectCorrection = async (dir: string, plan: Plan, scratch: string) => {
   delete process.env.GIT_OBJECT_DIRECTORY;
   delete process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
   if (!scope.kept.length) return;
-  using copies = comparisonCopies(dir, scratch, plan.base);
+  const checkout = comparisonCopies(dir, scratch, plan.base);
   const baseline = await baselineOf(
-    copies.checkout,
+    checkout,
     patch && patch + "\n",
     scope.kept,
   );
   if (typeof baseline === "string") return baseline;
-  const copy = copies.checkout();
+  const copy = checkout();
   if (typeof copy !== "string") return copy.detail;
   if (
     (tests.patch &&
@@ -2010,8 +2023,7 @@ const advanceVerification = async (
       history,
     );
 
-  using copies = comparisonCopies(gate.root, gate.dir, base);
-  const { checkout } = copies;
+  const checkout = comparisonCopies(gate.root, gate.dir, base);
   let state = previous.history as History | undefined;
   if (!state) {
     const copy = workerCopy(checkout);

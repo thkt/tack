@@ -282,7 +282,7 @@ test("returning to the same agreement after drift cannot resume the timed out ch
   assertStopped(retry(), "requirements-changed");
   fakeGh(f, ISSUE_REPLY);
   outcome("pass");
-  assert.notEqual(retry().status, 0);
+  assertStopped(retry(), "verification-failed");
   assert.equal(launchRecord(worktree).agreement_generation, 1);
   assert.deepEqual(starts(), before);
 });

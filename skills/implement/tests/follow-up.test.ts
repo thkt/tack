@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { stripVTControlCharacters } from "node:util";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -467,7 +468,7 @@ function recurrence(
     assert.equal(result.status === 0, ok, result.stderr + result.stdout);
     if (ok) return prepareFollowUp(f.repo, candidate).body;
     assert.throws(() => prepareFollowUp(f.repo, candidate));
-    return result.stderr;
+    return stripVTControlCharacters(result.stderr);
   };
   const restore = () =>
     git(f.repo, "restore", "--source=HEAD", "--staged", "--worktree", file);
@@ -486,6 +487,9 @@ function recurrence(
     saveHistory,
   };
 }
+
+const downgrade = /^AssertionError: Expected an effective increase$/m;
+const overriddenRule = /^AssertionError: Overridden rule$/m;
 
 const aliasedRules = [
   ["no-unused-vars", "typescript/no-unused-vars", "const unused = 1"],
@@ -512,7 +516,7 @@ for (const [rule, alias, violation] of aliasedRules) {
         },
         false,
       ),
-      /effective increase/,
+      downgrade,
     );
   });
 
@@ -565,7 +569,7 @@ for (const [rule, overridden, violation, plugins] of [
         },
         false,
       ),
-      /Overridden rule/,
+      overriddenRule,
     );
   });
 }
@@ -578,7 +582,7 @@ test("category error and default warning cannot be proposed as new warnings", ()
     });
     assert.match(
       verify({ ...lint, severity: "warning", tree: config("warn") }, false),
-      /effective increase/,
+      downgrade,
     );
   }
 });
@@ -640,14 +644,17 @@ for (const [original, alias] of [
     const { lint, verify, config } = recurrence(true, false, undefined, {
       rules: { [original]: "error" },
     });
-    verify(
-      {
-        ...lint,
-        items: { ...lint.items, rule: alias },
-        tree: config("warn", alias),
-        severity: "warning",
-      },
-      false,
+    assert.match(
+      verify(
+        {
+          ...lint,
+          items: { ...lint.items, rule: alias },
+          tree: config("warn", alias),
+          severity: "warning",
+        },
+        false,
+      ),
+      downgrade,
     );
   });
 
@@ -657,13 +664,16 @@ for (const [original, alias] of [
       rules: {},
       overrides,
     });
-    verify(
-      {
-        ...lint,
-        items: { ...lint.items, rule: alias },
-        tree: config("error", alias),
-      },
-      false,
+    assert.match(
+      verify(
+        {
+          ...lint,
+          items: { ...lint.items, rule: alias },
+          tree: config("error", alias),
+        },
+        false,
+      ),
+      overriddenRule,
     );
   });
 

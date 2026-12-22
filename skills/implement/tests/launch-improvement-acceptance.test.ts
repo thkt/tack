@@ -568,7 +568,7 @@ test("a changed tree cannot reuse the old improvement after an amend", () => {
   const current = headOf(f, "HEAD^{tree}");
   assert.notEqual(current, old);
   fakeRepairer(f, REPAIR_REPLY);
-  assert.notEqual(repair(f).status, 0);
+  assertStopped(repair(f), "review-stale");
   assert.equal(callCount(f, "repair"), 0);
   assert.equal(headOf(f, "HEAD^{tree}"), current);
   compare(
@@ -582,17 +582,17 @@ test("a changed tree cannot reuse the old improvement after an amend", () => {
 test("interrupted improvement with an overlapping peer edit stops without overwriting it", () => {
   const f = reviewedImprovement();
   fakeRepairer(f, edit(simpler) + "exit 3\n");
-  assert.notEqual(runLaunch(f).status, 0);
+  assertStopped(runLaunch(f), "child-failed");
   assert.equal(callCount(f, "repair"), 1);
   const file = join(worktreeOf(f), "calc.ts");
   const peer =
     simpler.replace("if (n === 0) return 0;", "if (!n) return n;") + "\n";
   writeFileSync(file, peer);
   fakeRepairer(f, edit(fixed) + REPAIR_REPLY);
-  assert.notEqual(repair(f).status, 0);
+  assertStopped(repair(f), "child-failed");
   assert.equal(readFileSync(file, "utf8"), peer);
   assert.equal(callCount(f, "repair"), 1);
-  assert.notEqual(publishable(f).status, 0);
+  assertStopped(publishable(f), "not-accepted");
 });
 
 for (const mixed of [false, true]) {
@@ -724,9 +724,9 @@ test("failed independent review blocks publication until both reviews succeed", 
     },
     independent: { exit: 3 },
   });
-  assert.notEqual(review(f).status, 0);
+  assertStopped(review(f), "review-failed");
   assert.notEqual(lastReview(f).tree, headOf(f, "HEAD^{tree}"));
-  assert.notEqual(publishable(f).status, 0);
+  assertStopped(publishable(f), "not-accepted");
   compare(f, confirmed, confirmed);
   settled(f);
   assertSucceeded(publishable(f));

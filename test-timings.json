@@ -216,7 +216,6 @@
     "skills/implement/tests/review-waiver-resolved-spec.test.ts": 4,
     "skills/implement/tests/review-waiver-wording.test.ts": 4,
     "skills/implement/tests/evidence-unrelated.test.ts": 3,
-    "skills/implement/tests/quote-cross-repo-reference.test.ts": 3,
     "skills/implement/tests/review-assessed-ast-scope.test.ts": 3,
     "skills/implement/tests/review-competing-corrections.test.ts": 3,
     "skills/implement/tests/review-confirm-conflicting-duplicates.test.ts": 3,
@@ -248,8 +247,6 @@
     "skills/implement/tests/review-waiver-scope-change.test.ts": 3,
     "skills/implement/tests/verification-state.test.ts": 3,
     "skills/implement/tests/waiver-equal.test.ts": 3,
-    "skills/implement/tests/waiver-new-observation.test.ts": 3,
-    "skills/implement/tests/quote-mention-gh-name.test.ts": 2,
-    "skills/implement/tests/quote-mention-gh.test.ts": 2
+    "skills/implement/tests/waiver-new-observation.test.ts": 3
   }
 }

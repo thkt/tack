@@ -363,3 +363,15 @@ async function comparePair(
     removeTempDir(scratch);
   }
 }
+
+if (import.meta.main) {
+  const [base, tree, ...paths] = process.argv.slice(2);
+  const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+  assert(
+    base && tree && oid.test(base) && oid.test(tree) && paths.length,
+    "Usage: bun compare-tests.ts <base SHA> <joined tree SHA> <independent test path>...",
+  );
+  console.log(
+    JSON.stringify(await compareTests(process.cwd(), base, tree, paths)),
+  );
+}

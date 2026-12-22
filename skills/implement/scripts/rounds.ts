@@ -17,7 +17,6 @@ import {
 import { isDeepStrictEqual } from "node:util";
 import { checkDetailsOf, runnerOf } from "../../_lib/repository.ts";
 import { integrateCopy } from "./integration.ts";
-import { compareTests } from "./compare-tests.ts";
 import { parallelFields, parallelRun, resumeTree } from "./parallel.ts";
 import {
   type Ask,
@@ -725,23 +724,6 @@ const integrate = (
     action,
   );
 
-const comparisonOf = async (
-  { gate, stored, launch }: Prepared,
-  tree: string | null,
-) => {
-  const paths = objectOf(stored.verification)?.paths;
-  return Array.isArray(paths)
-    ? {
-        test_comparison: await compareTests(
-          gate.root,
-          launch.base,
-          tree,
-          paths.filter(nonEmpty),
-        ),
-      }
-    : {};
-};
-
 const restorable = (
   { gate: { root }, launch, stored }: Prepared,
   current: string,
@@ -1214,16 +1196,15 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     ...recordedUsageOf(provider, reply),
     at: new Date().toISOString(),
   };
-  const comparison = await comparisonOf(prepared, tree);
   if (
     !unsettled &&
-    "test_comparison" in comparison &&
+    Array.isArray(objectOf(stored.verification)?.paths) &&
     treeHash(gate.root) !== tree
   ) {
     writeLaunch(launchPath, { ...child.base, ...checks });
     return stop({
       reason: "tree-changed",
-      detail: "The working tree changed during final comparison.",
+      detail: "The working tree changed during final checks.",
       next: resumeWith(worktree),
     });
   }
@@ -1234,7 +1215,6 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     });
   writeLaunch(launchPath, {
     ...child.base,
-    ...comparison,
     ...checks,
     ...latestThreadUsage(launchPath),
     implement:
@@ -2457,19 +2437,16 @@ const resumeRound = async (
     action !== "reread" ||
     problem === null ||
     problem.reason === "check-failed";
-  const comparison =
-    action === "reread" && recorded
-      ? { ...(await comparisonOf(prepared, tree)), pending_reread: undefined }
-      : {};
   if (
+    action === "reread" &&
     !problem &&
-    "test_comparison" in comparison &&
+    Array.isArray(objectOf(stored.verification)?.paths) &&
     treeHash(gate.root) !== tree
   ) {
     writeLaunch(launchPath, { ...stored, ...checks });
     return stopped(action, {
       reason: "tree-changed",
-      detail: "The working tree changed during final comparison.",
+      detail: "The working tree changed during final checks.",
       next: resumeWith(call.worktree),
     });
   }
@@ -2477,7 +2454,7 @@ const resumeRound = async (
     ...stored,
     ...(trial && { trial: undefined, trial_seal: undefined }),
     pending_turn: undefined,
-    ...comparison,
+    ...(action === "reread" && recorded && { pending_reread: undefined }),
     ...checks,
     ...latestThreadUsage(launchPath),
     ...(recorded ? { [key]: [...earlier, entry] } : {}),

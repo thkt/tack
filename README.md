@@ -241,11 +241,17 @@ macOS の Claude Code 2.1.353 と codex-cli 0.179.0 で、上の子だけの拒�
 
 ### 独立テストと実装側のテストを比較する
 
-`implement` は独立テストの合流時に、両担当が別々に追加・変更したテストファイルから、同じ変更モジュールを相対パスで直接読み込む組を探す。対象の lockfile から一時 clone に依存を導入し、Rein の quality に入る組だけを `verifyMutation` で検査する。通常の検査でプロジェクト全体の変異は実行しない。
+通常の合流・再確認では変異比較を行わない。比較を依頼されたら、対象 repo のルートで次を実行する。`launch.json` の `base`、比較対象の合流後の tree（いずれも完全な SHA）、`verification.paths` の各パスを順に渡す。結果は標準出力に返り、実装の記録は更新しない。
+
+```sh
+bun /path/to/tack/skills/implement/scripts/compare-tests.ts <base> <tree> <独立テストのパス>...
+```
+
+両担当が別々に追加・変更したテストファイルから、同じ変更モジュールを相対パスで直接読み込む組を探す。対象の lockfile から一時 clone に依存を導入し、Rein の quality に入る組だけを `verifyMutation` で検査する。通常の検査でプロジェクト全体の変異は実行しない。
 
 同じ合流結果を比較する間は、Bun の標準収集を使い、Rein の `prepare` がない場合に限り、同じモジュールとテストファイルの単独実行結果を再利用する。判定が揃わない組の結果は保存しない。併用検査は組ごとに別の一時 clone で実行する。
 
-`summary.test_comparison` の `tree` が合流時の実装を示す。各故障の `independent`、`implementation`、`combined` は独立側だけ、実装側だけ、両方の結果を表す。たとえば併用で検出しても、単独の一方だけが検出した境界はそのテストが守っている。実装の変化、検査不能、候補なしなどは `skipped` に理由を残す。一致や未確認を理由にテストを自動削除しない。
+出力の `tree` が比較対象を示す。旧記録の `summary.test_comparison` は当時の tree に対する結果として扱う。各故障の `independent`、`implementation`、`combined` は独立側だけ、実装側だけ、両方の結果を表す。たとえば併用で検出しても、単独の一方だけが検出した境界はそのテストが守っている。実装の変化、検査不能、候補なしなどは `skipped` に理由を残す。一致や未確認を理由にテストを自動削除しない。
 
 ### Rein の更新を比較する
 
@@ -255,7 +261,7 @@ macOS の Claude Code 2.1.353 と codex-cli 0.179.0 で、上の子だけの拒�
 bun run update:rein "$sha"
 ```
 
-一時 clone ごとに固定版の CLI を使い、tack の分類と、同じ検査用 repo での関連テスト選択・変異結果を SHA とともに出力する。この更新コマンドで比較するのは CLI の classification、affected、mutation である。公開関数 `verifyMutation` を使う合流時の比較は `bun test ./skills/implement/tests/compare-tests.test.ts` で確認する。value.ts の変更で value.test.ts のみが選ばれ、境界条件の変異がすべて検出されることを確認する。取得失敗・検査失敗・結果の不一致で停止する。手元の変更や検査記録は比較に含めない。
+一時 clone ごとに固定版の CLI を使い、tack の分類と、同じ検査用 repo での関連テスト選択・変異結果を SHA とともに出力する。この更新コマンドで比較するのは CLI の classification、affected、mutation である。公開関数 `verifyMutation` を使う明示実行の比較は `bun test ./skills/implement/tests/compare-tests.test.ts` で確認する。value.ts の変更で value.test.ts のみが選ばれ、境界条件の変異がすべて検出されることを確認する。取得失敗・検査失敗・結果の不一致で停止する。手元の変更や検査記録は比較に含めない。
 
 Draft PR を作るときだけ、thkt/tack の最新 main を checkout し、Git の作成者情報と gh の認証を設定して `bun run update:rein "$sha" --draft` を実行する。比較が通ると gitlink だけを push する。更新前後の SHA が同じ組の PR は終了済みも含めて再作成しない。push 後に作成が失敗した場合は同じコマンドで再試行できる。自動マージや push を起点にした更新は行わない。
 
@@ -316,13 +322,15 @@ license は MIT である（[LICENSE](LICENSE)）。
 
 ### 検証した改善を別件にする
 
-通常の PR 公開は別件を作らない。別件を公開する権限がある場合に、対象リポジトリのルートで `bun /path/to/tack/skills/implement/scripts/follow-up.ts plan.json` を実行すると、送信前の本文、対象、権限、digest を確認できる。計画と測定結果は作業ツリーの外に置く。
+通常の PR 公開は別件を作らない。選ばれた調査や提案は、発生条件・影響・範囲・根拠を添えて [`/scoping`](skills/scoping/SKILL.md) で重複と公開許可を確認する。送信済み・結果不明の案件を別経路で起票しない。
+
+検証済みの改善を Issue と Draft で公開する場合や、既存の別件計画を再開する場合は、対象リポジトリのルートで `bun /path/to/tack/skills/implement/scripts/follow-up.ts plan.json` を実行すると、送信前の本文、対象、権限、digest を確認できる。計画と測定結果は作業ツリーの外に置く。
 
 共通項目は `repository`（owner/repo）、`source`（親 Issue 番号）、発生条件 `trigger`、影響 `impact`、対象 `scope`、公開できる根拠 `evidence`。公開文は各1行で、保留事項や見送り理由を含めない。改善には既定ブランチ先端のコミット `base` と検証後の Git tree `tree` も指定する。
 
 - `kind: design` は Repair 開始時に `TACK_SEPARATE` に候補のキーを順にカンマで区切って指定した一組を扱う。両レビューが認めた `separate` の巡 `round` と独立して検証・取り消しできる利点 `benefit` を指定する。元の作業場所で再レビューまで終え、既定ブランチが改善直前と同じ内容になってから公開する。親 Issue が閉じている場合は、題と本文が合意時のままで、記録済みの親 PR が既定ブランチにマージされてその Issue を閉じたことを最新の履歴で確認する。
-- `kind: rule` は [実装完了時の再発確認](skills/implement/recurrence.md) に従う。原因と修正の対応、診断範囲、既存規則との比較は担当が確認する。同じリポジトリの親 launch と別 worktree での verify の実測記録が必要。静的検査の集計と判定には固定版の `count` と `diagnose` を使う。行動規則は Codex の既存の AGENTS.md を対象に、同じ入力への判定を比較する。いずれも候補の変更が1ファイルに閉じる場合だけ扱う。
+- `kind: rule` は [明示依頼時の再発調査](skills/implement/recurrence.md) に従う。原因と修正の対応、診断範囲、既存規則との比較は担当が確認する。同じリポジトリの親 launch と別 worktree での verify の実測記録が必要。静的検査の集計と判定には固定版の `count` と `diagnose` を使う。行動規則は Codex の既存の AGENTS.md を対象に、同じ入力への判定を比較する。いずれも候補の変更が1ファイルに閉じる場合だけ扱う。
 - `kind: tests` は [Evidence の形式](skills/implement/scripts/follow-up.ts) で `verified` に改善前後の tree、テスト、モジュール、検査記録を渡す。通常変異は rein の同じ鍵の検証記録を使う。追加故障は各版で `bun /path/to/tack/skills/implement/scripts/follow-up.ts inspect /path/to/tack/rein/bin/rein fault.json` を実行し、全関連テストの出力を同じ順で `initial` と `final` に入れる。最終版で既存の検出を維持した事実を `retained: true`、feedback が通った tree を `feedback` に記す。この2点と観測範囲の十分性は提供者が確認する。
-- `kind: investigation` は既存不具合、外部依存、大規模変更、仕様未確定の順に `category` を `existing`、`dependency`、`large`、`uncertain` から選び、選択肢を `options` に記す。公開範囲が不明なら手元に留める。
+- 既存の `kind: investigation` を再開する場合は既存不具合、外部依存、大規模変更、仕様未確定の順に `category` を `existing`、`dependency`、`large`、`uncertain` から選び、選択肢を `options` に記す。公開範囲が不明なら手元に留める。
 
 公開には同じコマンドの plan ファイル名の後に、許可した範囲（調査は `issue`、改善は `issue+draft`）と確認した digest を渡す。GitHub 上の既存案件は本文の Trigger、Impact、Scope の3行で照合する。自由文の別表現は事前に確認する。中断時は同じ Git リポジトリで同じ引数を再実行する。送信記録があるのに結果を確認できない場合は再送せず、GitHub と Git 共通ディレクトリの `tack-follow-ups` を照合する。

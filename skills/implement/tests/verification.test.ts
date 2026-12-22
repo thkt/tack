@@ -57,12 +57,7 @@ test("verification compares concrete tests without hypotheses and survives imple
   assert.doesNotMatch(prompt("compare"), /wrong hypothesis/);
   assert.match(prompt("implement"), /wrong hypothesis/);
   assertSucceeded(resume());
-  assert.match(
-    String(
-      (launchRecord(worktree).test_comparison as { skipped: string }).skipped,
-    ),
-    /No separate changed tests/,
-  );
+  assert.equal(launchRecord(worktree).test_comparison, undefined);
   assert.equal(read("result.test.ts"), sampleTest("verify 0"));
   assert.equal(git(worktree, "status", "--porcelain"), "");
   const calls = roles().slice(0, 4);
@@ -158,6 +153,7 @@ test("verification rejects Issue drift after implementation without committing e
   );
   assertSucceeded(run(f, (revised.next as { args: string[] }).args));
   assert.equal(read("result.spec.ts"), sampleTest("verify 1"));
+  assert.equal(launchRecord(worktree).test_comparison, undefined);
   assert.equal(
     (launchRecord(worktree).verification as { issue_digest: string })
       .issue_digest,

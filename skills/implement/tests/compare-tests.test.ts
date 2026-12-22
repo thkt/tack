@@ -47,7 +47,21 @@ test(
       write("other.test.ts", 'throw new Error(`from "./value"`)');
       const compare = () =>
         compareTests(root, "HEAD", treeHash(root), ["boundary.test.ts"]);
-      const result = await compare();
+      const tree = treeHash(root);
+      assert.ok(tree);
+      const result: Awaited<ReturnType<typeof compareTests>> = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            join(import.meta.dirname, "../scripts/compare-tests.ts"),
+            git("rev-parse", "HEAD"),
+            tree,
+            "boundary.test.ts",
+          ],
+          { cwd: root, encoding: "utf8" },
+        ),
+      );
+      assert.equal(result.tree, tree);
       assert.ok(result.comparisons, JSON.stringify(result));
       assert.equal(result.comparisons.length, 1);
       assert.ok("mutations" in result.comparisons[0]);

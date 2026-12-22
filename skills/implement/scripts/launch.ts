@@ -61,24 +61,10 @@ import {
 import { requirementsOf } from "../../_lib/issue.ts";
 import { decide } from "./decisions.ts";
 import { recordProblem, reviewOrderProblem } from "./next.ts";
-import {
-  continueWork,
-  implement,
-  inspect,
-  repair,
-  review,
-  runFields,
-  runRounds,
-} from "./rounds.ts";
-import {
-  agree,
-  body,
-  publish,
-  publishable,
-  published,
-  ready,
-} from "./publish.ts";
 import { cleanupOnExit, sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
+
+const loadRounds = () => import("./rounds.ts");
+const loadPublish = () => import("./publish.ts");
 
 const DESCRIPTION = /^[a-z0-9]+(-[a-z0-9]+){1,3}$/;
 
@@ -359,12 +345,13 @@ const recovery: Record<
   Recovery,
   (call: WorktreeCall) => Result | Promise<Result>
 > = {
-  fresh: (call) => implement({ ...call, fresh: true }),
-  review,
-  repair,
-  continue: continueWork,
+  fresh: async (call) =>
+    (await loadRounds()).implement({ ...call, fresh: true }),
+  review: async (call) => (await loadRounds()).review(call),
+  repair: async (call) => (await loadRounds()).repair(call),
+  continue: async (call) => (await loadRounds()).continueWork(call),
   capture,
-  published,
+  published: async (call) => (await loadPublish()).published(call),
 };
 
 const USAGE =
@@ -381,12 +368,12 @@ export const gateDirOf = (worktree: string): string | null => {
     : null;
 };
 
-const holderStopped = (
+const holderStopped = async (
   action: string,
   call: WorktreeCall,
   { reason, detail, holder }: HolderStop,
-): Result => {
-  const extra = action === "run" ? runFields(call) : {};
+): Promise<Result> => {
+  const extra = action === "run" ? (await loadRounds()).runFields(call) : {};
   const next =
     reason === "busy"
       ? guide("retry", "別の launch.ts を止めず、終了を待ってから呼び直す。")
@@ -428,6 +415,7 @@ export const runLogged = async (
     writeSync(2, `${JSON.stringify({ run_id, next })}\n`);
   };
   process.once("exit", onExit);
+  const { runRounds } = await loadRounds();
   const result = await runRounds(call, join(dir, "progress.jsonl")).finally(
     () => process.off("exit", onExit),
   );
@@ -547,7 +535,7 @@ const verifyDraft = async (
 ): Promise<Result> => {
   const { worktree } = call;
   const version = preparedAt(worktree)?.stored;
-  const checked = await ready(call, !switchNow);
+  const checked = await (await loadPublish()).ready(call, !switchNow);
   if (checked.switched !== undefined) return checked;
   if (
     !checked.ok &&
@@ -840,6 +828,8 @@ const resume = async ([
   }
   const dir = gateDirOf(worktree);
   if (!dir) return mismatch();
+  const [{ implement, inspect }, { agree, body, publish, publishable }] =
+    await Promise.all([loadRounds(), loadPublish()]);
   const advance = async (): Promise<Result> => {
     const prepared = currentWorktree(worktree);
     if (!prepared) return mismatch();

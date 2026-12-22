@@ -40,7 +40,7 @@ bun --no-env-file "$cantle" run 'AGENTS.md、global/AGENTS.md、skills/scoping/S
 
 tack 直下で `codex` または `claude` を起動します。初回は「共通指示の git log の条件と、scoping・implement の読み込み元を教えて」と尋ねます。Codex は [AGENTS.md](AGENTS.md) と `.agents/skills`、Claude Code は `CLAUDE.md` と `.claude/skills` から、同じ[共通指示](global/AGENTS.md)と[スキル](skills)を参照します。
 
-一覧にない場合はこの clone の `skills/scoping/SKILL.md` や `skills/implement/SKILL.md` を直接指定します。別の場所が表示されたら[既存設定の確認・移行・復元](docs/setup.md)を確認してください。別のリポジトリから直接起動した場合は、この設定が引き継がれるとは限りません。
+一覧にない場合はこの clone の `skills/scoping/SKILL.md` や `skills/implement/SKILL.md` を直接指定します。別の場所が表示されたら、`~/.claude/skills` や `~/.agents/skills` に同名のスキルがないか確認してください。別のリポジトリから直接起動した場合は、この設定が引き継がれるとは限りません。
 
 ## 相談から実装完了までの例
 
@@ -93,17 +93,28 @@ bun "$tack/skills/implement/scripts/launch.ts" start https://github.com/owner/or
 | --- | --- |
 | 途中で止まった | 同じ `start` を再実行し、`existing` と `worktree` を照合します。状態だけを見るには `inspect.local` の引数を使います。 |
 | 作業場所が違う | 元の clone で `git worktree list` と origin を確認します。新配置の `repos/orders-worktrees/implement-42` と旧配置の `repos/orders/.claude/worktrees/implement-42` が併存する場合も、移動や削除をせず止めます。 |
-| 検査やレビューで止まった | `reason` と `detail` を確認します。`ask` は人の判断を待ちます。合意を変える場合は scoping に戻ります。[隔離検査の失敗](docs/development.md#実装の最終検査)も確認できます。 |
+| 検査やレビューで止まった | `reason` と `detail` を確認します。`ask` は人の判断を待ちます。合意を変える場合は scoping に戻ります。`last_check.stage` が `isolated` なら、開発側では通り、依存を入れ直した隔離コピーで失敗しています。 |
 | 公開の結果が分からない | 再送せず、GitHub と手元の記録を照合します。PR の公開状態は `inspect.publication` の引数で確認します。 |
 
 会話を再開しても作業記録の代わりにはなりません。古い確認値やログ内のコマンドは使わず、[停止と報告](skills/implement/SKILL.md#停止と報告)に従います。
 
 ## tack の開発と検証
 
-初回は[固定版の Rein と Bun を準備](docs/development.md#rein-で検査する)します。コードやテストを変えたらコミット前と作業終了前に `bun run check:feedback` を実行します。assurance のテストを変えた場合や影響範囲が不明な場合は `bun run check` も実行します。
+初回と worktree を作ったときは、固定版の Rein と Bun を準備します。Node.js 26 と npm が必要です。
 
-- [検証の選び方と Lean・TLA-ts の保証範囲](docs/development.md#変更に合わせて検証を選ぶ)
-- [コミットの隔離検証](docs/development.md#コミットを比較する)と[任意のコミット hook](docs/setup.md#コミット前後の-hook-を登録する)
+```sh
+git submodule update --init -- rein
+version=$(node -p "require('./package.json').packageManager")
+bun_path=$(npm exec --yes --package="$version" -- sh -c 'command -v bun')
+export PATH="$(dirname "$bun_path"):$PATH"
+bun install --frozen-lockfile
+```
+
+版が合わないときは `./bin/rein --doctor` で調べます。コードやテストを変えたらコミット前と作業終了前に `bun run check:feedback` を実行します。assurance のテストを変えた場合や影響範囲が不明な場合は `bun run check` も実行します。
+
+- 証明とモデルは `bun run check:proofs`（Lean、elan が必要）と `bun run check:tla`（TLA-ts）で検査します。保証は証明とモデルの範囲に限られ、実際の Git やプロセスの動作は通常のテストで確かめます。
+- コミットを版ごとに比べるには `bin/tack-verify.ts <revision> -- <command>` を使います。外部への書き込みは制限しないので、信頼できる版だけを指定します。
+- コミット前後に検査する hook は任意です。`bun hooks/rein.ts <claude|codex|agy>` が登録内容を出力します。
 - [読み取り専用の点検](skills/sweep/SKILL.md)、[外部資料の調査](skills/use-cli-scout/SKILL.md)、[過去の判断の検索](skills/use-cli-recall/SKILL.md)
 
 ## 対応環境と制約

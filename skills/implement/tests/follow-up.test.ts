@@ -1007,3 +1007,19 @@ test("diagnostic byte offsets retain one-based UTF-16 columns in any order", () 
     assert.throws(() => locate(0.5));
   }
 });
+
+test("follow-up without a plan explains preview, publication and inspection", () => {
+  const result = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "../scripts/follow-up.ts")],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(result.status, 0);
+  assert.equal(result.stdout, "");
+  for (const usage of [
+    "<plan.json>: preview",
+    "<issue|issue+draft> <digest>: publish",
+    "inspect <rein CLI> <fault.json>",
+  ])
+    assert.ok(result.stderr.includes(usage), usage);
+});

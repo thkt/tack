@@ -646,6 +646,13 @@ export function deliverFollowUp(
 
 if (import.meta.main) {
   const [, , file, permission, digest] = process.argv;
+  assert(
+    file,
+    `Usage:
+  follow-up.ts <plan.json>: preview the body, permission and digest (FollowUpPlan)
+  follow-up.ts <plan.json> <issue|issue+draft> <digest>: publish the approved preview
+  follow-up.ts inspect <rein CLI> <fault.json>: measure a fault for TestPlan`,
+  );
   if (file === "inspect")
     console.log(JSON.stringify(inspect(process.cwd(), permission, digest)));
   else {

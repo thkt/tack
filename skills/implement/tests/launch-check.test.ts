@@ -60,6 +60,7 @@ import {
   reused,
   useLaunchFixture,
   logLines,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -80,7 +81,7 @@ const checking = reused(
   ): Fixture => {
     const f = fixture();
     commitToBase(f, files);
-    writeFileSync(
+    writeCommand(
       join(f.bin, runner),
       `#!/bin/sh
 [ "$1" = "${INSTALL[runner]}" ] && exit 0
@@ -94,7 +95,6 @@ echo "check $n started"
 echo "lint error in src.ts on run $n" >&2
 exit \${code:-0}
 `,
-      { mode: 0o755 },
     );
     assert.equal(prepare(f).status, 0);
     return f;
@@ -603,9 +603,7 @@ for (const lock of ["untracked", "staged", "committed"]) {
         scripts: { "check:feedback": committed ? "echo checked" : "exit 3" },
       }),
     });
-    writeFileSync(join(f.bin, "npm"), `#!/bin/sh\n${command}\n`, {
-      mode: 0o755,
-    });
+    writeCommand(join(f.bin, "npm"), `#!/bin/sh\n${command}\n`);
     assert.equal(prepare(f).status, 0);
     const stage = lock === "staged" ? "git add package-lock.json\n" : "";
     fakeClaude(f, "echo '{}' > package-lock.json\n" + stage + SESSION_REPLY);

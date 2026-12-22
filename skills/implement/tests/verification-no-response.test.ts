@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { assessments } from "./_verification.ts";
+import { judged } from "./_judgment.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
@@ -13,6 +14,7 @@ import {
   fakeProvider,
   fakeRounds,
   providerCalls,
+  replay,
   replayStart,
   fixture,
   IMPLEMENTED,
@@ -23,6 +25,7 @@ import {
   sampleTest,
   useLaunchFixture,
   worktreeOf,
+  type Fixture,
   type Turn,
 } from "./_launch-fixture.ts";
 
@@ -59,14 +62,17 @@ const recheck = {
   }),
 };
 
-function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
-  const f = replayStart(["no-response"], fixture);
+const script = (f: Fixture, verify: Turn[], compare: Turn[]) =>
   fakeRounds(f, {
-    verify: verifyTurns,
-    compare: compareTurns,
+    verify,
+    compare,
     implement: [IMPLEMENTED],
     ...CLEAN_REVIEWS,
   });
+
+function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
+  const f = replayStart(["no-response"], fixture);
+  script(f, verifyTurns, compareTurns);
   const { plan } = f;
   const root = worktreeOf(f);
   const roles = () =>
@@ -95,7 +101,7 @@ function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
     }
     assert.ok(!existsSync(join(root, "abandoned.test.ts")));
   };
-  return { root, roles, start, resume, record, checkTree };
+  return { f, root, roles, start, resume, record, checkTree };
 }
 
 const absent = [
@@ -111,15 +117,22 @@ for (const stage of ["correction", "recheck"]) {
     ? ["verify", "compare"]
     : ["verify", "compare", "verify"];
   const role = correcting ? "verify" : "compare";
-  const scenario = (turns: Turn[]) =>
-    setup(
-      [
-        { files: original, reply: draft },
-        ...(correcting ? turns : []),
-        { files: extra, reply: correction },
-      ],
-      [{ reply: comparison }, ...(correcting ? [] : turns), { reply: recheck }],
-    );
+  const turnsWith = (turns: Turn[]) => ({
+    verify: [
+      { files: original, reply: draft },
+      ...(correcting ? turns : []),
+      { files: extra, reply: correction },
+    ],
+    compare: [
+      { reply: comparison },
+      ...(correcting ? [] : turns),
+      { reply: recheck },
+    ],
+  });
+  const scenario = (turns: Turn[]) => {
+    const { verify, compare } = turnsWith(turns);
+    return setup(verify, compare);
+  };
   for (const [i, { reason, turn }] of absent.entries()) {
     test(
       stage + " resumes after " + reason + " " + i,
@@ -205,16 +218,25 @@ for (const stage of ["correction", "recheck"]) {
     },
     scope: { reply: valid, files: { "source.ts": "out of scope" } },
   })) {
-    test(stage + " consumes a returned response with " + fault, () => {
-      const { start, resume, roles, checkTree } = scenario([turn]);
-      assert.equal(start().status, 1);
-      assert.deepEqual(roles(), [...before, role]);
-      assert.equal(resume().status, 1);
-      assert.deepEqual(roles(), [...before, role]);
-      checkTree(false);
+    test(stage + " consumes a returned response with " + fault, async () => {
+      const { start, resume, roles, worktree } = judged(turnsWith([turn]));
+      const consumed = async (act: typeof start) => {
+        assert.equal((await act()).status, 1);
+        assert.deepEqual(roles(), [...before, role]);
+        for (const path of ["known.test.ts", "extra.test.ts"])
+          assert.ok(!existsSync(join(worktree, path)));
+      };
+      await consumed(start);
+      await consumed(resume);
     });
   }
 }
+
+const beforeRetry = replay(() => {
+  const arranged = setup([{ exit: 1 }], []);
+  assertStopped(arranged.start(), "verification-failed");
+  return arranged;
+});
 
 for (const stage of ["correction", "recheck"])
   for (const reason of ["interrupt", "timeout", "launch"]) {
@@ -223,11 +245,12 @@ for (const stage of ["correction", "recheck"])
       { timeout: 60000 },
       async () => {
         const correcting = stage === "correction";
-        const { root, start, resume, roles, checkTree, record } = setup(
+        const { f, root, resume, roles, checkTree, record } = beforeRetry();
+        script(
+          f,
           [{ exit: 1 }, { files: extra, reply: correction }],
           [{ reply: recheck }],
         );
-        assertStopped(start(), "verification-failed");
         checkTree(false);
         const dirs: string[] = [];
         const inject = () =>

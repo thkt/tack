@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recordProblem, convergenceStop } from "../scripts/rounds.ts";
+import { recordProblem, convergenceStop } from "../scripts/next.ts";
 import { finding } from "./_evidence.ts";
 import { emptyProof } from "./_panel.ts";
 test("a repair claiming only an unknown target cannot erase a delivered attempt", () => {

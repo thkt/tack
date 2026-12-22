@@ -15,12 +15,12 @@ import {
   ISSUE_REPLY,
   launchRecord,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import {
   limitEvidence,
   assessments,
   verificationRetryWorktree,
-  setup,
   verified,
   finding,
   draft,
@@ -28,6 +28,7 @@ import {
   limitSource,
   numbersPath,
 } from "./_verification.ts";
+import { judged } from "./_judgment.ts";
 
 useLaunchFixture();
 
@@ -228,7 +229,7 @@ test("a dynamic suite ends at its own argument and template prefixes bind the co
 for (const mode of ["runs", "returns", "unexplained"]) {
   test(
     "argument exception requires evidence and a joined assertion " + mode,
-    () => {
+    async () => {
       const path = "parse.test.ts";
       const fragment = 'assert.throws(()=>parse(""))';
       const original = `import {test} from "bun:test"; import assert from "node:assert/strict"; import {allowed} from "./value";
@@ -240,7 +241,7 @@ test("empty",()=>{ if (allowed(11)) return; ${fragment}; });`;
         name: "empty",
         id: editId(path, original, fragment),
       };
-      const { start, roles } = setup(
+      const { start } = judged(
         {
           verify: [
             { files: { [path]: original }, reply: verified },
@@ -281,7 +282,7 @@ test("empty",()=>{ if (allowed(11)) return; ${fragment}; });`;
         },
         true,
       );
-      const result = start();
+      const result = await start();
       if (mode === "runs") assertSucceeded(result);
       else {
         const problem = assertStopped(result, "verification-technical");
@@ -291,7 +292,6 @@ test("empty",()=>{ if (allowed(11)) return; ${fragment}; });`;
             ? /Missing replacement.*empty/s
             : /Unexplained exit/,
         );
-        assert.ok(!roles().includes("self"));
       }
     },
   );
@@ -319,7 +319,7 @@ for (const mode of [
   "multiple",
   "lost",
 ]) {
-  test("partial correction on the base: " + mode, () => {
+  test("partial correction on the base: " + mode, async () => {
     const guard = mode === "lost" ? "if (!process.env.HIDE) " : "";
     const addition =
       mode === "only suite"
@@ -341,7 +341,7 @@ for (const mode of [
             : mode === "skip"
               ? limitSuite.replace("test(", "test.skip(")
               : limitSuite;
-    const { start, resume, worktree, roles, f } = setup(
+    const { start, resume, worktree, roles, integration, f } = judged(
       {
         verify: [
           { files: { [limitPath]: ordinaryLimit }, reply: verified },
@@ -404,15 +404,15 @@ for (const mode of [
       "Allow ten and add a limit function returning 10 to value.ts." +
         (mode === "multiple" ? " Add floor() returning zero." : ""),
     );
-    assertStopped(start(), "verification-technical");
+    assertStopped(await start(), "verification-technical");
     if (mode === "lost") {
       const bun = join(f.bin, "bun");
-      writeFileSync(
+      writeCommand(
         bun,
         readFileSync(bun, "utf8").replace("exec ", "export HIDE=1\nexec "),
       );
     }
-    const result = resume();
+    const result = await resume();
     const rejection: Record<string, RegExp> = {
       unrelated: /broken fixture/,
       fixture: /Unexplained outside error/,
@@ -432,10 +432,9 @@ for (const mode of [
           /config.key/,
         );
         assert.match(execution.files[0].outsideErrors[1].trace, /limit/);
-        assertStopped(resume(), "verification-technical");
+        assertStopped(await resume(), "verification-technical");
         assert.equal(roles().filter((role) => role === "compare").length, 2);
       }
-      assert.ok(!roles().includes("self"));
       return;
     }
     assertSucceeded(result);
@@ -452,17 +451,14 @@ for (const mode of [
     assert.equal(execution.files[0].verified, false);
     const names = addition ? ["eleven", "ordinary"] : ["ordinary"];
     assert.deepEqual(execution.files[0].cases.map((c) => c.name).sort(), names);
-    const integration = record.integration as {
-      files: { path: string; cases: { name: string }[] }[];
-    };
     assert.deepEqual(
-      integration.files
-        .find((f) => f.path === limitPath)
+      integration()
+        ?.files.find((f) => f.path === limitPath)
         ?.cases.map((c) => c.name)
         .sort(),
       [...names, "limit", ...(mode === "multiple" ? ["floor"] : [])].sort(),
     );
-    assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
+    assert.equal(integration()?.outcome, "review");
   });
 }
 
@@ -499,7 +495,7 @@ for (const mode of [
   "residual",
   "preserved",
 ]) {
-  test("joined case seen only on first attempt: " + mode, () => {
+  test("joined case seen only on first attempt: " + mode, async () => {
     const first = 'test("first",()=>expect(true).toBe(true));';
     const joined = {
       missing: "",
@@ -523,7 +519,7 @@ for (const mode of [
           first +
           "}" +
           limitSuite;
-    const { start, resume, roles, f } = setup(
+    const { start, resume, f } = judged(
       {
         verify: [
           { files: { [limitPath]: ordinaryLimit }, reply: verified },
@@ -556,13 +552,13 @@ for (const mode of [
       true,
       "Add limit() returning 10.",
     );
-    assertStopped(start(), "verification-technical");
+    assertStopped(await start(), "verification-technical");
     const bun = join(f.bin, "bun");
-    writeFileSync(
+    writeCommand(
       bun,
       readFileSync(bun, "utf8").replace("exec ", "export RETRY=1\nexec "),
     );
-    const result = resume();
+    const result = await resume();
     if (mode === "preserved") {
       assertSucceeded(result);
       return;
@@ -574,12 +570,11 @@ for (const mode of [
         ? /Unhandled error/
         : /Missing, duplicate or unexecuted/,
     );
-    assert.ok(!roles().includes("self"));
   });
 }
 
 for (const mode of ["error", "assertion", "unexplained", "explained"]) {
-  test("a clean retry retains the first " + mode + " observation", () => {
+  test("a clean retry retains the first " + mode + " observation", async () => {
     const first =
       mode === "error"
         ? 'if(!process.env.RETRY)throw Error("broken fixture");'
@@ -588,7 +583,7 @@ for (const mode of ["error", "assertion", "unexplained", "explained"]) {
             : "") +
           "if(!process.env.RETRY || value.limit)" +
           limitSuite;
-    const { start, resume, roles, f } = setup(
+    const { start, resume, f } = judged(
       {
         verify: [
           { files: { [limitPath]: ordinaryLimit }, reply: verified },
@@ -641,13 +636,13 @@ for (const mode of ["error", "assertion", "unexplained", "explained"]) {
       true,
       "Allow ten and add a limit function returning 10.",
     );
-    assertStopped(start(), "verification-technical");
+    assertStopped(await start(), "verification-technical");
     const bun = join(f.bin, "bun");
-    writeFileSync(
+    writeCommand(
       bun,
       readFileSync(bun, "utf8").replace("exec ", "export RETRY=1\nexec "),
     );
-    const result = resume();
+    const result = await resume();
     if (mode === "explained") {
       assertSucceeded(result);
       return;
@@ -661,6 +656,5 @@ for (const mode of ["error", "assertion", "unexplained", "explained"]) {
           ? /Unexplained earlier assertion/
           : /Unexplained outside error: limit.test.ts#1.1/,
     );
-    assert.ok(!roles().includes("self"));
   });
 }

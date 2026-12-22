@@ -19,15 +19,17 @@ import {
   ISSUE_REPLY,
   git,
   launchRecord,
+  replay,
   run,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import { setup } from "./_verification.ts";
 import { stableRecords } from "../scripts/retry.ts";
 
 useLaunchFixture();
 
-const timeout = (output = "", seed = false) => {
+const timedOut = (output: string, seed: boolean) => {
   const rein = join(import.meta.dirname, "../../../rein/bin/rein");
   const { f, start, worktree, roles, resume } = setup(
     {
@@ -65,7 +67,7 @@ const timeout = (output = "", seed = false) => {
   );
   if (seed) {
     const script = join(f.bin, "claude");
-    writeFileSync(
+    writeCommand(
       script,
       readFileSync(script, "utf8").replace(
         "const role = roleOf();",
@@ -81,7 +83,7 @@ if (role === "implement") {
   }
   if (output === "overflow") {
     const script = join(f.bin, "claude");
-    writeFileSync(
+    writeCommand(
       script,
       readFileSync(script, "utf8").replace(
         'fs.writeFileSync(logs+"/mapping-input"',
@@ -92,7 +94,7 @@ if (role === "implement") {
     );
   }
   const bun = join(f.bin, "bun");
-  writeFileSync(
+  writeCommand(
     bun,
     readFileSync(bun, "utf8").replace(
       "exec ",
@@ -151,6 +153,11 @@ exec `,
     readFileSync(join(f.logs, "starts"), "utf8").trim().split("\n");
   return { f, worktree, roles, resume, retry, starts, outcome };
 };
+const timeouts = new Map<string, () => ReturnType<typeof timedOut>>();
+const timeout = (output = "", seed = false) =>
+  timeouts.getOrInsertComputed(output + " " + seed, () =>
+    replay(() => timedOut(output, seed)),
+  )();
 
 test("only explicit recovery repeats the final check on unchanged integration", () => {
   const { worktree, roles, retry, starts, outcome, resume } = timeout();

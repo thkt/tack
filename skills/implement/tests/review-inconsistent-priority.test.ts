@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { assess, missing } from "./_evidence.ts";
 
 test("an accepted review cannot retain a pending question under an optional label", () => {

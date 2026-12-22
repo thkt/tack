@@ -17,6 +17,7 @@ import {
   spawnLaunch,
   waitFor,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import {
   comparison,
@@ -76,7 +77,7 @@ if (process.env.TEST_CHILD_LIMITS && index === 0 && ["implement","verify"].inclu
   }
 }
 `;
-      writeFileSync(
+      writeCommand(
         file,
         readFileSync(file, "utf8").replace(
           "if (turn.reply !==",
@@ -260,7 +261,7 @@ if (role === "verify") {
   }
 }
 `;
-      writeFileSync(
+      writeCommand(
         worker,
         readFileSync(worker, "utf8").replace(
           "if (turn.reply !==",
@@ -319,7 +320,7 @@ if (role === "implement" && index === 1) {
   process.exit(0);
 }
 `;
-    writeFileSync(
+    writeCommand(
       worker,
       readFileSync(worker, "utf8").replace(
         "if (turn.reply !==",

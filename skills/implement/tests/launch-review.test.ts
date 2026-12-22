@@ -448,9 +448,13 @@ test("review stops with head-moved rather than review-failed when a review commi
 test("review cannot certify an unreadable HEAD as a detached commit", () => {
   const f = implemented();
   const before = launchRecord(worktreeOf(f));
+  git(f.repo, "pack-refs", "--all");
   interceptGit(
     f,
-    `if [ "$1" = rev-parse ] && [ "$2" = HEAD ]; then echo --; echo --; exit 0; fi`,
+    `if [ "$1" = rev-parse ] && [ "$2" = HEAD ]; then
+  if [ -e "$LOGS/head-read" ]; then echo --; echo --; exit 0; fi
+  : > "$LOGS/head-read"
+fi`,
   );
   fakeReviewer(f, CLEAN);
   assertStopped(review(f), "worktree-unreadable");

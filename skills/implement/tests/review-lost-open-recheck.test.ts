@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { failed, requiredReview } from "./_evidence.ts";
 
 test("an open recheck cannot disappear from an accepted round without a decision", () => {

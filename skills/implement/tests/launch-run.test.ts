@@ -87,6 +87,7 @@ import {
   proofImplemented,
   type Fixture,
   type Stored,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -1543,7 +1544,7 @@ test("while run waits for the implement claude, its record has action run and ho
 
 test("while run waits for the two review claudes after implement, its children record holds those two pids and not the implement claude's", async () => {
   const f = prepared();
-  writeFileSync(
+  writeCommand(
     join(f.bin, "claude"),
     `#!/bin/sh
 prompt=$(cat)
@@ -1559,7 +1560,6 @@ sleep 60 &
 echo $! >> "$LOGS/hanging-sleep-pids"
 wait
 `,
-    { mode: 0o755 },
   );
   const waiting = await startWaiting(
     f,

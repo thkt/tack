@@ -2,7 +2,7 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join, sep } from "node:path";
-import { git } from "../../_lib/gate_record.ts";
+import { git, headCommitOf } from "../../_lib/gate_record.ts";
 import { checkCommandOf } from "./check.ts";
 import {
   nonEmpty,
@@ -158,7 +158,7 @@ export function retrySnapshot(
     receipt.passed !== true ||
     receipt.outcome !== "review" ||
     !stored.verification ||
-    receipt.head !== git(["rev-parse", "HEAD"], root)
+    receipt.head !== headCommitOf(root)
   )
     return null;
   try {

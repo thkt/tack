@@ -1,6 +1,14 @@
 /// <reference types="node" />
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+} from "node:fs";
+import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 
 export function indexEntries(
   path: string,
@@ -65,6 +73,49 @@ export function indexEntries(
   }
 }
 
+const MAX_FILES = 1000;
+const MAX_BYTES = 16 * 1024 * 1024;
+
+export function workingEntries(
+  root: string,
+  algorithm: "sha1" | "sha256",
+  withReturns: string[] = [],
+): Map<string, string> | null {
+  const entries = new Map<string, string>();
+  let bytes = 0;
+  const visit = (parent: string): boolean =>
+    readdirSync(join(root, parent)).every((name) => {
+      const path = parent + name;
+      if (path === ".git") return true;
+      const file = join(root, path);
+      const stat = lstatSync(file);
+      if (stat.isDirectory()) return visit(path + "/");
+      bytes += stat.size;
+      if (entries.size >= MAX_FILES || bytes > MAX_BYTES) return false;
+      const link = stat.isSymbolicLink();
+      if (!link && !stat.isFile()) return false;
+      const content = link
+        ? readlinkSync(file, { encoding: "buffer" })
+        : readFileSync(file);
+      if (content.includes("\r")) withReturns.push(path);
+      const mode = link ? 0o120000 : stat.mode & 0o100 ? 0o100755 : 0o100644;
+      entries.set(
+        Buffer.from(path).toHex(),
+        mode.toString(16).padStart(8, "0") +
+          createHash(algorithm)
+            .update(`blob ${content.length}\0`)
+            .update(content)
+            .digest("hex"),
+      );
+      return true;
+    });
+  try {
+    return visit("") ? entries : null;
+  } catch {
+    return null;
+  }
+}
+
 export function sameIndexEntries(
   before: Map<string, string>,
   after: Map<string, string> | null,
@@ -79,4 +130,75 @@ export function sameIndexEntries(
       if (!before.has(name) && !excluded.has(name)) return false;
   }
   return true;
+}
+
+const loosePath = (objects: string, id: string) =>
+  join(objects, id.slice(0, 2), id.slice(2));
+
+export function looseCommit(objects: string, id: string) {
+  const path = loosePath(objects, id);
+  if (!existsSync(path)) return null;
+  const data = inflateSync(readFileSync(path));
+  const algorithm = id.length === 40 ? "sha1" : "sha256";
+  if (createHash(algorithm).update(data).digest("hex") !== id) return null;
+  const [, tree, parents] =
+    /^commit \d+\0tree ([0-9a-f]+)\n((?:parent [0-9a-f]+\n)*)/.exec(
+      data.toString("latin1"),
+    ) ?? [];
+  return tree === undefined || parents === undefined
+    ? null
+    : { tree, parents: parents.match(/[0-9a-f]{40,}/g) ?? [] };
+}
+
+export const storedBlobs = (
+  entries: Map<string, string>,
+  objects: string,
+): boolean =>
+  entries
+    .values()
+    .every((value) => existsSync(loosePath(objects, value.slice(8))));
+
+export function writtenTree(
+  entries: Map<string, string>,
+  objects: string | null,
+): string | null {
+  const write = (items: [path: string, value: string][]): string | null => {
+    const parts: Buffer[] = [];
+    let algorithm = "sha1";
+    for (let i = 0; i < items.length;) {
+      const [path, value] = items[i]!;
+      const slash = path.indexOf("/");
+      let name = path;
+      let mode = Number.parseInt(value.slice(0, 8), 16).toString(8);
+      let id: string | null = value.slice(8);
+      if (slash < 0) i++;
+      else {
+        const prefix = path.slice(0, slash + 1);
+        const inner: typeof items = [];
+        for (; items[i]?.[0].startsWith(prefix); i++)
+          inner.push([items[i]![0].slice(prefix.length), items[i]![1]]);
+        name = path.slice(0, slash);
+        mode = "40000";
+        id = write(inner);
+        if (!id) return null;
+      }
+      algorithm = id.length === 40 ? "sha1" : "sha256";
+      parts.push(
+        Buffer.from(`${mode} ${name}\0`, "latin1"),
+        Buffer.from(id, "hex"),
+      );
+    }
+    const body = Buffer.concat(parts);
+    const id = createHash(algorithm)
+      .update(`tree ${body.length}\0`)
+      .update(body)
+      .digest("hex");
+    return !objects || existsSync(loosePath(objects, id)) ? id : null;
+  };
+  return write(
+    Array.from(entries, ([name, value]) => [
+      Buffer.from(name, "hex").toString("latin1"),
+      value,
+    ]),
+  );
 }

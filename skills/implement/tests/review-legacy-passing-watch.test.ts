@@ -8,7 +8,7 @@ import {
   sealPanel,
   effective,
 } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { finding, failed } from "./_evidence.ts";
 test("a passing legacy proof remains monitored after migration", () => {
   const key = "1-self-1";

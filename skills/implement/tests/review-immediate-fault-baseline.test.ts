@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { answer } from "./_panel.ts";
 import { finding, missing, optional, failed } from "./_evidence.ts";
 import { project, sealPanel } from "../scripts/decisions.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import {
   tokenFor,
   type Stage,

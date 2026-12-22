@@ -43,6 +43,7 @@ import {
   testProof,
   useLaunchFixture,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -172,13 +173,12 @@ const preparedImprovement = reused("improvement-base", (guard: boolean) => {
         'git hash-object calc.ts >> "$LOGS/checked-blobs"',
     ),
   );
-  writeFileSync(
+  writeCommand(
     join(f.bin, "bun"),
     `#!/bin/sh
 [ "$1" = install ] && exit 0
 exec '${process.execPath}' "$@"
 `,
-    { mode: 0o755 },
   );
   commitFile(f.repo, "other.ts", fixed + "\n");
   commitFile(
@@ -916,7 +916,7 @@ test("a failed check on restoration blocks acceptance until checked again", asyn
   const file = join(f.bin, "bun");
   const original = readFileSync(file, "utf8");
   const count = logLines(f, "checked-blobs").length;
-  writeFileSync(
+  writeCommand(
     file,
     `#!/bin/sh
 if [ "$(git hash-object calc.ts)" = "${baseline}" ]; then
@@ -927,7 +927,7 @@ ${original}`,
   assertStopped(repair(f), "check-failed");
   assert.ok(logLines(f, "restored").length > 0);
   assert.notEqual(publishable(f).status, 0);
-  writeFileSync(file, original);
+  writeCommand(file, original);
   fakeRounds(f, {
     continue: [{ reply: { session_id: "s-1", result: "checked" } }],
     self: [CLEAN.self],
@@ -1371,6 +1371,7 @@ function signedResult(f: Fixture, tree: string, repo = worktreeOf(f)) {
   const result = spawnSync(process.execPath, ["test", "./" + signed.path], {
     cwd,
     encoding: "utf8",
+    env: { ...process.env, CLAUDECODE: undefined, AI_AGENT: undefined },
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /\(pass\) signed/);
@@ -1576,7 +1577,7 @@ test("publication waits for checks and both reviews of the restored tree includi
   const dir = worktreeOf(f);
   const bun = join(f.bin, "bun");
   const original = readFileSync(bun, "utf8");
-  writeFileSync(
+  writeCommand(
     bun,
     `#!/bin/sh
 case "$*" in

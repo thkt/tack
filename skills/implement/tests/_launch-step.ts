@@ -8,41 +8,27 @@ import {
   withLock,
 } from "../scripts/launch.ts";
 import type { Result, WorktreeCall } from "../scripts/launch-state.ts";
-import {
-  implement,
-  review,
-  repair,
-  reread,
-  continueWork,
-  inspect,
-  runRounds,
-} from "../scripts/rounds.ts";
-import {
-  agree,
-  body,
-  publish,
-  publishable,
-  published,
-  ready,
-} from "../scripts/publish.ts";
 import { capture } from "../scripts/capture.ts";
 
+const rounds = () => import("../scripts/rounds.ts");
+const publication = () => import("../scripts/publish.ts");
+
 const steps = {
-  implement,
-  review,
-  repair,
-  reread,
-  continue: continueWork,
-  inspect,
-  run: runRounds,
-  agree,
-  body,
-  publish,
-  publishable,
-  published,
-  ready,
+  implement: async (call) => (await rounds()).implement(call),
+  review: async (call) => (await rounds()).review(call),
+  repair: async (call) => (await rounds()).repair(call),
+  reread: async (call) => (await rounds()).reread(call),
+  continue: async (call) => (await rounds()).continueWork(call),
+  inspect: async (call) => (await rounds()).inspect(call),
+  run: async (call) => (await rounds()).runRounds(call),
+  agree: async (call) => (await publication()).agree(call),
+  body: async (call) => (await publication()).body(call),
+  publish: async (call) => (await publication()).publish(call),
+  publishable: async (call) => (await publication()).publishable(call),
+  published: async (call) => (await publication()).published(call),
+  ready: async (call) => (await publication()).ready(call),
   capture,
-} satisfies Record<string, (call: WorktreeCall) => Result | Promise<Result>>;
+} satisfies Record<string, (call: WorktreeCall) => Promise<Result>>;
 
 export type PrepareOptions = Partial<PrepareCall>;
 export interface WorktreeStep extends Partial<WorktreeCall> {

@@ -10,7 +10,7 @@ import {
 import { tokenFor } from "../scripts/evidence.ts";
 import { answer, emptyProof } from "./_panel.ts";
 import { finding, missing, required } from "./_evidence.ts";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 test("confirming one outcome cannot authorize its contradictory duplicate", () => {
   const cases = (["self", "independent"] as const).map((side, i) => ({

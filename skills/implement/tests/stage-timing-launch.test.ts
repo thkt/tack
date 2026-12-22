@@ -37,34 +37,40 @@ import {
   sampleTest,
   SCRIPT,
   useLaunchFixture,
+  replay,
   waitFor,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
+const mappingFailed = replay(() => {
+  const f = fixture();
+  commitToBase(f, {
+    "existing.test.ts": sampleTest("existing"),
+    ...checkedPackage("exit 0", "fixture"),
+  });
+  writeCommand(
+    join(f.bin, "bun"),
+    `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`,
+  );
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
+  const first = assertStopped(
+    run(f, (plan.next as { args: string[] }).args),
+    "verification-failed",
+  );
+  return { f, first };
+});
+
 for (const unavailable of [false, true]) {
   test(`mapping failure followed by resume preserves the gate outcome with timing unavailable=${unavailable}`, () => {
-    const f = fixture();
-    commitToBase(f, {
-      "existing.test.ts": sampleTest("existing"),
-      ...checkedPackage("exit 0", "fixture"),
-    });
-    writeFileSync(
-      join(f.bin, "bun"),
-      `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`,
-      { mode: 0o755 },
-    );
-    fakeGh(f, ISSUE_REPLY);
-    fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-    writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-    const plan = assertSucceeded(
-      run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-    );
-    const first = assertStopped(
-      run(f, (plan.next as { args: string[] }).args),
-      "verification-failed",
-    );
+    const { f, first } = mappingFailed();
     assert.match(String(first.detail), /Independent mapping required/);
     const root = worktreeOf(f);
     const directory = gateLocation(root)!.dir;
@@ -172,7 +178,7 @@ test("final check failure and retry remain separate while cached success adds no
     }),
     "package-lock.json": "{}\n",
   });
-  writeFileSync(
+  writeCommand(
     join(f.bin, "npm"),
     `#!/bin/sh
 [ "$1" = ci ] && exit 0
@@ -183,7 +189,6 @@ if [ ! -f "$LOGS/failed-check" ]; then
 fi
 exit 0
 `,
-    { mode: 0o755 },
   );
   assert.equal(prepare(f).status, 0);
   const root = worktreeOf(f);
@@ -238,10 +243,9 @@ test("deferred tests after conflict resolution record the additional measurement
     "value.ts": "export const allowed = (n:number) => n < 10;",
     ...checkedPackage("bun test"),
   });
-  writeFileSync(
+  writeCommand(
     join(f.bin, "bun"),
     `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`,
-    { mode: 0o755 },
   );
   fakeGh(f, {
     ...ISSUE_REPLY,
@@ -365,7 +369,7 @@ test("a failed dependency installation is retained without inventing a completed
   commitToBase(f, {
     ...checkedPackage("exit 0", "fixture"),
   });
-  writeFileSync(
+  writeCommand(
     join(f.bin, "bun"),
     `#!/bin/sh
 if [ "$1" = install ]; then
@@ -374,7 +378,6 @@ if [ "$1" = install ]; then
 fi
 exec '${process.execPath}' "$@"
 `,
-    { mode: 0o755 },
   );
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });

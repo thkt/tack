@@ -6,7 +6,7 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { git } from "../../_lib/gate_record.ts";
+import { gateLocation, headCommitOf } from "../../_lib/gate_record.ts";
 import {
   agreedIssueOf,
   invalidateWork,
@@ -47,12 +47,8 @@ import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { PASSED_CHECK, passedCheckFor } from "./check.ts";
 import { captureStateOf } from "./capture.ts";
-import {
-  currentReviewOf,
-  nextOf,
-  generatePublication,
-  publishedUnaccepted,
-} from "./rounds.ts";
+import { currentReviewOf, nextOf } from "./next.ts";
+import { publishedUnaccepted } from "./publication-fields.ts";
 
 const parseArray = (text: string): unknown[] | null => {
   try {
@@ -512,7 +508,7 @@ export const ready = async (
       launch: { issue, repository },
     },
   } = facts;
-  const moved = () => git(["rev-parse", "HEAD"], worktree) !== facts.head;
+  const moved = () => headCommitOf(worktree) !== facts.head;
   const notPublished = (next: Problem["next"]) =>
     stop({
       reason: "not-published",
@@ -1167,11 +1163,8 @@ const publicTextOf = (roots: string[]) => {
 };
 
 const repoRootOf = (worktree: string): string[] => {
-  const common = git(
-    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    worktree,
-  );
-  return common === null ? [] : [dirname(common)];
+  const common = gateLocation(worktree)?.common;
+  return common ? [dirname(common)] : [];
 };
 
 interface BodyDocument {
@@ -1398,6 +1391,7 @@ export const body = async (
   if (input.reason !== undefined) return stop(input);
   let built = bodyTextOf(worktree, facts, input);
   if ("reason" in built && generate) {
+    const { generatePublication } = await import("./rounds.ts");
     const result = await generatePublication(
       call,
       input.evidence,

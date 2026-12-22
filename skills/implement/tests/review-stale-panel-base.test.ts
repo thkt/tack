@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { project, sealPanel, panelContext } from "../scripts/decisions.ts";
 import { tokenFor } from "../scripts/evidence.ts";
 import { answer } from "./_panel.ts";

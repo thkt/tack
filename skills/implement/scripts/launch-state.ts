@@ -42,9 +42,12 @@ export {
 } from "../../_lib/repository.ts";
 import {
   type GateLocation,
+  commitOf,
   gateLocation,
   git,
+  headCommitOf,
   LAUNCH_FILE,
+  matchesHead,
   readJson,
   treeHash,
 } from "../../_lib/gate_record.ts";
@@ -421,6 +424,7 @@ export const commitOntoOf = (
 export const uncommittedOf = (
   worktree: string,
 ): string | { unreadable: string } => {
+  if (matchesHead(worktree)) return "";
   const status = spawnSync("git", ["status", "--porcelain"], {
     cwd: worktree,
     encoding: "utf8",
@@ -505,10 +509,7 @@ export const commitAll = (
       renameSync(lock, index);
       locked = false;
     }
-    const common = git(
-      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-      worktree,
-    );
+    const common = gateLocation(worktree)?.common;
     if (!common) return failed("Cannot locate Git's common directory.");
     const scratch = createTempDir("launch-commit-");
     try {
@@ -529,7 +530,7 @@ export const commitAll = (
       const oid = git(["rev-parse", "HEAD"], worktree, candidate);
       if (
         !oid ||
-        git(["rev-parse", oid + "^{tree}"], worktree) !== expectedTree ||
+        commitOf(worktree, oid)?.tree !== expectedTree ||
         treeHash(worktree) !== expectedTree
       )
         return {
@@ -583,18 +584,16 @@ export const worktreeStateOf = (
       detail: `The worktree ${worktree} has uncommitted changes: ${oneLine(uncommitted)}`,
     };
   }
-  const listed = runQuiet(
-    "git",
-    ["rev-list", "-n", "1", "--no-commit-header", "--format=%H %T %P", "HEAD"],
-    worktree,
-  );
-  if (listed.status !== 0) return unreadableOf(worktree, outputOf(listed));
-  const [head, tree, ...parents] = listed.stdout.trim().split(/\s+/);
-  if (!head || !tree)
+  const head = headCommitOf(worktree);
+  const commit = head && commitOf(worktree, head);
+  if (!commit)
     return unreadableOf(
       worktree,
-      `git rev-list printed no commit or tree for HEAD: ${outputOf(listed)}`,
+      outputOf(
+        runQuiet("git", ["rev-parse", "--verify", "HEAD^{commit}"], worktree),
+      ),
     );
+  const { tree, parents } = commit;
   const published = publishedCommitOf(stored);
   const onto = published ?? launch.base;
   if (head === published || (parents.length === 1 && parents[0] === onto))

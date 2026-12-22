@@ -14,13 +14,13 @@ import {
   ISSUE_REPLY,
   launchRecord,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import {
   limitEvidence,
   assessments,
   rechecked,
   verificationRetryWorktree,
-  setup,
   verified,
   finding,
   draft,
@@ -29,6 +29,7 @@ import {
   limitSource,
   numbersPath,
 } from "./_verification.ts";
+import { judged } from "./_judgment.ts";
 
 useLaunchFixture();
 
@@ -160,66 +161,67 @@ test("a new case cannot make an existing passing case stop executing its asserti
 });
 
 for (const mode of ["ordinary", "alone", "lost", "unhandled"]) {
-  test("independent baseline calls the new API in describe: " + mode, () => {
-    const path = "limit.test.ts";
-    const ordinary =
-      'test("ordinary", () => expect(value.allowed(9)).toBe(true));';
-    const source = `import {describe, test, expect} from "bun:test";
+  test(
+    "independent baseline calls the new API in describe: " + mode,
+    async () => {
+      const path = "limit.test.ts";
+      const ordinary =
+        'test("ordinary", () => expect(value.allowed(9)).toBe(true));';
+      const source = `import {describe, test, expect} from "bun:test";
 import * as value from "./value";
 ${mode === "alone" ? "" : mode === "lost" ? "if (!value.limit) " + ordinary : ordinary}
 describe("new API", () => {
   const limit = value.limit();
   test("limit", () => expect(limit).toBe(10));
 });`;
-    const { start, roles, worktree } = setup(
-      {
-        verify: [{ files: { [path]: source }, reply: verified }],
-        implement: [
-          {
-            ...IMPLEMENTED,
-            files: {
-              "value.ts":
-                "export const allowed = (n:number) => n <= 10;" +
-                (mode === "unhandled" ? "" : "export const limit = () => 10;"),
+      const { start, integration } = judged(
+        {
+          verify: [{ files: { [path]: source }, reply: verified }],
+          implement: [
+            {
+              ...IMPLEMENTED,
+              files: {
+                "value.ts":
+                  "export const allowed = (n:number) => n <= 10;" +
+                  (mode === "unhandled"
+                    ? ""
+                    : "export const limit = () => 10;"),
+              },
             },
-          },
-        ],
-      },
-      true,
-      "Add a limit function returning 10 to value.ts.",
-    );
-    const result = start();
-    if (mode === "lost" || mode === "unhandled") {
-      const stopped = assertStopped(result, "verification-technical");
-      assert.match(
-        String(stopped.detail),
-        mode === "lost"
-          ? /Missing, duplicate or unexecuted original cases/
-          : /Unhandled error outside a testcase in limit.test.ts/,
+          ],
+        },
+        true,
+        "Add a limit function returning 10 to value.ts.",
       );
-      assert.ok(!roles().includes("self"));
-      return;
-    }
-    assertSucceeded(result);
-    const integration = launchRecord(worktree).integration as {
-      files: { path: string; cases: { name: string }[] }[];
-    };
-    const names = integration.files
-      .find((file) => file.path === path)
-      ?.cases.map((item) => item.name);
-    assert.deepEqual(
-      names?.sort(),
-      mode === "alone" ? ["limit"] : ["limit", "ordinary"],
-    );
-    assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
-  });
+      const result = await start();
+      if (mode === "lost" || mode === "unhandled") {
+        const stopped = assertStopped(result, "verification-technical");
+        assert.match(
+          String(stopped.detail),
+          mode === "lost"
+            ? /Missing, duplicate or unexecuted original cases/
+            : /Unhandled error outside a testcase in limit.test.ts/,
+        );
+        return;
+      }
+      assertSucceeded(result);
+      const names = integration()
+        ?.files.find((file) => file.path === path)
+        ?.cases.map((item) => item.name);
+      assert.deepEqual(
+        names?.sort(),
+        mode === "alone" ? ["limit"] : ["limit", "ordinary"],
+      );
+      assert.equal(integration()?.outcome, "review");
+    },
+  );
 }
 
-test("joined execution preserves original cases when a new import blocked the entire file on base", () => {
+test("joined execution preserves original cases when a new import blocked the entire file on base", async () => {
   const path = "limit.test.ts";
   const source =
     'import {test,expect} from "bun:test"; import {existsSync} from "node:fs"; if (!existsSync("implemented")) test("original",()=>expect(1).toBe(1));\n';
-  const { start, resume, roles } = setup(
+  const { start, resume } = judged(
     {
       verify: [
         { files: { [path]: source }, reply: verified },
@@ -259,13 +261,12 @@ test("joined execution preserves original cases when a new import blocked the en
     true,
     "Add a named export limit to value.ts with numeric value 10.",
   );
-  assertStopped(start(), "verification-technical");
-  const problem = assertStopped(resume(), "verification-technical");
+  assertStopped(await start(), "verification-technical");
+  const problem = assertStopped(await resume(), "verification-technical");
   assert.match(
     String(problem.detail),
     /Missing, duplicate or unexecuted original cases/,
   );
-  assert.ok(!roles().includes("self"));
 });
 
 for (const mode of [
@@ -281,7 +282,7 @@ for (const mode of [
   "lost suite",
   "keep",
 ]) {
-  test("deferred correction inventory " + mode, () => {
+  test("deferred correction inventory " + mode, async () => {
     const path = "combined.test.ts";
     const keep =
       'import {test,describe,expect} from "bun:test"; test("keep",()=>expect(1).toBe(1));\n';
@@ -325,7 +326,7 @@ for (const mode of [
     const noop = mode === "noop" || mode === "failing noop";
     const conflict = noop || ["drop", "swap", "merge"].includes(mode);
     const branch = 'test("branch",()=>expect(3).toBe(3));';
-    const { start, resume, roles, f } = setup(
+    const { start, resume, f } = judged(
       {
         verify: [
           { files: { [path]: before }, reply: verified },
@@ -389,10 +390,10 @@ for (const mode of [
       true,
       "Add a named export limit to value.ts with numeric value 10.",
     );
-    assertStopped(start(), "verification-technical");
+    assertStopped(await start(), "verification-technical");
     if (suite) {
       const bun = join(f.bin, "bun");
-      writeFileSync(
+      writeCommand(
         bun,
         readFileSync(bun, "utf8").replace(
           "exec ",
@@ -400,16 +401,11 @@ for (const mode of [
         ),
       );
     }
-    const result = resume();
+    const result = await resume();
     if (mode === "alias") {
       assert.match(
         String(assertStopped(result, "verification-failed").detail),
         /Duplicate correction destination.*keep/s,
-      );
-      assert.ok(
-        !roles().some((role) =>
-          ["self", "independent", "continue"].includes(role),
-        ),
       );
     } else if (["delete", "rename", "keep", "merge"].includes(mode))
       assertSucceeded(result);
@@ -419,7 +415,6 @@ for (const mode of [
         String(stop.detail),
         suite ? /other.*unsupported/s : /limit/,
       );
-      assert.ok(!roles().includes("self"));
     }
   });
 }
@@ -499,11 +494,11 @@ for (const mode of [
   );
 }
 
-test("terminal correction evidence survives resume beside an expected regression", () => {
+test("terminal correction evidence survives resume beside an expected regression", async () => {
   const original = fixedTwo
     .replace('test("one"', 'let enabled=true; test("one"')
     .replace("  expect(1)", "  if (!enabled) return;\n  expect(1)");
-  const { start, resume, roles, worktree } = setup({
+  const { start, resume, roles, worktree } = judged({
     verify: [
       { files: { [numbersPath]: original }, reply: verified },
       {
@@ -518,7 +513,7 @@ test("terminal correction evidence survives resume beside an expected regression
     ],
     compare: [comparison("c", finding("coverage", "three", [numbersPath]))],
   });
-  const first = assertStopped(start(), "verification-failed");
+  const first = assertStopped(await start(), "verification-failed");
   const history = (
     launchRecord(worktree).verification as {
       history: { phase: string; dir: string; baseline: unknown[] };
@@ -532,12 +527,9 @@ test("terminal correction evidence survives resume beside an expected regression
     );
   const previous = copies();
   assert.equal(
-    assertStopped(resume(), "verification-failed").detail,
+    assertStopped(await resume(), "verification-failed").detail,
     first.detail,
   );
   assert.deepEqual(copies(), previous);
-  assert.deepEqual(
-    roles().filter((role) => role !== "implement"),
-    ["verify", "compare", "verify"],
-  );
+  assert.deepEqual(roles(), ["verify", "compare", "verify"]);
 });

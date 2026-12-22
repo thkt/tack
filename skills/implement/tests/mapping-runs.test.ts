@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { failedCheckOf } from "../scripts/check.ts";
@@ -10,6 +10,7 @@ import {
   assertSucceeded,
   IMPLEMENTED,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import { setup } from "./_verification.ts";
 
@@ -149,7 +150,7 @@ for (const mode of ["intact", "missing", "swapped"]) {
           'import {test,expect} from "bun:test"; console.warn("warning: inspect me"); for(let i=0;i<800;i++) test("same "+i,()=>expect(1).toBe(1));',
       });
       const script = join(f.bin, "claude");
-      writeFileSync(
+      writeCommand(
         script,
         readFileSync(script, "utf8").replace(
           'fs.writeFileSync(logs+"/mapping-input"',
@@ -191,7 +192,7 @@ for (const corrupt of [false, true]) {
         ],
       });
       const script = join(f.bin, "claude");
-      writeFileSync(
+      writeCommand(
         script,
         readFileSync(script, "utf8").replace(
           'fs.writeFileSync(logs+"/mapping-input"',

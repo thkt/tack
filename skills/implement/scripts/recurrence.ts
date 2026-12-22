@@ -18,6 +18,7 @@ import {
   LAUNCH_FILE,
   readJson,
   treeHash,
+  headCommitOf,
 } from "../../_lib/gate_record.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { codexReplyOf, runCodexOnce } from "./codex-child.ts";
@@ -109,12 +110,9 @@ export function publicationOrigin(
   root: string,
   plan: { repository: string; source: number; kind: string },
 ): string {
-  const common = git(
-    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    root,
-  );
   const here = gateLocation(root);
-  assert(common && here);
+  assert(here);
+  const { common } = here;
   const linked = join(common, "worktrees");
   const dirs = lstatSync(linked, { throwIfNoEntry: false })
     ? readdirSync(linked, { withFileTypes: true })
@@ -806,10 +804,7 @@ function diagnose(
 }
 
 function receipt(root: string, plan: Plan): string {
-  const common = git(
-    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    root,
-  );
+  const common = gateLocation(root)?.common;
   assert(common);
   const key = sha256(
     JSON.stringify([
@@ -836,7 +831,7 @@ async function verify(
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, JSON.stringify({ pending: true }), { mode: 0o600 });
   assert(!remoteProblem(root, plan.repository));
-  assert.equal(git(["rev-parse", "HEAD"], root), base);
+  assert.equal(headCommitOf(root), base);
   assert.equal(treeHash(root), tree);
   assert.equal(
     git(["diff", "--name-only", "--no-renames", "-z", base, tree], root),

@@ -37,20 +37,26 @@ test("verification fetches the base once and isolates each checkout and its Git 
   const base = git(f.repo, "rev-parse", "HEAD");
   const source = join(f.root, "source-link");
   symlinkSync(f.repo, source);
-  using copies = comparisonCopies(source, f.root, base);
-  const first = copies.checkout();
+  const checkout = comparisonCopies(source, f.root, base);
+  const first = checkout();
   assert.ok(typeof first === "string");
   unlinkSync(source);
   writeFileSync(join(first, "extra"), "private");
   writeFileSync(join(first, ".git", "index"), "damaged");
   git(first, "remote", "add", "private", f.repo);
-  const second = copies.checkout();
+  const second = checkout();
   assert.ok(typeof second === "string");
   assert.notEqual(first, second);
   assert.equal(git(second, "rev-parse", "HEAD"), base);
   assert.equal(git(second, "status", "--porcelain"), "");
   assert.equal(git(second, "remote"), "");
   assert.ok(!existsSync(join(second, "extra")));
+  const later = comparisonCopies(f.repo, f.root, base)();
+  assert.ok(typeof later === "string");
+  assert.equal(git(later, "rev-parse", "HEAD"), base);
+  const empty = join(f.root, "without-base");
+  git(f.root, "init", "-q", empty);
+  assert.notEqual(typeof comparisonCopies(empty, f.root, base)(), "string");
 });
 
 const agreement =

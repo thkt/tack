@@ -51,6 +51,8 @@ import {
   callCount,
   logLines,
 } from "./_launch-fixture.ts";
+import { captureStateOf } from "../scripts/capture.ts";
+import { preparedAt } from "../scripts/launch-state.ts";
 
 useLaunchFixture();
 
@@ -68,6 +70,21 @@ const STOPPED_AFTER_START = [
 ];
 const TREE_DETAIL =
   /^The working tree was ([0-9a-f]{40}) before the capture and ([0-9a-f]{40}|null) after it\. A capture does not write into the checkout\.$/;
+
+test("a later tree that changes a screen file needs a capture", () => {
+  const f = fixture();
+  assertSucceeded(prepare(f));
+  const worktree = worktreeOf(f);
+  const decisionAfter = (path: string) => {
+    writeFileSync(join(worktree, path), "x");
+    git(worktree, "add", path);
+    const tree = git(worktree, "write-tree");
+    return captureStateOf(preparedAt(worktree)!, tree).decision;
+  };
+  assert.equal(decisionAfter("notes.txt"), "not_required");
+  assert.equal(decisionAfter("page.css"), "execute");
+  assert.equal(decisionAfter("page.css"), "execute");
+});
 
 const capturesOf = (f: Fixture): Record<string, unknown>[] =>
   (launchRecord(worktreeOf(f)).captures ?? []) as Record<string, unknown>[];

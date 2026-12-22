@@ -26,7 +26,13 @@ import { runnerOf } from "../../_lib/repository.ts";
 import { isProofPath, junitReport, type JUnitCase, proofEnv } from "./proof.ts";
 import { readBlobs } from "../../_lib/git-blobs.ts";
 import { conditionOf, tackCommand } from "./preflight.ts";
-import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
+import {
+  commitOf,
+  git,
+  readJson,
+  treeHash,
+  headCommitOf,
+} from "../../_lib/gate_record.ts";
 import {
   matchingIntegration,
   fetchSubmodules,
@@ -372,20 +378,33 @@ const unresolved = (
 
 type Checkout = (parent?: string) => string | Problem;
 
-export function comparisonCopies(root: string, parent: string, base: string) {
-  let seed: string | undefined;
-  return {
-    checkout: (destination = parent): string | Problem => {
-      if (!seed) {
-        seed = createTempDir("tack-integration-");
-        if (!fetchBase(seed, root, base))
-          return failed(root, "Cannot prepare comparison commit.");
-      }
-      return comparisonCopy(root, destination, base, seed);
-    },
-    [Symbol.dispose]() {
-      if (seed) removeTempDir(seed);
-    },
+const seeds = new Map<string, string>();
+process.on("exit", () => seeds.values().forEach(removeTempDir));
+
+function seedOf(root: string, base: string): string | null {
+  const known = seeds.get(base);
+  if (known && existsSync(join(known, ".git")) && commitOf(root, base))
+    return known;
+  const seed = createTempDir("tack-integration-");
+  if (!fetchBase(seed, root, base)) {
+    removeTempDir(seed);
+    return null;
+  }
+  seeds.set(base, seed);
+  return seed;
+}
+
+export function comparisonCopies(
+  root: string,
+  parent: string,
+  base: string,
+): Checkout {
+  let seed: string | null = null;
+  return (destination = parent) => {
+    seed ??= seedOf(root, base);
+    return seed
+      ? comparisonCopy(root, destination, base, seed)
+      : failed(root, "Cannot prepare comparison commit.");
   };
 }
 
@@ -427,7 +446,7 @@ const comparisonCopy = (
   }
   if (
     git(["checkout", "--quiet", "--detach", base], dir) === null ||
-    git(["rev-parse", "HEAD"], dir) !== base
+    headCommitOf(dir) !== base
   ) {
     return failed(dir, "Cannot prepare comparison commit.");
   }
@@ -461,7 +480,8 @@ const workerCopy = (checkout: Checkout, patch?: string) => {
   const problem = installDependencies(dir);
   if (problem) return failed(dir, problem);
   const clean = treeHash(dir);
-  if (!clean || clean !== git(["rev-parse", "HEAD^{tree}"], dir))
+  const head = headCommitOf(dir);
+  if (!clean || !head || clean !== commitOf(dir, head)?.tree)
     return failed(dir, "Installation changed the comparison copy.");
   if (!patch) return { dir, tree: clean };
   if (git(["apply", "-"], dir, process.env, patch) === null)
@@ -472,7 +492,7 @@ const workerCopy = (checkout: Checkout, patch?: string) => {
 
 export const treeAtBase = (dir: string, base: string) => {
   const tree = treeHash(dir);
-  return tree && git(["rev-parse", "HEAD"], dir) === base ? tree : null;
+  return tree && headCommitOf(dir) === base ? tree : null;
 };
 
 export const snapshot = (dir: string, base: string) => {
@@ -1330,14 +1350,14 @@ const inspectCorrection = async (dir: string, plan: Plan, scratch: string) => {
   delete process.env.GIT_OBJECT_DIRECTORY;
   delete process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
   if (!scope.kept.length) return;
-  using copies = comparisonCopies(dir, scratch, plan.base);
+  const checkout = comparisonCopies(dir, scratch, plan.base);
   const baseline = await baselineOf(
-    copies.checkout,
+    checkout,
     patch && patch + "\n",
     scope.kept,
   );
   if (typeof baseline === "string") return baseline;
-  const copy = copies.checkout();
+  const copy = checkout();
   if (typeof copy !== "string") return copy.detail;
   if (
     (tests.patch &&
@@ -2003,8 +2023,7 @@ const advanceVerification = async (
       history,
     );
 
-  using copies = comparisonCopies(gate.root, gate.dir, base);
-  const { checkout } = copies;
+  const checkout = comparisonCopies(gate.root, gate.dir, base);
   let state = previous.history as History | undefined;
   if (!state) {
     const copy = workerCopy(checkout);
@@ -2134,7 +2153,7 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check }
     const { correction } = state;
     const fresh = () =>
       treeHash(correction.dir) === correction.tree &&
-      git(["rev-parse", "HEAD"], correction.dir) === base;
+      headCommitOf(correction.dir) === base;
     if (
       state.changed.length >
       (state.execution?.files.filter(readyForRecheck).length ?? 0)

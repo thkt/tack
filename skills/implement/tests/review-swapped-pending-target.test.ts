@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 import { assess, finding, missing, failed } from "./_evidence.ts";
 
 test("the pending target must describe the assessed finding", () => {

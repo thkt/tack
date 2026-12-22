@@ -1,9 +1,21 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import {
+  reject,
+  scenario,
+  limitEvidence,
+  assessments,
+  setup,
+  verified,
+  finding,
+  comparison,
+  boundary,
+  limitSource,
+} from "./_verification.ts";
 import {
   checkedPackage,
   REJECTED,
@@ -19,86 +31,83 @@ import {
   git,
   IMPLEMENTED,
   interceptGit,
-  ISSUE_REPLY,
   launchRecord,
+  replay,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
-import {
-  draft,
-  limitEvidence,
-  assessments,
-  setup,
-  verified,
-  finding,
-  comparison,
-  boundary,
-  limitSource,
-} from "./_verification.ts";
+import { judged } from "./_judgment.ts";
 
 useLaunchFixture();
+
+const joinedLimit = (complete: boolean) => {
+  const path = "limit.test.ts";
+  const testSource =
+    boundary.replace(
+      'test("limit"',
+      'const check = globalThis.process.env.HIDE ? test.skip : test; check("limit"',
+    ) + 'if (process.env.DUPLICATE) test("limit",()=>{});';
+  const arranged = setup(
+    {
+      verify: [
+        { files: { [path]: "wrong" }, reply: verified },
+        {
+          files: { [path]: testSource },
+          reply: {
+            session_id: "v2",
+            result: JSON.stringify({
+              expected: "limit is ten",
+              findings: [],
+              correctedCases: { [path]: ["limit"] },
+            }),
+          },
+        },
+      ],
+      compare: [
+        comparison("c", finding("test", "limit", [path])),
+        {
+          reply: {
+            session_id: "c2",
+            result: JSON.stringify({
+              reason: "new API",
+              outsideEvidence: limitEvidence(path),
+              assessments: assessments(),
+              expectedFailures: {
+                [path]: "value.ts lacks the agreed limit export",
+              },
+              findings: [],
+            }),
+          },
+        },
+      ],
+      implement: [
+        {
+          ...IMPLEMENTED,
+          files: {
+            "value.ts": complete
+              ? limitSource
+              : "export const allowed = () => true;",
+            "package.json": checkedPackage("bun test ./implementation.test.ts")[
+              "package.json"
+            ],
+          },
+        },
+      ],
+    },
+    true,
+    "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.",
+  );
+  assertStopped(arranged.start(), "verification-technical");
+  return arranged;
+};
+const completeLimit = replay(() => joinedLimit(true));
 
 for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
   test(
     "joined copy requires the formerly unloaded limit case once: " + mode,
     () => {
-      const path = "limit.test.ts";
-      const testSource =
-        boundary.replace(
-          'test("limit"',
-          'const check = globalThis.process.env.HIDE ? test.skip : test; check("limit"',
-        ) + 'if (process.env.DUPLICATE) test("limit",()=>{});';
-      const { start, resume, worktree, roles, f } = setup(
-        {
-          verify: [
-            { files: { [path]: "wrong" }, reply: verified },
-            {
-              files: { [path]: testSource },
-              reply: {
-                session_id: "v2",
-                result: JSON.stringify({
-                  expected: "limit is ten",
-                  findings: [],
-                  correctedCases: { [path]: ["limit"] },
-                }),
-              },
-            },
-          ],
-          compare: [
-            comparison("c", finding("test", "limit", [path])),
-            {
-              reply: {
-                session_id: "c2",
-                result: JSON.stringify({
-                  reason: "new API",
-                  outsideEvidence: limitEvidence(path),
-                  assessments: assessments(),
-                  expectedFailures: {
-                    [path]: "value.ts lacks the agreed limit export",
-                  },
-                  findings: [],
-                }),
-              },
-            },
-          ],
-          implement: [
-            {
-              ...IMPLEMENTED,
-              files: {
-                "value.ts":
-                  mode === "load"
-                    ? "export const allowed = () => true;"
-                    : limitSource,
-                "package.json": checkedPackage(
-                  "bun test ./implementation.test.ts",
-                )["package.json"],
-              },
-            },
-          ],
-        },
-        true,
-        "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.",
-      );
-      assertStopped(start(), "verification-technical");
+      const { resume, worktree, roles, f } =
+        mode === "load" ? joinedLimit(false) : completeLimit();
       const bun = join(f.bin, "bun");
       if (mode !== "pass" && mode !== "load") {
         const action =
@@ -107,7 +116,7 @@ for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
             : mode === "missing"
               ? 'set -- test ./implementation.test.ts "$3" "$4"'
               : "export DUPLICATE=1";
-        writeFileSync(
+        writeCommand(
           bun,
           readFileSync(bun, "utf8").replace(
             "exec ",
@@ -167,8 +176,8 @@ test("resume resolves competing edits in a copy and preserves both inputs exactl
   assert.equal(roles().filter((r) => r === "implement").length, 1);
 });
 
-test("shared setup can disable implementation checks while the project command succeeds", () => {
-  const { start, roles, worktree } = setup(
+test("shared setup can disable implementation checks while the project command succeeds", async () => {
+  const { start, worktree } = judged(
     {
       verify: [{ files: { "limit.test.ts": boundary }, reply: verified }],
       implement: [
@@ -186,36 +195,11 @@ test("shared setup can disable implementation checks while the project command s
     },
     true,
   );
-  assertStopped(start(), "verification-technical");
+  assertStopped(await start(), "verification-technical");
   assert.equal(
     spawnSync(process.execPath, ["test"], { cwd: worktree }).status,
     0,
   );
-  assert.ok(!roles().includes("self") && !roles().includes("independent"));
-});
-
-test("joined execution cannot overwrite an implementation replaced during the run", () => {
-  const { start, f, worktree, read, roles } = setup(
-    {
-      verify: [{ files: { "limit.test.ts": boundary }, reply: verified }],
-      implement: [{ ...IMPLEMENTED, files: { "value.ts": limitSource } }],
-    },
-    true,
-  );
-  const bun = join(f.bin, "bun");
-  writeFileSync(
-    bun,
-    readFileSync(bun, "utf8").replace(
-      "exec ",
-      'if [ "$2" = ./limit.test.ts ]; then echo replacement > "' +
-        join(worktree, "value.ts") +
-        '"; fi\nexec ',
-    ),
-  );
-  assertStopped(start(), "verification-technical");
-  assert.equal(read("value.ts"), "replacement\n");
-  assert.equal(existsSync(join(worktree, "limit.test.ts")), false);
-  assert.ok(!roles().includes("self") && !roles().includes("independent"));
 });
 
 test("a joined assertion returns to implementation even without a project check command", () => {
@@ -238,96 +222,6 @@ test("a joined assertion returns to implementation even without a project check 
   assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
   assert.equal(launchRecord(worktree).checks, undefined);
 });
-
-test("original branch cannot disappear from a resolution accepted by the mapper", () => {
-  const { start, roles } = setup({
-    implement: [
-      { ...IMPLEMENTED, files: { "result.test.ts": sampleTest("branch") } },
-    ],
-    resolve: [{ files: { "result.test.ts": sampleTest("verify 0") } }],
-  });
-  assertStopped(start(), "verification-technical");
-  assert.ok(!roles().includes("self"));
-});
-
-for (const mode of ["skip", "missing", "duplicate", "unchanged"]) {
-  test(
-    "original existing case in another file with the same name: " + mode,
-    () => {
-      const { start, roles } = setup(
-        {
-          implement: [
-            {
-              ...IMPLEMENTED,
-              files: { "helper.ts": 'export const mode = "' + mode + '";' },
-            },
-          ],
-        },
-        false,
-        ISSUE_REPLY.body,
-        {
-          "helper.ts": 'export const mode = "base";',
-          "existing & other_test.ts": `import {test} from "bun:test"; import {mode} from "./helper";
-        test("always",()=>{});
-        if(mode!=="missing") (mode==="skip"?test.skip:test)("verify 0",()=>{});
-        if(mode==="duplicate") test("verify 0",()=>{});`,
-        },
-      );
-      if (mode === "unchanged") assertSucceeded(start());
-      else {
-        assertStopped(start(), "verification-technical");
-        assert.ok(!roles().includes("independent"));
-      }
-    },
-  );
-}
-
-for (const disabled of [true, false]) {
-  test(
-    "mapper must assess helper behavior from both original runs, disabled=" +
-      disabled,
-    () => {
-      const { start, roles, f } = setup(
-        {
-          verify: [
-            {
-              files: {
-                "limit.test.ts":
-                  'import {test,expect} from "bun:test";import {check} from "./helper";import {limit} from "./value";test("limit",()=>{expect(typeof limit).toBe("number");check(limit);});',
-              },
-              reply: verified,
-            },
-          ],
-          implement: [
-            {
-              ...IMPLEMENTED,
-              files: disabled
-                ? { "helper.ts": "export const check = () => {};" }
-                : { "value.ts": "export const limit = 10;" },
-            },
-          ],
-        },
-        false,
-        "limit must be 10",
-        {
-          "helper.ts":
-            'import {expect} from "bun:test";export const check = n => expect(n).toBe(10);',
-          "value.ts": "export const limit = 9;",
-        },
-      );
-      if (disabled) {
-        assertStopped(start(), "verification-conflict");
-        assert.ok(!roles().includes("self"));
-      } else assertSucceeded(start());
-      const data = JSON.parse(
-        readFileSync(join(f.logs, "mapping-input"), "utf8"),
-      );
-      assert.equal(data.runs.independent[0].cases[0].failed, true);
-      assert.equal(data.runs.joined[0].cases[0].failed, false);
-      assert.match(data.implementation, disabled ? /helper.ts/ : /value.ts/);
-    },
-  );
-}
 
 test("continue resumes integration without repeating work or resolving the same conflict", () => {
   const path = "result.test.ts";
@@ -423,27 +317,6 @@ test("a replaced commit gets a standalone integration without rerunning implemen
   assert.equal(roles().filter((r) => r === "implement").length, 1);
 });
 
-test("JUnit file, suite and escaped case name distinguish otherwise identical observations", () => {
-  const { start, worktree } = setup({}, false, ISSUE_REPLY.body, {
-    "existing & other_test.ts":
-      'import {describe,test} from "bun:test";for(const suite of ["left","right"])describe(suite,()=>test("a & b\\nline",()=>{}));',
-  });
-  assertSucceeded(start());
-  const record = launchRecord(worktree).integration as {
-    files: { path: string; cases: { suite: string; name: string }[] }[];
-  };
-  const cases = record.files.find(
-    (f) => f.path === "existing & other_test.ts",
-  )!.cases;
-  assert.deepEqual(
-    cases.map((c) => [c.suite, c.name]),
-    [
-      ["left", "a & b\nline"],
-      ["right", "a & b\nline"],
-    ],
-  );
-});
-
 test("interruption just after applying the resolution does not apply it twice", () => {
   const path = "result.test.ts";
   const original = sampleTest("branch");
@@ -468,174 +341,20 @@ test("interruption just after applying the resolution does not apply it twice", 
   assert.equal(read(path), merged);
 });
 
-for (const mode of [
-  "module",
-  "superclass",
-  "typo",
-  "dependency",
-  "unexplained",
-  "reused",
-  "still missing",
-]) {
-  test("zero cases before integration: " + mode, () => {
-    const path = "limit.test.ts";
-    const superclass = mode === "superclass";
-    const specifier =
-      mode === "typo"
-        ? "./limti"
-        : mode === "dependency"
-          ? "missing-package"
-          : "./limit";
-    const source = superclass
-      ? 'import {test,expect} from "bun:test"; import * as v from "./value"; class X extends v.Limit {} test("limit",()=>expect(new X().max).toBe(10));'
-      : boundary.replace("./value", specifier);
-    const clause = superclass
-      ? "Add Limit with max 10 to value.ts"
-      : "Create limit.ts exporting limit equal to 10";
-    const invalid = mode === "typo" || mode === "dependency";
-    const evidence = [1, 2].map((attempt) => ({
-      id: path + "#" + (mode === "reused" ? 1 : attempt) + ".1",
-      clause,
-      baseApi: superclass
-        ? "value.ts only exports allowed"
-        : "limit.ts is absent on base",
-      site: superclass
-        ? "class X extends v.Limit requires the missing constructor"
-        : "import {limit} from ./limit cannot resolve the required new file",
-    }));
-    const { start, resume, worktree, roles } = setup(
-      {
-        verify: [
-          { files: { [path]: "wrong" }, reply: verified },
-          {
-            files: { [path]: source },
-            reply: {
-              session_id: "v2",
-              result: JSON.stringify({
-                expected: "limit is ten",
-                findings: [],
-              }),
-            },
-          },
-        ],
-        compare: [
-          comparison("c", finding("test", "limit", [path])),
-          {
-            reply: {
-              session_id: "c2",
-              result: JSON.stringify({
-                reason: invalid ? "wrong import" : clause,
-                assessments: assessments(),
-                findings: invalid
-                  ? [
-                      finding("technical", "unexpected import " + specifier, [
-                        path,
-                      ]),
-                    ]
-                  : [],
-                outsideEvidence: invalid
-                  ? []
-                  : mode === "unexplained"
-                    ? evidence.slice(1)
-                    : evidence,
-              }),
-            },
-          },
-        ],
-        implement: [
-          {
-            ...IMPLEMENTED,
-            files: superclass
-              ? { "value.ts": limitSource + "export class Limit { max = 10 }" }
-              : {
-                  [mode === "still missing" ? "other.ts" : "limit.ts"]:
-                    "export const limit = 10;",
-                },
-          },
-        ],
-      },
-      true,
-      clause,
-    );
-    const first = assertStopped(start(), "verification-technical");
-    assert.match(
-      String(first.detail),
-      superclass
-        ? /superclass is not a constructor/
-        : /Cannot find (module|package)/,
-    );
-    const result = resume();
-    if (superclass || mode === "module") {
-      assertSucceeded(result);
-      const { files } = launchRecord(worktree).integration as {
-        files: {
-          path: string;
-          cases: { name: string; assertions: string }[];
-        }[];
-      };
-      const cases = files.find((file) => file.path === path)?.cases;
-      assert.deepEqual(
-        cases?.map((item) => [item.name, item.assertions]),
-        [["limit", "1"]],
-      );
-      return;
+for (const mode of ["partial target", "partial conflict returns"])
+  test("launch follows the joined assertion result: " + mode, () => {
+    const { args, partial, repair, skipped } = scenario(mode, "expect");
+    const { start, resume, roles } = setup(...args);
+    let result = start();
+    if (partial) {
+      assertStopped(result, "verification-technical");
+      result = resume();
     }
-    const stopped = assertStopped(result, "verification-technical");
-    assert.match(
-      String(stopped.detail),
-      invalid
-        ? /unexpected import/
-        : mode === "reused"
-          ? /duplicate outside error/
-          : mode === "unexplained"
-            ? /Unexplained outside error: limit.test.ts#1.1/
-            : /Missing, duplicate or unexecuted/,
+    if (skipped) reject(assertStopped(result, "verification-technical"));
+    else assertSucceeded(result);
+    assert.equal(roles().includes("self"), !skipped);
+    assert.equal(
+      roles().filter((role) => role === "continue").length,
+      repair ? 1 : 0,
     );
-    assert.ok(!roles().includes("self"));
   });
-}
-
-test("zero cases without an outside error cannot defer a nonzero exit to integration", () => {
-  const path = "limit.test.ts";
-  const source = `import {test, expect} from "bun:test";
-import * as v from "./value";
-if (!v.limit) process.exit(3);
-test("limit", () => expect(v.limit).toBe(10));`;
-  const { start, resume, roles } = setup(
-    {
-      verify: [
-        { files: { [path]: "wrong" }, reply: verified },
-        { files: { [path]: source }, reply: draft("v2", "limit is ten") },
-      ],
-      compare: [
-        comparison("c", finding("test", "limit", [path])),
-        {
-          reply: {
-            session_id: "c2",
-            result: JSON.stringify({
-              reason: "base lacks limit",
-              assessments: assessments(),
-              findings: [],
-              outsideEvidence: [],
-            }),
-          },
-        },
-      ],
-      implement: [{ ...IMPLEMENTED, files: { "value.ts": limitSource } }],
-    },
-    true,
-    "Add a named export limit to value.ts with numeric value 10.",
-  );
-  assertStopped(start(), "verification-technical");
-  const stop = assertStopped(resume(), "verification-technical");
-  const { execution } = JSON.parse(String(stop.detail));
-  assert.equal(execution.discarded.length, 1);
-  assert.equal(execution.files.length, 1);
-  for (const attempt of [execution.discarded[0], execution.files[0]]) {
-    assert.equal(attempt.code, 3);
-    assert.deepEqual(attempt.cases, []);
-    assert.deepEqual(attempt.outsideErrors, []);
-  }
-  assert.match(String(stop.detail), /recheck is exhausted/);
-  assert.ok(!roles().some((role) => role === "self" || role === "independent"));
-});

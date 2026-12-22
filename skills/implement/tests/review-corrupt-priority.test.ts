@@ -7,7 +7,7 @@ import {
 } from "./_evidence.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordProblem } from "../scripts/rounds.ts";
+import { recordProblem } from "../scripts/next.ts";
 
 test("a saved confirmed regression cannot be changed to optional without a decision", () => {
   const treatment = {

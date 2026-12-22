@@ -23,6 +23,7 @@ import {
   realpathSync,
   statSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,6 +153,7 @@ export function useLaunchFixture(): void {
   afterAll(() => {
     for (const root of createdRoots.splice(0))
       rmSync(root, { recursive: true, force: true });
+    commands.clear();
     templates.clear();
     planned.clear();
   });
@@ -163,6 +165,20 @@ function newRoot(): string {
   return root;
 }
 
+const commands = new Map<string, string>();
+
+export function writeCommand(path: string, source: string): void {
+  const shared = commands.getOrInsertComputed(source, () => {
+    const dir = mkdtempSync(join(tmpdir(), "launch-bin-"));
+    createdRoots.push(dir);
+    const file = join(dir, "command");
+    writeFileSync(file, source, { mode: 0o555 });
+    return file;
+  });
+  rmSync(path, { force: true });
+  symlinkSync(shared, path);
+}
+
 const layoutOf = (root: string): Fixture => ({
   root,
   origin: join(root, "origin.git"),
@@ -171,23 +187,29 @@ const layoutOf = (root: string): Fixture => ({
   logs: join(root, "logs"),
 });
 
-export function replayFixture<T extends Fixture>(build: () => T): () => T {
-  let saved: { fixture: T; backup: string } | undefined;
+export function replay<T extends { f: Fixture }>(build: () => T): () => T {
+  let saved: { arranged: T; backup: string } | undefined;
   return () => {
     if (!saved) {
-      const fixture = build();
+      const arranged = build();
       const backup = newRoot();
-      cpSync(fixture.root, backup, { recursive: true, verbatimSymlinks: true });
-      saved = { fixture, backup };
-    } else {
-      rmSync(saved.fixture.root, { recursive: true, force: true });
-      cpSync(saved.backup, saved.fixture.root, {
+      cpSync(arranged.f.root, backup, {
         recursive: true,
         verbatimSymlinks: true,
       });
+      saved = { arranged, backup };
+    } else {
+      const { root } = saved.arranged.f;
+      rmSync(root, { recursive: true, force: true });
+      cpSync(saved.backup, root, { recursive: true, verbatimSymlinks: true });
     }
-    return { ...saved.fixture };
+    return saved.arranged;
   };
+}
+
+export function replayFixture<T extends Fixture>(build: () => T): () => T {
+  const restore = replay(() => ({ f: build() }));
+  return () => ({ ...restore().f });
 }
 
 export function plannedFixture(f: Fixture): PlannedFixture {
@@ -210,16 +232,27 @@ export function replayStart(
   return f;
 }
 
+function commandAt(path: string): string | undefined {
+  const target = readlinkSync(path);
+  for (const [source, shared] of commands) if (shared === target) return source;
+}
+
 function copierOf(template: Fixture): () => Fixture {
   const from = Buffer.from(template.root);
   const files = new Map<string, Buffer>();
+  const rooted = new Map<string, string>();
   for (const entry of readdirSync(template.root, {
     recursive: true,
     withFileTypes: true,
   })) {
     const path = join(entry.parentPath, entry.name);
-    if (entry.isSymbolicLink() && readlinkSync(path).includes(template.root))
-      throw new Error(`symlink into template: ${path}`);
+    if (entry.isSymbolicLink()) {
+      if (readlinkSync(path).includes(template.root))
+        throw new Error(`symlink into template: ${path}`);
+      const source = commandAt(path);
+      if (source?.includes(template.root))
+        rooted.set(path.slice(template.root.length), source);
+    }
     if (!entry.isFile()) continue;
     const bytes = readFileSync(path);
     if (bytes.includes(from) || path.endsWith("/agent-gate/launch.json"))
@@ -244,6 +277,11 @@ function copierOf(template: Fixture): () => Fixture {
         to.copy(result, i);
       writeFileSync(copy.root + suffix, result);
     }
+    for (const [suffix, source] of rooted)
+      writeCommand(
+        copy.root + suffix,
+        source.replaceAll(template.root, copy.root),
+      );
     for (const suffix of files.keys()) {
       if (!suffix.endsWith("/agent-gate/launch.json")) continue;
       const path = copy.root + suffix;
@@ -293,6 +331,7 @@ export const fixture = reused(
     git(f.root, "init", "--template=", "-q", "--bare", "-b", "main", f.origin);
     git(f.origin, "config", "receive.autogc", "false");
     git(f.root, "clone", "--template=", "-q", f.origin, f.repo);
+    git(f.repo, "config", "maintenance.auto", "false");
     mkdirSync(join(f.repo, ".git", "hooks"));
     commitFile(f.repo, "README.md", "readme\n");
     commitFile(f.repo, "base.txt", "base\n");
@@ -377,7 +416,7 @@ export function interceptGit(f: Fixture, before: string, name = "git"): void {
 }
 
 function executable(f: Fixture, name: string, source: string): void {
-  writeFileSync(join(f.bin, name), source, { mode: 0o755 });
+  writeCommand(join(f.bin, name), source);
 }
 
 const shellClaude =
@@ -1108,35 +1147,36 @@ export const actionsOf = (out: RunOut): unknown[] =>
 export const sampleTest = (name: string) =>
   `import test from "node:test"; test("${name}", () => {});\n`;
 
+export const DEFAULT_CHECKS: Script = {
+  verify: [
+    {
+      files: { "result.test.ts": sampleTest("verify 0") },
+      reply: {
+        session_id: "verifier",
+        result: JSON.stringify({
+          expected: "observable outcome",
+          findings: [],
+        }),
+      },
+    },
+  ],
+  compare: [
+    {
+      reply: {
+        session_id: "comparison",
+        result: JSON.stringify({
+          reason: "Assertion covers the agreed outcome",
+          findings: [],
+        }),
+      },
+    },
+  ],
+};
+
 export function fakeRounds(f: Fixture, script: Script): void {
   writeFileSync(
     join(f.logs, "script.json"),
-    JSON.stringify({
-      verify: [
-        {
-          files: { "result.test.ts": sampleTest("verify 0") },
-          reply: {
-            session_id: "verifier",
-            result: JSON.stringify({
-              expected: "observable outcome",
-              findings: [],
-            }),
-          },
-        },
-      ],
-      compare: [
-        {
-          reply: {
-            session_id: "comparison",
-            result: JSON.stringify({
-              reason: "Assertion covers the agreed outcome",
-              findings: [],
-            }),
-          },
-        },
-      ],
-      ...script,
-    }),
+    JSON.stringify({ ...DEFAULT_CHECKS, ...script }),
   );
   scriptedClaude(
     f,
@@ -1504,13 +1544,14 @@ export const FINISHED: ImplementTurn = {
 
 export function fakeImplementer(f: Fixture, turns: ImplementTurn[]): void {
   writeFileSync(join(f.logs, "implement-plan.json"), JSON.stringify(turns));
+  writeFileSync(join(f.logs, "launch-path"), launchPathOf(f));
   rmSync(join(f.logs, "implement-calls"), { force: true });
   scriptedClaude(
     f,
     `
 const log = logs + "/implement-calls";
 const index = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n").filter(Boolean).length : 0;
-const launch = JSON.parse(fs.readFileSync(${JSON.stringify(launchPathOf(f))}, "utf8"));
+const launch = JSON.parse(fs.readFileSync(fs.readFileSync(logs + "/launch-path", "utf8"), "utf8"));
 fs.appendFileSync(log, JSON.stringify({ args, stdin, launch }) + "\\n");
 const turn = JSON.parse(fs.readFileSync(logs + "/implement-plan.json", "utf8"))[index] || {};
 if (turn.change) fs.appendFileSync("CHANGE.md", "implement " + index + "\\n");
@@ -2138,12 +2179,16 @@ export function fakePublishGh(f: Fixture, plan: PublishGh = {}): void {
     image: ASSET_A,
     video: ASSET_B,
   };
+  writeFileSync(
+    join(f.logs, "publish-gh-settings.json"),
+    JSON.stringify(settings),
+  );
   bunCommand(
     f,
     "gh",
     `
 const { spawnSync } = require("node:child_process");
-const s = ${JSON.stringify(settings)};
+const s = JSON.parse(fs.readFileSync(logs + "/publish-gh-settings.json", "utf8"));
 const plan = JSON.parse(fs.readFileSync(s.plan, "utf8"));
 const state = JSON.parse(fs.readFileSync(s.state, "utf8"));
 const save = () => fs.writeFileSync(s.state, JSON.stringify(state));
@@ -2514,7 +2559,7 @@ export function failedLockCheck(change = "") {
   commitToBase(f, {
     "package.json": JSON.stringify({ scripts: { "check:feedback": "exit 3" } }),
   });
-  writeFileSync(join(f.bin, "npm"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
+  writeCommand(join(f.bin, "npm"), "#!/bin/sh\nexit 3\n");
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, "echo '{}' > package-lock.json\n" + change + SESSION_REPLY);
   return { f, failure: assertStopped(implementAt(f), "check-failed") };

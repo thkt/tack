@@ -9,7 +9,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { reviewTotalReader, usageOf } from "../scripts/usage.ts";
+import * as fc from "fast-check";
+import { recordUsage, reviewTotalReader, usageOf } from "../scripts/usage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -829,6 +830,66 @@ for (const grandchild of [false, true]) {
     },
   );
 }
+
+test(
+  "review totals across sessions and restarts equal the increase in session peaks since the first review",
+  { timeout: 30000 },
+  async () => {
+    const event = fc.record({
+      session: fc.integer({ min: 1, max: 5 }),
+      reading: fc.integer({ min: 0, max: 10 }),
+      review: fc.integer({ min: 1, max: 5 }).map((n) => n === 1),
+      restart: fc.boolean(),
+    });
+    await fc.assert(
+      fc.property(
+        fc.array(event, { minLength: 64, maxLength: 64 }),
+        (events) => {
+          const root = mkdtempSync(join(tmpdir(), "review-usage-"));
+          try {
+            const peaks = new Map<number, number>();
+            const sum = () => [...peaks.values()].reduce((a, b) => a + b, 0);
+            let baseline: number | undefined;
+            let read = reviewTotalReader();
+            for (const [
+              index,
+              { session, reading, review, restart },
+            ] of events.entries()) {
+              if (restart) read = reviewTotalReader();
+              if (review) baseline ??= sum();
+              peaks.set(session, Math.max(peaks.get(session) ?? 0, reading));
+              recordUsage(
+                root,
+                { action: review ? "review" : "implement", round: index + 1 },
+                "codex",
+                {
+                  session_id: String(session),
+                  output_tokens: reading,
+                  duration_ms: 1,
+                  cost_usd: null,
+                },
+              );
+              const expected = baseline === undefined ? null : sum() - baseline;
+              assert.equal(
+                read(root),
+                expected,
+                `incremental step ${index + 1}`,
+              );
+              assert.equal(
+                usageOf(root).review_output_tokens,
+                expected,
+                `full step ${index + 1}`,
+              );
+            }
+          } finally {
+            rmSync(root, { recursive: true, force: true });
+          }
+        },
+      ),
+      { seed: 144, numRuns: 64 },
+    );
+  },
+);
 
 test("incremental review totals match fresh reads after appends, edits and truncation", (t) => {
   const root = mkdtempSync(join(tmpdir(), "review-usage-"));

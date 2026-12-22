@@ -285,7 +285,7 @@ Draft PR を作るときだけ、thkt/tack の最新 main を checkout し、Git
 
 ### 変更に合わせて検証を選ぶ
 
-変更で壊れ得る性質に合わせて選ぶ。例えば、再開後の二重計上を直すなら、再現例を bun test に残し、複数の通知と再開の組み合わせを Quint で調べる。6つすべてに同じ例を書く必要はない。
+変更で壊れ得る性質に合わせて選ぶ。例えば、再開後の二重計上を直すなら、再現例を bun test に残し、複数の通知と再開の組み合わせを fast-check で調べる。5つすべてに同じ例を書く必要はない。
 
 | 確かめたいこと | 道具と実行方法 |
 | --- | --- |
@@ -293,16 +293,22 @@ Draft PR を作るときだけ、thkt/tack の最新 main を checkout し、Git
 | 入力の長さや値が変わっても実装が性質を守るか | fast-check。[入力を生成するテスト](skills/implement/tests/launch-invariants.test.ts)を bun test で実行し、失敗時は縮小した反例を調べる |
 | 判定規則が仮定を満たすすべての入力で成り立つか | Lean。`bun run check:proofs` で証明を検査し、判定表を実装と照合する |
 | 操作の順序や競合で違反が起きないか | TLA-ts。`bun run check:tla` で有限モデルの到達状態を網羅する |
-| セッションや再開をまたぐ長い操作列でモデルと実装が一致するか | Quint。`bun run check:quint` で操作列を生成し、実装で再生する |
 | 条件の反転や境界値のずれをテストが検出できるか | mutator。`bun run mutation skills/implement/scripts/usage.ts` のように対象を指定し、Rein を通じて検出できなかった変異を調べる |
 
-### Quint で利用量の集計を検証する
+### 利用量の集計を検証する
 
-Node.js 26 と Bun で `bun install --frozen-lockfile` の後に `bun run check:quint` を実行する。Quint の TypeScript バックエンドを使う。
+[利用量のテスト](skills/implement/tests/launch-codex.test.ts) は fast-check で5セッションの累積値（0〜10）、レビュー開始、読み取りの再起動を組み合わせる。最初のレビュー前は `null`、以後は各セッションの最大値の合計から初回レビュー直前の合計を引いた値を期待する。通知ごとに差分読み取りと全履歴の再集計を照合する。
 
-[モデル](proofs/usage.qnt)は5セッションから届く累積値（0〜10）とレビュー開始、集計処理の再起動を組み合わせる。初回レビュー以降の加算額が、各セッションの最大値から初回レビュー直前の最大値を引いた合計に等しいことを検査する。[照合スクリプト](proofs/verify-quint.ts)は同じ通知を一時ディレクトリに記録し、各手で差分読み取りと全履歴の再集計をモデルと照合する。再起動時には履歴を残して読み取り関数を作り直す。初回レビュー前の集計結果は `null` とする。
+```sh
+bun test ./skills/implement/tests/launch-codex.test.ts --test-name-pattern 'review totals'
+```
 
-固定 seed 144 で64手の操作列を64本調べる。探索範囲外の正しさは保証しない。照合に失敗したら同じコマンドで再現し、表示された trace と step を確認する。
+seed 144 で64手の操作列を64本生成する。再起動時は履歴を残して読み取り関数を作り直す。失敗時は反例と失敗した手を確認する。履歴の編集・切り詰めは固定例で検査する。
+
+生成した操作列の外にも、次の2つの保証がある。いずれもモデルの保証で、実装との照合範囲は限られる。
+
+- [Lean](proofs/Launch.lean) は任意の長さの自然数列で、増分の合計と初期値の和が初期値を含む最大値に一致することを証明する。実装の差分計算とは0〜3の3入力、全64通りで照合する。
+- [TLA-ts](proofs/tla/usage.tla.ts) は2セッションに0〜2が届く全到達状態で、再送や逆順でも合計が各セッションの最大値の和と一致することを検査する。実装には両セッションに同じ2値を送る9通りを使う。
 
 ### 状態遷移の検証
 
@@ -323,8 +329,8 @@ Node.js 26 と Bun を用意し、`bun install --frozen-lockfile` の後に `bun
 検証の分担は次のとおり。
 
 - `bun run check:tla` は上の9モデルで操作の順序を探索する。[照合スクリプト](proofs/verify-tla.ts) はセッション ID を含む再開判定、独立レビューの担当、複数セッションの利用量を実装と照合する。
-- `bun run check:proofs` は Lean の証明と判定表を検査する。[照合スクリプト](proofs/verify-launch.ts) と[不変条件テスト](skills/implement/tests/launch-invariants.test.ts) は、合流・撮影結果の再利用・レビュー・手数制限について、実装を各入力で一度だけ呼び、Lean の期待値と TLA-ts の判定規則の両方に照らす。再考済みなら再考を指示しないことは Lean の証明と全16通りの判定で確認する。
-- 両方を変更したときや [共通の判定規則](proofs/tla/rules.ts) を変えたときは両コマンドを実行する。利用量の集計を変えたときは `bun run check:quint` も実行する。CI の proofs ジョブは3つすべてを実行する。
+- `bun run check:proofs` は elan と Lean 4.36.0 で証明と判定表を検査する。[照合スクリプト](proofs/verify-launch.ts) と[不変条件テスト](skills/implement/tests/launch-invariants.test.ts) は、合流・撮影結果の再利用・レビュー・手数制限について、実装を各入力で一度だけ呼び、Lean の期待値と TLA-ts の判定規則の両方に照らす。再考済みなら再考を指示しないことは Lean の証明と全16通りの判定で確認する。
+- 両方を変更したときや [共通の判定規則](proofs/tla/rules.ts) を変えたときは両コマンドを実行する。CI の proofs ジョブは Lean と TLA-ts、check ジョブは利用量のテストを含む通常の検査を実行する。
 
 OS や Git の操作は有限個の状態に抽象化し、実際のプロセスと一時リポジトリを使う回帰テストで補う。タイムアウト時は `ps` で追える子孫を対象にする。PID の再利用を確認できない場合は実行中として扱う。
 
@@ -332,7 +338,7 @@ Git フックは一時的な detached HEAD で実行する。検査済みの tre
 
 不変条件に違反すると、ログに初期状態からの操作と反例が出る。実装との照合に失敗した場合は、表示された入力で [判定規則](proofs/tla/rules.ts) と [実装](skills/implement/scripts/rounds.ts) を確認する。
 
-elan と Lean 4.36.0 があれば `bun run check:proofs` で証明と再検査の照合を実行できる。
+[Boundaries.lean](proofs/Boundaries.lean) は所有者の交代後に古い通知で解放しないことや、HEAD を読み取れないときに処理を止めることなどを証明する。全定理に対応する実装の判定表はない。例えば所有権の検査では、読み取れない記録が複数あるときに最小の PID で停止することを実装で別途検査する。
 
 license は MIT である（[LICENSE](LICENSE)）。
 

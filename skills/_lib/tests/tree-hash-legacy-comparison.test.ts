@@ -4,7 +4,6 @@ import {
   chmodSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   readlinkSync,
@@ -13,38 +12,18 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { treeHash } from "../gate_record.ts";
 import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
+import { referenceTree } from "./_reference-tree.ts";
 
-const git = (root: string, args: string[], input?: string, index?: string) =>
+const git = (root: string, args: string[]) =>
   execFileSync("git", args, {
     cwd: root,
-    env: { ...GIT_ENV, ...(index ? { GIT_INDEX_FILE: index } : {}) },
-    input,
+    env: GIT_ENV,
     encoding: "utf8",
   }).replace(/\n$/, "");
-
-function legacy(root: string) {
-  const scratch = mkdtempSync(join(tmpdir(), "tree-hash-legacy-oracle-"));
-  try {
-    const ignored = git(root, ["ls-files", "-z", "-ci", "--exclude-standard"]);
-    const index = join(scratch, "index");
-    git(root, ["add", "-A"], undefined, index);
-    if (ignored)
-      git(
-        root,
-        ["update-index", "--add", "--remove", "-z", "--stdin"],
-        ignored,
-        index,
-      );
-    return git(root, ["write-tree"], undefined, index);
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-}
 
 function state(root: string): unknown {
   const index = git(root, [
@@ -83,13 +62,12 @@ test("legacy comparison at every mixed, ignored, partial, deleted, mode and syml
     git(root, ["commit", "-qm", "fixture"]);
     const verify = (stage: string) => {
       const before = state(root),
-        expected = legacy(root);
+        expected = referenceTree(root);
       assert.deepEqual(state(root), before, stage + " oracle preservation");
       for (let i = 0; i < 3; i++) {
         assert.equal(treeHash(root), expected, stage);
         assert.deepEqual(state(root), before, `${stage} call ${i}`);
       }
-      console.log(JSON.stringify({ stage, legacyTree: expected }));
     };
     writeFileSync(join(root, "untracked"), "new\n");
     verify("mixed unchanged");
@@ -141,7 +119,7 @@ test("legacy submodule comparison preserves both indexes and dirty child content
         writeFileSync(join(child, "value"), "unstaged child\n");
       }
       const before = [state(root), state(child)],
-        expected = legacy(root);
+        expected = referenceTree(root);
       for (let i = 0; i < 3; i++) {
         assert.equal(treeHash(root), expected);
         assert.deepEqual(
@@ -150,9 +128,6 @@ test("legacy submodule comparison preserves both indexes and dirty child content
           `submodule ${stage} call ${i}`,
         );
       }
-      console.log(
-        JSON.stringify({ stage: `submodule ${stage}`, legacyTree: expected }),
-      );
     }
   });
 });

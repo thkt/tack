@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import {
   assertSucceeded,
   commitToBase,
   fixture,
-  git,
   interceptGit,
   launchEnv,
   launchRecord,
@@ -52,7 +51,7 @@ const scenarios: {
 for (const { change, driftAt, edit } of scenarios) {
   const title = driftAt
     ? `real integration rejects original drift ${edit} during ${driftAt === 1 ? "independent execution" : driftAt === 2 ? "joined execution" : "original application"}`
-    : `real integration measures treeHash calls, cumulative time and temporary indexes: ${change}`;
+    : `real integration checks each copy with a private index: ${change}`;
   test(title, () => {
     const f = measurementFixture();
     const edits = Object.fromEntries(
@@ -67,27 +66,17 @@ for (const { change, driftAt, edit } of scenarios) {
         `${i}${"u".repeat(1024)}\n`,
       ]),
     );
-    const gateDir = git(
-      worktreeOf(f),
-      "rev-parse",
-      "--path-format=absolute",
-      "--git-path",
-      "agent-gate",
-    );
     const preload = join(f.logs, "observe.ts");
     const module = resolve(import.meta.dirname, "../../_lib/gate_record.ts");
     writeFileSync(
       preload,
       `import {mock} from "bun:test";
-import {appendFileSync,lstatSync,readdirSync} from "node:fs";
-import {join} from "node:path";
+import {appendFileSync} from "node:fs";
 import * as gate from ${JSON.stringify(module)};
 const original={...gate};
-const bytes=path=>{const s=lstatSync(path);return s.isDirectory()?readdirSync(path).reduce((n,name)=>n+bytes(join(path,name)),0):s.size;};
 mock.module(${JSON.stringify(module)},()=>({...original,treeHash(root,paths){
-const start=performance.now(); const tree=original.treeHash(root,paths);
-const ms=performance.now()-start;
-appendFileSync(process.env.LOGS+"/hash-measurements",JSON.stringify({root,tree,ms,gateBytes:bytes(${JSON.stringify(gateDir)})})+"\\n"); return tree;
+const tree=original.treeHash(root,paths);
+appendFileSync(process.env.LOGS+"/hashes",JSON.stringify({root,tree})+"\\n"); return tree;
 }}));`,
     );
     const applicationEditor = join(f.logs, "application-editor.ts");
@@ -116,8 +105,8 @@ if [ -f "$LOGS/integration-started" ]; then
   fi
 fi
 if echo " $* " | grep -q " write-tree " && [ -n "$GIT_INDEX_FILE" ]; then
-bytes=$(wc -c < "$GIT_INDEX_FILE") || exit 91
-printf '%s\\t%s\\n' "$bytes" "$GIT_INDEX_FILE" >> "$LOGS/index-measurements"
+[ -s "$GIT_INDEX_FILE" ] || exit 91
+touch "$LOGS/private-index"
 fi`,
     );
     const driver = join(f.logs, "integrate.ts");
@@ -192,69 +181,23 @@ console.log(JSON.stringify({ok:true}));`,
     assert.ok(
       receipt.files.some((item) => item.path === "independent.test.ts"),
     );
-    const hashLog = join(f.logs, "hash-measurements");
-    const hashes = (
-      existsSync(hashLog)
-        ? readFileSync(hashLog, "utf8").trim().split("\n")
-        : []
-    ).map(
-      (line) =>
-        JSON.parse(line) as {
-          root: string;
-          tree: string;
-          ms: number;
-          gateBytes: number;
-        },
-    );
-    const indexLog = join(f.logs, "index-measurements");
-    const indexes = (
-      existsSync(indexLog)
-        ? readFileSync(indexLog, "utf8").trim().split("\n")
-        : []
-    ).map((line) => {
-      const [bytes, path] = line.split("\t");
-      return { bytes: Number(bytes), path: path! };
+    assert.ok(existsSync(join(f.logs, "private-index")));
+    const roots = locations("hashes").map((line) => {
+      const { root, tree } = JSON.parse(line);
+      assert.match(tree, /^[0-9a-f]{40,64}$/);
+      return root as string;
     });
-    assert.ok(
-      hashes.every(
-        (item) => /^[0-9a-f]{40,64}$/.test(item.tree) && item.ms >= 0,
-      ),
-    );
-    assert.ok(indexes.length > 0 && indexes.every((item) => item.bytes > 0));
-    const retainedIndexBytes = [
-      ...new Set(indexes.map((item) => item.path)),
-    ].reduce((n, path) => n + (existsSync(path) ? statSync(path).size : 0), 0);
     const { independentDir, branchDir } = JSON.parse(
       readFileSync(join(receipt.dir, ".git", "original.json"), "utf8"),
     );
-    assert.equal(hashes.filter((h) => h.root === independentDir).length, 2);
-    assert.equal(hashes.filter((h) => h.root === branchDir).length, 1);
-    const joined = hashes.filter((h) => h.root === receipt.dir);
-    const row = {
-      change,
-      calls: hashes.length,
-      cumulativeMs: hashes.reduce((n, h) => n + h.ms, 0),
-      temporaryIndexSamples: indexes.length,
-      cumulativeIndexBytes: indexes.reduce((n, h) => n + h.bytes, 0),
-      maxIndexBytes: Math.max(0, ...indexes.map((h) => h.bytes)),
-      retainedIndexBytes,
-      sampledMaxGateBytes: Math.max(0, ...hashes.map((h) => h.gateBytes)),
-      lastSampleGateBytes: hashes.at(-1)?.gateBytes,
-      joinedCalls: joined.length,
-      joinedMs: joined.reduce((n, h) => n + h.ms, 0),
-    };
-    assert.ok(
-      hashes.some((h) => h.root === worktreeOf(f)) && joined.length > 0,
-      JSON.stringify(row),
-    );
-    assert.ok(Number.isFinite(row.cumulativeMs) && row.cumulativeMs >= 0);
-    assert.ok(Number.isFinite(row.joinedMs) && row.joinedMs >= 0);
-    console.log(JSON.stringify(row));
-    console.log(JSON.stringify({ observationCompleteness: row }));
+    assert.equal(roots.filter((root) => root === independentDir).length, 2);
+    assert.equal(roots.filter((root) => root === branchDir).length, 1);
+    assert.ok(roots.includes(worktreeOf(f)));
+    assert.ok(roots.includes(receipt.dir));
   });
 }
 
-test("integration measurement covers all input sizes", () => {
+test("integration covers unchanged, small and bulk changes", () => {
   const inputs = scenarios.filter((s) => !s.driftAt).map((s) => s.change);
   assert.deepEqual(inputs.toSorted(), ["bulk", "small", "unchanged"]);
 });

@@ -23,6 +23,7 @@ import {
   SCOPE_LINE,
   useLaunchFixture,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import {
   limitEvidence,
@@ -721,7 +722,7 @@ test("a failed installation records the remaining question and resumes only exec
   );
   const bun = join(f.bin, "bun");
   const script = readFileSync(bun, "utf8");
-  writeFileSync(
+  writeCommand(
     bun,
     script.replace(
       "&& exit 0",
@@ -732,7 +733,7 @@ test("a failed installation records the remaining question and resumes only exec
   assert.match(String(stopped.detail), /offline/);
   assert.match(String(stopped.detail), /save or reject/);
   assert.match(JSON.stringify(launchRecord(worktree).verification), /offline/);
-  writeFileSync(bun, script);
+  writeCommand(bun, script);
   assertStopped(resume(), "verification-conflict", "ask");
   assert.deepEqual(
     roles().filter((role) => role !== "implement"),
@@ -820,7 +821,7 @@ test("an npm script ignoring the corrected file cannot provide evidence", () => 
       },
     ],
   });
-  writeFileSync(join(f.bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeCommand(join(f.bin, "npm"), "#!/bin/sh\nexit 0\n");
   commitToBase(f, {
     "package-lock.json": "{}",
     "package.json": JSON.stringify({ scripts: { test: "true" } }),

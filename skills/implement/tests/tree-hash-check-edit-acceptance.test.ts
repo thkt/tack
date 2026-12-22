@@ -16,6 +16,7 @@ import {
   SESSION_REPLY,
   useLaunchFixture,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -45,14 +46,13 @@ test("an independent process editing equal-size content during a successful chec
     writeFileSync(process.env.LOGS + "/edit-observed", readFileSync(path));
   `,
   );
-  writeFileSync(
+  writeCommand(
     join(f.bin, "npm"),
     `#!/bin/sh
 [ "$1" = "ci" ] && exit 0
 "${process.execPath}" "$LOGS/editor.ts" || exit $?
 exit 0
 `,
-    { mode: 0o755 },
   );
   assert.equal(prepare(f).status, 0);
   const head = headOf(f);

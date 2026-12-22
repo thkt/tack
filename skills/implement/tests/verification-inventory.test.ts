@@ -14,6 +14,7 @@ import {
   ISSUE_REPLY,
   launchRecord,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import {
   limitEvidence,
@@ -392,7 +393,7 @@ for (const mode of [
     assertStopped(start(), "verification-technical");
     if (suite) {
       const bun = join(f.bin, "bun");
-      writeFileSync(
+      writeCommand(
         bun,
         readFileSync(bun, "utf8").replace(
           "exec ",

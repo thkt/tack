@@ -21,6 +21,7 @@ import {
   launchRecord,
   run,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import { setup } from "./_verification.ts";
 import { stableRecords } from "../scripts/retry.ts";
@@ -65,7 +66,7 @@ const timeout = (output = "", seed = false) => {
   );
   if (seed) {
     const script = join(f.bin, "claude");
-    writeFileSync(
+    writeCommand(
       script,
       readFileSync(script, "utf8").replace(
         "const role = roleOf();",
@@ -81,7 +82,7 @@ if (role === "implement") {
   }
   if (output === "overflow") {
     const script = join(f.bin, "claude");
-    writeFileSync(
+    writeCommand(
       script,
       readFileSync(script, "utf8").replace(
         'fs.writeFileSync(logs+"/mapping-input"',
@@ -92,7 +93,7 @@ if (role === "implement") {
     );
   }
   const bun = join(f.bin, "bun");
-  writeFileSync(
+  writeCommand(
     bun,
     readFileSync(bun, "utf8").replace(
       "exec ",

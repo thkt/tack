@@ -39,6 +39,7 @@ import {
   useLaunchFixture,
   waitFor,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -50,10 +51,9 @@ for (const unavailable of [false, true]) {
       "existing.test.ts": sampleTest("existing"),
       ...checkedPackage("exit 0", "fixture"),
     });
-    writeFileSync(
+    writeCommand(
       join(f.bin, "bun"),
       `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`,
-      { mode: 0o755 },
     );
     fakeGh(f, ISSUE_REPLY);
     fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
@@ -172,7 +172,7 @@ test("final check failure and retry remain separate while cached success adds no
     }),
     "package-lock.json": "{}\n",
   });
-  writeFileSync(
+  writeCommand(
     join(f.bin, "npm"),
     `#!/bin/sh
 [ "$1" = ci ] && exit 0
@@ -183,7 +183,6 @@ if [ ! -f "$LOGS/failed-check" ]; then
 fi
 exit 0
 `,
-    { mode: 0o755 },
   );
   assert.equal(prepare(f).status, 0);
   const root = worktreeOf(f);
@@ -238,10 +237,9 @@ test("deferred tests after conflict resolution record the additional measurement
     "value.ts": "export const allowed = (n:number) => n < 10;",
     ...checkedPackage("bun test"),
   });
-  writeFileSync(
+  writeCommand(
     join(f.bin, "bun"),
     `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`,
-    { mode: 0o755 },
   );
   fakeGh(f, {
     ...ISSUE_REPLY,
@@ -365,7 +363,7 @@ test("a failed dependency installation is retained without inventing a completed
   commitToBase(f, {
     ...checkedPackage("exit 0", "fixture"),
   });
-  writeFileSync(
+  writeCommand(
     join(f.bin, "bun"),
     `#!/bin/sh
 if [ "$1" = install ]; then
@@ -374,7 +372,6 @@ if [ "$1" = install ]; then
 fi
 exec '${process.execPath}' "$@"
 `,
-    { mode: 0o755 },
   );
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });

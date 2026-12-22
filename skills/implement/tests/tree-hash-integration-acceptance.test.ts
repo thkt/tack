@@ -27,6 +27,7 @@ import {
   SESSION_REPLY,
   useLaunchFixture,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -53,13 +54,12 @@ writeFileSync(process.env.LOGS+"/edited","yes");
 process.exit(${firstExit});
 }`,
     );
-    writeFileSync(
+    writeCommand(
       join(f.bin, "npm"),
       `#!/bin/sh
 [ "$1" = ci ] && exit 0
 exec '${process.execPath}' "$LOGS/editor.ts"
 `,
-      { mode: 0o755 },
     );
     assert.equal(prepare(f).status, 0);
     const originalHead = headOf(f);
@@ -189,7 +189,7 @@ writeFileSync(${JSON.stringify(event)},JSON.stringify({root:process.cwd(),phase:
 }
 }`,
       );
-      writeFileSync(
+      writeCommand(
         join(f.bin, "npm"),
         `#!/bin/sh
 if [ "$1" = ci ]; then
@@ -204,7 +204,6 @@ if [ "$1" = test ]; then
 fi
 exit 93
 `,
-        { mode: 0o755 },
       );
       const scripts = join(import.meta.dirname, "../scripts");
       writeFileSync(

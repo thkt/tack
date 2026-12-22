@@ -15,6 +15,7 @@ import {
   roundCalls,
   run,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import {
   rechecked,
@@ -71,7 +72,7 @@ for (const fault of ["no cases", "edited test", "edited base"]) {
     const path = fault === "edited base" ? "value.ts" : "b.test.ts";
     const action =
       fault === "no cases" ? "echo offline; exit 1" : "echo >> " + path;
-    writeFileSync(
+    writeCommand(
       bun,
       script.replace(
         "exec ",
@@ -94,7 +95,7 @@ for (const fault of ["no cases", "edited test", "edited base"]) {
       roles().filter((role) => role !== "implement"),
       ["verify", "compare", "verify"],
     );
-    writeFileSync(bun, script);
+    writeCommand(bun, script);
     if (fault !== "no cases") {
       const file = join(correction.dir, path);
       writeFileSync(file, readFileSync(file, "utf8").slice(0, -1));
@@ -198,12 +199,11 @@ for (const result of ["failure", "error", "pass"]) {
       implement: [{ exit: 1 }],
     });
     const body = result === "pass" ? "" : "<" + result + "/>";
-    writeFileSync(
+    writeCommand(
       join(f.bin, "npm"),
       '#!/bin/sh\n[ "$1" = test ] || exit 0\nfor arg; do :; done\necho \'<testcase file="check.test.ts" name="check">' +
         body +
         '</testcase>\' > "${arg#--reporter-outfile=}"\n',
-      { mode: 0o755 },
     );
     commitToBase(f, {
       "package-lock.json": "{}",

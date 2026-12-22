@@ -18,6 +18,7 @@ import {
   launchEnv,
   REPO_REPLY,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -43,7 +44,7 @@ function setup() {
     writeFileSync(state, JSON.stringify(entries));
   const entries = () => JSON.parse(readFileSync(state, "utf8"));
   save([{ number: 40, title: "Original", body: "", state: "open" }]);
-  writeFileSync(
+  writeCommand(
     join(f.bin, "gh"),
     `#!${process.execPath}
 import { readFileSync, writeFileSync } from "node:fs";
@@ -969,7 +970,7 @@ test("handwritten sessions cannot replace a comparison using the target's AGENTS
     experiment: sha256(JSON.stringify([plan.base, tree, trial, runs])),
   };
   assert.throws(() => prepareFollowUp(f.repo, forged));
-  writeFileSync(
+  writeCommand(
     join(f.bin, "codex"),
     `#!${process.execPath}
 const {readFileSync} = require("node:fs");
@@ -978,7 +979,6 @@ const after = readFileSync("AGENTS.md","utf8").startsWith("Hold");
 const run = ${JSON.stringify(runs)}[Number(after)];
 for (const event of [{type:"thread.started",thread_id:run.session},{type:"item.completed",item:{type:"agent_message",text:JSON.stringify({decisions:run.decisions})}},{type:"turn.completed",usage:{output_tokens:12}}]) console.log(JSON.stringify(event));
 `,
-    { mode: 0o755 },
   );
   assert.match(verify(candidate, true), /output tokens/);
   assert.throws(() =>

@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { investigationMarker } from "../../_lib/issue.ts";
 import {
@@ -24,17 +24,17 @@ import {
   run,
   type Script,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 const checkedFixture = reused("verification-with-check", () => {
   const f = fixture();
-  writeFileSync(
+  writeCommand(
     join(f.bin, "bun"),
     `#!/bin/sh
 [ "$1" = install ] && exit 0
 exec '${process.execPath}' "$@"
 `,
-    { mode: 0o755 },
   );
   commitToBase(f, {
     ...checkedPackage("bun test"),

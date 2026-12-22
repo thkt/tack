@@ -15,6 +15,7 @@ import {
   launchRecord,
   useLaunchFixture,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import {
   rechecked,
@@ -109,7 +110,7 @@ for (const skipped of [true, false]) {
       );
       const bun = join(f.bin, "bun");
       const script = readFileSync(bun, "utf8");
-      writeFileSync(
+      writeCommand(
         bun,
         script.replace("exec ", '[ "$2" = ./b.test.ts ] && sleep 6\nexec '),
       );
@@ -136,7 +137,7 @@ for (const skipped of [true, false]) {
         ).history.execution.files;
       const first = files();
       assert.equal(first.length, 1);
-      writeFileSync(bun, script);
+      writeCommand(bun, script);
       if (skipped) assertStopped(resume(), "verification-technical");
       else assertSucceeded(resume());
       assert.equal(files().length, 2);
@@ -339,7 +340,7 @@ test("recheck cannot discard missing coverage reported outside findings", () => 
 test("comparison baseline timeout records the check separately from the correction worker", () => {
   const { f, start } = twoCorrections(passing, passing);
   const bun = join(f.bin, "bun");
-  writeFileSync(
+  writeCommand(
     bun,
     readFileSync(bun, "utf8").replace(
       "exec ",

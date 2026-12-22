@@ -33,6 +33,7 @@ import {
   run,
   useLaunchFixture,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -289,7 +290,7 @@ for (const mode of [
       if (mode === "delete") unlinkSync(file);
       if (mode === "fresh late edit") {
         const agent = join(f.bin, "claude");
-        writeFileSync(
+        writeCommand(
           agent,
           readFileSync(agent, "utf8").replace(
             "if (turn.change)",
@@ -404,7 +405,7 @@ for (const relative of [false, true])
       fakeGh(f, ISSUE_REPLY);
       fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
       const agent = join(f.bin, "claude");
-      writeFileSync(
+      writeCommand(
         agent,
         readFileSync(agent, "utf8").replace(
           "const role = roleOf();",

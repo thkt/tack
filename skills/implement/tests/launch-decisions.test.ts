@@ -39,6 +39,7 @@ import {
   shaped,
   useLaunchFixture,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -83,13 +84,12 @@ function queue(
   fakeGh(f, { ...ISSUE_REPLY, body: "## 範囲\n- " + line });
   if (checks) {
     commitToBase(f, checkedPackage("! grep broken queue.ts"));
-    writeFileSync(
+    writeCommand(
       join(f.bin, "bun"),
       `#!/bin/sh
 [ "$1" = install ] && exit 0
 exec '${process.execPath}' "$@"
 `,
-      { mode: 0o755 },
     );
   } else commitFile(f.repo, "package.json", '{"packageManager":"bun@1.4.5"}');
   commitFile(f.repo, "queue.ts", "export const read = (name: string) => 1;");

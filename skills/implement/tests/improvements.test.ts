@@ -32,6 +32,7 @@ import {
   shaped,
   useLaunchFixture,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import { emptyProof } from "./_panel.ts";
 
@@ -291,7 +292,7 @@ function publishAfterMerge(f: Fixture, plan: DesignPlan) {
   const input = join(f.logs, "follow.json");
   const posts = join(f.logs, "posts");
   writeFileSync(posts, "[]");
-  writeFileSync(
+  writeCommand(
     join(f.bin, "gh"),
     `#!${process.execPath}
 import { readFileSync, writeFileSync } from "node:fs";

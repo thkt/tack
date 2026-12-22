@@ -26,6 +26,7 @@ import {
   useLaunchFixture,
   worktreeOf,
   type Script,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -63,7 +64,7 @@ if (role === "${waiting}") {
     stub.includes("const role = roleOf();") &&
       stub.includes("process.exit(turn.exit || 0);"),
   );
-  writeFileSync(
+  writeCommand(
     child,
     stub
       .replace("const role = roleOf();", (prefix) => prefix + hook)
@@ -277,13 +278,12 @@ for (const correct of [true, false]) {
           'export const stops = (rounds: string[]) => rounds.filter(r => r === "fails").length >= 3;\n',
         ...checkedPackage("bun test"),
       });
-      writeFileSync(
+      writeCommand(
         join(f.bin, "bun"),
         `#!/bin/sh
 [ "$1" = install ] && exit 0
 exec '${process.execPath}' "$@"
 `,
-        { mode: 0o755 },
       );
       const path = "gap.test.ts";
       const source = (
@@ -387,7 +387,7 @@ const observe = (f: ReturnType<typeof fixture>, code: string) => {
   const before = "if (turn.reply !== undefined)";
   const stub = readFileSync(path, "utf8");
   assert.ok(stub.includes(before));
-  writeFileSync(
+  writeCommand(
     path,
     stub.replace(before, () => code + "\n" + before),
   );
@@ -559,12 +559,11 @@ const roundsFixture = () => {
     "settling.ts": stopCode,
     ...checkedPackage("bun test"),
   });
-  writeFileSync(
+  writeCommand(
     join(f.bin, "bun"),
     '#!/bin/sh\n[ "$1" = install ] && exit 0\nexec "' +
       process.execPath +
       '" "$@"\n',
-    { mode: 0o755 },
   );
   return f;
 };
@@ -1105,7 +1104,7 @@ for (const waiting of ["implement", "verify"]) {
       const path = join(f.bin, "claude");
       const script = readFileSync(path, "utf8");
       const supply = (mode: string) =>
-        writeFileSync(
+        writeCommand(
           path,
           script.replace(
             "JSON.stringify({targets, reductionReviews",
@@ -1189,7 +1188,7 @@ test("a joined check cannot substitute for an omitted correction", () => {
 function supplyMeasurement(f: ReturnType<typeof fixture>, source: string) {
   const path = join(f.bin, "claude");
   const script = readFileSync(path, "utf8");
-  writeFileSync(
+  writeCommand(
     path,
     script
       .replace(
@@ -1289,10 +1288,9 @@ const limitRun = (ordinary: boolean, correct: boolean, variant = "") => {
     continue: [implementation(10)],
   });
   if (variant === "npm")
-    writeFileSync(
+    writeCommand(
       join(run.f.bin, "npm"),
       '#!/bin/sh\nif [ "$1" = test ]; then shift 2; echo "$PWD"; exec bun test "$@"; fi\n',
-      { mode: 0o755 },
     );
   supplyMeasurement(
     run.f,

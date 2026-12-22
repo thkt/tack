@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   readdirSync,
   readFileSync,
@@ -31,6 +32,7 @@ import {
   withMedia,
   worktreeOf,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -48,7 +50,8 @@ function rootsMentionedIn(dir: string): { path: string; root: string }[] {
   })) {
     const path = join(stat.parentPath, stat.name);
     const text = stat.isSymbolicLink()
-      ? readlinkSync(path)
+      ? readlinkSync(path) +
+        (path.startsWith(`${dir}/bin/`) ? readFileSync(path, "utf8") : "")
       : stat.isFile()
         ? readFileSync(path, "utf8")
         : null;
@@ -173,7 +176,7 @@ test("resume uses the fake remote only for remote -v", () => {
   );
   const shim = join(f.bin, "remote", "git");
   const script = readFileSync(shim, "utf8");
-  writeFileSync(
+  writeCommand(
     shim,
     script.replace(
       "#!/bin/sh",
@@ -185,6 +188,19 @@ test("resume uses the fake remote only for remote -v", () => {
     run(f, [...(plan.next as { args: string[] }).args, "--capture"]),
   );
   assert.equal(typeof result.capture_script, "string");
+});
+
+test("a command that names its root is rewritten in every copy", () => {
+  const arrange = reused("rooted-command", () => {
+    const f = fixture();
+    writeCommand(join(f.bin, "where"), `#!/bin/sh\necho '${f.logs}'\n`);
+    return f;
+  });
+  for (const f of [arrange(), arrange()])
+    assert.equal(
+      execFileSync(join(f.bin, "where"), { encoding: "utf8" }),
+      f.logs + "\n",
+    );
 });
 
 test("a copy replaces every root and preserves arbitrary bytes between roots", async () => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -29,6 +29,7 @@ import {
   worktreeOf,
   withMedia,
   type Fixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -111,7 +112,7 @@ test("agreement reads the Issue once per command and rechecks permission before 
   const plan = start(f);
   const gh = join(f.bin, "gh");
   const original = readFileSync(gh, "utf8");
-  writeFileSync(
+  writeCommand(
     gh,
     `#!/bin/sh
 echo "$1 $2" >> "$LOGS/approval-reads"

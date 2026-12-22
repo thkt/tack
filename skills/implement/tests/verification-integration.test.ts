@@ -22,6 +22,7 @@ import {
   ISSUE_REPLY,
   launchRecord,
   useLaunchFixture,
+  writeCommand,
 } from "./_launch-fixture.ts";
 import {
   draft,
@@ -107,7 +108,7 @@ for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
             : mode === "missing"
               ? 'set -- test ./implementation.test.ts "$3" "$4"'
               : "export DUPLICATE=1";
-        writeFileSync(
+        writeCommand(
           bun,
           readFileSync(bun, "utf8").replace(
             "exec ",
@@ -203,7 +204,7 @@ test("joined execution cannot overwrite an implementation replaced during the ru
     true,
   );
   const bun = join(f.bin, "bun");
-  writeFileSync(
+  writeCommand(
     bun,
     readFileSync(bun, "utf8").replace(
       "exec ",

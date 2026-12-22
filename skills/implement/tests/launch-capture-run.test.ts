@@ -49,6 +49,7 @@ import {
   type RunOut,
   ranOk,
   actionsOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -112,10 +113,9 @@ function recordingRounds(f: Fixture, script: Script): void {
   fakeRounds(f, script);
   const rounds = join(f.bin, "claude-rounds");
   renameSync(join(f.bin, "claude"), rounds);
-  writeFileSync(
+  writeCommand(
     join(f.bin, "claude"),
     `#!/bin/sh\ncat > "$LOGS/prompt-$TACK_LAUNCH_ROLE-$$"\nexec '${rounds}' "$@" < "$LOGS/prompt-$TACK_LAUNCH_ROLE-$$"\n`,
-    { mode: 0o755 },
   );
 }
 

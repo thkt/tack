@@ -25,6 +25,7 @@ import {
   SESSION_REPLY,
   useLaunchFixture,
   worktreeOf,
+  writeCommand,
 } from "./_launch-fixture.ts";
 
 import { stageTimingOf } from "../scripts/stage-timing.ts";
@@ -62,10 +63,9 @@ writeFileSync(${JSON.stringify(join(f.logs, "259-check-finished"))},'finished');
       );
       const quote = (value: string) =>
         "'" + value.replaceAll("'", "'\\''") + "'";
-      writeFileSync(
+      writeCommand(
         join(f.bin, "npm"),
         `#!/bin/sh\n[ "$1" = ci ] && exit 0\nexec ${quote(process.execPath)} ${quote(checker)}\n`,
-        { mode: 0o755 },
       );
       assert.equal(prepare(f).status, 0);
       const root = worktreeOf(f);

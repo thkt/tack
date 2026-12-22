@@ -23,6 +23,7 @@ import {
   realpathSync,
   statSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,6 +153,7 @@ export function useLaunchFixture(): void {
   afterAll(() => {
     for (const root of createdRoots.splice(0))
       rmSync(root, { recursive: true, force: true });
+    commands.clear();
     templates.clear();
     planned.clear();
   });
@@ -161,6 +163,20 @@ function newRoot(): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-")));
   createdRoots.push(root);
   return root;
+}
+
+const commands = new Map<string, string>();
+
+export function writeCommand(path: string, source: string): void {
+  const shared = commands.getOrInsertComputed(source, () => {
+    const dir = mkdtempSync(join(tmpdir(), "launch-bin-"));
+    createdRoots.push(dir);
+    const file = join(dir, "command");
+    writeFileSync(file, source, { mode: 0o555 });
+    return file;
+  });
+  rmSync(path, { force: true });
+  symlinkSync(shared, path);
 }
 
 const layoutOf = (root: string): Fixture => ({
@@ -210,16 +226,27 @@ export function replayStart(
   return f;
 }
 
+function commandAt(path: string): string | undefined {
+  const target = readlinkSync(path);
+  for (const [source, shared] of commands) if (shared === target) return source;
+}
+
 function copierOf(template: Fixture): () => Fixture {
   const from = Buffer.from(template.root);
   const files = new Map<string, Buffer>();
+  const rooted = new Map<string, string>();
   for (const entry of readdirSync(template.root, {
     recursive: true,
     withFileTypes: true,
   })) {
     const path = join(entry.parentPath, entry.name);
-    if (entry.isSymbolicLink() && readlinkSync(path).includes(template.root))
-      throw new Error(`symlink into template: ${path}`);
+    if (entry.isSymbolicLink()) {
+      if (readlinkSync(path).includes(template.root))
+        throw new Error(`symlink into template: ${path}`);
+      const source = commandAt(path);
+      if (source?.includes(template.root))
+        rooted.set(path.slice(template.root.length), source);
+    }
     if (!entry.isFile()) continue;
     const bytes = readFileSync(path);
     if (bytes.includes(from) || path.endsWith("/agent-gate/launch.json"))
@@ -244,6 +271,11 @@ function copierOf(template: Fixture): () => Fixture {
         to.copy(result, i);
       writeFileSync(copy.root + suffix, result);
     }
+    for (const [suffix, source] of rooted)
+      writeCommand(
+        copy.root + suffix,
+        source.replaceAll(template.root, copy.root),
+      );
     for (const suffix of files.keys()) {
       if (!suffix.endsWith("/agent-gate/launch.json")) continue;
       const path = copy.root + suffix;
@@ -377,7 +409,7 @@ export function interceptGit(f: Fixture, before: string, name = "git"): void {
 }
 
 function executable(f: Fixture, name: string, source: string): void {
-  writeFileSync(join(f.bin, name), source, { mode: 0o755 });
+  writeCommand(join(f.bin, name), source);
 }
 
 const shellClaude =
@@ -1504,13 +1536,14 @@ export const FINISHED: ImplementTurn = {
 
 export function fakeImplementer(f: Fixture, turns: ImplementTurn[]): void {
   writeFileSync(join(f.logs, "implement-plan.json"), JSON.stringify(turns));
+  writeFileSync(join(f.logs, "launch-path"), launchPathOf(f));
   rmSync(join(f.logs, "implement-calls"), { force: true });
   scriptedClaude(
     f,
     `
 const log = logs + "/implement-calls";
 const index = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n").filter(Boolean).length : 0;
-const launch = JSON.parse(fs.readFileSync(${JSON.stringify(launchPathOf(f))}, "utf8"));
+const launch = JSON.parse(fs.readFileSync(fs.readFileSync(logs + "/launch-path", "utf8"), "utf8"));
 fs.appendFileSync(log, JSON.stringify({ args, stdin, launch }) + "\\n");
 const turn = JSON.parse(fs.readFileSync(logs + "/implement-plan.json", "utf8"))[index] || {};
 if (turn.change) fs.appendFileSync("CHANGE.md", "implement " + index + "\\n");
@@ -2138,12 +2171,16 @@ export function fakePublishGh(f: Fixture, plan: PublishGh = {}): void {
     image: ASSET_A,
     video: ASSET_B,
   };
+  writeFileSync(
+    join(f.logs, "publish-gh-settings.json"),
+    JSON.stringify(settings),
+  );
   bunCommand(
     f,
     "gh",
     `
 const { spawnSync } = require("node:child_process");
-const s = ${JSON.stringify(settings)};
+const s = JSON.parse(fs.readFileSync(logs + "/publish-gh-settings.json", "utf8"));
 const plan = JSON.parse(fs.readFileSync(s.plan, "utf8"));
 const state = JSON.parse(fs.readFileSync(s.state, "utf8"));
 const save = () => fs.writeFileSync(s.state, JSON.stringify(state));
@@ -2514,7 +2551,7 @@ export function failedLockCheck(change = "") {
   commitToBase(f, {
     "package.json": JSON.stringify({ scripts: { "check:feedback": "exit 3" } }),
   });
-  writeFileSync(join(f.bin, "npm"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
+  writeCommand(join(f.bin, "npm"), "#!/bin/sh\nexit 3\n");
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, "echo '{}' > package-lock.json\n" + change + SESSION_REPLY);
   return { f, failure: assertStopped(implementAt(f), "check-failed") };

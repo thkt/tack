@@ -47,9 +47,25 @@ codex  # Claude Code なら claude、Antigravity CLI なら agy
 | --- | --- | --- |
 | Claude Code | CLAUDE.md | .claude/skills |
 | Codex | AGENTS.md | .agents/skills |
+| Cantle（相談・進行判断） | 信頼済みの起動ディレクトリ直下の AGENTS.md | .agents/skills |
 | agy（起動のみ確認、読み込み未確認） | AGENTS.md | .agents/skills |
 
 CLAUDE.md は [ルートの指示](AGENTS.md) にリンクし、そこから [共通指示](global/AGENTS.md) を読む。スキルは [skills](skills) にリンクしている。起動後、共通指示の git log の条件と scoping・implement・sweep の読み込み元を尋ね、上の経路またはこの clone 内の原本を指すか確認する。別 repo から直接起動した場合の継承は前提にしない。
+
+### Cantle を入口にする
+
+対話を続けるときは ACP 対応クライアントに `bun --no-env-file /absolute/path/to/cantle/src/cli.ts acp` を登録し、tack ルートを開く。CLI で相談だけ試す場合は、次のように Cantle の checkout を指定する。
+
+```sh
+cantle=/absolute/path/to/cantle/src/cli.ts
+bun --no-env-file "$cantle" trust --list
+bun --no-env-file "$cantle" run 'AGENTS.md と global/AGENTS.md を読み、/scoping で集計を速くする相談に乗って。起票はまだしない。'
+```
+
+- 信頼設定は配下にも及ぶ。未信頼なら上の例のように指示を明示的に読ませる。信頼済みならプロジェクト登録だけでよい。個人領域と同名のスキルは同じリンク先でも両方除外される。既存の設定を残して使う場合は `skills/scoping/SKILL.md` など原本を指定する。対象 repo の指示が読めない場合は実行担当に確認を頼む。
+- 合意後、起票の許可を確認して [scoping](skills/scoping/SKILL.md) の手順で重複と公開先を照合する。実装には [implement](skills/implement/SKILL.md) を使う。Cantle は合意と次の操作を判断し、許可された端末の担当が対象 repo で `bun /absolute/path/to/tack/skills/implement/scripts/launch.ts start 42 --no-publish` を実行する。42 は対象 Issue に置き換える。
+- 担当は結果を Cantle に返す。Cantle が示す引数を実際の `next.args`、追加条件、公開許可と照合してから、同じスクリプトへ配列のまま渡す。実装担当の指定は初回の resume で `--provider codex` または `--provider claude`。中断後は同じ worktree の記録から再開する。実装と独立検証の会話を相互に転送しない。
+- Cantle の登録コマンドは作業場所と引数が固定で、上限は60秒・出力合計64 KiB。短い検査に限って使う。動的な resume や長い実装を登録せず、汎用シェルも登録しない。Claude Code の個人設定や hook は Cantle の権限制御には使えない。
 
 ### 参照先を選ぶ
 
@@ -139,7 +155,7 @@ Git と Bun を PATH に置き、対象 repo で同じ検査を版ごとに実�
 - macOS の新規 clone で Claude Code 2.1.353（project 設定のみ）と codex-cli 0.179.0（認証のみの一時ホーム）を起動。上表の経路から git log の規則と 3 スキルを確認した。呼び出しは手順の読み込みまで。設定のない旧版と無関係な repo ではどちらも認識されなかった。
 - agy 1.6.1 はログイン要求まで。今回のプロジェクト指示とスキルの読み込みは未確認。
 - `implement` の `launch.ts` が起動する `agy` について、CLI のオプション、git worktree の中での sandbox、2 つのレビューを並列に起動できることは、macOS の agy 1.5.25 で確かめた。実物の `agy` で `launch.ts` を 1 巡させることは、確かめていない。
-- pi と Cantle は、確かめていない。
+- Cantle `645dc37` の CLI で指示・スキルの読み取りと実装前の引数判断を確認。ACP で読み取りの都度許可とプロセス再起動後の会話再開を確認。長時間の端末実行は別担当。pi は未確認。
 
 ## 開発
 

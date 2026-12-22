@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { assessments, rechecked } from "./_verification.ts";
+import { judged, measuringWith } from "./_judgment.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
@@ -20,7 +21,6 @@ import {
   IMPLEMENTED,
   ISSUE_REPLY,
   launchRecord,
-  replay,
   replayFixture,
   replayStart,
   roundCalls,
@@ -1151,43 +1151,32 @@ for (const waiting of ["implement", "verify"]) {
   );
 }
 
-test("mixed measurement and missing reason require only the designated addition", () => {
-  const { start, root, roles, f } = launch(
+test("mixed measurement and missing reason require only the designated addition", async () => {
+  const { start, worktree, roles, mappings } = judged(
     handoff([{ ...disposition, resolution: undefined, findings: [0] }], true),
   );
-  assert.notEqual(start().status, 0);
-  assert.match(readLog(f, "mapping-input"), /detect dropped reason/);
-  assert.deepEqual(roles().sort(), [
-    "compare",
-    "compare",
-    "implement",
-    "verify",
-    "verify",
-  ]);
+  assert.notEqual((await start()).status, 0);
+  assert.match(JSON.stringify(mappings), /detect dropped reason/);
+  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);
   assert.match(
-    JSON.stringify(launchRecord(root).verification),
+    JSON.stringify(launchRecord(worktree).verification),
     /"phase":"rechecked"/,
   );
 });
 
-test("a joined check cannot substitute for an omitted correction", () => {
+test("a joined check cannot substitute for an omitted correction", async () => {
   const script = handoff(
     [{ ...disposition, resolution: undefined, findings: [0] }],
     true,
   );
   script.verify![1] = { reply: accepted("v2") };
-  const { start, roles, root } = launch(script);
-  assert.notEqual(start().status, 0);
+  const { start, roles, worktree } = judged(script);
+  assert.notEqual((await start()).status, 0);
   assert.match(
-    JSON.stringify(launchRecord(root).verification),
+    JSON.stringify(launchRecord(worktree).verification),
     /No new independent case: verification-parallel.test.ts/,
   );
-  assert.deepEqual(roles().sort(), [
-    "compare",
-    "implement",
-    "verify",
-    "verify",
-  ]);
+  assert.deepEqual(roles(), ["verify", "compare", "verify"]);
 });
 
 function supplyMeasurement(f: ReturnType<typeof fixture>, source: string) {
@@ -1227,18 +1216,14 @@ for (const routes of [
   test(
     "a draft gap cannot disappear or be deferred without accounting " +
       JSON.stringify(routes),
-    () => {
-      const { start, roles, root, f } = launch(handoff(routes));
-      supplyMeasurement(
-        f,
-        'import {test,expect} from "bun:test";test("runs",()=>expect(1).toBe(1));',
-      );
-      const stop = assertStopped(start(), "verification-failed");
+    async () => {
+      const { start, roles, worktree, mappings } = judged(handoff(routes));
+      const stop = assertStopped(await start(), "verification-failed");
       assert.match(String(stop.detail), /Account for every concern/);
-      assert.equal(existsSync(join(f.logs, "mapping-input")), false);
-      assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
+      assert.deepEqual(mappings, []);
+      assert.deepEqual(roles(), ["verify", "compare"]);
       assert.match(
-        JSON.stringify(launchRecord(root).verification),
+        JSON.stringify(launchRecord(worktree).verification),
         /late completion hides reason/,
       );
     },
@@ -1247,7 +1232,11 @@ for (const routes of [
 
 const limitProbe =
   'import {test,expect} from "bun:test"; import {limit} from "../value"; test("limit",()=>expect(limit).toBe(10));';
-const limitRun = (ordinary: boolean, correct: boolean, variant = "") => {
+const limitScript = (
+  ordinary: boolean,
+  correct: boolean,
+  variant = "",
+): Script => {
   const implementation = (limit: number) => ({
     ...IMPLEMENTED,
     files: {
@@ -1287,66 +1276,88 @@ const limitRun = (ordinary: boolean, correct: boolean, variant = "") => {
             ? "console.log(Date.now());"
             : ""),
   };
-  const run = launch({
+  return {
     ...script,
     implement: [implementation(correct ? 10 : 9)],
     continue: [implementation(10)],
-  });
+  };
+};
+const limitSource = (correct: boolean) =>
+  correct ? limitProbe.replace("toBe(10)", "toBe(9)") : limitProbe;
+const limitRun = (ordinary: boolean, correct: boolean) => {
+  const run = launch(limitScript(ordinary, correct));
+  supplyMeasurement(run.f, limitSource(correct));
+  return run;
+};
+const judgedLimit = (variant: string) => {
+  let judgment: object | undefined;
+  const run = judged(
+    limitScript(false, true, variant),
+    false,
+    undefined,
+    undefined,
+    measuringWith(limitSource(true), () => judgment),
+  );
   if (variant === "npm")
     writeCommand(
       join(run.f.bin, "npm"),
       '#!/bin/sh\nif [ "$1" = test ]; then shift 2; echo "$PWD"; exec bun test "$@"; fi\n',
     );
-  supplyMeasurement(
-    run.f,
-    correct ? limitProbe.replace("toBe(10)", "toBe(9)") : limitProbe,
-  );
-  return run;
+  const judge = (answer: object) => {
+    judgment = answer;
+    return run.resume();
+  };
+  const failures = () =>
+    run.mappings.flatMap(({ failure }) => (failure ? [failure] : []));
+  return { ...run, judge, failures };
 };
 
 for (const variant of ["noisy", "lost"]) {
-  test("bounded integration stop with full original logs: " + variant, () => {
-    const { start, f } = limitRun(false, true, variant);
-    const result = start();
-    const { detail } = assertStopped(result, "verification-technical");
-    const archive = join(String(detail).split(": ")[0], ".git");
-    assert.ok(result.stdout.length < 20000, String(result.stdout.length));
-    const summary = JSON.parse(
-      String(detail).slice(String(detail).indexOf("{")),
-    );
-    assert.equal(summary.references.joined.file, join(archive, "runs.json"));
-    const files = JSON.parse(
-      readFileSync(summary.references.joined.file, "utf8"),
-    );
-    assert.ok(
-      files
-        .find((file: { path: string }) => file.path === "noisy.test.ts")
-        .output.includes("x".repeat(300000)),
-    );
-    const record = JSON.parse(readFileSync(summary.record, "utf8"));
-    if (variant === "lost") {
-      assert.match(
-        String(detail),
-        /Missing, duplicate or unexecuted original cases/,
+  test(
+    "bounded integration stop with full original logs: " + variant,
+    async () => {
+      const { start, failures } = judgedLimit(variant);
+      const result = await start();
+      const { detail } = assertStopped(result, "verification-technical");
+      const archive = join(String(detail).split(": ")[0], ".git");
+      assert.ok(result.stdout.length < 20000, String(result.stdout.length));
+      const summary = JSON.parse(
+        String(detail).slice(String(detail).indexOf("{")),
       );
-      assert.match(summary.issue, /implementation.*noisy.test.ts.*lost/);
-      assert.equal(record.issue, summary.issue);
-      const branch = JSON.parse(
-        readFileSync(summary.references.implementation.file, "utf8"),
+      assert.equal(summary.references.joined.file, join(archive, "runs.json"));
+      const files = JSON.parse(
+        readFileSync(summary.references.joined.file, "utf8"),
       );
       assert.ok(
-        branch.some((file: { output: string }) =>
-          file.output.includes("x".repeat(300000)),
-        ),
+        files
+          .find((file: { path: string }) => file.path === "noisy.test.ts")
+          .output.includes("x".repeat(300000)),
       );
-    } else {
-      assert.match(readLog(f, "judgments"), /toBe/);
-      assert.equal(summary.outcome, "unexecuted");
-      assert.equal(summary.record, join(archive, "integration.json"));
-      assert.equal(record.measurements[0].failed, true);
-      assert.equal(summary.ticket, record.measurements[0].ticket);
-    }
-  });
+      const record = JSON.parse(readFileSync(summary.record, "utf8"));
+      if (variant === "lost") {
+        assert.match(
+          String(detail),
+          /Missing, duplicate or unexecuted original cases/,
+        );
+        assert.match(summary.issue, /implementation.*noisy.test.ts.*lost/);
+        assert.equal(record.issue, summary.issue);
+        const branch = JSON.parse(
+          readFileSync(summary.references.implementation.file, "utf8"),
+        );
+        assert.ok(
+          branch.some((file: { output: string }) =>
+            file.output.includes("x".repeat(300000)),
+          ),
+        );
+      } else {
+        assert.match(JSON.stringify(failures()), /toBe/);
+        assert.equal(summary.outcome, "unexecuted");
+        assert.equal(summary.record, join(archive, "integration.json"));
+        assert.equal(record.measurements[0].failed, true);
+        assert.equal(summary.ticket, record.measurements[0].ticket);
+      }
+    },
+  );
 }
 
 for (const ordinary of [true, false]) {
@@ -1398,17 +1409,13 @@ for (const ordinary of [true, false]) {
   );
 }
 
-const judgeless = replay(() => {
-  const arranged = limitRun(false, true);
-  assertStopped(arranged.start(), "verification-technical");
-  return arranged;
+const probeJudgment = (mode: string) => ({
+  ...(mode === "stale" && { ticket: "previous version" }),
+  verdict: "probe",
+  evidence: mode === "unsupported" ? "" : "expected nine instead of ten",
+  source:
+    mode === "wrong" ? limitProbe.replace("toBe(10)", "toBe(8)") : limitProbe,
 });
-const awaitingJudgment = (mode: string) => {
-  if (!["skip", "npm", "timestamp"].includes(mode)) return judgeless();
-  const arranged = limitRun(false, true, mode);
-  assertStopped(arranged.start(), "verification-technical");
-  return arranged;
-};
 
 for (const mode of [
   "correct",
@@ -1423,49 +1430,46 @@ for (const mode of [
   test(
     "probe-only failure requires one evidenced judgment and a measured replacement: " +
       mode,
-    () => {
-      const { f, root, roles } = awaitingJudgment(mode);
-      assert.match(readLog(f, "judgments"), /toBe/);
-      writeFileSync(
-        join(f.logs, "judgment"),
-        JSON.stringify({
-          ...(mode === "stale" && { ticket: "previous version" }),
-          verdict: "probe",
-          evidence:
-            mode === "unsupported" ? "" : "expected nine instead of ten",
-          source:
-            mode === "wrong"
-              ? limitProbe.replace("toBe(10)", "toBe(8)")
-              : limitProbe,
-        }),
-      );
-      if (mode === "tamper") {
-        const { references } = JSON.parse(readLog(f, "mapping-input"));
-        writeFileSync(references.joined.file, "[]");
-        assertStopped(run(f, ["resume", root]), "verification-technical");
-        return;
-      }
-      const resumed = run(f, ["resume", root]);
-      if (["correct", "skip", "npm", "timestamp"].includes(mode)) {
+    async () => {
+      const { start, resume, judge, failures, mappings, roles } =
+        judgedLimit(mode);
+      assertStopped(await start(), "verification-technical");
+      assert.match(JSON.stringify(failures()), /toBe/);
+      if (mode === "tamper")
+        writeFileSync(mappings.at(0)!.references.joined.file, "[]");
+      const resumed = await judge(probeJudgment(mode));
+      if (["correct", "skip", "npm", "timestamp"].includes(mode))
         assertSucceeded(resumed);
-        assert.deepEqual(roles().sort(), [
-          "compare",
-          "implement",
-          "independent",
-          "self",
-          "verify",
-        ]);
-      } else {
-        assertStopped(resumed, "verification-technical");
-        assertStopped(run(f, ["resume", root]), "verification-technical");
-        assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
-      }
-      const judgments = readLog(f, "judgments").trim().split("\n");
-      assert.deepEqual(judgments, [judgments[0], judgments[0]]);
-      assert.equal(readLog(f, "tickets").trim().split("\n").length, 1);
+      else assertStopped(resumed, "verification-technical");
+      if (mode === "tamper") return;
+      if (resumed.status)
+        assertStopped(await resume(), "verification-technical");
+      assert.deepEqual(roles(), ["verify", "compare"]);
+      assert.deepEqual(failures(), [failures()[0], failures()[0]]);
+      assert.equal(mappings.length, failures().length + 1);
     },
   );
 }
+
+test("a saved probe failure reaches its judge and review across launches", () => {
+  const { f, root, start, roles } = limitRun(false, true);
+  assertStopped(start(), "verification-technical");
+  writeFileSync(
+    join(f.logs, "judgment"),
+    JSON.stringify(probeJudgment("correct")),
+  );
+  assertSucceeded(run(f, ["resume", root]));
+  assert.deepEqual(roles().sort(), [
+    "compare",
+    "implement",
+    "independent",
+    "self",
+    "verify",
+  ]);
+  const judgments = readLog(f, "judgments").trim().split("\n");
+  assert.deepEqual(judgments, [judgments[0], judgments[0]]);
+  assert.equal(readLog(f, "tickets").trim().split("\n").length, 1);
+});
 
 test("environment recovery retains the draft concern and joined check across both correction stages", () => {
   const { resolution: _, ...basis } = disposition;
@@ -1590,7 +1594,7 @@ for (const mode of [
   test(
     "recheck accounts for open technical findings after initial assessments: " +
       mode,
-    () => {
+    async () => {
       const item = { ...concern, kind: "technical" };
       const { checks: _, ...resolved } = disposition;
       const findings =
@@ -1640,15 +1644,12 @@ for (const mode of [
           }),
         },
       ];
-      const { start, f, root, roles } = launch(script);
-      const result = start();
+      const { start, worktree, prompts } = judged(script);
+      const result = await start();
       if (mode === "resolved") assertSucceeded(result);
       else {
         assert.notEqual(result.status, 0);
-        assert.ok(
-          !roles().includes("self") && !roles().includes("independent"),
-        );
-        const stored = launchRecord(root).verification as {
+        const stored = launchRecord(worktree).verification as {
           history: { phase: string };
         };
         if (mode === "remaining")
@@ -1656,8 +1657,7 @@ for (const mode of [
         else assert.match(String(result.stdout), /Account for every concern/);
       }
       assert.deepEqual(
-        JSON.parse(readLog(f, "compare-1-stdin").trim().split("\n").at(-1)!)
-          .concerns,
+        JSON.parse(prompts("compare")[1]!.split("\n").at(-1)!).concerns,
         findings,
       );
     },
@@ -1667,7 +1667,7 @@ for (const mode of [
 for (const mode of ["omitted", "explicit", "unmapped", "partial", "resolved"]) {
   test(
     "recheck retains findings added without draft assessments: " + mode,
-    () => {
+    async () => {
       const first = { ...concern, kind: "technical" };
       const other = {
         ...first,
@@ -1706,19 +1706,15 @@ for (const mode of ["omitted", "explicit", "unmapped", "partial", "resolved"]) {
           }),
         },
       ];
-      const { start, roles, f } = launch(script);
-      const result = start();
+      const { start, prompts } = judged(script);
+      const result = await start();
       if (mode === "resolved") assertSucceeded(result);
       else {
         assert.notEqual(result.status, 0);
         assert.match(String(result.stdout), /Account for every concern/);
-        assert.ok(
-          !roles().includes("self") && !roles().includes("independent"),
-        );
       }
       assert.deepEqual(
-        JSON.parse(readLog(f, "compare-1-stdin").trim().split("\n").at(-1)!)
-          .concerns,
+        JSON.parse(prompts("compare")[1]!.split("\n").at(-1)!).concerns,
         both ? [first, other] : [other],
       );
     },

@@ -1146,35 +1146,36 @@ export const actionsOf = (out: RunOut): unknown[] =>
 export const sampleTest = (name: string) =>
   `import test from "node:test"; test("${name}", () => {});\n`;
 
+export const DEFAULT_CHECKS: Script = {
+  verify: [
+    {
+      files: { "result.test.ts": sampleTest("verify 0") },
+      reply: {
+        session_id: "verifier",
+        result: JSON.stringify({
+          expected: "observable outcome",
+          findings: [],
+        }),
+      },
+    },
+  ],
+  compare: [
+    {
+      reply: {
+        session_id: "comparison",
+        result: JSON.stringify({
+          reason: "Assertion covers the agreed outcome",
+          findings: [],
+        }),
+      },
+    },
+  ],
+};
+
 export function fakeRounds(f: Fixture, script: Script): void {
   writeFileSync(
     join(f.logs, "script.json"),
-    JSON.stringify({
-      verify: [
-        {
-          files: { "result.test.ts": sampleTest("verify 0") },
-          reply: {
-            session_id: "verifier",
-            result: JSON.stringify({
-              expected: "observable outcome",
-              findings: [],
-            }),
-          },
-        },
-      ],
-      compare: [
-        {
-          reply: {
-            session_id: "comparison",
-            result: JSON.stringify({
-              reason: "Assertion covers the agreed outcome",
-              findings: [],
-            }),
-          },
-        },
-      ],
-      ...script,
-    }),
+    JSON.stringify({ ...DEFAULT_CHECKS, ...script }),
   );
   scriptedClaude(
     f,

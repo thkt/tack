@@ -24,20 +24,22 @@ import {
   finding,
   draft,
   comparison,
+  correctionPair,
   summary,
   twoCorrections,
   passing,
   legacyMatch,
 } from "./_verification.ts";
+import { judged } from "./_judgment.ts";
 
 useLaunchFixture();
 
 const mixedErrors =
   'import {test,expect} from "bun:test";test("both",()=>expect(1).toBe(2));Promise.reject(Error("outside"));';
 
-test("independent remeasurement rejects a failure mixed with an error outside tests", () => {
-  const { start, worktree } = twoCorrections(mixedErrors, passing);
-  assertStopped(start(), "verification-technical");
+test("independent remeasurement rejects a failure mixed with an error outside tests", async () => {
+  const { start, worktree } = judged(...correctionPair(mixedErrors, passing));
+  assertStopped(await start(), "verification-technical");
   const verification = launchRecord(worktree).verification as {
     history: { execution: { files: { path: string; verified: boolean }[] } };
   };
@@ -49,16 +51,15 @@ test("independent remeasurement rejects a failure mixed with an error outside te
   );
 });
 
-test("integration rejects a failure mixed with an error outside tests", () => {
-  const { start, roles } = setup({
+test("integration rejects a failure mixed with an error outside tests", async () => {
+  const { start } = judged({
     implement: [{ ...IMPLEMENTED, files: { "extra.test.ts": mixedErrors } }],
   });
-  const stopped = assertStopped(start(), "verification-technical");
+  const stopped = assertStopped(await start(), "verification-technical");
   assert.match(
     String(stopped.detail),
     /Unhandled error outside a testcase in extra.test.ts/,
   );
-  assert.ok(!roles().includes("self"));
 });
 
 for (const timedOut of [false, true]) {
@@ -150,12 +151,14 @@ for (const skipped of [true, false]) {
 }
 
 for (const kind of ["technical", "test"]) {
-  test(kind + " evidence for A cannot explain B's exit", () => {
+  test(kind + " evidence for A cannot explain B's exit", async () => {
     const failing = passing.replace("{}", '{throw Error("failure")}');
-    const { start } = twoCorrections(failing, failing, [
-      finding(kind, "only A", ["a.test.ts"]),
-    ]);
-    const stop = assertStopped(start(), "verification-technical");
+    const { start } = judged(
+      ...correctionPair(failing, failing, [
+        finding(kind, "only A", ["a.test.ts"]),
+      ]),
+    );
+    const stop = assertStopped(await start(), "verification-technical");
     assert.match(String(stop.detail), /only A/);
     assert.match(String(stop.detail), /b.test.ts/);
   });
@@ -232,11 +235,11 @@ for (const wrong of [false, true]) {
 }
 
 for (const target of ["ten & below", "other", "absent"]) {
-  test("partial skip checks the named correction " + target, () => {
+  test("partial skip checks the named correction " + target, async () => {
     const path = "boundary.test.ts";
     const file =
       'import test from "node:test";test("other",{skip:true},()=>{});test("ten & below",()=>{});';
-    const { start, worktree } = setup({
+    const { start, worktree } = judged({
       verify: [
         { files: { [path]: "wrong" }, reply: verified },
         {
@@ -256,8 +259,8 @@ for (const target of ["ten & below", "other", "absent"]) {
         rechecked("c2"),
       ],
     });
-    if (target === "ten & below") assertSucceeded(start());
-    else assertStopped(start(), "verification-technical");
+    if (target === "ten & below") assertSucceeded(await start());
+    else assertStopped(await start(), "verification-technical");
     const { history } = launchRecord(worktree).verification as {
       history: { execution: { files: { cases: unknown[] }[] } };
     };
@@ -307,8 +310,8 @@ test("mixed draft stays out of all comparison and correction inputs", async () =
   assert.equal(count, 4);
 });
 
-test("recheck cannot discard missing coverage reported outside findings", () => {
-  const { start, resume } = setup({
+test("recheck cannot discard missing coverage reported outside findings", async () => {
+  const { start, resume } = judged({
     verify: [
       { files: { "ten.test.ts": "known" }, reply: verified },
       { reply: draft("v2", "ten") },
@@ -329,10 +332,10 @@ test("recheck cannot discard missing coverage reported outside findings", () => 
       },
     ],
   });
-  const problem = assertStopped(start(), "verification-failed");
+  const problem = assertStopped(await start(), "verification-failed");
   assert.match(String(problem.detail), /zero is untested/);
   assert.equal(
-    assertStopped(resume(), "verification-failed").detail,
+    assertStopped(await resume(), "verification-failed").detail,
     problem.detail,
   );
 });

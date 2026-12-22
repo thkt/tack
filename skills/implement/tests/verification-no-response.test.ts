@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { assessments } from "./_verification.ts";
+import { judged } from "./_judgment.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
@@ -116,15 +117,22 @@ for (const stage of ["correction", "recheck"]) {
     ? ["verify", "compare"]
     : ["verify", "compare", "verify"];
   const role = correcting ? "verify" : "compare";
-  const scenario = (turns: Turn[]) =>
-    setup(
-      [
-        { files: original, reply: draft },
-        ...(correcting ? turns : []),
-        { files: extra, reply: correction },
-      ],
-      [{ reply: comparison }, ...(correcting ? [] : turns), { reply: recheck }],
-    );
+  const turnsWith = (turns: Turn[]) => ({
+    verify: [
+      { files: original, reply: draft },
+      ...(correcting ? turns : []),
+      { files: extra, reply: correction },
+    ],
+    compare: [
+      { reply: comparison },
+      ...(correcting ? [] : turns),
+      { reply: recheck },
+    ],
+  });
+  const scenario = (turns: Turn[]) => {
+    const { verify, compare } = turnsWith(turns);
+    return setup(verify, compare);
+  };
   for (const [i, { reason, turn }] of absent.entries()) {
     test(
       stage + " resumes after " + reason + " " + i,
@@ -210,13 +218,16 @@ for (const stage of ["correction", "recheck"]) {
     },
     scope: { reply: valid, files: { "source.ts": "out of scope" } },
   })) {
-    test(stage + " consumes a returned response with " + fault, () => {
-      const { start, resume, roles, checkTree } = scenario([turn]);
-      assert.equal(start().status, 1);
-      assert.deepEqual(roles(), [...before, role]);
-      assert.equal(resume().status, 1);
-      assert.deepEqual(roles(), [...before, role]);
-      checkTree(false);
+    test(stage + " consumes a returned response with " + fault, async () => {
+      const { start, resume, roles, worktree } = judged(turnsWith([turn]));
+      const consumed = async (act: typeof start) => {
+        assert.equal((await act()).status, 1);
+        assert.deepEqual(roles(), [...before, role]);
+        for (const path of ["known.test.ts", "extra.test.ts"])
+          assert.ok(!existsSync(join(worktree, path)));
+      };
+      await consumed(start);
+      await consumed(resume);
     });
   }
 }

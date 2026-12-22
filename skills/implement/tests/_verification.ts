@@ -47,7 +47,7 @@ exec '${process.execPath}' "$@"
 
 const baseFixture = (check: boolean) => (check ? checkedFixture() : fixture());
 
-function verificationBase(
+export function verificationBase(
   check: boolean,
   body: string,
   files?: Record<string, string>,
@@ -201,30 +201,31 @@ export const summary = finding(
   "summary",
   "only the agreement must be continuous",
 );
-export const twoCorrections = (
+export const correctionPair = (
   first: string,
   second: string,
   objections: unknown[] = [],
-) =>
-  setup(
-    {
-      verify: [
-        {
-          files: { "a.test.ts": "wrong", "b.test.ts": "wrong" },
-          reply: verified,
-        },
-        {
-          files: { "a.test.ts": first, "b.test.ts": second },
-          reply: draft("v2", "fixed"),
-        },
-      ],
-      compare: [
-        comparison("c", finding("test", "both", ["a.test.ts", "b.test.ts"])),
-        rechecked("c2", 1, ...objections),
-      ],
-    },
-    true,
-  );
+): [Script, boolean] => [
+  {
+    verify: [
+      {
+        files: { "a.test.ts": "wrong", "b.test.ts": "wrong" },
+        reply: verified,
+      },
+      {
+        files: { "a.test.ts": first, "b.test.ts": second },
+        reply: draft("v2", "fixed"),
+      },
+    ],
+    compare: [
+      comparison("c", finding("test", "both", ["a.test.ts", "b.test.ts"])),
+      rechecked("c2", 1, ...objections),
+    ],
+  },
+  true,
+];
+export const twoCorrections = (...args: Parameters<typeof correctionPair>) =>
+  setup(...correctionPair(...args));
 
 export const passing = 'import test from "node:test";test("check",()=>{});';
 export const legacyMatch = (f: ReturnType<typeof fixture>) =>

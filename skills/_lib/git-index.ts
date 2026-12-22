@@ -1,6 +1,12 @@
 /// <reference types="node" />
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 
 export function indexEntries(
@@ -66,6 +72,47 @@ export function indexEntries(
   }
 }
 
+const MAX_FILES = 1000;
+const MAX_BYTES = 16 * 1024 * 1024;
+
+export function workingEntries(
+  root: string,
+  algorithm: "sha1" | "sha256",
+): Map<string, string> | null {
+  const entries = new Map<string, string>();
+  let bytes = 0;
+  const visit = (parent: string): boolean =>
+    readdirSync(join(root, parent)).every((name) => {
+      const path = parent + name;
+      if (path === ".git") return true;
+      const file = join(root, path);
+      const stat = lstatSync(file);
+      if (stat.isDirectory()) return visit(path + "/");
+      bytes += stat.size;
+      if (entries.size >= MAX_FILES || bytes > MAX_BYTES) return false;
+      const link = stat.isSymbolicLink();
+      if (!link && !stat.isFile()) return false;
+      const content = link
+        ? readlinkSync(file, { encoding: "buffer" })
+        : readFileSync(file);
+      const mode = link ? 0o120000 : stat.mode & 0o100 ? 0o100755 : 0o100644;
+      entries.set(
+        Buffer.from(path).toHex(),
+        mode.toString(16).padStart(8, "0") +
+          createHash(algorithm)
+            .update(`blob ${content.length}\0`)
+            .update(content)
+            .digest("hex"),
+      );
+      return true;
+    });
+  try {
+    return visit("") ? entries : null;
+  } catch {
+    return null;
+  }
+}
+
 export function sameIndexEntries(
   before: Map<string, string>,
   after: Map<string, string> | null,
@@ -81,6 +128,17 @@ export function sameIndexEntries(
   }
   return true;
 }
+
+const loosePath = (objects: string, id: string) =>
+  join(objects, id.slice(0, 2), id.slice(2));
+
+export const storedBlobs = (
+  entries: Map<string, string>,
+  objects: string,
+): boolean =>
+  entries
+    .values()
+    .every((value) => existsSync(loosePath(objects, value.slice(8))));
 
 export function writtenTree(
   entries: Map<string, string>,
@@ -117,7 +175,7 @@ export function writtenTree(
       .update(`tree ${body.length}\0`)
       .update(body)
       .digest("hex");
-    return existsSync(join(objects, id.slice(0, 2), id.slice(2))) ? id : null;
+    return existsSync(loosePath(objects, id)) ? id : null;
   };
   return write(
     Array.from(entries, ([name, value]) => [

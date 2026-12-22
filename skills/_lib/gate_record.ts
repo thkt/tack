@@ -1,9 +1,16 @@
 /// <reference types="node" />
 import { createTempDir, removeTempDir } from "./sweep-temp-dirs.ts";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { indexEntries, sameIndexEntries, writtenTree } from "./git-index.ts";
+import {
+  indexEntries,
+  sameIndexEntries,
+  storedBlobs,
+  workingEntries,
+  writtenTree,
+} from "./git-index.ts";
 
 const GATE_DIR_NAME = "agent-gate";
 export const LAUNCH_FILE = "launch.json";
@@ -126,7 +133,93 @@ export function commitOf(root: string, commit: string) {
   return { tree, parents };
 }
 
+type GitDirs = NonNullable<ReturnType<typeof gitDirs>>;
+type Entries = Map<string, string>;
+interface Measured {
+  tree: string;
+  entries: Entries;
+  names: string[];
+}
+
+const measured = new Map<string, Measured & { loose: Map<string, boolean> }>();
+
+function rulesOf({ own, common }: GitDirs): string | null {
+  const read = (path: string) => {
+    try {
+      return readFileSync(path, "latin1");
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "" : null;
+    }
+  };
+  const files = [
+    join(common, "config"),
+    join(own, "config.worktree"),
+    join(common, "info", "exclude"),
+    join(common, "info", "attributes"),
+    join(own, "info", "sparse-checkout"),
+  ].map(read);
+  const tracked = indexEntries(join(own, "index"));
+  if (files.includes(null) || !tracked || /^\s*\[include/im.test(files[0]!))
+    return null;
+  return JSON.stringify([files, [...tracked.keys()]]);
+}
+
+const contentKey = (rules: string, content: Entries) =>
+  createHash("sha256")
+    .update(JSON.stringify([rules, ...content]))
+    .digest("hex");
+
 export function treeHash(root: string, paths?: string[]): string | null {
+  const dirs = gitDirs(root);
+  const objects = dirs && join(dirs.common, "objects");
+  const inspect = () => {
+    const rules = dirs && rulesOf(dirs);
+    if (!rules) return null;
+    const sha256 = /objectformat\s*=\s*sha256/i.test(rules);
+    const content = workingEntries(root, sha256 ? "sha256" : "sha1");
+    return content && { content, key: contentKey(rules, content) };
+  };
+  const before = inspect();
+  const known = before && measured.get(before.key);
+  if (known && objects) {
+    const loose = known.loose.get(objects);
+    const present =
+      loose === false || writtenTree(known.entries, objects) === known.tree;
+    if (
+      present &&
+      (loose !== undefined || storedBlobs(known.entries, objects))
+    ) {
+      known.loose.set(objects, loose ?? true);
+      paths?.push(...known.names);
+      return known.tree;
+    }
+  }
+  const names: string[] = [];
+  const result = measureTree(root, names);
+  if (!result) return null;
+  paths?.push(...names);
+  if (
+    before &&
+    objects &&
+    inspect()?.key === before.key &&
+    result.entries
+      .entries()
+      .every(([name, value]) => before.content.get(name) === value)
+  )
+    measured.set(before.key, {
+      ...result,
+      names,
+      loose: new Map([
+        [objects, writtenTree(result.entries, objects) !== null],
+      ]),
+    });
+  return result.tree;
+}
+
+function measureTree(
+  root: string,
+  names: string[],
+): Omit<Measured, "names"> | null {
   const scratch = createTempDir("done-gate-index-");
   try {
     const index = join(scratch, "index");
@@ -192,8 +285,8 @@ export function treeHash(root: string, paths?: string[]): string | null {
       (dirs && writtenTree(entries, join(dirs.common, "objects"))) ||
       privateGit(["write-tree", "--ignore-cache-tree"]) ||
       null;
-    return tree && sameIndexEntries(entries, indexEntries(index, paths))
-      ? tree
+    return tree && sameIndexEntries(entries, indexEntries(index, names))
+      ? { tree, entries }
       : null;
   } finally {
     removeTempDir(scratch);

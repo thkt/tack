@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -245,6 +246,161 @@ test("partial staging preserves working content; tree seeding is rejected when t
     assert.notEqual(treeHash(root), first);
     assert.deepEqual(userIndex(root), untracked);
     assert.equal(readFileSync(join(root, "file"), "utf8"), "working");
+  });
+});
+
+const withPath = <T>(path: string, run: () => T): T => {
+  const { PATH } = process.env;
+  process.env.PATH = path;
+  try {
+    return run();
+  } finally {
+    process.env.PATH = PATH;
+  }
+};
+
+const looseObject = (root: string, id: string) =>
+  join(root, ".git", "objects", id.slice(0, 2), id.slice(2));
+
+test("identical content returns its measured tree and paths without Git, and any edit needs Git again", () => {
+  withTempRepo((root) => {
+    mkdirSync(join(root, "sub"));
+    writeFileSync(join(root, "sub", "file"), "base");
+    writeFileSync(join(root, "tool"), "run");
+    symlinkSync("tool", join(root, "link"));
+    checkedGit(root, "add", ".");
+    const measuredPaths: string[] = [];
+    const first = treeHash(root, measuredPaths);
+    assert.equal(first, referenceTree(root));
+    const reused = () => {
+      const paths: string[] = [];
+      const tree = withPath("/nonexistent", () => treeHash(root, paths));
+      if (tree) assert.deepEqual(paths, measuredPaths);
+      return tree;
+    };
+    assert.equal(reused(), first);
+    const file = join(root, "sub", "file");
+    const { atime, mtime } = statSync(file);
+    const edits: [edit: () => void, undo: () => void][] = [
+      [() => writeFileSync(file, "edit"), () => writeFileSync(file, "base")],
+      [
+        () => chmodSync(join(root, "tool"), 0o755),
+        () => chmodSync(join(root, "tool"), 0o644),
+      ],
+      [
+        () => writeFileSync(join(root, "added"), ""),
+        () => rmSync(join(root, "added")),
+      ],
+      [
+        () => {
+          rmSync(join(root, "link"));
+          symlinkSync("else", join(root, "link"));
+        },
+        () => {
+          rmSync(join(root, "link"));
+          symlinkSync("tool", join(root, "link"));
+        },
+      ],
+      [() => rmSync(file), () => writeFileSync(file, "base")],
+    ];
+    for (const [edit, undo] of edits) {
+      edit();
+      if (existsSync(file)) utimesSync(file, atime, mtime);
+      assert.equal(reused(), null);
+      undo();
+      assert.equal(reused(), first);
+    }
+  });
+});
+
+test("the same files give a new tree when exclusions, attributes, configuration or tracking change", () => {
+  withTempRepo((root) => {
+    const info = join(root, ".git", "info");
+    mkdirSync(info, { recursive: true });
+    checkedGit(root, "read-tree", "--empty");
+    writeFileSync(join(root, "lines"), "a\r\nb\r\n");
+    writeFileSync(join(root, "extra"), "extra");
+    let previous = treeHash(root);
+    const changed = () => {
+      const tree = treeHash(root);
+      assert.equal(tree, referenceTree(root));
+      assert.notEqual(tree, previous);
+      previous = tree;
+    };
+    writeFileSync(join(info, "exclude"), "extra\n");
+    changed();
+    checkedGit(root, "add", "-f", "extra");
+    changed();
+    writeFileSync(join(info, "attributes"), "lines text\n");
+    changed();
+    rmSync(join(info, "attributes"));
+    changed();
+    checkedGit(root, "config", "core.autocrlf", "input");
+    changed();
+  });
+});
+
+test("a tree that depends on more than the files is measured every time", () => {
+  withTempRepo((parent) => {
+    const root = join(parent, "repository");
+    checkedGit(parent, "init", "-q", root);
+    writeFileSync(join(parent, "outside"), "first");
+    writeFileSync(join(root, ".gitattributes"), "a filter=outside\n");
+    writeFileSync(join(root, "a"), "a");
+    checkedGit(root, "add", ".gitattributes");
+    checkedGit(root, "config", "filter.outside.clean", "cat ../outside");
+    const first = treeHash(root);
+    assert.equal(first, referenceTree(root));
+    writeFileSync(join(parent, "outside"), "second");
+    assert.notEqual(treeHash(root), first);
+    assert.equal(treeHash(root), referenceTree(root));
+  });
+});
+
+test("a file missing while Git reads the work does not become the tree of the restored work", () => {
+  withTempRepo((root) => {
+    writeFileSync(join(root, "a"), "a");
+    writeFileSync(join(root, "b"), "b");
+    checkedGit(root, "add", ".");
+    const bin = join(root, ".git", "bin");
+    mkdirSync(bin);
+    const { PATH } = process.env;
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\nrm -f b\nPATH='${PATH}' exec git "$@"\n`,
+      { mode: 0o755 },
+    );
+    const partial = withPath(`${bin}:${PATH}`, () => treeHash(root));
+    assert.equal(partial, referenceTree(root));
+    writeFileSync(join(root, "b"), "b");
+    assert.notEqual(treeHash(root), partial);
+    assert.equal(treeHash(root), referenceTree(root));
+  });
+});
+
+test("a measured tree is used in another repository or after a loss only when Git can read its objects there", () => {
+  withTempRepo((parent) => {
+    const [first, second] = ["first", "second"].map((name) => {
+      const root = join(parent, name);
+      checkedGit(parent, "init", "-q", root);
+      checkedGit(root, "read-tree", "--empty");
+      writeFileSync(join(root, "file"), "content");
+      return root;
+    }) as [string, string];
+    const tree = treeHash(first)!;
+    const complete = (root: string) => {
+      assert.equal(treeHash(root), tree);
+      assert.equal(
+        checkedGit(root, "cat-file", "-p", tree + ":file"),
+        "content",
+      );
+    };
+    complete(first);
+    mkdirSync(join(second, ".git", "objects", tree.slice(0, 2)));
+    copyFileSync(looseObject(first, tree), looseObject(second, tree));
+    complete(second);
+    rmSync(looseObject(first, tree));
+    complete(first);
   });
 });
 

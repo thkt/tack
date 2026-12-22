@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -284,7 +284,7 @@ for (const mode of ["empty", "product", "still missing"]) {
   });
 }
 
-test("without installation the first rerun uses one preflight tree after the correction snapshot", () => {
+test("without installation the first rerun reuses the tree of the correction snapshot", () => {
   const { f, start } = setup({
     verify: [
       { files: { "case.test.ts": "wrong" }, reply: verified },
@@ -300,5 +300,5 @@ test("without installation the first rerun uses one preflight tree after the cor
     'if echo " $* " | grep -q " add -A " && [ -f .git/tests.patch ] && [ -f case.test.ts ] && [ ! -d .git/execution-* ]; then echo tree >> "$LOGS/preflight"; fi',
   );
   assertSucceeded(start());
-  assert.equal(readFileSync(join(f.logs, "preflight"), "utf8"), "tree\n");
+  assert.equal(existsSync(join(f.logs, "preflight")), false);
 });

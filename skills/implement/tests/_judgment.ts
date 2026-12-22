@@ -12,33 +12,16 @@ import {
 } from "../scripts/launch-state.ts";
 import { type Ask, verify } from "../scripts/verification.ts";
 import {
-  assertSucceeded,
   DEFAULT_CHECKS,
   type Fixture,
   ISSUE_REPLY,
   launchEnv,
   launchRecord,
-  prepare,
-  reused,
-  rewriteLaunch,
   type Script,
   type Turn,
   worktreeOf,
 } from "./_launch-fixture.ts";
-import { verificationBase } from "./_verification.ts";
-
-const awaitingJudgment = reused(
-  "awaiting-judgment",
-  (check: boolean, body: string, files?: Record<string, string>) => {
-    const f = verificationBase(check, body, files);
-    assertSucceeded(prepare(f));
-    rewriteLaunch(f, (stored) => ({
-      ...stored,
-      verification: { body, base: stored.base },
-    }));
-    return f;
-  },
-);
+import { awaitingJudgment } from "./_verification.ts";
 
 async function withLaunchEnv<T>(f: Fixture, act: () => Promise<T>): Promise<T> {
   const saved = { ...process.env };

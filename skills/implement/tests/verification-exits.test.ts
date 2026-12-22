@@ -9,15 +9,8 @@ import {
   pendingVerification,
   verify,
 } from "../scripts/verification.ts";
-import {
-  assertStopped,
-  git,
-  ISSUE_REPLY,
-  replay,
-  useLaunchFixture,
-  worktreeOf,
-} from "./_launch-fixture.ts";
-import { setup } from "./_verification.ts";
+import { git, ISSUE_REPLY, useLaunchFixture } from "./_launch-fixture.ts";
+import { verificationRetryWorktree } from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -42,16 +35,10 @@ const question = (example: string) => ({
 const file = "known.test.ts";
 const passing = 'import test from "node:test"; test("measured",()=>{});\n';
 
-const beforeRetry = replay(() => {
-  const { f, start } = setup({ implement: undefined, verify: [{ exit: 1 }] });
-  assertStopped(start(), "verification-failed");
-  return { f };
-});
-
 for (const [index, stage] of stages.entries())
   for (const fault of faults) {
     test(stage + " / " + fault, async () => {
-      const root = worktreeOf(beforeRetry().f);
+      const root = verificationRetryWorktree();
       const state = () => preparedAt(root)!;
       const markers = new Set<string>();
       const dirs: string[] = [];

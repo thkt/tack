@@ -2,8 +2,18 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import {
+  accepted,
+  concern,
+  disposition,
+  handoff,
+  limitProbe,
+  limitScript,
+  limitSource,
+  probeJudgment,
+  response,
+} from "./_handoff.ts";
 import { assessments, rechecked } from "./_verification.ts";
-import { judged, measuringWith } from "./_judgment.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
@@ -359,13 +369,6 @@ test("gap", () => expect(stops(["fails","fails","passes","fails"])).toBe(${stop}
     },
   );
 }
-
-const response = (session_id: string, result: object) => ({
-  session_id,
-  result: JSON.stringify(result),
-});
-const accepted = (id: string) =>
-  response(id, { expected: "10 is accepted", findings: [] });
 const assessment = (id: string, findings: object[] = []) => ({
   reply: response(id, {
     reason: "compared assertion with the issue",
@@ -1035,71 +1038,6 @@ if (role === "${late}" && index === ${lateIndex}) {
   }
 }
 
-const parallel = "verification-parallel.test.ts";
-const serial = "verification.test.ts";
-const concern = {
-  kind: "coverage",
-  clause: "retain invalidation reasons",
-  example: "late completion hides reason",
-  reason: "inject loss after join and inspect reason",
-  remaining: "measure both files",
-  paths: [parallel, serial],
-};
-const disposition = {
-  id: 0,
-  clause: concern.clause,
-  input: "late completion",
-  expected: "reason survives",
-  evidence: "the base tests check the retained tree",
-  resolution: "the tree assertion covers retention",
-  checks: [
-    {
-      owner: "mapping",
-      requires: "joined implementation",
-      observation: "detect dropped reason",
-    },
-  ],
-};
-const handoff = (routes: unknown, missing = false): Script => ({
-  verify: [
-    {
-      files: {
-        [parallel]: sampleTest("retained"),
-        [serial]: sampleTest("ordered"),
-      },
-      reply: response("v", { expected: "retain", findings: [concern] }),
-    },
-    {
-      files: {
-        [parallel]: sampleTest("retained") + 'test("reason", () => {});\n',
-      },
-      reply: accepted("v2"),
-    },
-  ],
-  compare: [
-    {
-      reply: response("c", {
-        reason: "retention",
-        assessments: routes,
-        findings: missing ? [{ ...concern, paths: [parallel] }] : [],
-      }),
-    },
-    {
-      reply: response("c2", {
-        reason: "reason now asserted",
-        findings: [],
-        assessments: [
-          {
-            ...disposition,
-            checks: undefined,
-            resolution: "the appended case checks the reason",
-          },
-        ],
-      }),
-    },
-  ],
-});
-
 for (const waiting of ["implement", "verify"]) {
   test(
     "joined measurement survives interruption with delayed " + waiting,
@@ -1151,34 +1089,6 @@ for (const waiting of ["implement", "verify"]) {
   );
 }
 
-test("mixed measurement and missing reason require only the designated addition", async () => {
-  const { start, worktree, roles, mappings } = judged(
-    handoff([{ ...disposition, resolution: undefined, findings: [0] }], true),
-  );
-  assert.notEqual((await start()).status, 0);
-  assert.match(JSON.stringify(mappings), /detect dropped reason/);
-  assert.deepEqual(roles(), ["verify", "compare", "verify", "compare"]);
-  assert.match(
-    JSON.stringify(launchRecord(worktree).verification),
-    /"phase":"rechecked"/,
-  );
-});
-
-test("a joined check cannot substitute for an omitted correction", async () => {
-  const script = handoff(
-    [{ ...disposition, resolution: undefined, findings: [0] }],
-    true,
-  );
-  script.verify![1] = { reply: accepted("v2") };
-  const { start, roles, worktree } = judged(script);
-  assert.notEqual((await start()).status, 0);
-  assert.match(
-    JSON.stringify(launchRecord(worktree).verification),
-    /No new independent case: verification-parallel.test.ts/,
-  );
-  assert.deepEqual(roles(), ["verify", "compare", "verify"]);
-});
-
 function supplyMeasurement(f: ReturnType<typeof fixture>, source: string) {
   const path = join(f.bin, "claude");
   const script = readFileSync(path, "utf8");
@@ -1207,158 +1117,11 @@ function supplyMeasurement(f: ReturnType<typeof fixture>, source: string) {
       ),
   );
 }
-
-for (const routes of [
-  undefined,
-  [{ ...disposition, evidence: "" }],
-  [{ ...disposition, resolution: undefined }],
-]) {
-  test(
-    "a draft gap cannot disappear or be deferred without accounting " +
-      JSON.stringify(routes),
-    async () => {
-      const { start, roles, worktree, mappings } = judged(handoff(routes));
-      const stop = assertStopped(await start(), "verification-failed");
-      assert.match(String(stop.detail), /Account for every concern/);
-      assert.deepEqual(mappings, []);
-      assert.deepEqual(roles(), ["verify", "compare"]);
-      assert.match(
-        JSON.stringify(launchRecord(worktree).verification),
-        /late completion hides reason/,
-      );
-    },
-  );
-}
-
-const limitProbe =
-  'import {test,expect} from "bun:test"; import {limit} from "../value"; test("limit",()=>expect(limit).toBe(10));';
-const limitScript = (
-  ordinary: boolean,
-  correct: boolean,
-  variant = "",
-): Script => {
-  const implementation = (limit: number) => ({
-    ...IMPLEMENTED,
-    files: {
-      "value.ts": "export const limit = " + limit + ";",
-      ...((variant === "noisy" || variant === "lost") && {
-        "noisy.test.ts":
-          sampleTest("always") +
-          'console.log("x".repeat(300000));' +
-          (variant === "lost"
-            ? 'if (!require("node:fs").existsSync(".git/implementation.patch")) test("lost",()=>{});'
-            : ""),
-      }),
-      ...(variant === "npm" && { "package-lock.json": "{}" }),
-    },
-  });
-  const script = handoff([
-    {
-      ...disposition,
-      clause: "limit is ten",
-      expected: "10",
-      checks: [
-        {
-          owner: "mapping",
-          requires: "new export",
-          observation: "limit is ten",
-        },
-      ],
-    },
-  ]);
-  script.verify![0].files = {
-    "limit.test.ts": ordinary
-      ? limitProbe.replace("../value", "./value")
-      : sampleTest("loads") +
-        (variant === "skip"
-          ? 'test.skip("later",()=>{});'
-          : variant === "timestamp"
-            ? "console.log(Date.now());"
-            : ""),
-  };
-  return {
-    ...script,
-    implement: [implementation(correct ? 10 : 9)],
-    continue: [implementation(10)],
-  };
-};
-const limitSource = (correct: boolean) =>
-  correct ? limitProbe.replace("toBe(10)", "toBe(9)") : limitProbe;
 const limitRun = (ordinary: boolean, correct: boolean) => {
   const run = launch(limitScript(ordinary, correct));
   supplyMeasurement(run.f, limitSource(correct));
   return run;
 };
-const judgedLimit = (variant: string) => {
-  let judgment: object | undefined;
-  const run = judged(
-    limitScript(false, true, variant),
-    false,
-    undefined,
-    undefined,
-    measuringWith(limitSource(true), () => judgment),
-  );
-  if (variant === "npm")
-    writeCommand(
-      join(run.f.bin, "npm"),
-      '#!/bin/sh\nif [ "$1" = test ]; then shift 2; echo "$PWD"; exec bun test "$@"; fi\n',
-    );
-  const judge = (answer: object) => {
-    judgment = answer;
-    return run.resume();
-  };
-  const failures = () =>
-    run.mappings.flatMap(({ failure }) => (failure ? [failure] : []));
-  return { ...run, judge, failures };
-};
-
-for (const variant of ["noisy", "lost"]) {
-  test(
-    "bounded integration stop with full original logs: " + variant,
-    async () => {
-      const { start, failures } = judgedLimit(variant);
-      const result = await start();
-      const { detail } = assertStopped(result, "verification-technical");
-      const archive = join(String(detail).split(": ")[0], ".git");
-      assert.ok(result.stdout.length < 20000, String(result.stdout.length));
-      const summary = JSON.parse(
-        String(detail).slice(String(detail).indexOf("{")),
-      );
-      assert.equal(summary.references.joined.file, join(archive, "runs.json"));
-      const files = JSON.parse(
-        readFileSync(summary.references.joined.file, "utf8"),
-      );
-      assert.ok(
-        files
-          .find((file: { path: string }) => file.path === "noisy.test.ts")
-          .output.includes("x".repeat(300000)),
-      );
-      const record = JSON.parse(readFileSync(summary.record, "utf8"));
-      if (variant === "lost") {
-        assert.match(
-          String(detail),
-          /Missing, duplicate or unexecuted original cases/,
-        );
-        assert.match(summary.issue, /implementation.*noisy.test.ts.*lost/);
-        assert.equal(record.issue, summary.issue);
-        const branch = JSON.parse(
-          readFileSync(summary.references.implementation.file, "utf8"),
-        );
-        assert.ok(
-          branch.some((file: { output: string }) =>
-            file.output.includes("x".repeat(300000)),
-          ),
-        );
-      } else {
-        assert.match(JSON.stringify(failures()), /toBe/);
-        assert.equal(summary.outcome, "unexecuted");
-        assert.equal(summary.record, join(archive, "integration.json"));
-        assert.equal(record.measurements[0].failed, true);
-        assert.equal(summary.ticket, record.measurements[0].ticket);
-      }
-    },
-  );
-}
 
 for (const ordinary of [true, false]) {
   test(
@@ -1405,48 +1168,6 @@ for (const ordinary of [true, false]) {
         "self",
         "verify",
       ]);
-    },
-  );
-}
-
-const probeJudgment = (mode: string) => ({
-  ...(mode === "stale" && { ticket: "previous version" }),
-  verdict: "probe",
-  evidence: mode === "unsupported" ? "" : "expected nine instead of ten",
-  source:
-    mode === "wrong" ? limitProbe.replace("toBe(10)", "toBe(8)") : limitProbe,
-});
-
-for (const mode of [
-  "correct",
-  "wrong",
-  "unsupported",
-  "stale",
-  "skip",
-  "npm",
-  "timestamp",
-  "tamper",
-]) {
-  test(
-    "probe-only failure requires one evidenced judgment and a measured replacement: " +
-      mode,
-    async () => {
-      const { start, resume, judge, failures, mappings, roles } =
-        judgedLimit(mode);
-      assertStopped(await start(), "verification-technical");
-      assert.match(JSON.stringify(failures()), /toBe/);
-      if (mode === "tamper")
-        writeFileSync(mappings.at(0)!.references.joined.file, "[]");
-      const resumed = await judge(probeJudgment(mode));
-      if (["correct", "skip", "npm", "timestamp"].includes(mode))
-        assertSucceeded(resumed);
-      else assertStopped(resumed, "verification-technical");
-      if (mode === "tamper") return;
-      if (resumed.status)
-        assertStopped(await resume(), "verification-technical");
-      assert.deepEqual(roles(), ["verify", "compare"]);
-      assert.deepEqual(failures(), [failures()[0], failures()[0]]);
-      assert.equal(mappings.length, failures().length + 1);
     },
   );
 }
@@ -1579,144 +1300,6 @@ for (const defect of ["implementation", "probe"]) {
         "self",
         "verify",
       ]);
-    },
-  );
-}
-
-for (const mode of [
-  "omitted",
-  "unmapped",
-  "empty evidence",
-  "partial",
-  "remaining",
-  "resolved",
-]) {
-  test(
-    "recheck accounts for open technical findings after initial assessments: " +
-      mode,
-    async () => {
-      const item = { ...concern, kind: "technical" };
-      const { checks: _, ...resolved } = disposition;
-      const findings =
-        mode === "partial"
-          ? [item, { ...item, remaining: "inspect the archive" }]
-          : [item];
-      const script = handoff([]);
-      script.verify![0].reply = response("v", {
-        expected: "retain",
-        findings: [concern, item],
-      });
-      script.verify![1] = { reply: accepted("v2") };
-      script.compare = [
-        {
-          reply: response("c", {
-            reason: "archive pending",
-            findings,
-            assessments: [
-              resolved,
-              {
-                ...resolved,
-                id: 1,
-                resolution: undefined,
-                findings: findings.map((_, index) => index),
-              },
-            ],
-          }),
-        },
-        {
-          reply: response("c2", {
-            reason: "ok",
-            findings: mode === "remaining" || mode === "unmapped" ? [item] : [],
-            assessments:
-              mode === "omitted" || mode === "unmapped"
-                ? undefined
-                : mode === "remaining"
-                  ? [{ ...resolved, resolution: undefined, findings: [0] }]
-                  : [
-                      {
-                        ...resolved,
-                        evidence:
-                          mode === "empty evidence"
-                            ? ""
-                            : "the existing archive test checks the saved reason",
-                      },
-                    ],
-          }),
-        },
-      ];
-      const { start, worktree, prompts } = judged(script);
-      const result = await start();
-      if (mode === "resolved") assertSucceeded(result);
-      else {
-        assert.notEqual(result.status, 0);
-        const stored = launchRecord(worktree).verification as {
-          history: { phase: string };
-        };
-        if (mode === "remaining")
-          assert.equal(stored.history.phase, "rechecked");
-        else assert.match(String(result.stdout), /Account for every concern/);
-      }
-      assert.deepEqual(
-        JSON.parse(prompts("compare")[1]!.split("\n").at(-1)!).concerns,
-        findings,
-      );
-    },
-  );
-}
-
-for (const mode of ["omitted", "explicit", "unmapped", "partial", "resolved"]) {
-  test(
-    "recheck retains findings added without draft assessments: " + mode,
-    async () => {
-      const first = { ...concern, kind: "technical" };
-      const other = {
-        ...first,
-        clause: "check deletion",
-        remaining: "verify deletion",
-      };
-      const both = mode === "partial" || mode === "resolved";
-      const script = handoff([]);
-      script.verify![0].reply = response("v", {
-        expected: "retain",
-        findings: both ? [first] : [],
-      });
-      script.verify![1] = { reply: accepted("v2") };
-      const { checks: _, ...resolved } = disposition;
-      script.compare = [
-        {
-          reply: response("c", {
-            reason: "pending",
-            assessments: mode === "explicit" ? [] : undefined,
-            findings: mode === "partial" ? [first, other] : [other],
-          }),
-        },
-        {
-          reply: response("c2", {
-            reason: "ok",
-            findings: mode === "unmapped" ? [first] : [],
-            assessments:
-              mode === "resolved"
-                ? [
-                    resolved,
-                    { ...resolved, id: 1, evidence: "deletion is asserted" },
-                  ]
-                : both
-                  ? [resolved]
-                  : undefined,
-          }),
-        },
-      ];
-      const { start, prompts } = judged(script);
-      const result = await start();
-      if (mode === "resolved") assertSucceeded(result);
-      else {
-        assert.notEqual(result.status, 0);
-        assert.match(String(result.stdout), /Account for every concern/);
-      }
-      assert.deepEqual(
-        JSON.parse(prompts("compare")[1]!.split("\n").at(-1)!).concerns,
-        both ? [first, other] : [other],
-      );
     },
   );
 }

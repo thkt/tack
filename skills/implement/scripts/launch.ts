@@ -648,11 +648,21 @@ const localReport = (
       side,
       round,
       duration_ms,
+      role,
+      prompt_bytes,
+      input_tokens,
+      cached_input_tokens,
       output_tokens,
       cost_usd,
     } of summary.usage_history) {
+      const usage = [
+        typeof prompt_bytes === "number" && `プロンプト ${prompt_bytes} B`,
+        typeof input_tokens === "number" && `入力 ${input_tokens} トークン`,
+        typeof cached_input_tokens === "number" &&
+          `キャッシュ ${cached_input_tokens} トークン`,
+      ].filter(Boolean);
       lines.push(
-        `${action} ${side ?? ""}第${round}巡 ${duration_ms} ms、${output_tokens === null ? "出力未取得（集計対象外）" : output_tokens + " 出力トークン"}${cost_usd === null ? "" : "、" + cost_usd + " USD"}`,
+        `${action} ${side ?? (role !== action ? role : "") ?? ""}第${round}巡 ${duration_ms} ms、${usage.length ? usage.join("、") + "、" : ""}${output_tokens === null ? "出力未取得（集計対象外）" : output_tokens + " 出力トークン"}${cost_usd === null ? "" : "、" + cost_usd + " USD"}`,
       );
     }
     lines.push(`初回レビュー以降の出力（取得分） ${total ?? "未確認"}`);

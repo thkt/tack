@@ -165,14 +165,27 @@ export function retrySnapshot(
     const files: unknown[] = [];
     const directory = join(root, ".rein-records");
     const records: Records = {};
+    let ignoredRecords = new Set<string>();
     const buildInfo = join(root, "tsconfig.bun-check.tsbuildinfo");
     let output: [number, string] | undefined;
     const scan = (path: string) => {
       const stat = lstatSync(path);
       if (stat.isDirectory()) {
-        if (path === directory) records.directory = { mode: stat.mode };
-        else files.push([path, stat.mode]);
-        for (const entry of readdirSync(path).sort())
+        const entries = readdirSync(path).sort();
+        if (path === directory) {
+          records.directory = { mode: stat.mode };
+          const candidates = entries.map((entry) => join(path, entry));
+          if (candidates.length) {
+            const ignored = git(
+              ["check-ignore", "-z", "--stdin"],
+              root,
+              process.env,
+              candidates.join("\0") + "\0",
+            );
+            ignoredRecords = new Set(ignored?.split("\0"));
+          }
+        } else files.push([path, stat.mode]);
+        for (const entry of entries)
           if (entry !== ".git") scan(join(path, entry));
       } else if (
         stat.isSymbolicLink() &&
@@ -190,10 +203,9 @@ export function retrySnapshot(
         )
           output = [stat.mode, sha256(data)];
         else if (
-          dirname(path) === directory &&
+          ignoredRecords.has(path) &&
           stat.nlink === 1 &&
-          !(stat.mode & 0o111) &&
-          git(["check-ignore", "-q", "--", path], root) !== null
+          !(stat.mode & 0o111)
         ) {
           const name = basename(path);
           const writer =
@@ -274,4 +286,40 @@ export function retrySnapshot(
   } catch {
     return null;
   }
+}
+
+export function retryEligible(
+  stored: Record<string, unknown>,
+  timeout: Record<string, unknown>,
+  sameAgreement: boolean,
+) {
+  return (
+    sameAgreement &&
+    !!timeout.timed_out &&
+    !timeout.changed &&
+    timeout.exit_code === null &&
+    nonEmpty(timeout.retry_digest) &&
+    ![
+      "pending_implementation",
+      "pending_turn",
+      "pending_reread",
+      "test_conflict",
+      "trial",
+    ].some((key) => stored[key])
+  );
+}
+
+type Snapshot = ReturnType<typeof retrySnapshot>;
+export function stableSnapshot(
+  before: Snapshot,
+  after: Snapshot,
+  check: Parameters<typeof stableRecords>[2],
+) {
+  return (
+    !!before &&
+    !!after &&
+    after.inputs === before.inputs &&
+    (!before.hasOutput || after.hasOutput) &&
+    stableRecords(before.records, after.records, check)
+  );
 }

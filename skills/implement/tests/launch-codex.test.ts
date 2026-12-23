@@ -1019,3 +1019,31 @@ test("retrying an invalid review with the same cumulative usage counts the sessi
     [42, 0],
   );
 });
+
+test("a blocked implementation accounts for the completed turn in progress and inspection", () => {
+  const f = prepared();
+  fakeCodex(f, {
+    implement: [
+      {
+        thread: "stopped",
+        message: {
+          outside: "preflight:cache",
+          cannot_reach: "none",
+          better_approach: "none",
+        },
+      },
+    ],
+  });
+  const worktree = worktreeOf(f);
+  const result = run(f, { action: "run", worktree, provider: "codex" });
+  const out = assertStopped(result, "check-environment");
+  const [call] = codexCalls(f);
+  assert.deepEqual(out.usage, call.own);
+  assert.deepEqual(JSON.parse(result.stderr).total_usage, call.own);
+  const [row] = outputOf(run(f, { action: "inspect", worktree }))
+    .usage_history as Record<string, unknown>[];
+  assert.equal(row.input_tokens, call.own.input_tokens);
+  assert.equal(row.cached_input_tokens, call.own.cached_input_tokens);
+  assert.equal(row.role, "implement");
+  assert.ok(Number(row.prompt_bytes) > 0);
+});

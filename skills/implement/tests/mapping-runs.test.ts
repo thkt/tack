@@ -213,3 +213,55 @@ for (const corrupt of [false, true]) {
     },
   );
 }
+
+test("quiet identical passes share one prompt entry and keep independent evidence for each run", () => {
+  const { start, f } = setup({}, false, undefined, {
+    "same.test.ts":
+      'import {test,expect} from "bun:test"; test("same",()=>expect(1).toBe(1));',
+  });
+  assertSucceeded(start());
+  const { runs, references } = JSON.parse(
+    readFileSync(join(f.logs, "mapping-input"), "utf8"),
+  );
+  const index = runs.independent.findIndex(
+    (row: unknown) => Array.isArray(row) && row[0] === "same.test.ts",
+  );
+  assert.deepEqual(runs.independent[index], ["same.test.ts", 1]);
+  for (const side of ["independent", "implementation", "joined"]) {
+    const files = JSON.parse(readFileSync(references[side].file, "utf8"));
+    const i = files.findIndex(
+      (file: { path: string }) => file.path === "same.test.ts",
+    );
+    assert.equal(files[i].cases[0].name, "same");
+    if (side !== "independent") assert.equal(runs[side][i], index);
+  }
+  assert.ok(
+    runs.joined.some(
+      (file: { path: string }) => file.path === "result.test.ts",
+    ),
+  );
+});
+
+test("GitHub Actions groups are quiet only for the matching file and preserve diagnostics", () => {
+  const path = "nested/same.test.ts";
+  const summary = (output: string) => {
+    const file = {
+      path,
+      code: 0,
+      cases: [{ name: "same", failed: false, skipped: false }],
+      output,
+    };
+    return mappingRuns([file], [file], [file], []).joined[0].output;
+  };
+  const header = "::group::" + path + ":";
+  const end = "::endgroup::";
+  assert.equal(summary([header, "(pass) same [0.03ms]", end].join("\n")), "");
+  assert.equal(
+    summary([header, "::warning::keep", end].join("\n")),
+    "::warning::keep",
+  );
+  assert.equal(summary(header), header);
+  assert.equal(summary(end), end);
+  const other = "::group::other.test.ts:\n" + end;
+  assert.equal(summary(other), other);
+});

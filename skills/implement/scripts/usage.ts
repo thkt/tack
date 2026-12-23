@@ -1,7 +1,11 @@
 /// <reference types="node" />
+import { AsyncLocalStorage } from "node:async_hooks";
+import { addUsage, countOf, NO_USAGE, type Usage } from "./codex-child.ts";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Provider, type Side, parseObject } from "./launch-state.ts";
+
+export const stepUsage = new AsyncLocalStorage<Charges>();
 
 const LIMIT = 150_000;
 const fileOf = (root: string) => join(root, "usage.jsonl");
@@ -17,6 +21,8 @@ export interface Phase {
     | "reread";
   round: number;
   side?: Side;
+  role?: string;
+  prompt_bytes?: number;
 }
 
 const measured = (value: unknown) =>
@@ -79,6 +85,10 @@ function accumulate(
         action,
         round,
         side,
+        role: row.role,
+        prompt_bytes: row.prompt_bytes,
+        input_tokens: row.input_tokens,
+        cached_input_tokens: row.cached_input_tokens,
         duration_ms,
         cost_usd,
         output_tokens,
@@ -118,16 +128,27 @@ export const recordUsage = (
   data: {
     session_id: unknown;
     baseline?: number;
+    tokens?: Usage;
+    input_tokens?: unknown;
+    cached_input_tokens?: unknown;
     duration_ms: number;
     output_tokens: unknown;
     cost_usd: unknown;
   },
 ) => {
-  const { output_tokens, cost_usd } = data;
+  const { output_tokens, cost_usd, tokens, ...rest } = data;
+  const step = stepUsage.getStore();
+  if (step && tokens) step.usage = addUsage(step.usage ?? NO_USAGE, tokens);
+  if (step && provider === "claude" && measured(cost_usd) !== null)
+    step.cost_usd = (step.cost_usd ?? 0) + Number(cost_usd);
   const row = {
     ...phase,
     provider,
-    ...data,
+    ...rest,
+    input_tokens: measured(tokens?.input_tokens ?? data.input_tokens),
+    cached_input_tokens: measured(
+      tokens?.cached_input_tokens ?? data.cached_input_tokens,
+    ),
     output_tokens: measured(output_tokens),
     cost_usd: measured(cost_usd),
   };
@@ -137,3 +158,24 @@ export const recordUsage = (
     warn(error);
   }
 };
+
+export type Charges = { usage?: Usage; cost_usd?: number };
+export function chargesFor(
+  action: string,
+  parallel: boolean,
+  reported: Record<string, unknown>,
+  measured: Charges,
+) {
+  if (action === "review") return reported;
+  if (action === "implement" && parallel) {
+    const { usage: _, cost_usd: __, ...fields } = reported;
+    return { ...fields, ...measured };
+  }
+  return { ...reported, ...measured };
+}
+
+export function totalsAfter(progress: Charges, step: Record<string, unknown>) {
+  return progress.usage
+    ? { total_usage: addUsage(progress.usage, step.usage) }
+    : { total_cost_usd: (progress.cost_usd ?? 0) + countOf(step.cost_usd) };
+}

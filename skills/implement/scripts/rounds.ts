@@ -1,5 +1,5 @@
 import { appendFileSync } from "node:fs";
-import { addUsage, countOf } from "./codex-child.ts";
+
 import {
   type ChildCall,
   type Result,
@@ -11,7 +11,14 @@ import {
   providerOf,
   stopped,
 } from "./launch-state.ts";
-import { reviewTotalReader, warningOf } from "./usage.ts";
+import {
+  type Charges,
+  chargesFor,
+  totalsAfter,
+  stepUsage,
+  reviewTotalReader,
+  warningOf,
+} from "./usage.ts";
 import { recordProblem } from "./review-history.ts";
 import {
   type Next,
@@ -62,7 +69,9 @@ export const runRounds = async (
   let prepared = preparedAt(worktree);
   if (
     prepared &&
-    Object.keys(call.restrictions ?? {}).length &&
+    Object.entries(call.restrictions ?? {}).some(
+      ([name, value]) => prepared?.stored[name] !== value,
+    ) &&
     !recordProblem(worktree, prepared.stored)
   ) {
     writeLaunch(prepared.launchPath, {
@@ -74,12 +83,12 @@ export const runRounds = async (
   const stored = prepared?.stored ?? {};
   const provider = providerOf(call, stored);
   if (typeof provider !== "string")
-    return stopped("run", provider, runFields(call, stored));
+    return stopped("run", provider, runFields(call, prepared));
   const childCall: ChildCall = { worktree, model, effort, provider };
   const progress = runProgress(provider);
   const reviewTotal = reviewTotalReader();
   const finish = (problem?: Problem): Result => {
-    const fields = runFields(call, prepared?.stored ?? {}, progress);
+    const fields = runFields(call, prepared, progress);
     if (problem) return stopped("run", problem, fields);
     return { action: "run", ok: true, ...fields };
   };
@@ -93,7 +102,27 @@ export const runRounds = async (
     if (next.kind === "done") return finish();
     if (next.kind === "stop") return finish(next);
     const { run, advanceOn } = stepsByAction[next.action];
-    const result = await run(childCall);
+    const measured: Charges = {};
+    const interrupted = (code: number) => {
+      if (
+        code !== 143 ||
+        !progressPath ||
+        (!measured.usage && measured.cost_usd === undefined)
+      )
+        return;
+      const total = totalsAfter(progress, measured);
+      try {
+        appendFileSync(
+          progressPath,
+          JSON.stringify({ action: next.action, interrupted: true, ...total }) +
+            "\n",
+        );
+      } catch {}
+    };
+    process.once("exit", interrupted);
+    const result = await stepUsage
+      .run(measured, async () => run(childCall))
+      .finally(() => process.off("exit", interrupted));
     prepared = preparedAt(worktree);
     const failure = () =>
       finish({
@@ -108,13 +137,16 @@ export const runRounds = async (
     )
       return failure();
 
-    const step = stepOf(provider, next.action, result);
+    const step = chargesFor(
+      next.action,
+      prepared?.stored.verification !== undefined,
+      stepOf(provider, next.action, result),
+      measured,
+    );
     progress.steps.push(step);
-    progress.cost_usd += countOf(step.cost_usd);
-    if (progress.usage) progress.usage = addUsage(progress.usage, step.usage);
-    const total = progress.usage
-      ? { total_usage: progress.usage }
-      : { total_cost_usd: progress.cost_usd };
+    const total = totalsAfter(progress, step);
+    if (total.total_usage) progress.usage = total.total_usage;
+    else progress.cost_usd = total.total_cost_usd;
     const warning = prepared && warningOf(reviewTotal(prepared.gate.dir));
     const line = `${JSON.stringify({ ...step, ...total, ...(warning && { warning }) })}\n`;
     process.stderr.write(line);

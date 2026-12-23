@@ -1,3 +1,6 @@
+import { canStart } from "../skills/implement/scripts/test-pool.ts";
+import { chargesFor, totalsAfter } from "../skills/implement/scripts/usage.ts";
+import { dispatch, charge } from "./tla/rules.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readdirSync } from "node:fs";
@@ -170,3 +173,26 @@ for (let mask = 0; mask < 256; mask++) {
   }
 }
 console.log("nextOf agrees with the TLA-ts resume model (256 cases)");
+
+for (let next = 0; next <= 3; next++)
+  for (let active = 0; active <= 2; active++)
+    for (const stopped of [false, true])
+      assert.equal(
+        canStart(stopped, next, 3, active, 2),
+        dispatch(stopped, next, active),
+      );
+for (const reused of [false, true])
+  for (let calls = 0; calls <= 2; calls++) {
+    const reported = calls + Number(reused);
+    const measured = { cost_usd: calls };
+    const step = chargesFor(
+      "implement",
+      reused,
+      { cost_usd: reported },
+      measured,
+    );
+    assert.equal(
+      totalsAfter({}, step).total_cost_usd,
+      charge(reused, reported, calls),
+    );
+  }

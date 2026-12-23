@@ -470,8 +470,8 @@ const workerCopy = (checkout: Checkout, patch?: string) => {
   return tree ? { dir, tree } : failed(dir, "Cannot inspect tests.");
 };
 
-export const treeAtBase = (dir: string, base: string) => {
-  const tree = treeHash(dir);
+export const treeAtBase = (dir: string, base: string, inventory?: string[]) => {
+  const tree = treeHash(dir, inventory);
   return tree && git(["rev-parse", "HEAD"], dir) === base ? tree : null;
 };
 
@@ -578,7 +578,11 @@ const responseOf = (
     Object.keys(result).length === 1 &&
     nonEmpty(reply.session_id)
   )
-    return { reason: "check-environment", detail: role + ": " + condition };
+    return {
+      reason: "check-environment",
+      condition,
+      detail: role + ": " + condition,
+    };
   const reason = missingReply(
     nonEmpty(reply.result),
     nonEmpty(reply.session_id),

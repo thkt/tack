@@ -5,7 +5,7 @@ import {
   recordProblem,
   repairAnswering,
 } from "./review-history.ts";
-import { retrySnapshot, stableRecords } from "./retry.ts";
+import { retrySnapshot, stableSnapshot, retryEligible } from "./retry.ts";
 import { stageTimingOf } from "./stage-timing.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { correctionPrompt, prepareEvaluation } from "./evaluation.ts";
@@ -123,7 +123,7 @@ import {
   touchesTargets,
   type Trial,
 } from "./improvements.ts";
-import { conditionOf, preflight } from "./preflight.ts";
+import { available, conditionOf, preflight } from "./preflight.ts";
 import {
   reportSchema,
   legacyReportOf,
@@ -330,7 +330,11 @@ const settleTurn = async (
   }
   if (!tree) return { tree, checks: {}, problem: changed() };
   const before =
-    retry ?? (stored.integration ? retrySnapshot(prepared, tree) : null);
+    retry ??
+    (stored.integration &&
+    (stored.trial || !passedCheckFor(lastOf(stored, "checks"), tree))
+      ? retrySnapshot(prepared, tree)
+      : null);
   const check = await checkTurn(
     worktree,
     gate.root,
@@ -343,12 +347,9 @@ const settleTurn = async (
     before && (retry || check?.timed_out)
       ? retrySnapshot(prepared, tree)
       : null;
-  const stable =
-    afterCheck &&
-    afterCheck.inputs === before?.inputs &&
-    (!before.hasOutput || afterCheck.hasOutput) &&
-    stableRecords(before.records, afterCheck.records, check);
-  if (check?.timed_out && stable) check.retry_digest = afterCheck.digest;
+  const stable = stableSnapshot(before, afterCheck, check);
+  if (check?.timed_out && stable && afterCheck)
+    check.retry_digest = afterCheck.digest;
   if (check?.outcome === "failed") check.action = action;
   const checks =
     check === null ? {} : { checks: [...listOf(stored, "checks"), check] };
@@ -583,9 +584,14 @@ const runChild = async (
   const once = { claude: runClaudeOnce, codex: runCodexOnce, agy: runAgyOnce }[
     provider
   ];
+  const usagePhase = {
+    ...phase,
+    role: run.role ?? phase.side ?? phase.action,
+    prompt_bytes: Buffer.byteLength(run.prompt),
+  };
   const outcome = await once({
     ...run,
-    role: run.role ?? phase.side ?? phase.action,
+    role: usagePhase.role,
     side: phase.side,
   });
   holding?.ended();
@@ -593,12 +599,14 @@ const runChild = async (
   if (!countsTokens(provider)) {
     const reply = claudeReplyOf(outcome, run.everyTurn);
     const data = typeof reply === "string" ? {} : reply;
-    recordUsage(root, phase, provider, {
+    recordUsage(root, usagePhase, provider, {
       session_id: data.session_id,
       duration_ms:
         typeof data.duration_ms === "number"
           ? data.duration_ms
           : outcome.durationMs,
+      input_tokens: objectOf(data.usage)?.input_tokens,
+      cached_input_tokens: objectOf(data.usage)?.cache_read_input_tokens,
       output_tokens: objectOf(data.usage)?.output_tokens,
       cost_usd: data.total_cost_usd,
     });
@@ -616,9 +624,13 @@ const runChild = async (
     provider === "agy"
       ? objectOf(events.findLast((e) => e.event === "result")?.result)
       : events.findLast((e) => e.type === "turn.completed");
-  recordUsage(root, phase, provider, {
+  recordUsage(root, usagePhase, provider, {
     session_id: session,
     baseline: baseline.output_tokens,
+    tokens:
+      typeof parsed === "string"
+        ? undefined
+        : usageSince(parsed.usage, baseline),
     duration_ms: outcome.durationMs,
     output_tokens: objectOf(event?.usage)?.output_tokens,
     cost_usd: event?.total_cost_usd,
@@ -666,10 +678,14 @@ const resumeImplementing = (
   );
 
 const verificationTurn =
-  (prepared: Prepared, call: ChildCall): Ask =>
+  (
+    prepared: Prepared,
+    call: ChildCall,
+    prior?: Record<string, unknown> | null,
+  ): Ask =>
   async (cwd, prompt, role) => {
     if (role !== "resolve" && role !== "mapping")
-      prompt = preflight(false) + prompt;
+      prompt = preflight(role, prior) + prompt;
     const outcome = await runChild(
       call.provider,
       { ...implementingRun(call), cwd, prompt, role },
@@ -813,6 +829,15 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       reason: "verification-failed",
       detail: "Confirm the agreement against the new base before starting.",
     });
+  if (parallel) {
+    const runner = runnerOf(worktree, launch.base);
+    if (runner && !available("executable", runner.file))
+      return stop({
+        reason: "check-environment",
+        detail: "launcher: executable " + runner.file,
+        next: resumeWith(worktree, "実行環境の PATH を直して再開する。"),
+      });
+  }
   if (parallel && fresh) {
     if (!currentHandoff(prepared))
       return stop({
@@ -854,6 +879,8 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     };
     writeLaunch(launchPath, stored);
   }
+  const prior =
+    !fresh && parallel ? lastOf(stored, "parallel_runs") : undefined;
   const earlierWork = objectOf(stored.implement);
   const directory = parallel
     ? !fresh && nonEmpty(earlierWork?.dir)
@@ -959,7 +986,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const prompt =
       promptFor(launch.issue, launch.repository, issueText) +
       "\n" +
-      preflight(true) +
+      preflight("implement") +
       (parallel
         ? "\nIndependent verification runs concurrently. Run the agreed implementation checks here before submitting. Prefer new test files and explain edits to existing tests."
         : "");
@@ -983,7 +1010,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       resumePrompt(launch.issue, launch.repository, issueText, launch.base) +
       reservedTests(stored) +
       "\n" +
-      preflight(true);
+      preflight("implement", objectOf(prior?.implementation));
     const baseline = baselineOf(stored, earlier.session_id);
     const outcome = await resumeImplementing(
       worker,
@@ -1058,6 +1085,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       blocked = {
         reason: "check-environment",
         detail: "implementation: " + condition,
+        condition,
         next: resumeWith(
           worktree,
           "実装担当のシェルで不足条件を直し、resume で検査の前提を再確認する。",
@@ -1090,7 +1118,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     }
     return { ...child, reply };
   };
-  const ask = verificationTurn(prepared, call);
+  const ask = verificationTurn(prepared, call, objectOf(prior?.verification));
   let partial: string | null = null;
   const [child, verification] = await Promise.all([
     complete().then((result) => {
@@ -1101,6 +1129,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
           workerMs,
           result,
           partial,
+          blocked?.condition,
         );
       } else
         attempt?.implemented(
@@ -2880,18 +2909,14 @@ export const continueWork = async (
       });
     if (
       !problem &&
-      !timeout.changed &&
-      timeout.exit_code === null &&
-      nonEmpty(timeout.retry_digest) &&
-      !stored.pending_implementation &&
-      !stored.pending_turn &&
-      !stored.pending_reread &&
-      !stored.test_conflict &&
-      !stored.trial &&
-      readDigestOf(stored) === launch.issue_digest
+      retryEligible(
+        stored,
+        timeout,
+        readDigestOf(stored) === launch.issue_digest,
+      )
     ) {
       const snapshot = retrySnapshot(prepared, tree);
-      if (snapshot?.digest === timeout.retry_digest) {
+      if (snapshot && snapshot.digest === timeout.retry_digest) {
         const result = await settleTurn(
           worktree,
           prepared,
@@ -3727,11 +3752,10 @@ export const runProgress = (provider: Provider) => ({
 
 export const runFields = (
   call: WorktreeCall,
-  stored = preparedAt(call.worktree)?.stored ?? {},
-  progress = runProgress(
-    recordedProviderOf(stored) ?? chosenProviderOf(call.provider),
-  ),
+  prepared = preparedAt(call.worktree),
+  progress?: ReturnType<typeof runProgress>,
 ): Record<string, unknown> => {
+  const stored = prepared?.stored ?? {};
   const current = currentReviewOf(stored);
   return {
     verdict: current?.verdict ?? null,
@@ -3739,8 +3763,11 @@ export const runFields = (
     ...decisionFields(call.worktree, stored),
     report: reportFieldOf(lastReplyOf(stored)),
     rounds: listOf(stored, "reviews").length,
-    ...progress,
+    ...(progress ??
+      runProgress(
+        recordedProviderOf(stored) ?? chosenProviderOf(call.provider),
+      )),
     ...parallelFields(stored),
-    launch_file: launchFileOf(call.worktree),
+    launch_file: prepared?.launchPath ?? launchFileOf(call.worktree),
   };
 };

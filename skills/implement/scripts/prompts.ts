@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { resolve } from "node:path";
 import { designCriteria } from "../../_lib/design.ts";
 import { PASSED_CHECK } from "./check.ts";
 import {
@@ -44,6 +45,8 @@ const criteria = Object.values(designCriteria);
 
 const IMPLEMENTATION_RULES = `Focus implementation tests on branches and state transitions. Preserve independent acceptance and regression tests. Apply only the principles relevant to the Issue's requirements and this change. Keep the work within the agreed scope.
 ${criteria.map(({ principle }) => `- ${principle}`).join("\n")}
+
+When this change affects decisions, boundaries, transitions, permissions or invariants, read and apply ${resolve(import.meta.dirname, "../../prove/SKILL.md")} to the current change before reporting. Use ${resolve(import.meta.dirname, "../../..")} as Home Repo. Keep proof edits in this worktree within the agreed scope. Report counterexamples and gaps in outside.
 
 ${LEAVE_COMMIT} Do not push or open a pull request. Do not edit files outside this worktree.`;
 

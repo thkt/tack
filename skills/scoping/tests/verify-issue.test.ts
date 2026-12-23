@@ -123,6 +123,23 @@ test("verification flags require explicit bullets in the verification section", 
   assert.equal(local.check_required, true);
 });
 
+test("verification ignores hidden templates and accepts Markdown list markers", () => {
+  const hidden = requirementsOf(
+    "## 検証\n備考 <!-- example\n- 撮影必須\n- ローカル検査必須\n-->",
+  );
+  assert.equal(hidden.capture_required, undefined);
+  assert.equal(hidden.check_required, undefined);
+  const visible = requirementsOf(
+    "<!--\n## 検証\n-->\n- 撮影必須\n## 検証\n* ローカル検査必須",
+  );
+  assert.equal(visible.capture_required, undefined);
+  assert.equal(visible.check_required, true);
+  assert.equal(
+    requirementsOf("例 `<!--`\n## 検証\n  + 撮影必須").capture_required,
+    true,
+  );
+});
+
 test("draft shows the requirements implement can cite without blocking a planning-only draft", () => {
   const draft = requirementsOf;
   const lines = (body: string) => draft(body).citable_lines;

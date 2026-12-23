@@ -23,6 +23,11 @@ import {
   assertStopped,
   fakeGh,
   fakeRounds,
+  holdersOf,
+  planCapture,
+  fakeCapture,
+  PNG,
+  WRITE_PNG,
   fixture,
   refusing,
   launchRecord,
@@ -490,6 +495,42 @@ test("publication inspection only reports, and recovery records the existing dra
   assert.equal(records[0].url, PR_URL);
   assert.equal(records[0].commit, headOf(f));
   assert.equal(originBranchOf(f), remote);
+});
+
+test("reagreement reads once under lock and reuses capture setup only for the same Issue", () => {
+  const f = fresh();
+  const issue = {
+    ...ISSUE_REPLY,
+    body: ISSUE_REPLY.body + "\n## 検証\n- 撮影必須",
+  };
+  fakeGh(f, issue);
+  const first = resume(f, start(f, "--no-publish"));
+  assert.ok(first.capture_script);
+  const again = start(f);
+  const gh = join(f.bin, "gh");
+  writeFileSync(
+    gh,
+    `#!/bin/sh
+if [ "$1 $2" = "issue view" ]; then
+  test -f "${holdersOf(f)}/$PPID.json" || exit 2
+  echo read >> "$LOGS/reads"
+fi
+` + readFileSync(gh, "utf8"),
+  );
+  assert.equal(resume(f, again).capture_script, first.capture_script);
+  assert.deepEqual(logLines(f, "reads"), ["read"]);
+  planCapture(f);
+  fakeGh(f, { ...issue, body: issue.body + "\n幅は360px" });
+  assert.equal(resume(f, start(f)).capture_script, first.capture_script);
+  planCapture(f, "export default () => '360px'");
+  writeFileSync(join(f.logs, "shot.png"), PNG);
+  fakeCapture(f, WRITE_PNG);
+  clean(f);
+  const result = resume(f, start(f));
+  assert.equal(result.capture_script, undefined);
+  assert.ok((result.summary as Record<string, unknown>).last_capture);
+  assert.deepEqual(logLines(f, "capture-calls"), ["call"]);
+  assert.equal(launchRecord(worktreeOf(f)).no_publish, true);
 });
 
 test("resume saves stricter limits before waiting for the capture script", () => {

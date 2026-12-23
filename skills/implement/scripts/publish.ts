@@ -171,13 +171,15 @@ export const agree = (
   { worktree, restrictions }: WorktreeCall,
   expected?: string,
   verification?: unknown,
+  confirmed?: Exclude<ReturnType<typeof openIssueOf>, Problem>,
 ): Result => {
   const stop = stopped.bind(null, "agree");
 
   const prepared = preparedAt(worktree);
   if (prepared === null) return stop(notPrepared(worktree));
   const { launchPath, stored, launch } = prepared;
-  const opened = openIssueOf(launch.issue, launch.repository, worktree);
+  const opened =
+    confirmed ?? openIssueOf(launch.issue, launch.repository, worktree);
   if ("reason" in opened) return stop(opened);
   const { found } = opened;
   const digest = digestOf(found);

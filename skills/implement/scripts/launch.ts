@@ -5,6 +5,7 @@ import { stageTimingOf, timeWorkflow } from "./stage-timing.ts";
 import { warningOf } from "./usage.ts";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   statSync,
@@ -117,12 +118,21 @@ const descriptionOf = (title: string): string | null => {
 };
 
 const LIMITS = ["--no-publish", "--require-check"];
-const restrictionsOf = (flags: Record<string, string>): Restrictions => ({
-  ...("--no-publish" in flags ? { no_publish: true } : {}),
-  ...("--allow-publish" in flags ? { no_publish: false } : {}),
-  ...("--capture" in flags ? { capture_required: true } : {}),
-  ...("--require-check" in flags ? { check_required: true } : {}),
-});
+const verificationOptions = [
+  ["check_required", "--require-check"],
+  ["capture_required", "--capture"],
+] as const;
+function restrictionsOf(
+  flags: Record<string, string>,
+  requirements?: Result,
+): Restrictions {
+  const limits: Restrictions = {};
+  if ("--no-publish" in flags) limits.no_publish = true;
+  if ("--allow-publish" in flags) limits.no_publish = false;
+  for (const [key, flag] of verificationOptions)
+    if (flag in flags || requirements?.[key]) limits[key] = true;
+  return limits;
+}
 
 export interface PrepareCall {
   restrictions?: Restrictions;
@@ -548,8 +558,9 @@ const start = ([input, ...options]: string[]):
       "--agree",
       id,
       ...limits,
-      ...(requirements.check_required ? ["--require-check"] : []),
-      ...(requirements.capture_required ? ["--capture"] : []),
+      ...verificationOptions.flatMap(([key, flag]) =>
+        requirements[key] ? [flag] : [],
+      ),
     ),
   };
   return { plan, opened };
@@ -848,7 +859,8 @@ const resume = async ([
       !isDigest(flags["--media-checked"]))
   )
     return null;
-  const restrictions = restrictionsOf(flags);
+  const restrictions: Restrictions =
+    mode === "--agree" ? {} : restrictionsOf(flags);
   const call: WorktreeCall = {
     worktree,
     provider,
@@ -858,8 +870,9 @@ const resume = async ([
     restrictions,
   };
   const preparing = performance.now();
-  let agreement: Result | undefined;
-  if (mode === "--agree") {
+  const existingAgreement = mode === "--agree" && existsSync(worktree);
+  let agreement: { plan: Result; opened: OpenIssue } | undefined;
+  const confirm = (): Result | null | undefined => {
     const issue = /^implement-([1-9]\d*)$/.exec(basename(worktree))?.[1];
     if (!issue) return null;
     const limits = "--no-publish" in flags ? ["--no-publish"] : [];
@@ -868,10 +881,10 @@ const resume = async ([
     const { plan, opened } = started;
     if (plan.worktree !== worktree || plan.confirmation !== flags[mode])
       return mismatch();
-    if (plan.check_required) restrictions.check_required = true;
-    if (plan.capture_required) restrictions.capture_required = true;
-    if (plan.existing) {
-      agreement = plan;
+    if (Boolean(plan.existing) !== existingAgreement) return mismatch();
+    Object.assign(restrictions, restrictionsOf(flags, plan));
+    if (existingAgreement) {
+      agreement = started;
     } else {
       if ("--allow-publish" in flags) return null;
       const made = prepareWorktree(
@@ -891,11 +904,13 @@ const resume = async ([
       );
       if (!made.ok) return made;
     }
+  };
+  if (mode === "--agree" && !existingAgreement) {
+    const problem = confirm();
+    if (problem !== undefined) return problem;
   }
   const dir = gateDirOf(worktree);
   if (!dir) return mismatch();
-  const preparation =
-    mode === "--agree" ? { preparation_ms: performance.now() - preparing } : {};
   const advance = async (): Promise<Result> => {
     const prepared = currentWorktree(worktree);
     if (!prepared) return mismatch();
@@ -970,20 +985,32 @@ const resume = async ([
     }
     const problem = reviewOrderProblem(prepared.stored);
     if (problem) return stopped("resume", problem);
+    let reuseScript = false;
     if (agreement) {
-      if (agreement.state_digest !== confirmation(prepared.stored))
+      const { plan, opened } = agreement;
+      if (plan.state_digest !== confirmation(prepared.stored))
         return mismatch();
       const agreed = agree(
         call,
-        String(agreement.issue_digest),
-        agreement.verification,
+        String(plan.issue_digest),
+        plan.verification,
+        opened,
       );
       if (!agreed.ok) return agreed;
+      reuseScript =
+        !!plan.capture_required &&
+        !!prepared.launch.capture_required &&
+        !agreed.changed &&
+        objectOf(prepared.stored.verification)?.base === prepared.launch.base;
     }
     const script = join(dir, "capture.ts");
+    const scriptFile = prepared.launch.capture_required
+      ? lstatSync(script, { throwIfNoEntry: false })
+      : undefined;
     if (
-      restrictions.capture_required ||
-      (prepared.launch.capture_required && !existsSync(script))
+      (restrictions.capture_required && !reuseScript) ||
+      (prepared.launch.capture_required &&
+        (!scriptFile?.isFile() || !scriptFile.size))
     ) {
       if (
         !agreement &&
@@ -1047,6 +1074,14 @@ const resume = async ([
   };
   const localInspection = flags["--inspect"] === "local";
   const report = async () => {
+    if (existingAgreement) {
+      const problem = confirm();
+      if (problem !== undefined) return problem ?? mismatch();
+    }
+    const preparation =
+      mode === "--agree"
+        ? { preparation_ms: performance.now() - preparing }
+        : {};
     const local = mode === "--run-id" || localInspection;
     const result: Result = local
       ? { action: "inspect", ok: true }

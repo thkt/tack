@@ -90,12 +90,20 @@ export const requirementsOf = (body: string) => {
   const missing = new Set(REQUIRED);
   const checks: { check_required?: true; capture_required?: true } = {};
   let verification = false;
+  let comment = false;
   let required = "";
   const lines = body.split(/\r\n?|\n/);
   const cited: string[] = [];
   let fence: RegExp | null = null;
   let section: number | null = null;
   lines.forEach((line, index) => {
+    if (!fence && (comment || line.includes("<!--"))) {
+      const hidden = comment || line.trimStart().startsWith("<!--");
+      const text = comment ? line : line.replace(/(`+)[^`]*?\1/g, "");
+      for (const token of text.matchAll(/<!--|-->/g))
+        comment = token[0] === "<!--";
+      if (hidden) return;
+    }
     if (fence === null) {
       fence = closingFenceOf(line);
       if (fence) return;
@@ -116,8 +124,9 @@ export const requirementsOf = (body: string) => {
       return;
     }
     if (verification && !fence) {
-      if (line.trimEnd() === "- ローカル検査必須") checks.check_required = true;
-      if (line.trimEnd() === "- 撮影必須") checks.capture_required = true;
+      const label = /^ {0,3}[-*+]\s+(.+)$/.exec(line.trimEnd())?.[1];
+      if (label === "ローカル検査必須") checks.check_required = true;
+      if (label === "撮影必須") checks.capture_required = true;
     }
     if (
       section === null ||

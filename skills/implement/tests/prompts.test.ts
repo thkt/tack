@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PASSED_CHECK } from "../scripts/check.ts";
-import { designCriteria } from "../../_lib/design.ts";
 import {
   PUBLISHED_FIELDS,
   publicationSchema,
@@ -61,29 +60,17 @@ const changingPrompts: [string, string][] = [
   ],
 ];
 
-test("every implementation turn receives only the short design principles relevant to the Issue and change", () => {
-  for (const [name, prompt] of changingPrompts) {
-    for (const { principle, condition, evidence } of Object.values(
-      designCriteria,
-    )) {
-      assert.ok(prompt.includes(principle), name + ": " + principle);
-      assert.ok(!prompt.includes(condition), name + ": " + condition);
-      assert.ok(!prompt.includes(evidence), name + ": " + evidence);
-    }
-    assert.ok(!prompt.includes("Check the selected files"), name);
-  }
-});
-
-test("both reviewers compare every design condition with the base and require its evidence even on re-review", () => {
+test("both reviewers require equivalent fault detection for test removal even on re-review", () => {
   const next = reviewPrompts(launch, TEXT, { judged: [{}] });
   for (const { prompt } of [self, independent, next.self, next.independent]) {
-    for (const { condition, evidence } of Object.values(designCriteria)) {
-      assert.ok(prompt.includes(condition), condition);
-      assert.ok(prompt.includes(evidence), evidence);
-    }
+    assert.match(
+      prompt,
+      /test removal.*remaining test and assertion.*same fault.*same conditions/,
+    );
+    assert.match(prompt, /break the behavior to verify detection/);
     assert.match(prompt, /base commit.*introduced.*pre-existing/);
     assert.match(prompt, /trigger.*impact/);
-    assert.match(prompt, /principle alone.*quote.*proof/);
+    assert.match(prompt, /Supply a quote and proof/);
   }
 });
 

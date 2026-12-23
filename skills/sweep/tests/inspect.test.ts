@@ -17,7 +17,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { designCriteria } from "../../_lib/design.ts";
 
 const script = join(import.meta.dirname, "../scripts/inspect.ts");
 
@@ -176,24 +175,43 @@ test("checks ignored submodules, hidden edits and files in a deinitialized check
   );
   git("commit", "-qm", "submodule");
   git("config", "submodule.nested.ignore", "all");
-  assert.deepEqual(inspect(), []);
-  const trace = join(root, "../trace");
-  assert.deepEqual(
-    run(["tests", "chosen"], 0, root, { GIT_TRACE: trace }).files,
-    ["chosen"],
+  const all = () => run(["tests", "--submodules"]);
+  const config = join(
+    git("-C", "nested", "rev-parse", "--absolute-git-dir"),
+    "config",
   );
-  assert.equal(readFileSync(trace, "utf8").match(/read-tree HEAD/g)?.length, 1);
+  const saved = readFileSync(config);
+  try {
+    writeFileSync(config, "[broken");
+    assert.deepEqual(run(["tests", "chosen"]).files, ["chosen"]);
+    assert.deepEqual(inspect(), [{ path: "nested", flag: "submodule" }]);
+    assert.equal(run(["tests", "nested"], 1).reason, "inspect-failed");
+  } finally {
+    writeFileSync(config, saved);
+  }
+  const included = all();
+  assert.deepEqual(included.excluded, []);
+  assert.ok(included.files.includes("nested/chosen"));
   assert.deepEqual(run(["tests", "nested/chosen"]).files, ["nested/chosen"]);
   write("nested/chosen", "edited");
-  assert.equal(inspect().find((row) => row.path === "nested")?.index, " M");
+  assert.deepEqual(all().excluded, [
+    { path: "nested", index: " M", head: " M" },
+  ]);
   git("-C", "nested", "update-index", "--assume-unchanged", "chosen");
-  assert.equal(inspect().find((row) => row.path === "nested")?.head, " M");
+  const hidden = all();
+  assert.ok(!hidden.files.includes("nested/chosen"));
+  assert.deepEqual(
+    hidden.excluded.find((row: { path: string }) => row.path === "nested"),
+    { path: "nested", head: " M" },
+  );
   git("submodule", "deinit", "-f", "--", "nested");
   write(".git/info/exclude", "nested/ignored\n");
   write("nested/ignored", "ignored");
-  assert.deepEqual(inspect(), []);
+  assert.deepEqual(all().excluded, [{ path: "nested", flag: "uninitialized" }]);
   write("nested/unlisted", "local");
-  assert.equal(inspect().find((row) => row.path === "nested")?.head, " M");
+  assert.deepEqual(all().excluded, [
+    { path: "nested", flag: "uninitialized", head: " M" },
+  ]);
 });
 
 test("rejects Git overrides and former commands without inspecting or changing the checkout", (t) => {
@@ -238,6 +256,8 @@ test("selects clean files in the requested scope and reports only relevant exclu
   const read = (...args: string[]) =>
     run(["tests", ...args], 0, join(root, "src"));
   const scoped = read(".");
+  assert.equal(scoped.scope, "src");
+  assert.equal(scoped.commit, git("rev-parse", "HEAD"));
   assert.deepEqual(scoped.files, ["src/a\nb"]);
   assert.deepEqual(
     scoped.excluded.map((row: { path: string }) => row.path).sort(),
@@ -246,47 +266,62 @@ test("selects clean files in the requested scope and reports only relevant exclu
   assert.deepEqual(read().files, ["other", "src/a\nb", "src2"]);
   assert.deepEqual(read(join(root, "other")).files, ["other"]);
   assert.deepEqual(read("../chosen").files, []);
+  assert.deepEqual(read("link/child").excluded, [
+    { path: "src/link", flag: "symlink" },
+  ]);
+  assert.deepEqual(read("hidden").excluded, [
+    { path: "src/hidden", flag: "skip-worktree" },
+  ]);
   for (const path of ["missing", "../..", ""])
     run(["tests", path], 1, join(root, "src"));
+  renameSync(join(root, "src"), join(root, "moved"));
+  symlinkSync("moved", join(root, "src"));
+  const replaced = run(["tests", "src/a\nb"]);
+  assert.deepEqual(replaced.files, []);
+  assert.ok(replaced.excluded.length);
 });
 
 test("a path matching a second lens requires explicit disambiguation", (t) => {
   const { run, git, write } = setup(t);
   write("tests", "fixture");
-  git("add", "tests");
+  write(":(exclude)other", "literal");
+  git("add", "tests", ":(literal):(exclude)other");
   git("commit", "-qm", "path matching a lens");
+  write(":(exclude)other", "modified");
+  assert.deepEqual(run(["dead", ":(exclude)other"]).files, []);
   const conflict = run(["dead", "tests"], 2);
   assert.equal(conflict.path_hint, "./tests");
   assert.deepEqual(run(["dead", conflict.path_hint]).files, ["tests"]);
   assert.equal(run([], 2).path_hint, undefined);
 });
 
-test("offers all lenses on invalid input and returns just the selected instruction", (t) => {
+test("offers the supported lenses and rejects ambiguous input", (t) => {
   const { run } = setup(t);
+  const lenses = [
+    "async",
+    "state",
+    "modules",
+    "defense",
+    "dead",
+    "tests",
+    "suppressions",
+    "races",
+    "instructions",
+    "simplify",
+  ];
+  assert.deepEqual(run([], 2).lenses.sort(), lenses.sort());
   for (const args of [
-    [],
     ["unknown"],
     ["constructor"],
     ["dead", "async"],
     ["tests", ".", "other"],
-  ]) {
-    assert.deepEqual(Object.keys(run(args, 2).lenses), [
-      ...Object.keys(designCriteria),
-      "instructions",
-      "simplify",
-    ]);
-  }
-  for (const [lens, criteria] of Object.entries(designCriteria)) {
-    const result = run([lens, "chosen"]);
-    assert.equal(result.lens, lens);
-    assert.deepEqual(result.files, ["chosen"]);
-    assert.deepEqual(result.excluded, []);
-    assert.equal(
-      result.instruction,
-      [criteria.principle, criteria.condition, criteria.evidence].join(" "),
-    );
-    assert.equal(result.lenses, undefined);
-  }
+    ["tests", "--details"],
+  ])
+    assert.equal(run(args, 2).ok, false);
+  const result = run(["state", "chosen"]);
+  assert.equal(result.lens, "state");
+  assert.deepEqual(result.files, ["chosen"]);
+  assert.equal(result.focus, undefined);
 });
 
 test("one custom focus uses the same scope and exclusions as a preset", (t) => {
@@ -295,7 +330,7 @@ test("one custom focus uses the same scope and exclusions as a preset", (t) => {
   const focus = "  公開 API の複雑さ  ";
   const result = run(["--focus", focus]);
   assert.equal(result.lens, "custom");
-  assert.equal(result.instruction, focus);
+  assert.equal(result.focus, focus);
   assert.deepEqual(result.files, ["chosen"]);
   assert.deepEqual(result.excluded, run(["modules"]).excluded);
   assert.deepEqual(run(["--focus", focus, "other"]).files, []);
@@ -321,7 +356,7 @@ test("sweep stops at the report and hands only selected findings to scoping", ()
   ]) {
     assert.ok(doc.includes(term), term);
   }
-  assert.match(doc, /only the findings the user selects/);
+  assert.match(doc, /only user-selected findings/i);
   assert.doesNotMatch(
     doc,
     /frequency × severity|publish\.ts|git (?:commit|push)|gh pr/i,
@@ -374,6 +409,7 @@ test("simplify reports TypeScript module boundaries without executing sources or
   git("commit", "-qm", "fixture");
   write("pending.ts", "export const x = 2");
   const result = run(["simplify"]);
+  assert.deepEqual(result.files, ["chosen", "other"]);
   assert.deepEqual(result.modules, [
     { path: "api.ts", imports: ["./view"], exports: ["render"] },
     { path: "bad.mts", error: "parse-failed" },
@@ -386,4 +422,24 @@ test("simplify reports TypeScript module boundaries without executing sources or
     run(["simplify", "api.ts"]).modules,
     result.modules.slice(0, 1),
   );
+});
+
+test("a large inventory defers parsing until details or a narrow path are requested", (t) => {
+  const { run, write, git, root } = setup(t);
+  mkdirSync(join(root, "lib"));
+  for (let i = 0; i < 32; i++) write("lib/" + i + ".ts", "export const x=1");
+  write("bad.ts", "export const x=;");
+  git("add", ".");
+  git("commit", "-qm", "large");
+  const summary = run(["simplify"]);
+  assert.deepEqual(summary.module_counts, { ".": 1, lib: 32 });
+  assert.equal(summary.modules, undefined);
+  assert.equal(summary.files.length, 35);
+  const details = run(["simplify", "--details"]);
+  assert.equal(details.modules.length, 33);
+  assert.deepEqual(details.files, ["chosen", "other"]);
+  assert.deepEqual(run(["simplify", "bad.ts"]).modules, [
+    { path: "bad.ts", error: "parse-failed" },
+  ]);
+  assert.deepEqual(run(["simplify", "lib"]).modules, details.modules.slice(1));
 });

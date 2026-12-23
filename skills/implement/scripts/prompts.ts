@@ -1,5 +1,4 @@
 /// <reference types="node" />
-import { designCriteria } from "../../_lib/design.ts";
 import { PASSED_CHECK } from "./check.ts";
 import {
   objectOf,
@@ -40,10 +39,7 @@ export const commitMessageOf = (issue: number, title: string): string =>
 const LEAVE_COMMIT =
   "Do not commit. After your turn ends, launch.ts runs the repository's `check:feedback` script if defined with a root `bun.lock` or `package-lock.json`, and commits the change in this worktree when the check passes or does not run.";
 
-const criteria = Object.values(designCriteria);
-
-const IMPLEMENTATION_RULES = `Focus implementation tests on branches and state transitions. Preserve independent acceptance and regression tests. Apply only the principles relevant to the Issue's requirements and this change. Keep the work within the agreed scope.
-${criteria.map(({ principle }) => `- ${principle}`).join("\n")}
+const IMPLEMENTATION_RULES = `Stay within the agreed scope. Focus implementation tests on branches and state transitions. Preserve independent acceptance and regression tests.
 
 ${LEAVE_COMMIT} Do not push or open a pull request. Do not edit files outside this worktree.`;
 
@@ -373,9 +369,8 @@ const REVIEW_POINTS = `Assess four separate things:
 3. Verification: ${OUTCOME} For each done condition, check every method the Issue specifies. Inspect the local check and targeted tests to assess coverage and whether they would fail if the behavior were removed. Do not request or attempt reruns that require writes. Distinguish your inability to rerun a check from missing evidence of its execution. For capture, compare the media and capture script with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified. Report gaps in the agreed evidence. Do not require a separate test solely because the Issue uses capture or CI.
 4. Documentation and repository rules that apply to the changed files. Read the repository's instruction files, such as CLAUDE.md and AGENTS.md and the rules they point to, to find them.
 
-For code design, compare the current tree with the base commit. Distinguish problems introduced by the change from pre-existing ones. Do not extend the fix to matches confined to unchanged lines outside changed functions. Check existing matches inside changed functions under the in-scope rule below.
-Report concrete opportunities to remove duplicate decisions, scattered state updates, leaked internals or needless branches in changed lines or their functions, even when behavior is correct. For each design finding, give the concrete trigger and impact and the evidence requested below. A principle alone is neither an Issue quote nor a proof.
-${criteria.map(({ condition, evidence }) => `- ${condition} ${evidence}`).join("\n")}`;
+Compare the current tree with the base commit. Distinguish introduced problems from pre-existing ones. Apply the in-scope rule below to changed functions. Leave unrelated code alone. Give the trigger, impact and evidence for each finding. A preference alone proves no violation.
+Before proposing or accepting test removal, name the remaining test and assertion that detect the same fault under the same conditions. Explain how to break the behavior to verify detection. Flag any lost coverage.`;
 
 const REVIEW_CLOSING = `Do not edit any file in this worktree. Do not commit. Do not copy this worktree or write files outside it to try a proof. launch.ts runs every proof itself.
 

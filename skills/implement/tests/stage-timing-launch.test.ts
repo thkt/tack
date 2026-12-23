@@ -389,7 +389,10 @@ exec '${process.execPath}' "$@"
   );
   const root = worktreeOf(f);
   writeFileSync(join(f.logs, "fail-install"), "yes");
-  assertStopped(run(f, ["resume", root]), "verification-technical");
+  assertStopped(
+    run(f, ["resume", root], { LAUNCH_TEST_JOBS: "1" }),
+    "verification-technical",
+  );
   const directory = gateLocation(root)!.dir;
   const failed = stageTimingOf(directory).stage_timing;
   const install = failed.history.findLast((row) => row.stage === "install")!;
@@ -402,6 +405,29 @@ exec '${process.execPath}' "$@"
     ).length,
     0,
   );
+  assertStopped(
+    run(f, ["resume", root], { LAUNCH_TEST_JOBS: "2" }),
+    "verification-technical",
+  );
+  const both = stageTimingOf(directory).stage_timing.history;
+  const latest = both.at(-1)!.attempt;
+  const installs = both.filter(
+    (row) => row.attempt === latest && row.stage === "install",
+  );
+  assert.deepEqual(
+    installs.map((row) => [row.variant, row.status]),
+    [
+      ["independent", "failed"],
+      ["implementation", "failed"],
+    ],
+  );
+  assert.ok(
+    !both.some(
+      (row) =>
+        row.attempt === latest &&
+        ["independent", "implementation", "joined"].includes(row.stage),
+    ),
+  );
   rmSync(join(f.logs, "fail-install"));
   assertSucceeded(run(f, ["resume", root]));
   const resumed = stageTimingOf(directory).stage_timing;
@@ -409,11 +435,11 @@ exec '${process.execPath}' "$@"
     resumed.history
       .filter((row) => row.stage === "integration")
       .map((row) => row.status),
-    ["failed", "failed", "passed"],
+    ["failed", "failed", "failed", "passed"],
   );
   assert.equal(
     resumed.stages.find((row) => row.stage === "install")!.failed,
-    1,
+    3,
   );
   assert.equal(
     (launchRecord(root).integration as { outcome: string }).outcome,
@@ -526,4 +552,82 @@ test("live local inspection leaves the running launch and its exclusive lock int
       "passed",
     );
   }
+});
+
+test("interrupting joined files stops every active group and resumes without resubmitting the implementation", async () => {
+  const f = fixture();
+  const pause = join(f.logs, "pause-tests");
+  const waiting = (id: string) => `
+ import {test,expect} from "bun:test";
+ import {existsSync,writeFileSync} from "node:fs";
+ if(existsSync(".git/implementation.patch") && existsSync(process.env.LOGS+"/pause-tests")){
+  writeFileSync(process.env.LOGS+"/waiting-${id}",String(process.pid));
+  while(existsSync(process.env.LOGS+"/pause-tests")) Bun.sleepSync(20);
+ }
+ test("${id}",()=>expect(1).toBe(1));
+ `;
+  commitToBase(f, {
+    "a.test.ts": waiting("a"),
+    "b.test.ts": waiting("b"),
+    "c.test.ts": waiting("c"),
+  });
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
+  writeFileSync(pause, "");
+  const child = spawn(SCRIPT, (plan.next as { args: string[] }).args, {
+    env: launchEnv(f, { LAUNCH_TEST_JOBS: "2" }),
+    stdio: "ignore",
+  });
+  const closed = once(child, "close");
+  const marks = ["a", "b"].map((id) => join(f.logs, "waiting-" + id));
+  try {
+    assert.ok(
+      await waitFor(() => marks.every((path) => existsSync(path)), 20000),
+    );
+    const pids = marks.map((path) => Number(readFileSync(path, "utf8")));
+    const groups = readHolder(f, child.pid!, ".children") as number[];
+    assert.equal(groups.length, 2);
+    child.kill("SIGTERM");
+    await closed;
+    assert.equal(child.exitCode, 143);
+    assert.ok(
+      await waitFor(
+        () =>
+          pids.every((pid) => {
+            try {
+              process.kill(pid, 0);
+              return false;
+            } catch (error) {
+              return (error as NodeJS.ErrnoException).code === "ESRCH";
+            }
+          }),
+        5000,
+      ),
+    );
+    assert.ok(!existsSync(join(f.logs, "waiting-c")));
+  } finally {
+    rmSync(pause, { force: true });
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGTERM");
+    await closed;
+  }
+  const worktree = worktreeOf(f);
+  const runId = String(
+    assertSucceeded(run(f, { action: "inspect", worktree })).latest_run,
+  )
+    .split("/")
+    .at(-1)!;
+  assert.deepEqual(
+    assertSucceeded(run(f, { action: "inspect", worktree, runId })).interrupted,
+    { total_cost_usd: 0.5 },
+  );
+  const resumed = assertSucceeded(run(f, ["resume", worktree]));
+  assert.equal(resumed.cost_usd, 2);
+  assert.equal(
+    roundCalls(f).filter((call) => call.role === "implement").length,
+    1,
+  );
 });

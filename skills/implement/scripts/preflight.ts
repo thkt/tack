@@ -11,21 +11,45 @@ const conditions = [
   "baseline",
   "cache",
   "feature",
-];
+] as const;
+export type Condition = (typeof conditions)[number];
+type Worker = "implement" | "draft" | "correction" | "comparison" | "recheck";
+type Recovery = { kind: "initial" } | { kind: "recheck"; condition: Condition };
+
+export function recoveryFor(
+  role: Worker,
+  previous?: Record<string, unknown> | null,
+): Recovery {
+  const condition =
+    previous?.stage === role && previous.reason === "check-environment"
+      ? conditionOf(previous.condition)
+      : null;
+  return condition ? { kind: "recheck", condition } : { kind: "initial" };
+}
 
 export const conditionOf = (value: unknown) =>
-  typeof value === "string" && conditions.includes(value) ? value : null;
+  conditions.find((item) => item === value) ?? null;
 
 export const tackCommand = (script: string) =>
   [process.execPath, script]
     .map((path) => "'" + path.replaceAll("'", "'\\''") + "'")
     .join(" ");
 
-export const preflight = (implementation: boolean) =>
-  `Before any edits or checks identify only checks required here by the agreement and repo, including underlying scripts. In the exact shell, cwd and environment used for each, run ${tackCommand(import.meta.filename)} with one of these argument lists per prerequisite:
+export const preflight = (
+  role: Worker,
+  previous?: Record<string, unknown> | null,
+) => {
+  const recovery = recoveryFor(role, previous);
+  return (
+    (recovery.kind === "recheck"
+      ? `Recheck the previously blocked ${recovery.condition} prerequisite first if still required. `
+      : "") +
+    `Before any edits or checks identify only checks required here by the agreement and repo, including underlying scripts. In the exact shell, cwd and environment used for each, run ${tackCommand(import.meta.filename)} with one of these argument lists per prerequisite:
 executable NAME | version BUN_VERSION | bun-lint | bun-check | baseline GIT_REV | cache DIRECTORY.
 Use version with the pinned runtime version or full revision for Bun checks (resolve distribution aliases from project evidence). Check native Bun features separately. For other tools verify required versions and features directly. Only probe a required comparison ref already authorized here, never fetch history or consult other work. Probe the actual cache directory, or its nearest existing parent when the tool creates it. Use the supplied absolute runtime for Tack commands only. Repeat after environment changes. Do not change shared settings or reveal paths, secrets or environment output.
-If blocked, skip only dependent checks. Before submitting work return ONLY ${implementation ? 'the report with outside="preflight:CODE" and both other fields "none"' : '{"preflight":"CODE"}'} using the failed probe code (version for runtime mismatch, bun-lint or bun-check for missing native support) (feature for other missing capabilities). Never use this for test failures, gaps, missing specification evidence or questions. Preserve those in the normal response.\n`;
+If blocked, skip only dependent checks. Before submitting work return ONLY ${role === "implement" ? 'the report with outside="preflight:CODE" and both other fields "none"' : '{"preflight":"CODE"}'} using the failed probe code (version for runtime mismatch, bun-lint or bun-check for missing native support) (feature for other missing capabilities). Never use this for test failures, gaps, missing specification evidence or questions. Preserve those in the normal response.\n`
+  );
+};
 
 const output = (command: string, args: string[], cwd?: string) => {
   const result = spawnSync(command, args, {
@@ -37,7 +61,7 @@ const output = (command: string, args: string[], cwd?: string) => {
   return result.status === 0 ? result.stdout.trim() : "";
 };
 
-function available(kind: string, value: string) {
+export function available(kind: string, value: string) {
   switch (kind) {
     case "executable":
       return (

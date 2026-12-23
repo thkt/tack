@@ -213,3 +213,31 @@ for (const corrupt of [false, true]) {
     },
   );
 }
+
+test("quiet identical passes share one prompt entry and keep independent evidence for each run", () => {
+  const { start, f } = setup({}, false, undefined, {
+    "same.test.ts":
+      'import {test,expect} from "bun:test"; test("same",()=>expect(1).toBe(1));',
+  });
+  assertSucceeded(start());
+  const { runs, references } = JSON.parse(
+    readFileSync(join(f.logs, "mapping-input"), "utf8"),
+  );
+  const index = runs.independent.findIndex(
+    (row: unknown) => Array.isArray(row) && row[0] === "same.test.ts",
+  );
+  assert.deepEqual(runs.independent[index], ["same.test.ts", 1]);
+  for (const side of ["independent", "implementation", "joined"]) {
+    const files = JSON.parse(readFileSync(references[side].file, "utf8"));
+    const i = files.findIndex(
+      (file: { path: string }) => file.path === "same.test.ts",
+    );
+    assert.equal(files[i].cases[0].name, "same");
+    if (side !== "independent") assert.equal(runs[side][i], index);
+  }
+  assert.ok(
+    runs.joined.some(
+      (file: { path: string }) => file.path === "result.test.ts",
+    ),
+  );
+});

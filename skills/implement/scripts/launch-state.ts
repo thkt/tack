@@ -103,6 +103,7 @@ export const guide = (
 ) => ({ action, instruction, args });
 export type Problem = {
   reason: string;
+  condition?: import("./preflight.ts").Condition;
   detail: string;
   next?: ReturnType<typeof guide>;
 };

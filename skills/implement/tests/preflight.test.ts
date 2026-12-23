@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  readFileSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -101,7 +107,7 @@ for (const [outside, condition, other] of [
         condition === "baseline"
           ? { session_id: "s-1", structured_output: result, result: "blocked" }
           : { session_id: "s-1", result };
-      const { start, resume, roles, worktree } = setup({
+      const { start, resume, roles, worktree, f } = setup({
         implement: [{ reply }, IMPLEMENTED],
       });
       const stop = assertStopped(start(), "check-environment", "resume");
@@ -110,7 +116,16 @@ for (const [outside, condition, other] of [
         JSON.stringify([stop, launchRecord(worktree)]),
         /private-value/,
       );
+      const attempts = launchRecord(worktree).parallel_runs as {
+        implementation: { condition: string };
+      }[];
+      assert.equal(attempts.at(-1)?.implementation.condition, condition);
       assertSucceeded(resume());
+      assert.ok(
+        readFileSync(join(f.logs, "implement-1-stdin"), "utf8").includes(
+          "previously blocked " + condition + " prerequisite",
+        ),
+      );
       assert.deepEqual(
         roles().filter((role) => role === "verify" || role === "compare"),
         ["verify", "compare"],
@@ -118,3 +133,59 @@ for (const [outside, condition, other] of [
     },
   );
 }
+
+test("a missing launcher runner blocks before either worker and can be retried", () => {
+  const { start, roles, f, resume } = setup({}, true);
+  const script = join(f.bin, "bun");
+  const original = readFileSync(script, "utf8");
+  writeFileSync(
+    script,
+    `#!/bin/sh
+export PATH="${f.bin}:/usr/bin:/bin"
+mv "${script}" "${script}.unavailable"
+exec "${process.execPath}" "$@"
+`,
+  );
+  const stop = assertStopped(start(), "check-environment", "resume");
+  assert.match(String(stop.detail), /launcher: executable bun/);
+  assert.deepEqual(roles(), []);
+  writeFileSync(script, original, { mode: 0o755 });
+  assertSucceeded(resume());
+});
+
+test("a verification retry counts only new calls and rechecks the blocked role first", () => {
+  const { start, resume, f, worktree } = setup({
+    verify: [
+      {
+        reply: {
+          session_id: "v",
+          result: '{"preflight":"feature"}',
+          total_cost_usd: 0.25,
+        },
+      },
+      {
+        files: {
+          "result.test.ts":
+            'import {test,expect} from "bun:test"; test("ready",()=>expect(1).toBe(1));',
+        },
+        reply: {
+          session_id: "next",
+          result: '{"expected":"ready","findings":[]}',
+          total_cost_usd: 0.125,
+        },
+      },
+    ],
+  });
+  const first = assertStopped(start(), "check-environment");
+  assert.equal(first.cost_usd, 0.75);
+  const attempts = launchRecord(worktree).parallel_runs as {
+    verification: { condition: string };
+  }[];
+  assert.equal(attempts.at(-1)?.verification.condition, "feature");
+  const second = assertSucceeded(resume());
+  assert.equal(second.cost_usd, 2.125);
+  const prompt = (name: string) =>
+    readFileSync(join(f.logs, name + "-stdin"), "utf8");
+  assert.match(prompt("verify-1"), /previously blocked feature/);
+  assert.doesNotMatch(prompt("compare-0"), /previously blocked/);
+});

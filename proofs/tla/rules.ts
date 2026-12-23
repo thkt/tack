@@ -48,3 +48,8 @@ export const separate = (
   sameImplementation: boolean,
   sameSelf: boolean,
 ) => hasId && !sameImplementation && !sameSelf;
+
+export const dispatch = (failed: boolean, next: number, active: number) =>
+  !failed && next < 3 && active < 2;
+export const charge = (reused: boolean, reported: number, measured: number) =>
+  reused ? measured : reported;

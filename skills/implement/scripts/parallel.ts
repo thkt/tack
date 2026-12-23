@@ -137,6 +137,7 @@ export const parallelRun = (
         worker_ms: turns.reduce((total, turn) => total + turn.elapsed_ms, 0),
         reason:
           timeout ?? (absent ? last.reason : (problem?.reason ?? "accepted")),
+        condition: problem?.condition,
         problem,
         reused: !problem && !last,
         unsubmitted: absent ? last.dir : undefined,
@@ -152,6 +153,7 @@ export const parallelRun = (
     worker_ms: number,
     detail?: string,
     partial?: string | null,
+    condition?: import("./preflight.ts").Condition,
   ) => {
     save({
       implementation: {
@@ -159,6 +161,7 @@ export const parallelRun = (
         dir: directory,
         reason,
         detail,
+        condition,
         worker_ms,
         elapsed_ms: Date.now() - started,
         checkpoint: detail ? "unsubmitted" : "submitted",

@@ -641,3 +641,43 @@ test("limit", () => expect(v.limit).toBe(10));`;
   assert.match(String(stop.detail), /recheck is exhausted/);
   assert.ok(!roles().some((role) => role === "self" || role === "independent"));
 });
+
+test("two slots overlap the baselines then run joined files together without mixing their reports", () => {
+  const file = (id: string) => `
+ import {test, expect} from "bun:test";
+ import {existsSync,writeFileSync} from "node:fs";
+ const variant=existsSync(".git/implementation.patch")?"joined":existsSync("result.test.ts")?"independent":"implementation";
+ const path=process.env.LOGS+"/waiting-";
+ const partner=variant==="joined"?"joined-${id === "a" ? "b" : "a"}":(variant==="independent"?"implementation":"independent")+"-a";
+ test("${id}",()=>{
+ writeFileSync(path+variant+"-${id}","ready");
+ const stop=Date.now()+3000;
+ while(!existsSync(path+partner)&&Date.now()<stop) Bun.sleepSync(10);
+ expect(existsSync(path+partner)).toBe(true);
+ });
+ `;
+  const { start, f } = setup({}, false, undefined, {
+    "a.test.ts": file("a"),
+    "b.test.ts": file("b"),
+  });
+  assertSucceeded(start({ LAUNCH_TEST_JOBS: "2" }));
+  const { references } = JSON.parse(
+    readFileSync(join(f.logs, "mapping-input"), "utf8"),
+  );
+  for (const key of ["independent", "implementation", "joined"]) {
+    const runs = JSON.parse(readFileSync(references[key].file, "utf8"));
+    assert.deepEqual(
+      runs
+        .slice(0, 2)
+        .map((r: { path: string; code: number; cases: { name: string }[] }) => [
+          r.path,
+          r.code,
+          r.cases[0].name,
+        ]),
+      [
+        ["a.test.ts", 0, "a"],
+        ["b.test.ts", 0, "b"],
+      ],
+    );
+  }
+});

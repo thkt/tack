@@ -177,11 +177,8 @@ const planOf = (
   if (words === null) {
     return prepareStop(issue, {
       reason: "no-description",
-      next: guide(
-        "retry",
-        "小文字の英単語 2〜4 語をハイフンで結び --description に渡す。",
-      ),
-      detail: `The title of Issue #${issue} has fewer than 2 English words; pass --description.`,
+      next: guide("retry", "description"),
+      detail: `The title of Issue #${issue} has fewer than 2 English words.`,
     });
   }
   const target = publishTargetOf(repository, repo);
@@ -232,36 +229,29 @@ export const preflight = (directory: string): Result => {
   }
 };
 
-const keepWorktree = guide(
-  "ask",
-  "残った branch・worktree と失敗箇所を示す。再開せず、削除や再作成は人が決める。",
-);
+const keepWorktree = guide("ask", "preserve-worktree");
 
 const createWorktree = (
   { repo, issue, restrictions, base: expected }: PrepareCall,
   { repository, baseBranch, branch, worktree }: Plan,
 ): string | Result => {
-  const restart = (instruction: string) =>
-    guide("start", instruction, [
+  const restart = (condition: string) =>
+    guide("start", condition, [
       "start",
       `https://github.com/${repository}/issues/${issue}`,
       "--repo",
       repo,
       ...(restrictions?.no_publish ? ["--no-publish"] : []),
     ]);
-  const inspectExisting = restart(
-    "同じ Issue の記録と branch を照合する。不一致や記録の欠落は削除せず人に示す。",
-  );
+  const inspectExisting = restart("existing-worktree");
   const base = fetchBase(repo, baseBranch);
   if (typeof base !== "string")
     return prepareStop(issue, { ...base, next: retryRead });
   if (expected && base !== expected)
     return prepareStop(issue, {
       reason: "base-changed",
-      next: restart(
-        "start から依頼先と検査条件を確認し直す。要求・範囲・完了条件を変える場合だけ /scoping に戻す。",
-      ),
-      detail: `Expected ${expected}, found ${base}. Repeat start.`,
+      next: restart("base-changed"),
+      detail: `Expected ${expected}, found ${base}.`,
     });
   if (
     git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo) !==
@@ -398,13 +388,10 @@ const holderStopped = (
   const extra = action === "run" ? runFields(call) : {};
   const next =
     reason === "busy"
-      ? guide("retry", "別の launch.ts を止めず、終了を待ってから呼び直す。")
+      ? guide("retry", "holder-exit")
       : reason === "holder-write-failed"
-        ? guide(
-            "retry",
-            "記録先の権限を確認する。許可がある場合だけ sandbox 外で呼び直す。",
-          )
-        : guide("ask", "残った process の停止や記録の削除は人が決める。");
+        ? guide("retry", "record-permissions")
+        : guide("ask", "holder-cleanup");
   return stopped(
     action,
     { reason, detail, next },
@@ -430,7 +417,7 @@ export const runLogged = async (
     const run_id = basename(dir);
     const next = resumeWith(
       call.worktree,
-      "今回の中断記録だけを照合する。",
+      "interrupted-run",
       "--run-id",
       run_id,
     );
@@ -455,8 +442,7 @@ const confirmation = (...values: unknown[]) => sha256(JSON.stringify(values));
 const mismatch = () =>
   stopped("resume", {
     reason: "confirmation-mismatch",
-    detail:
-      "The confirmed version no longer matches. Check the source clone, origin, Issue, sibling and legacy worktrees and PR before resuming.",
+    detail: "The confirmed version no longer matches.",
   });
 
 const currentWorktree = (worktree: string) => {
@@ -512,28 +498,17 @@ const start = ([input, ...options]: string[]):
   const issueDigest = digestOf(opened.found);
   const state = confirmation(existing?.stored);
   const id = confirmation(base, issue, issueDigest, comments, state, limits);
-  const instruction = [
-    requirements.missing_sections.length &&
-      `見出し不足（${requirements.missing_sections.join("、")}）。本文で同等の条件を特定できなければ合意前に人に確認する。`,
-    "題と本文を合意の根拠にする。コメントだけの決定や矛盾は人に確認し、要求・範囲・完了条件を変える場合だけ /scoping に戻す。調査仮説は実装担当だけに渡し、検証担当の初回入力は verification だけにする。",
-    "検証方法と担当を公開前・公開後・マージ後に分ける。必須の検査が check: null なら準備か代替手段を確認する。CI だけで検証する条件は check: null でも戻さない。",
-    !requirements.check_required &&
-      "ローカル検査が必須なら --require-check を追加。",
-    !requirements.capture_required &&
-      "画面変更か必要媒体があれば --capture を追加。",
-    existing?.launch.no_publish &&
-      !limits.length &&
-      "公開禁止の解除を明示的に依頼された場合だけ --allow-publish を追加。",
-    !existing &&
-      !descriptionOf(title) &&
-      "--description に小文字の英単語 2〜4 語をハイフンで結んで渡す。",
-  ]
-    .filter(Boolean)
-    .join("");
+  const optional_flags: string[] = verificationOptions.flatMap(([key, flag]) =>
+    requirements[key] ? [] : [flag],
+  );
+  if (existing?.launch.no_publish && !limits.length)
+    optional_flags.push("--allow-publish");
   const plan = {
     ...base,
     ...requirements,
     action: "start",
+    optional_flags,
+    required_flags: !existing && !descriptionOf(title) ? ["--description"] : [],
     verification: { body, base: existing?.launch.base ?? base.base },
     confirmation: id,
     state_digest: state,
@@ -554,7 +529,7 @@ const start = ([input, ...options]: string[]):
     }),
     next: resumeWith(
       worktree,
-      instruction,
+      "agreement",
       "--agree",
       id,
       ...limits,
@@ -587,16 +562,16 @@ const verifyDraft = async (
       : call.mediaChecked
         ? ["--media-checked", call.mediaChecked]
         : [];
-  const instruction = checked.ok
-    ? "公開後の担当分がすべて合格した場合だけ ready にする。未確認・不合格なら draft のまま人に示す。"
+  const condition = checked.ok
+    ? "post-publication-checks"
     : checked.reason === "checks-pending"
-      ? "CI 完了後に再確認する。"
-      : "ログイン済みの PR 画面で同じ commit の全媒体の表示・再生を照合する。一致した場合だけ再開する。";
+      ? "ci-complete"
+      : "media-review";
   return {
     ...checked,
     next: resumeWith(
       worktree,
-      instruction,
+      condition,
       flag,
       confirmation(flag, worktree, version, media[1]),
       ...media,
@@ -750,9 +725,7 @@ const localReport = (
   if (Array.isArray(review_gaps) && review_gaps.length)
     lines.push(`レビュー未確認 ${JSON.stringify(review_gaps)}`);
   if (Array.isArray(unresolved) && unresolved.length) {
-    lines.push(
-      `手元の指摘 ${unresolved.length} 件。unresolved の範囲外の一致も含め、条件・影響・版ごとの観測・再現方法（テストやルールの全文と実行手順）を手元に残す。fails-on-both から原因や発生時期を推定しない。`,
-    );
+    lines.push(`手元の指摘 ${unresolved.length} 件。`);
   }
   return lines.join("\n");
 };
@@ -941,7 +914,7 @@ const resume = async ([
     ) {
       return stopped("resume", {
         reason: "check-unverified",
-        detail: "Resume to recheck the legacy result before publication.",
+        detail: "Unverified legacy check result.",
         next: resumeWith(worktree),
       });
     }
@@ -957,10 +930,7 @@ const resume = async ([
       if (!result.ok) return result;
       return {
         ...result,
-        next: resumeWith(
-          worktree,
-          "復旧結果を確認して同じ worktree で再開する。",
-        ),
+        next: resumeWith(worktree, "recovery-result"),
       };
     }
     if (mode === "--ready" || mode === "--verify") {
@@ -1023,11 +993,9 @@ const resume = async ([
           ...restrictions,
         });
       }
-      const instruction =
-        "capture_script に export default async function ({ browser, output }) { … } を書く。tack の Chromium で worktree のアプリを開き、合意した幅・操作・表示を確かめ、媒体を output 直下に保存する。サーバーは finally で止め、対象 repo に撮影用の依存・設定・媒体を足さない。";
       const next = resumeWith(
         worktree,
-        instruction,
+        "capture-script",
         ...childFlags.flatMap((key) => (key in flags ? [key, flags[key]] : [])),
       );
       return {
@@ -1051,10 +1019,7 @@ const resume = async ([
       return {
         ...result,
         summary,
-        next: guide(
-          "report",
-          "手元で終了。未実施の確認と CI は未確認と伝える。",
-        ),
+        next: guide("report", "local-only"),
       };
     if (
       summary.head &&
@@ -1066,7 +1031,7 @@ const resume = async ([
     const version = preparedAt(worktree)?.stored;
     const next = resumeWith(
       worktree,
-      "公開依頼がある場合だけ進む。summary の最終巡の両レビューと実装の返答を読み、公開前の担当分を実行し、撮影時は last_capture.output を開く。body 全文で評価と根拠、修正と再検証、引き継ぎ、制約と検証不足を照合する。未採用の指摘・範囲外の一致・候補・起票結果の混入、不備や未確認があれば公開せず人に示す。",
+      "publication-review",
       "--publish",
       confirmation("--publish", worktree, version, draft.body_digest),
     );
@@ -1094,13 +1059,9 @@ const resume = async ([
     if (result.summary && summary.ok)
       Object.assign(summary, stageTimingOf(dir));
     if (local && !summary.ok) return summary as Result;
-    if (mode === "--inspect")
-      result.next = guide("report", "確認結果を返して終了する。");
+    if (mode === "--inspect") result.next = guide("report", "inspection");
     if (mode === "--run-id") {
-      result.next = resumeWith(
-        worktree,
-        "latest_reply を読み、中断分を完了分と分けて報告する。原因解消後だけ再開する。公開の成否が不明なら再送しない。",
-      );
+      result.next = resumeWith(worktree, "interruption-resolved");
     }
     return summary.ok
       ? {

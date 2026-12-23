@@ -210,7 +210,10 @@ test("an adapter that writes a file git does not ignore into the worktree stops 
       fakeCapture(f, "echo written > written-1.txt\nexit 1\n");
     }
     const out = assertStopped(captureAt(f), "source-changed");
-    assert.match((out.next as { instruction: string }).instruction, /差分/);
+    assert.match(
+      (out.next as { condition: string }).condition,
+      /^capture-diff$/,
+    );
     const match = TREE_DETAIL.exec(String(out.detail));
     assert.ok(match, String(out.detail));
     assert.equal(match[1], out.tree);

@@ -244,7 +244,7 @@ test("a failed capture without further edits stops again without steps, then a m
     ...CLEAN_REVIEWS,
   });
   const out = assertStopped(runLaunch(f), "capture-failed");
-  const detail = `Capture 1 failed on the working tree ${treeHash(worktreeOf(f))}, and the implementing session changed nothing after it. See last_capture.log_tail in the summary.`;
+  const detail = `Capture 1 failed on the working tree ${treeHash(worktreeOf(f))}, and the implementing session changed nothing after it (last_capture.log_tail).`;
   assert.deepEqual((out.next as { args: string[] }).args, [
     "resume",
     worktreeOf(f),

@@ -53,9 +53,9 @@ exit "$GH_STATUS"
       assert.deepEqual(JSON.parse(result.stdout), { url, state });
     }
     for (const [change, reason] of [
-      [{ state: "UNKNOWN" }, /Invalid GitHub Issue/],
-      [{ url: url.replace("/12", "/21") }, /different Issue URL/],
-      [{ title: "Other" }, /Title mismatch/],
+      [{ state: "UNKNOWN" }, /invalid-issue/],
+      [{ url: url.replace("/12", "/21") }, /issue-url-mismatch/],
+      [{ title: "Other" }, /title-mismatch/],
     ] as const)
       assert.throws(
         () =>
@@ -95,7 +95,7 @@ test("draft checks the Issue type and body locally without gh", () => {
       assert.deepEqual(issueDraftOf(`[${prefix}] 題`, "本文"), { type });
     for (const title of ["", "題", "[Idea] 題", "[constructor] 題"])
       assert.equal("reason" in issueDraftOf(title, "本文"), true);
-    assert.match(draft("[Idea] 題").stderr, /Start the Issue title/);
+    assert.match(draft("[Idea] 題").stderr, /issue-untyped/);
     assert.deepEqual(JSON.parse(draft("[Docs] 題").stdout), {
       type: "docs",
       missing_sections: ["範囲", "完了条件"],
@@ -264,6 +264,18 @@ test("check reads the selected commit even when local scripts or lockfiles diffe
         cwd: home,
         env: { PATH: process.env.PATH ?? "" },
       });
+    const checked = (base: string) => {
+      const before = Date.now();
+      const result = inspect(base);
+      assert.equal(result.status, 0, result.stderr);
+      const { inspected_at, ...data } = JSON.parse(result.stdout);
+      assert.equal(data.base, base);
+      assert.ok(
+        before <= Date.parse(inspected_at) &&
+          Date.parse(inspected_at) <= Date.now(),
+      );
+      return data;
+    };
     const snapshot = () => {
       git("add", ".");
       git(
@@ -276,10 +288,7 @@ test("check reads the selected commit even when local scripts or lockfiles diffe
         "snapshot",
         "--no-gpg-sign",
       );
-      const base = git("rev-parse", "HEAD");
-      const result = inspect(base);
-      assert.equal(result.status, 0, result.stderr);
-      return JSON.parse(result.stdout);
+      return checked(git("rev-parse", "HEAD"));
     };
     writeFileSync(join(home, "package-lock.json"), "{}");
     assert.equal(snapshot().command, null);
@@ -323,7 +332,7 @@ test("check reads the selected commit even when local scripts or lockfiles diffe
     writeFileSync(join(home, "bun.lock"), "");
     assert.deepEqual(snapshot().command, ["bun", "run", "check:feedback"]);
     writeFileSync(join(home, "package.json"), "{}");
-    assert.deepEqual(JSON.parse(inspect(npm.base).stdout), npm);
+    assert.deepEqual(checked(npm.base), npm);
     assert.notEqual(inspect("missing-ref").status, 0);
   });
 });
@@ -442,7 +451,7 @@ test(
           fence,
           "",
         ].join(newline);
-        assert.throws(() => checkedDraft(title, wrapped), /outer fence/);
+        assert.throws(() => checkedDraft(title, wrapped), /issue-outer-fence/);
         const example =
           fence +
           "ts\nexample\n" +
@@ -464,7 +473,7 @@ test(
         }),
       ]) {
         assert.notEqual(result.status, 0);
-        assert.match(result.stderr, /outer fence/);
+        assert.match(result.stderr, /issue-outer-fence/);
       }
       assert.deepEqual(live(), [original]);
     });
@@ -540,7 +549,7 @@ test(
         const prepare = (args: string[]) => run([...args, title, "draft.md"]);
         assert.match(
           prepare([...first.prepare.slice(0, 2), "invalid"]).stderr,
-          /snapshot does not match/,
+          /review-id-mismatch/,
         );
         const ready = JSON.parse(prepare(first.prepare).stdout);
         assert.equal(calls(), 2);
@@ -549,10 +558,10 @@ test(
         assert.deepEqual(ready.citable_lines, ["- Form"]);
         assert.match(
           run(ready.args, { ACTOR: "bob" }).stderr,
-          /Publication target changed/,
+          /publication-target-changed/,
         );
         save("live", [{ ...original, body: "changed" }]);
-        assert.match(run(ready.args).stderr, /Issue or search results changed/);
+        assert.match(run(ready.args).stderr, /snapshot-changed/);
         save("live", [original]);
         const sent = run(ready.args);
         assert.equal(sent.status, 0, sent.stderr);
@@ -591,7 +600,7 @@ test(
       );
       const latest = { ...issue, body: issue.body + "!" };
       save("live", [latest]);
-      assert.match(run(args).stderr, /Issue or search results changed/);
+      assert.match(run(args).stderr, /snapshot-changed/);
       assert.deepEqual(live(), [latest]);
     });
   },
@@ -607,13 +616,13 @@ test(
       assert.notEqual(create({ FAIL_SEARCH: "1" }).status, 0);
       assert.match(
         create({ ACTOR: "bob" }).stderr,
-        /Publication target changed/,
+        /publication-target-changed/,
       );
       assert.deepEqual(live(), [original]);
       save("live", []);
       assert.notEqual(create().status, 0);
       writeFileSync(join(home, "draft.md"), " ");
-      assert.match(create().stderr, /body is empty/);
+      assert.match(create().stderr, /issue-empty/);
       assert.deepEqual(live(), []);
     });
   },
@@ -634,13 +643,13 @@ test(
       ]) {
         const latest = { ...original, ...change };
         save("live", [latest]);
-        assert.match(edit().stderr, /Issue or search results changed/);
+        assert.match(edit().stderr, /snapshot-changed/);
         assert.deepEqual(live(), [latest]);
       }
       save("live", [original]);
       assert.throws(
         () => publicationCommand("[Bug] Other", original, "12"),
-        /Only add a missing prefix/,
+        /issue-title-change-forbidden/,
       );
       assert.deepEqual(live(), [original]);
       const updated = edit();
@@ -651,7 +660,7 @@ test(
       });
       assert.deepEqual(live(), [{ ...original, title, body }]);
       view("[Docs] " + title);
-      assert.match(edit().stderr, /Only add a missing prefix/);
+      assert.match(edit().stderr, /issue-title-change-forbidden/);
       assert.equal(live()[0].title, title);
       writeFileSync(join(home, "draft.md"), "Second");
       view();
@@ -673,7 +682,7 @@ test(
       for (const result of [create(env), edit(env)]) {
         assert.notEqual(result.status, 0);
         assert.equal(result.stdout, "");
-        assert.match(result.stderr, /Publication unverified.*State mismatch/);
+        assert.match(result.stderr, /publication-unverified.*state-mismatch/);
       }
       assert.deepEqual(
         live().map((issue: typeof original) => issue.state),
@@ -701,7 +710,7 @@ for (const flag of ["FAIL_WRITE", "FAIL_READBACK"]) {
         assert.equal(live().length, 2);
         const created = live();
         writeFileSync(join(home, "live"), JSON.stringify([original]));
-        assert.match(create().stderr, /already submitted/);
+        assert.match(create().stderr, /review-already-submitted/);
         assert.deepEqual(live(), [original]);
         assert.equal(created[1].body, body);
       });
@@ -713,6 +722,13 @@ test("help gives the file arguments for review and publication without accessing
   withTempHome((home) => {
     const result = runCli(script, home, "", ["--help"]);
     assert.equal(result.status, 0, result.stderr);
+    const help = JSON.parse(result.stdout);
+    assert.equal(help.readback, "OWNER/REPO ISSUE_URL TITLE BODY_FILE");
+    assert.deepEqual(help.writes, ["--publish", "--investigate"]);
+    assert.deepEqual(help.save, [
+      "--search OWNER/REPO TERMS --save [TITLE BODY_FILE]",
+      "--view OWNER/REPO NUMBER --save [TITLE BODY_FILE]",
+    ]);
     for (const usage of [
       "--view OWNER/REPO NUMBER",
       "--search OWNER/REPO TERMS",
@@ -721,7 +737,7 @@ test("help gives the file arguments for review and publication without accessing
       "--draft TITLE BODY_FILE",
       "--publish REVIEW ID",
     ])
-      assert.ok(result.stdout.includes(usage), usage);
+      assert.ok(help.commands.includes(usage), usage);
   });
 });
 
@@ -757,7 +773,7 @@ test(
           assert.match(
             run(["--investigate", repository, key, path, id, "draft.md"])
               .stderr,
-            /Repeat --save/,
+            /comment-review-mismatch/,
           );
         writeFileSync(
           path,
@@ -766,14 +782,14 @@ test(
             draft: { ...saved.draft, title: "[Docs] Form" },
           }),
         );
-        assert.match(write().stderr, /snapshot does not match/);
+        assert.match(write().stderr, /review-id-mismatch/);
         writeFileSync(path, JSON.stringify(saved));
         writeFileSync(join(home, "draft.md"), body + "extra");
-        assert.match(write().stderr, /Draft changed/);
+        assert.match(write().stderr, /draft-changed/);
         writeFileSync(join(home, "draft.md"), body);
         const latest = { ...original, body: "Changed" };
         save("live", [latest]);
-        assert.match(write().stderr, /Issue or search results changed/);
+        assert.match(write().stderr, /snapshot-changed/);
         writeFileSync(
           path,
           JSON.stringify({
@@ -782,7 +798,7 @@ test(
               op === "--view" ? latest : { ...snapshot, issues: [latest] },
           }),
         );
-        assert.match(write().stderr, /snapshot does not match/);
+        assert.match(write().stderr, /review-id-mismatch/);
         assert.deepEqual(live(), [latest]);
       });
     }

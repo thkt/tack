@@ -106,11 +106,7 @@ export const suppressionOf = (
   if (found.length === 0) return null;
   return {
     reason: "proof-suppressed",
-    next: recoverWith(
-      root,
-      "fresh",
-      "証明を抑制した変更なら人が戻してから再開する。誤検出で人が実装・レビュー記録の破棄を選んだ場合だけ新しく始める。",
-    ),
+    next: recoverWith(root, "fresh", "proof-reset"),
     detail: `After the last review round, the change made what can silence a proof: ${found.join("; ")}.`,
   };
 };

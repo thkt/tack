@@ -29,7 +29,7 @@ function defaultBase() {
     typeof info.defaultBranch !== "string" ||
     !BRANCH_NAME.test(info.defaultBranch)
   )
-    throw new Error("Missing or invalid default branch.");
+    throw new Error("invalid-default-branch");
   const base = fetchBase(root, info.defaultBranch);
   if (typeof base !== "string") throw new Error(base.detail);
   return base;
@@ -38,7 +38,7 @@ function defaultBase() {
 function triggersOf(content: string) {
   try {
     const workflow = objectOf(Bun.YAML.parse(content.trimEnd()));
-    if (!workflow?.on) return { error: "Missing workflow trigger." };
+    if (!workflow?.on) return { error: "missing-workflow-trigger" };
     const conditions: Record<string, unknown> = {};
     for (const [name, job] of Object.entries(objectOf(workflow.jobs) ?? {})) {
       const condition = objectOf(job)?.if;
@@ -87,6 +87,7 @@ export function check(ref?: string) {
   );
   return {
     base,
+    inspected_at: new Date().toISOString(),
     workflows: workflows.map(([file]) => file),
     triggers,
     ...checkDetailsFromTree(files, manifest && blobs.get(manifest)),
@@ -134,7 +135,7 @@ export async function trace(pairs: string[]) {
   const results = queries.map(({ commit, references, gap }) => {
     const history = commit
       ? histories.get(commit)!
-      : { added: [], gap: "Introduction not found in local history." };
+      : { added: [], gap: "introduction-not-found" };
     return {
       ...history,
       commit,
@@ -184,7 +185,7 @@ function absenceGap(path: string) {
     spawnSync("git", [...probe, "-q", "-F", "-e", known, "--", path]).status !==
       0
   ) {
-    return "Empty reference search could not be verified against a known match.";
+    return "unverified-empty-references";
   }
 }
 async function historyOf(commit: string, limit: number) {
@@ -216,7 +217,7 @@ async function historyOf(commit: string, limit: number) {
     );
     const pages = JSON.parse(stdout);
     if (!Array.isArray(pages) || !pages.every(Array.isArray))
-      throw new Error("Invalid pull request pages.");
+      throw new Error("invalid-pr-pages");
     const pulls = [
       ...new Map(pages.flat().map((pr) => [pr?.number, pr ?? {}])).values(),
     ];
@@ -228,7 +229,7 @@ async function historyOf(commit: string, limit: number) {
       const pr = { number, url: html_url, body };
       try {
         if (!Number.isSafeInteger(number) || Number(number) < 1)
-          throw new Error("Invalid pull request number.");
+          throw new Error("invalid-pr-number");
         const { stdout } = await execute(
           "gh",
           [
@@ -244,7 +245,7 @@ async function historyOf(commit: string, limit: number) {
         );
         const reply = JSON.parse(stdout);
         if (!Array.isArray(reply?.closingIssuesReferences))
-          throw new Error("Missing closing Issue references.");
+          throw new Error("missing-closing-issues");
         return { ...pr, issues: reply.closingIssuesReferences };
       } catch (error) {
         return { ...pr, gap: String(error) };
@@ -258,7 +259,7 @@ async function historyOf(commit: string, limit: number) {
 
 export function packageInfo(name: string) {
   if (!/^(?:@[\w-][\w.-]*\/)?[\w][\w.-]*$/.test(name))
-    throw new Error("Expected an npm package name.");
+    throw new Error("invalid-package-name");
   const local = objectOf(readJson(join("node_modules", name, "package.json")));
   const data = JSON.parse(
     execFileSync(
@@ -268,7 +269,7 @@ export function packageInfo(name: string) {
     ),
   );
   if (data?.name !== name || typeof data.version !== "string")
-    throw new Error("Unexpected registry response.");
+    throw new Error("invalid-registry-response");
   const installed = local?.name === name ? (local.version ?? null) : null;
   return {
     name,

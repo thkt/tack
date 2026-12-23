@@ -346,21 +346,12 @@ const unresolved = (
 ): Problem => {
   const has = (kind: string) => findings.some((f) => f.kind === kind);
   const next = has("change")
-    ? guide("scoping", "合意の変更が必要な項目だけ /scoping に戻す。")
+    ? guide("scoping", "agreement-change")
     : has("question")
-      ? guide(
-          "ask",
-          "未決の期待結果だけ人に確認する。資料・実行環境の不足は別に示す。",
-        )
+      ? guide("ask", "expected-result")
       : remeasure
-        ? guide(
-            "report",
-            "runner を確認してから resume で該当ファイルを再計測する。再び非ゼロ終了でケースが0件なら、唯一の再照合を使う。その後に復旧しても再照合はできない。",
-          )
-        : guide(
-            "report",
-            "再試行せず、検証の残作業と技術的な復旧に必要なものを分けて示す。",
-          );
+        ? guide("report", "runner-remeasurement")
+        : guide("report", "verification-incomplete");
   const reason =
     has("change") || has("question")
       ? "verification-conflict"
@@ -2095,10 +2086,7 @@ const advanceVerification = async (
           findings: assessmentFindings(original, comparison),
           missingTests: !isolated.patch,
         })}`,
-        next: resumeWith(
-          gate.root,
-          "テスト以外を隔離して同じ初稿から再考する。",
-        ),
+        next: resumeWith(gate.root, "isolated-tests"),
       };
     const copy = workerCopy(checkout, isolated.patch);
     if ("reason" in copy) return copy;
@@ -2293,10 +2281,7 @@ export const verify = async (
       history = beforeAttempt(history);
     const stop = {
       ...failure,
-      next: resumeWith(
-        gate.root,
-        "担当のシェルで不足条件を直し、resume で同じ検査の前提を再確認する。",
-      ),
+      next: resumeWith(gate.root, "verification-environment"),
     };
     const restored = history
       ? {
@@ -2387,10 +2372,7 @@ export const verify = async (
   const { reason, next } = attempt
     ? {
         reason: "verification-technical",
-        next: resumeWith(
-          gate.root,
-          "応答がなかった原因を解消してから resume で同じ段階を再開する。",
-        ),
+        next: resumeWith(gate.root, "worker-available"),
       }
     : classify
       ? unresolved(original?.dir ?? gate.root, pending, !!remeasure)
@@ -2480,10 +2462,7 @@ const validateJoin = (
     return {
       reason: "verification-non-test",
       detail,
-      next: guide(
-        "ask",
-        "合流済みの変更を確認し、テスト以外の差分を人に示して復旧方法を決める。",
-      ),
+      next: guide("ask", "joined-diff"),
     };
   }
   if (history.isolated && !record.mixedReported && mode !== "inspect") {
@@ -2498,10 +2477,7 @@ const validateJoin = (
     return {
       reason: "verification-non-test",
       detail: `Non-test paths: ${JSON.stringify(original.paths.filter((path) => !isProofPath(path)))}. Mixed draft retained in ${original.dir}`,
-      next: resumeWith(
-        gate.root,
-        "同じ worktree で照合済みのテストだけを合流する。",
-      ),
+      next: resumeWith(gate.root, "verified-tests"),
     };
   }
   if (

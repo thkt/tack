@@ -225,27 +225,18 @@ const settlingStop = (worktree: string, reviews: unknown[]): Stop | null => {
       const outcome =
         base === "fails" ? "fails" : "fails on the current tree but cannot run";
       const detail = `${hits.length} review rounds reported a new required finding that quotes the specification line ${JSON.stringify(line)} with a test proof that ${outcome} on the base commit: ${hits.join(", ")}.`;
-      const instruction =
-        "仕様行・巡・key と required を示す。要求や範囲を変えるなら /scoping → start から合意を確認して再開。";
+      const condition = "repeated-finding";
       const next =
         base === "fails"
-          ? guide("ask", instruction)
-          : recoverWith(
-              worktree,
-              "repair",
-              instruction +
-                "比較元では実行不能。同じ要求での続行を人が選んだ場合だけ一度修正する。",
-            );
+          ? guide("ask", condition)
+          : recoverWith(worktree, "repair", "approved-repair");
       return { kind: "stop", reason: "not-settling", detail, next };
     }
   }
   return null;
 };
 
-const clarify = guide(
-  "ask",
-  "required を示し、要求・範囲・権限を /scoping で本文に反映して start から合意を確認して再開。引用のない証明付き指摘が残れば引き取りか再実装を人が決める。",
-);
+const clarify = guide("ask", "requirements-clarification");
 
 export const convergenceStop = (
   worktree: string,

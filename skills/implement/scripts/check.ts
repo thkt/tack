@@ -46,8 +46,8 @@ export const checkRecordProblem = (
   if (last?.outcome === "failed" || passed(last)) return null;
   const detail =
     last?.outcome === "passed"
-      ? "The last check says passed without a numeric exit code of 0. Inspect launch.json before resuming."
-      : "Cannot determine the last check outcome. Inspect launch.json before resuming.";
+      ? "The last check says passed without a numeric exit code of 0."
+      : "Cannot determine the last check outcome.";
   return { reason: "check-unverified", detail };
 };
 
@@ -292,14 +292,10 @@ export const checkFailure = (
       ? "did not end with an exit code"
       : `exited ${exit_code}`;
   const detail = joined
-    ? `Joined tests failed in ${worktree}. See integration.files and integration.measurements in launch.json.`
-    : `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit. See last_check.log_tail in the summary for check ${n}.`;
+    ? `Joined tests failed in ${worktree} (integration.files, integration.measurements).`
+    : `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit (check ${n}, last_check.log_tail).`;
   const next = canResume
     ? resumeWith(worktree)
-    : recoverWith(
-        worktree,
-        "continue",
-        "summary の last_check.log_tail を人に示す。検査可能になり再試行に合意した場合だけ続行する。",
-      );
+    : recoverWith(worktree, "continue", "check-retry");
   return { reason: "check-failed", detail, next };
 };

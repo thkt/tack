@@ -266,7 +266,7 @@ for (const stage of ["correction", "recheck"])
           assert.equal(stop?.reason, "verification-technical");
           assert.equal(stop.next?.action, "resume");
           assert.deepEqual(stop.next.args, ["resume", root]);
-          assert.ok(stop.next.instruction.trim());
+          assert.ok(stop.next.condition.trim());
           assert.ok(stop.detail.includes(question.example));
           assert.deepEqual(JSON.parse(stop.detail).attempt, expected());
           assert.deepEqual(record().stop, stop);

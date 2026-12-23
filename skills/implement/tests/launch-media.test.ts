@@ -220,7 +220,7 @@ test("published stops with media-unattached naming the media still relative and 
   const f = twoMedia();
   const built = bodyText(f);
   const detailOf = (paths: string) =>
-    `The body of ${PR_URL} still holds the relative reference of ${paths}. Confirm the PR and reviewed media with a human before retrying.`;
+    `The body of ${PR_URL} still holds the relative reference of ${paths}.`;
   const cases: [string, string, string][] = [
     ["none attached", built, `${CLIP}, ${LIST}`],
     ["only the image attached", imageAttached(built, LIST, ASSET_A), CLIP],

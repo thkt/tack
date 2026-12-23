@@ -1018,7 +1018,7 @@ test("diagnostic byte offsets retain one-based UTF-16 columns in any order", () 
   }
 });
 
-test("follow-up without a plan explains preview, publication and inspection", () => {
+test("follow-up without a plan lists the preview, publication and inspection arguments", () => {
   const result = spawnSync(
     process.execPath,
     [join(import.meta.dirname, "../scripts/follow-up.ts")],
@@ -1027,8 +1027,8 @@ test("follow-up without a plan explains preview, publication and inspection", ()
   assert.notEqual(result.status, 0);
   assert.equal(result.stdout, "");
   for (const usage of [
-    "<plan.json>: preview",
-    "<issue|issue+draft> <digest>: publish",
+    "follow-up.ts <plan.json>\n",
+    "follow-up.ts <plan.json> <issue|issue+draft> <digest>",
     "inspect <rein CLI> <fault.json>",
   ])
     assert.ok(result.stderr.includes(usage), usage);

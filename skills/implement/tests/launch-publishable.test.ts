@@ -64,7 +64,7 @@ import {
 useLaunchFixture();
 
 const notAcceptedDetail = (f: Fixture, action: string): string =>
-  `run would call ${action} next for ${worktreeOf(f)}, so the current working tree has no accepted review against the agreed Issue. Resume the worktree first.`;
+  `run would call ${action} next for ${worktreeOf(f)}, so the current working tree has no accepted review against the agreed Issue.`;
 
 function assertPublishFields(f: Fixture, head = headOf(f), pull = {}) {
   const result = publishable(f);
@@ -282,11 +282,7 @@ test("publishable stops with no-actor when gh api user fails or prints only whit
   for (const user of [null, "  \n"]) {
     fakeGh(f, ISSUE_REPLY, REPO_REPLY, { user, pulls });
     const out = assertBothStop(f, "no-actor");
-    assert.equal(
-      out.detail,
-      "gh api user returned no login. Fix the gh authentication.",
-      String(user),
-    );
+    assert.equal(out.detail, "gh api user returned no login.", String(user));
   }
 });
 
@@ -412,10 +408,14 @@ for (const stage of ["first", "stacked"]) {
     git(worktree, "update-index", "--assume-unchanged", "README.md");
     writeFileSync(path, reviewed);
     const head = git(worktree, "rev-parse", "HEAD");
-    const detail = String(assertBothStop(f, "commit-mismatch").detail);
+    const stopped = assertBothStop(f, "commit-mismatch");
+    const detail = String(stopped.detail);
     assert.ok(detail.includes(String(lastReview(f).tree)));
     assert.ok(detail.includes(head));
-    assert.match(detail, /\b(human|user)\b/i);
+    assert.deepEqual(stopped.next, {
+      action: "ask",
+      condition: "human-decision",
+    });
     assert.equal(git(worktree, "rev-parse", "HEAD"), head);
     assert.deepEqual(readFileSync(path), reviewed);
   });

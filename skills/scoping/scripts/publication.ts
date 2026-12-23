@@ -6,7 +6,7 @@ export function checkUrl(repository: string, url: string) {
   const target =
     /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/[1-9]\d*$/.exec(url);
   if (target?.[1].toLowerCase() !== repository.toLowerCase())
-    throw new Error(`Expected a github.com Issue URL for ${repository}.`);
+    throw new Error(`invalid-issue-url ${repository}`);
 }
 
 export function validateIssue(
@@ -22,10 +22,10 @@ export function validateIssue(
     typeof value.body !== "string" ||
     (value.state !== "OPEN" && value.state !== "CLOSED")
   )
-    throw new Error("Invalid GitHub Issue.");
+    throw new Error("invalid-issue");
   checkUrl(repository, value.url);
   if (expected && value.url.toLowerCase() !== expected.toLowerCase())
-    throw new Error(`GitHub returned a different Issue URL than ${expected}.`);
+    throw new Error(`issue-url-mismatch ${expected}`);
   return {
     ...value,
     url: value.url,
@@ -45,9 +45,9 @@ export function publicationResult(
 ) {
   const issue = validateIssue(repository, data, url);
   if (expectedState && issue.state !== expectedState)
-    throw new Error(`State mismatch for ${url}.`);
-  if (issue.title !== title) throw new Error(`Title mismatch for ${url}.`);
-  if (issue.body !== body) throw new Error(`Body mismatch for ${url}.`);
+    throw new Error(`state-mismatch ${url}`);
+  if (issue.title !== title) throw new Error(`title-mismatch ${url}`);
+  if (issue.body !== body) throw new Error(`body-mismatch ${url}`);
   return { url: issue.url, state: issue.state };
 }
 
@@ -59,7 +59,7 @@ export function publicationCommand(
   if (!("title" in current)) return ["create", "--title", title];
   if (title === current.title) return ["edit", number];
   if (!addsMissingPrefix(current.title, title))
-    throw new Error("Only add a missing prefix.");
+    throw new Error("issue-title-change-forbidden");
   return ["edit", number, "--title", title];
 }
 

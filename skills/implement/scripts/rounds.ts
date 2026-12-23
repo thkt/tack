@@ -43,10 +43,7 @@ export const boundedNext = (
       kind: "stop",
       reason: "step-limit",
       detail,
-      next: guide("ask", "進捗と残作業を人に示し、続行の承認後だけ再開する。", [
-        "resume",
-        worktree,
-      ]),
+      next: guide("ask", "continue-approved", ["resume", worktree]),
     };
   }
   const previous = steps.at(-1)?.action;
@@ -55,7 +52,7 @@ export const boundedNext = (
     return {
       kind: "stop",
       reason: "no-progress",
-      next: guide("report", "launch_file を示し、同じ操作を繰り返さない。"),
+      next: guide("report", "no-progress"),
       detail,
     };
   }

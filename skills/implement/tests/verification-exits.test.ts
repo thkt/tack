@@ -125,7 +125,7 @@ for (const [index, stage] of stages.entries())
             assert.equal(problem.reason, "verification-technical");
             assert.equal(problem.next?.action, "resume");
             assert.deepEqual(problem.next?.args, ["resume", root]);
-            assert.ok(problem.next?.instruction.trim());
+            assert.ok(problem.next?.condition.trim());
             assert.deepEqual(stop, problem);
             assert.deepEqual(
               JSON.parse(problem.detail).attempt,

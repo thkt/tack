@@ -74,24 +74,16 @@ export const resumeTree = (
       ? tree
       : {
           reason: "confirmation-mismatch",
-          detail:
-            "The implementation or its handoff changed. Inspect it again.",
+          detail: "The implementation or its handoff changed.",
         };
   if (!changed) return;
   const detail = "Unsubmitted implementation changed in " + directory;
   if (!id) return { reason: "verification-failed", detail };
-  const cause = interrupted
-    ? "実装の終了記録がありません。"
-    : "検査環境の復旧後に変更があります。";
+  const cause = interrupted ? "interrupted-diff" : "recovery-diff";
   return {
     reason: "verification-failed",
     detail: detail + " (" + tree + ")",
-    next: guide(
-      "ask",
-      cause +
-        "変更者は不明です。作業を保全し、差分を確認して人がこの版での続行を選んだ場合だけ再開してください。外部編集の場合は退避後に元の版に戻すか、人がやり直しを選んだ場合だけ fresh を使ってください。",
-      ["resume", gate.root, "--resume-partial", id],
-    ),
+    next: guide("ask", cause, ["resume", gate.root, "--resume-partial", id]),
   };
 };
 
@@ -172,8 +164,7 @@ export const parallelRun = (
         reused: !problem && !last,
         unsubmitted: absent ? last.dir : undefined,
         recovery: problem
-          ? (problem.next?.instruction ??
-            "検証の停止原因を解消して同じ段階から再開する。")
+          ? (problem.next?.condition ?? "verification-recovery")
           : undefined,
       },
     });
@@ -196,9 +187,7 @@ export const parallelRun = (
         elapsed_ms: Date.now() - started,
         checkpoint: detail ? "unsubmitted" : "submitted",
         partial,
-        recovery: detail
-          ? "実装担当の停止原因を解消し、部分作業を確認して完了回答を提出する。"
-          : undefined,
+        recovery: detail ? "partial-implementation" : undefined,
       },
     });
   };

@@ -98,16 +98,16 @@ export type Side = (typeof SIDES)[number];
 
 type Action =
   "start" | "resume" | "ask" | "retry" | "scoping" | "report" | "verify";
-export const guide = (
-  action: Action,
-  instruction: string,
-  args?: string[],
-) => ({ action, instruction, args });
+export const guide = (action: Action, condition: string, args?: string[]) => ({
+  action,
+  condition,
+  args,
+});
 export type Problem = {
   reason: string;
   condition?: import("./preflight.ts").Condition;
   detail: string;
-  next?: ReturnType<typeof guide>;
+  next?: ReturnType<typeof guide> & { pull?: number; url?: string };
 };
 export interface Result extends Record<string, unknown> {
   ok: boolean;
@@ -115,28 +115,22 @@ export interface Result extends Record<string, unknown> {
 }
 export const resumeWith = (
   worktree: string,
-  instruction = "同じ worktree で再開する。",
+  condition = "same-worktree",
   ...args: string[]
-) => guide("resume", instruction, ["resume", worktree, ...args]);
+) => guide("resume", condition, ["resume", worktree, ...args]);
 export type Recovery =
   "review" | "repair" | "continue" | "capture" | "fresh" | "published";
 export const recoverWith = (
   worktree: string,
   step: Recovery,
-  instruction: string,
+  condition: string,
   action: "ask" | "verify" | "resume" = "ask",
   ...flags: string[]
 ) =>
-  guide(action, instruction, ["resume", worktree, "--recover", step, ...flags]);
-export const retryRead = guide(
-  "retry",
-  "対象・認証・通信と応答を確認し、原因を解消してから呼び直す。",
-);
+  guide(action, condition, ["resume", worktree, "--recover", step, ...flags]);
+export const retryRead = guide("retry", "remote-access");
 export const retryCommit = (worktree: string) =>
-  resumeWith(
-    worktree,
-    "Git の出力を人に示し、原因解消後に再開して commit をやり直す。",
-  );
+  resumeWith(worktree, "commit-retry");
 
 export interface Restrictions {
   capture_required?: boolean;
@@ -163,7 +157,7 @@ export const stopped = (
   ...extra,
   reason,
   detail,
-  next: next ?? guide("ask", "状態を変えず、detail を人に示して判断を待つ。"),
+  next: next ?? guide("ask", "human-decision"),
 });
 
 export const STDERR_LIMIT = 500;
@@ -239,11 +233,9 @@ export const openIssueOf = (
     return { reason: "issue-unreadable", next: retryRead, detail: found };
   const draft = openDraftOf(issue, found);
   if (!("reason" in draft)) return { found, type: draft.type };
-  const instruction =
-    draft.reason === "issue-not-open"
-      ? "再オープンするか人に確認する。"
-      : "題・本文の修正を人と合意する。";
-  return { ...draft, next: guide("ask", instruction) };
+  const condition =
+    draft.reason === "issue-not-open" ? "issue-reopen" : "issue-edit";
+  return { ...draft, next: guide("ask", condition) };
 };
 
 export const sha256 = (data: string | Buffer) => hash("sha256", data);
@@ -418,10 +410,7 @@ export const agreedIssueOf = (
     detail += "\nInvalidated verification directories:\n" + dirs.join("\n");
   return {
     reason: "requirements-changed",
-    next: guide(
-      "verify",
-      "Issue が OPEN で変更に合意済みなら start から再開。未合意なら人に確認し、要求・範囲・完了条件を変える場合だけ /scoping に戻す。",
-    ),
+    next: guide("verify", "open-agreed-issue"),
     detail,
   };
 };
@@ -766,10 +755,7 @@ export const preparedAt = (worktree: string): Prepared | null => {
 export const notPrepared = (worktree: string): Problem => ({
   reason: "not-prepared",
   detail: `${worktree} has no launch.json that prepare wrote.`,
-  next: guide(
-    "verify",
-    "初回なら start から。既存作業の記録が読めない場合は再作成せず人に示す。",
-  ),
+  next: guide("verify", "initial-start"),
 });
 
 type ImplementState = "none" | "unfinished" | "finished";
@@ -797,7 +783,7 @@ const notImplemented = (
 ): string =>
   implementStateOf(stored) === "none"
     ? `launch.json of ${worktree} has no implement.session_id.`
-    : `The implementing session of ${worktree} has not finished. Use launch.ts resume <worktree>.`;
+    : `The implementing session of ${worktree} has not finished.`;
 
 export const recordedProviderOf = (
   stored: Record<string, unknown>,
@@ -827,7 +813,7 @@ export const providerOf = (
     next: recoverWith(
       call.worktree,
       "fresh",
-      "通常は記録と異なる --provider を外して再開する。人が記録破棄と provider 変更を選んだ場合だけ next.args を使う。",
+      "provider-reset",
       "ask",
       "--provider",
       call.provider,

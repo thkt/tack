@@ -53,8 +53,8 @@ const start = (f: Fixture, ...flags: string[]) =>
   outputOf(run(f, ["start", "42", "--repo", f.repo, ...flags]));
 const args = (result: Record<string, unknown>) =>
   (result.next as { args: string[] }).args;
-const instruction = (result: Record<string, unknown>) =>
-  (result.next as { instruction: string }).instruction;
+const condition = (result: Record<string, unknown>) =>
+  (result.next as { condition: string }).condition;
 const resume = (
   f: Fixture,
   result: Record<string, unknown>,
@@ -130,6 +130,7 @@ test("the verified Issue URL carries the agreed checks into local implementation
       run(f, ["start", published.url, "--repo", f.repo, "--no-publish"]),
     );
   const first = open();
+  assert.deepEqual(first.optional_flags, []);
   assert.deepEqual(first.citable_lines, draft.citable_lines);
   assert.deepEqual(first.missing_sections, []);
   assert.deepEqual(first.verification, { body: issue.body, base: first.base });
@@ -167,9 +168,9 @@ test("start shows comments before preparation and refuses another repository or 
     "repository-mismatch",
   );
   const plan = start(f);
-  for (const flag of ["--require-check", "--capture"])
-    assert.ok(instruction(plan).includes(flag));
-  assert.ok(!instruction(plan).includes("--allow-publish"));
+  assert.equal(condition(plan), "agreement");
+  assert.deepEqual(plan.required_flags, []);
+  assert.deepEqual(plan.optional_flags, ["--require-check", "--capture"]);
   assert.deepEqual(plan.comments, [{ body: "decision" }]);
   assert.equal(plan.check, null);
   assert.deepEqual(plan.missing_sections, ["完了条件"]);
@@ -177,9 +178,9 @@ test("start shows comments before preparation and refuses another repository or 
     plan.citable_lines,
     ISSUE_REPLY.body.split("\n").filter((line) => line.startsWith("- ")),
   );
-  assert.match(instruction(plan), /CI だけ.*戻さない/);
+  assert.ok(!args(plan).includes("--require-check"));
   assert.equal(existsSync(worktreeOf(f)), false);
-  assert.match(instruction(plan), /完了条件/);
+
   fakeGh(f, {
     ...ISSUE_REPLY,
     body: ISSUE_REPLY.body + " updated",
@@ -223,8 +224,8 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   const review = resume(f, plan);
   assert.ok(Number(plan.start_ms) > 0);
   assert.ok(Number(review.preparation_ms) > 0);
-  for (const term of ["body", "last_capture.output", "未採用"])
-    assert.ok(instruction(review).includes(term), term);
+  assert.equal(condition(review), "publication-review");
+  assert.equal(args(review)[2], "--publish");
   assert.match(String(review.body), /Closes #42/);
   const summary = review.summary as Record<string, unknown>;
   assert.deepEqual(summary.verdicts, ["accepted"]);
@@ -235,6 +236,7 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   assertStopped(run(f, invalid), "confirmation-mismatch");
   assert.equal(originBranchOf(f), null);
   const draft = resume(f, review);
+  assert.equal(condition(draft), "post-publication-checks");
   assert.equal(originBranchOf(f), review.commit);
   assert.equal(ghCallsOf(f, "create").length, 1);
   assert.ok(ghCallsOf(f, "checks").length);
@@ -343,7 +345,7 @@ test("local-only stays local on existing work and capture pauses before implemen
   ])
     assert.ok(report.includes(term), term);
   const existing = start(f);
-  assert.ok(instruction(existing).includes("--allow-publish"));
+  assert.ok((existing.optional_flags as string[]).includes("--allow-publish"));
   const again = resume(f, existing);
   assert.equal((again.next as { action: string }).action, "report");
   assert.equal(originBranchOf(f), null);
@@ -351,8 +353,7 @@ test("local-only stays local on existing work and capture pauses before implemen
   assert.match(String(enabled.body), /Closes #42/);
   assert.equal(originBranchOf(f), null);
   const capture = resume(f, start(f), "--capture");
-  for (const term of ["export default", "browser", "output", "finally"])
-    assert.ok(instruction(capture).includes(term), term);
+  assert.equal(condition(capture), "capture-script");
   assert.match(String(capture.capture_script), /capture\.ts$/);
   assert.equal(launchRecord(worktreeOf(f)).capture_required, true);
   assert.equal(originBranchOf(f), null);
@@ -372,6 +373,7 @@ test("pending checks and recovery after a draft never offer a second publication
     "checks-pending",
     "resume",
   );
+  assert.equal(condition(pending), "ci-complete");
   assertStopped(run(f, args(pending)), "checks-pending", "resume");
   assertStopped(run(f, ["resume", worktreeOf(f)]), "checks-pending", "resume");
   assert.equal(ghCallsOf(f, "create").length, 1);
@@ -402,7 +404,9 @@ test("manual media verification for this draft still requires a separate ready d
     "media-unverified",
     "resume",
   );
+  assert.equal(condition(blocked), "media-review");
   const verified = outputOf(attempt(args(blocked)));
+  assert.equal(condition(verified), "post-publication-checks");
   assert.equal(verified.ok, true);
   assert.deepEqual(ghCallsOf(f, "ready"), []);
   const stale = args(verified).with(-1, "b".repeat(64));

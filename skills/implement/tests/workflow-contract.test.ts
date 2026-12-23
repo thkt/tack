@@ -24,8 +24,8 @@ const result = spawnSync(
 );
 assert.equal(result.status, 0, result.stderr);
 const help = result.stdout;
-const handoff = scoping
-  .split("## Verification and handoff", 2)[1]
+const agreement = scoping
+  .split("## Verification agreement", 2)[1]
   .split("\n## ", 1)[0];
 
 function includesAll(doc: string, phrases: string[]) {
@@ -35,10 +35,10 @@ function includesAll(doc: string, phrases: string[]) {
 
 test("scoping and implement share three options for verification gaps", () => {
   includesAll(skill, [
-    "](../scoping/SKILL.md#verification-and-handoff)",
+    "](../scoping/SKILL.md#verification-agreement)",
     "`/scoping`",
   ]);
-  const options = handoff
+  const options = agreement
     .matchAll(/^\|([^|]+)\|/gm)
     .map((match) => match[1].trim())
     .filter((cell) => !/^:?-+:?$/.test(cell))
@@ -51,9 +51,8 @@ test("scoping and implement share three options for verification gaps", () => {
   ]);
 });
 
-test("the handoff and completion report cover the outcome and counterexample", () => {
-  includesAll(handoff, ["## 完了条件", "counterexample"]);
-  includesAll(scoping, ["--handoff"]);
+test("the agreement and completion report cover the outcome and counterexample", () => {
+  includesAll(agreement, ["## 完了条件", "counterexample"]);
   includesAll(skill, ["利用者に起きた結果", "反例", "未確認"]);
 });
 

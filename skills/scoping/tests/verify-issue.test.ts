@@ -14,7 +14,6 @@ import {
 import {
   publicationResult,
   publicationCommand,
-  readyHandoff,
 } from "../scripts/publication.ts";
 const script = join(import.meta.dirname, "../scripts/verify-issue.ts");
 
@@ -109,6 +108,19 @@ test("draft checks the Issue type and body locally without gh", () => {
     writeFileSync(file, " \n");
     assert.notEqual(draft("[Docs] 題").status, 0);
   });
+});
+
+test("verification flags require explicit bullets in the verification section", () => {
+  const example =
+    "## 検証\n- 撮影必須\n~~~\n- ローカル検査必須\n~~~\n### 例\n- ローカル検査必須";
+  const { capture_required, check_required } = requirementsOf(example);
+  assert.equal(capture_required, true);
+  assert.equal(check_required, undefined);
+  const local = requirementsOf(
+    "## 範囲\n- 撮影必須\n## 検証\n- ローカル検査必須\n- 撮影必須ではない",
+  );
+  assert.equal(local.capture_required, undefined);
+  assert.equal(local.check_required, true);
 });
 
 test("draft shows the requirements implement can cite without blocking a planning-only draft", () => {
@@ -310,29 +322,6 @@ const original = {
 const title = "[Feature] Form";
 const body = "合意済み\n\n## 範囲\n- Form\n";
 
-test("publication confirms the write without promising an incomplete handoff", () => {
-  const issue = {
-    ...original,
-    title,
-    body: body + "## 完了条件\n- Saved",
-    state: "OPEN",
-  };
-  for (const change of [{ state: "CLOSED" }, { body }, { comments: null }]) {
-    const data = { ...issue, ...change };
-    assert.deepEqual(
-      publicationResult(
-        repository,
-        data,
-        data.url,
-        title,
-        data.body,
-        data.state,
-      ),
-      { url: data.url, state: data.state },
-    );
-  }
-});
-
 const publicationOptions = { timeout: 20_000 };
 
 function publication(home: string) {
@@ -411,8 +400,7 @@ else if (op === "list") {
   };
   const create = (env = {}) => run(createArgs, env);
   const edit = (env = {}) => run(editArgs, env);
-  const handoff = () => run(["--handoff", repository, "12"]);
-  return { search, view, create, edit, handoff, live, save, run, review };
+  return { search, view, create, edit, live, save, run, review };
 }
 
 test(
@@ -471,7 +459,7 @@ test(
   publicationOptions,
   () => {
     withTempHome((home) => {
-      const { search, create, live, run } = publication(home);
+      const { search, create, live } = publication(home);
       const complete = body + "## 完了条件\n- Saved";
       writeFileSync(join(home, "draft.md"), complete);
       assert.deepEqual(search().issues, [
@@ -485,14 +473,9 @@ test(
       const created = create();
       assert.equal(created.status, 0, created.stderr);
       const url = "https://github.com/owner/repo/issues/13";
-      const { handoff, ...result } = JSON.parse(created.stdout);
+      const result = JSON.parse(created.stdout);
       assert.deepEqual(result, { url, state: "OPEN" });
       assert.equal(readFileSync(join(home, "calls"), "utf8").length, 6);
-      assert.deepEqual(handoff.citable_lines, ["- Form", "- Saved"]);
-      assert.deepEqual(
-        handoff,
-        JSON.parse(run(["--handoff", repository, "13"]).stdout),
-      );
       assert.deepEqual(live(), [
         original,
         { url, state: "OPEN", title, body: complete, comments: [] },
@@ -709,52 +692,6 @@ for (const flag of ["FAIL_WRITE", "FAIL_READBACK"]) {
   );
 }
 
-test(
-  "handoff checks the live Issue and returns comments and requirements for human judgment",
-  publicationOptions,
-  () => {
-    withTempHome((home) => {
-      const { handoff, save, live } = publication(home);
-      const issue = {
-        ...original,
-        state: "OPEN",
-        title,
-        body: body + "## 完了条件\n- Saved\n",
-        comments: [{ body: "Check this" }],
-      };
-      save("live", [issue]);
-      const result = handoff();
-      assert.equal(result.status, 0, result.stderr);
-      const { handoff_id, ...data } = JSON.parse(result.stdout);
-      assert.match(handoff_id, /^[a-f0-9]{64}$/);
-      assert.deepEqual(data, {
-        missing_sections: [],
-        issue,
-        type: "feat",
-        citable_lines: ["- Form", "- Saved"],
-      });
-      save("live", [{ ...issue, comments: [] }]);
-      assert.notEqual(JSON.parse(handoff().stdout).handoff_id, handoff_id);
-      for (const [change, reason] of [
-        [{ state: "CLOSED" }, /not OPEN/],
-        [{ body }, /完了条件/],
-        [{ body: "## 完了条件\n- Saved" }, /範囲/],
-        [{ title: "Untyped" }, /Start the Issue title/],
-      ] as const) {
-        const blocked = readyHandoff({ ...issue, ...change });
-        assert.ok("detail" in blocked);
-        assert.match(blocked.detail ?? "", reason);
-      }
-      save("live", [{ ...issue, body }]);
-      const blocked = handoff();
-      assert.notEqual(blocked.status, 0);
-      assert.match(blocked.stderr, /Missing requirements in 完了条件/);
-      assert.equal(blocked.stdout, "");
-      assert.deepEqual(live(), [{ ...issue, body }]);
-    });
-  },
-);
-
 test("help gives the file arguments for review and publication without accessing GitHub", () => {
   withTempHome((home) => {
     const result = runCli(script, home, "", ["--help"]);
@@ -763,7 +700,6 @@ test("help gives the file arguments for review and publication without accessing
       "--view OWNER/REPO NUMBER",
       "--search OWNER/REPO TERMS",
       "--target OWNER/REPO",
-      "--handoff OWNER/REPO NUMBER",
       "--check REF",
       "--draft TITLE BODY_FILE",
       "--publish REVIEW ID",

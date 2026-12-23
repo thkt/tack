@@ -23,17 +23,19 @@ For clear changes establish current behavior, impact and verification. Add only 
 
 Verify CLI locally and external claims with `use-cli-scout` against matching versions. Record inputs, environment, versions, results and limits. Exclude unverified claims. Avoid production writes. Mocks cannot establish service behavior. For investigation alone report and stop.
 
-## Verification and handoff
+## Verification agreement
 
-Write Issue Markdown once. Separate hypotheses and open decisions.
+The Issue URL connects the skills. For implementation require an open Issue with a typed title, clear scope and completion criteria in the body. Separate hypotheses and unresolved decisions. Comments alone cannot change requirements.
 
 - Goal and beneficiary — cite a dated incident, report, announcement or user decision with source, or quote an agreed parent Issue. Technical findings, README goals and “proceed” alone are insufficient.
 - `## 範囲` — quotable requirements, inputs, outputs, silent and visible failures, preserved behavior and exclusions.
 - `## 完了条件` — agreed user outcome (quote verbatim when available) and an in-scope counterexample where checks pass but users still experience failure. Preserve action direction and explain detection.
 
-Map checks before review and draft PR CI (`--check`). Include setup, observations, approvals and handoffs. CI remains unverified until run. For capture verify startup, auth and data. Agree on screen, width, actions and expected display under `必要媒体`.
+Agree on required evidence, owners and timing. Check feasibility including draft PR CI (`--check`). CI remains unverified until run. For UI or required capture, check startup, auth and data. Specify screen, width, actions and expected display under `必要媒体`. Leave tool selection and execution to /implement.
 
-Reassess blocked or manual steps and agree verbatim before handoff.
+Under `## 検証` include only applicable exact lines, one per requirement. Use `- ローカル検査必須` for mandatory local checks and `- 撮影必須` for UI or required capture. CI alone does not require local checks.
+
+Reassess blocked or manual steps and agree verbatim.
 
 | Option               | Agreement                                                             |
 | -------------------- | --------------------------------------------------------------------- |
@@ -53,7 +55,6 @@ Publish only with approval. Create or update requests authorize that action.
 2. If the first read returned `prepare`, append TITLE BODY_FILE and run locally. Check matches, `citable_lines`, missing sections, target and access.
 3. Only for requested previews, show exact title and source file contents and wait. Run returned `--publish` arguments unchanged. On drift reconcile and save again. Never resend blindly. Report URL, state and scope. Stop.
 
-## Only on request
+## Comments
 
-- Comment via fresh `--view --save` and `--investigate`. Keep hypotheses in separate local Markdown. Retry with the same file. Never edit other comments. Reassess body changes.
-- Pass URL and `handoff_id` from immediate `handoff` or refresh via `--handoff` if absent, delayed or changed. Require successful validation, resolved decisions and sufficient title, body and citations for implementation, verification and PR. Comments alone cannot change expectations.
+Only on request, comment via fresh `--view --save` and `--investigate`. Keep hypotheses in separate local Markdown. Retry with the same file. Never edit other comments. Reassess body changes.

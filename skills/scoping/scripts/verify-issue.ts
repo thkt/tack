@@ -11,7 +11,6 @@ import {
   checkUrl,
   validateIssue,
   publicationResult,
-  readyHandoff,
   publicationCommand,
   reviewId,
   searchSummary,
@@ -34,7 +33,6 @@ const usage = new Map([
   ["--draft", "TITLE BODY_FILE"],
   ["--view", "OWNER/REPO NUMBER"],
   ["--search", "OWNER/REPO TERMS"],
-  ["--handoff", "OWNER/REPO NUMBER"],
   ["--target", "OWNER/REPO"],
   ["--save", "REVIEW ID TITLE BODY_FILE"],
   ["--publish", "REVIEW ID"],
@@ -53,7 +51,7 @@ const help = [
   "Keep the returned temporary directory until verification finishes, then remove it.",
   "For a comment use --view OWNER/REPO NUMBER --save, review target and snapshot, then append DETAILS_FILE to returned --investigate args after approval.",
   issueFormat,
-  "REVIEW is the saved JSON file. ID binds it to the reviewed operation. An immediate handoff is included when eligible. Quote multiword arguments. Use raw Markdown in BODY_FILE.",
+  "REVIEW is the saved JSON file. ID binds it to the reviewed operation. Quote multiword arguments. Use raw Markdown in BODY_FILE.",
   "Only --publish and --investigate write to GitHub. Confirm approval and Issue access first. Only add a missing title prefix on edit.",
   "--target also accepts ACTOR PERMISSION DEFAULT_BRANCH after OWNER/REPO to recheck access details.",
 ].join("\n");
@@ -176,10 +174,9 @@ async function readback(
   expectedState?: string,
 ) {
   checkUrl(repository, url);
-  const fields = expectedState ? issueFields + ",comments" : issueFields;
   return publicationResult(
     repository,
-    await readIssueData(["view", url, "--json", fields]),
+    await readIssueData(["view", url, "--json", issueFields]),
     url,
     title,
     body,
@@ -325,11 +322,6 @@ function prepare(
 
 async function inspect() {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(help);
-  if (operation === "--handoff") {
-    const handoff = readyHandoff(await view(repo, parameter));
-    if ("detail" in handoff) throw new Error(handoff.detail);
-    return handoff;
-  }
   const number = operation === "--view" ? parameter : undefined;
   if (number?.includes(",") && !save)
     return batches(number.split(","), 4, (n) => view(repo, n));
@@ -367,7 +359,7 @@ async function run() {
   if (operation === "--check") return check(repo);
   if (operation === "--trace") return trace(args.slice(1));
   if (operation === "--investigate") return investigate();
-  if (["--search", "--view", "--handoff"].includes(operation)) return inspect();
+  if (["--search", "--view"].includes(operation)) return inspect();
   if (operation === "--publish") return publish(args[1], args[2]);
   if (operation === "--save") {
     const [, path, id, title, file] = args;

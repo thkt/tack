@@ -243,7 +243,7 @@ export const openIssueOf = (
     draft.reason === "issue-not-open"
       ? "再オープンするか人に確認する。"
       : "題・本文の修正を人と合意する。";
-  return { ...draft, next: guide("scoping", instruction) };
+  return { ...draft, next: guide("ask", instruction) };
 };
 
 export const sha256 = (data: string | Buffer) => hash("sha256", data);
@@ -420,7 +420,7 @@ export const agreedIssueOf = (
     reason: "requirements-changed",
     next: guide(
       "verify",
-      "Issue が OPEN で変更に合意済みなら start から合意を確認して再開。他は /scoping に戻す。",
+      "Issue が OPEN で変更に合意済みなら start から再開。未合意なら人に確認し、要求・範囲・完了条件を変える場合だけ /scoping に戻す。",
     ),
     detail,
   };

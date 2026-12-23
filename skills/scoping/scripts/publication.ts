@@ -1,11 +1,6 @@
 import { hash } from "node:crypto";
 import { objectOf } from "../../_lib/repository.ts";
-import {
-  addsMissingPrefix,
-  openDraftOf,
-  handoffOf,
-  type ViewedIssue,
-} from "../../_lib/issue.ts";
+import { addsMissingPrefix } from "../../_lib/issue.ts";
 
 export function checkUrl(repository: string, url: string) {
   const target =
@@ -48,26 +43,12 @@ export function publicationResult(
   body: string,
   expectedState?: string,
 ) {
-  const issue: ViewedIssue = validateIssue(repository, data, url);
+  const issue = validateIssue(repository, data, url);
   if (expectedState && issue.state !== expectedState)
     throw new Error(`State mismatch for ${url}.`);
   if (issue.title !== title) throw new Error(`Title mismatch for ${url}.`);
   if (issue.body !== body) throw new Error(`Body mismatch for ${url}.`);
-  const result = { url: issue.url, state: issue.state };
-  if (!expectedState || !Array.isArray(issue.comments)) return result;
-  const handoff = readyHandoff(issue);
-  return "detail" in handoff ? result : { ...result, handoff };
-}
-
-export function readyHandoff(issue: ViewedIssue) {
-  const draft = openDraftOf(String(issue.url).split("/").at(-1)!, issue);
-  if ("reason" in draft) return draft;
-  const handoff = handoffOf(issue);
-  if (handoff.missing_sections.length)
-    return {
-      detail: `Missing requirements in ${handoff.missing_sections.join(", ")}.`,
-    };
-  return { issue, ...draft, ...handoff };
+  return { url: issue.url, state: issue.state };
 }
 
 export function publicationCommand(

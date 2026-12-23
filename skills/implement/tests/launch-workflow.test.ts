@@ -66,6 +66,18 @@ const clean = (f: Fixture) =>
     independent: [{ reply: shaped("ind-1") }],
   });
 
+test("start asks before reopening or correcting the Issue title", () => {
+  const f = fresh();
+  for (const [change, reason] of [
+    [{ state: "CLOSED" }, "issue-not-open"],
+    [{ title: "Untyped" }, "issue-untyped"],
+  ] as const) {
+    fakeGh(f, { ...ISSUE_REPLY, ...change });
+    assertStopped(run(f, ["start", "42", "--repo", f.repo]), reason, "ask");
+  }
+  assert.equal(existsSync(worktreeOf(f)), false);
+});
+
 test("start refuses a PR or an Issue from another repository with the same number", () => {
   const f = fresh();
   for (const url of [
@@ -80,31 +92,61 @@ test("start refuses a PR or an Issue from another repository with the same numbe
   }
 });
 
-test("start matches a scoped Issue until a comment changes", () => {
+test("the verified Issue URL carries the agreed checks into local implementation", () => {
   const f = fresh();
   const issue = {
     ...ISSUE_REPLY,
-    body: ISSUE_REPLY.body + "\n## 完了条件\n- Saved",
-    comments: [{ body: "hypothesis" }],
+    body:
+      ISSUE_REPLY.body +
+      "\n## 完了条件\n- Saved\n## 検証\n- ローカル検査必須\n- 撮影必須",
   };
   fakeGh(f, issue);
-  const handoff = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [
-        join(import.meta.dirname, "../../scoping/scripts/verify-issue.ts"),
-        "--handoff",
-        "owner/repo",
-        "42",
-      ],
-      { cwd: f.repo, env: launchEnv(f), encoding: "utf8" },
+  const file = join(f.logs, "issue.md");
+  writeFileSync(file, issue.body);
+  const scope = (...params: string[]) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          join(import.meta.dirname, "../../scoping/scripts/verify-issue.ts"),
+          ...params,
+        ],
+        { cwd: f.repo, env: launchEnv(f), encoding: "utf8" },
+      ),
+    );
+  const draft = scope("--draft", issue.title, file);
+  assert.deepEqual(draft.missing_sections, []);
+  assert.equal(draft.check_required, true);
+  assert.equal(draft.capture_required, true);
+  const published = scope("owner/repo", issue.url, issue.title, file);
+  assert.deepEqual(published, { url: issue.url, state: "OPEN" });
+  const open = () =>
+    assertSucceeded(
+      run(f, ["start", published.url, "--repo", f.repo, "--no-publish"]),
+    );
+  const first = open();
+  assert.deepEqual(first.citable_lines, draft.citable_lines);
+  assert.deepEqual(first.missing_sections, []);
+  assert.deepEqual(first.verification, { body: issue.body, base: first.base });
+  const checks = ["--require-check", "--capture"];
+  for (const flag of checks)
+    assert.equal(args(first).filter((arg) => arg === flag).length, 1);
+  fakeGh(f, { ...issue, comments: [{ body: "progress" }] });
+  assertStopped(run(f, args(first)), "confirmation-mismatch");
+  const latest = open();
+  assert.equal(latest.issue_digest, first.issue_digest);
+  assert.notEqual(latest.confirmation, first.confirmation);
+  const waiting = assertSucceeded(
+    run(
+      f,
+      args(latest).filter((arg) => !checks.includes(arg)),
     ),
   );
-  const plan = start(f);
-  assert.equal(plan.handoff_id, handoff.handoff_id);
-  assert.deepEqual(plan.citable_lines, handoff.citable_lines);
-  fakeGh(f, { ...issue, comments: [{ body: "changed" }] });
-  assert.notEqual(start(f).handoff_id, handoff.handoff_id);
+  assert.ok(waiting.capture_script);
+  const stored = launchRecord(worktreeOf(f));
+  assert.equal(stored.check_required, true);
+  assert.equal(stored.capture_required, true);
+  assert.equal(stored.no_publish, true);
 });
 
 test("start shows comments before preparation and refuses another repository or changed agreement", () => {
@@ -132,7 +174,12 @@ test("start shows comments before preparation and refuses another repository or 
   );
   assert.match(instruction(plan), /CI だけ.*戻さない/);
   assert.equal(existsSync(worktreeOf(f)), false);
-  fakeGh(f, { ...ISSUE_REPLY, comments: [{ body: "revised" }] });
+  assert.match(instruction(plan), /完了条件/);
+  fakeGh(f, {
+    ...ISSUE_REPLY,
+    body: ISSUE_REPLY.body + " updated",
+    comments: [{ body: "decision" }],
+  });
   assertStopped(run(f, args(plan)), "confirmation-mismatch");
   assert.equal(existsSync(worktreeOf(f)), false);
 });

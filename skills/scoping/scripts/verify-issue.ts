@@ -38,23 +38,22 @@ const usage = new Map([
   ["--publish", "REVIEW ID"],
   ["--investigate", "OWNER/REPO NUMBER REVIEW ID DETAILS_FILE"],
 ]);
-const help = [
-  "bun verify-issue.ts",
-  "  --help",
-  ...Array.from(usage, ([flag, params]) => `  ${flag} ${params}`),
-  "  OWNER/REPO ISSUE_URL TITLE BODY_FILE",
-  "Omit REF to fetch the default branch. Inspect the script, workflow triggers and job conditions at the returned commit.",
-  "--package reads npm registry metadata and root node_modules without installing packages.",
-  "Repeat PATH TERM pairs to share commit lookups. --trace follows PATH to its introduction, lists co-added files, PRs and closing Issue references, and searches the checkout for literal TERM.",
-  "For creation or edit append --save to --search or single --view. Append TITLE BODY_FILE to returned prepare arguments locally, or supply both directly after --save on the first read. Check target, snapshot and requirements. Run returned --publish args unchanged once.",
-  "Search returns excerpts. Use --view with comma-separated numbers for full candidates in order. Publication checks the original body file and full snapshot.",
-  "Keep the returned temporary directory until verification finishes, then remove it.",
-  "For a comment use --view OWNER/REPO NUMBER --save, review target and snapshot, then append DETAILS_FILE to returned --investigate args after approval.",
-  issueFormat,
-  "REVIEW is the saved JSON file. ID binds it to the reviewed operation. Quote multiword arguments. Use raw Markdown in BODY_FILE.",
-  "Only --publish and --investigate write to GitHub. Confirm approval and Issue access first. Only add a missing title prefix on edit.",
-  "--target also accepts ACTOR PERMISSION DEFAULT_BRANCH after OWNER/REPO to recheck access details.",
-].join("\n");
+const help = JSON.stringify({
+  commands: [
+    "--help",
+    ...Array.from(usage, ([flag, params]) => flag + " " + params),
+    "--check",
+    "--trace PATH TERM [PATH TERM ...]",
+    "--view OWNER/REPO NUMBER,NUMBER[,...]",
+    "--target OWNER/REPO ACTOR PERMISSION DEFAULT_BRANCH",
+  ],
+  readback: "OWNER/REPO ISSUE_URL TITLE BODY_FILE",
+  save: ["--search", "--view"].map(
+    (flag) => flag + " " + usage.get(flag) + " --save [TITLE BODY_FILE]",
+  ),
+  writes: ["--publish", "--investigate"],
+  issue: issueFormat,
+});
 if (operation === "--help") {
   console.log(help);
   process.exit(0);
@@ -108,9 +107,7 @@ async function publicationTarget(repo: string) {
     !nonEmpty(permission) ||
     !nonEmpty(defaultBranch)
   )
-    throw new Error(
-      "Cannot verify GitHub repository, actor, default branch or permission.",
-    );
+    throw new Error("unverified-target");
   return { repository: repo, actor, permission, default_branch: defaultBranch };
 }
 
@@ -124,7 +121,7 @@ async function readIssueData(params: string[]) {
 }
 
 async function search(repo: string, terms: string) {
-  if (!nonEmpty(terms)) throw new Error("Supply search terms.");
+  if (!nonEmpty(terms)) throw new Error("missing-search-terms");
   const issues = await readIssueData([
     "list",
     "--repo",
@@ -139,7 +136,7 @@ async function search(repo: string, terms: string) {
     issueFields,
   ]);
   if (!Array.isArray(issues) || issues.length >= 1000)
-    throw new Error("Incomplete Issue search. Narrow the search terms.");
+    throw new Error("incomplete-issue-search");
   const candidates = issues
     .map((issue) => validateIssue(repo, issue))
     .sort((a, b) => a.url.localeCompare(b.url));
@@ -147,7 +144,7 @@ async function search(repo: string, terms: string) {
 }
 
 async function view(repo: string, number: string) {
-  if (!/^[1-9]\d*$/.test(number)) throw new Error("Supply an Issue number.");
+  if (!/^[1-9]\d*$/.test(number)) throw new Error("invalid-issue-number");
   const fields = issueFields + ",comments";
   const data = await readIssueData([
     "view",
@@ -162,7 +159,7 @@ async function view(repo: string, number: string) {
     data,
     `https://github.com/${repo}/issues/${number}`,
   );
-  if (!Array.isArray(data.comments)) throw new Error("Missing Issue comments.");
+  if (!Array.isArray(data.comments)) throw new Error("missing-issue-comments");
   return { ...issue, comments: data.comments as unknown[] };
 }
 
@@ -186,8 +183,7 @@ async function readback(
 
 function readReview(file: string, id: string) {
   const review = JSON.parse(readFileSync(file, "utf8"));
-  if (reviewId(review) !== id)
-    throw new Error("Review or snapshot does not match. Repeat --save.");
+  if (reviewId(review) !== id) throw new Error("review-id-mismatch");
   return review;
 }
 
@@ -200,37 +196,32 @@ async function recheck<T extends Promise<unknown>>(
     current,
   ]);
   if (!isDeepStrictEqual(target, actual))
-    throw new Error("Publication target changed. Recheck access.");
+    throw new Error("publication-target-changed");
   return data;
 }
 
 async function publish(file: string, id: string) {
   const { target, snapshot, operation, number, draft } = readReview(file, id);
   if (!draft || (operation !== "--create" && operation !== "--edit"))
-    throw new Error("Repeat --save with a draft.");
+    throw new Error("missing-reviewed-draft");
   const { title } = draft;
   const body = readFileSync(draft.file, "utf8");
   checkedDraft(title, body);
-  if (reviewId(body) !== draft.digest)
-    throw new Error("Draft changed. Repeat --save.");
+  if (reviewId(body) !== draft.digest) throw new Error("draft-changed");
   const repo = target.repository;
   const current = await recheck(
     target,
     number ? view(repo, number) : search(repo, snapshot.terms),
   );
   if (!isDeepStrictEqual(current, snapshot))
-    throw new Error(
-      "Issue or search results changed. Review the latest version.",
-    );
+    throw new Error("snapshot-changed");
   const command = publicationCommand(title, current, number);
-  if ("--" + command[0] !== operation) throw new Error("Operation mismatch.");
+  if ("--" + command[0] !== operation) throw new Error("operation-mismatch");
   try {
     writeFileSync(file + ".submitted", id, { flag: "wx" });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    throw new Error(
-      "Review already submitted. Inspect GitHub before saving again.",
-    );
+    throw new Error("review-already-submitted");
   }
   const result = spawnSync(
     "gh",
@@ -242,10 +233,10 @@ async function publish(file: string, id: string) {
   try {
     if (result.status !== 0 || !url)
       throw new Error(
-        result.error?.message || result.stderr || "Missing Issue URL.",
+        result.error?.message || result.stderr || "missing-issue-url",
       );
     if (reported && reported !== url)
-      throw new Error(`Unexpected publication URL: ${reported}`);
+      throw new Error(`unexpected-publication-url ${reported}`);
     return await readback(
       repo,
       url,
@@ -254,23 +245,21 @@ async function publish(file: string, id: string) {
       "state" in current ? current.state : "OPEN",
     );
   } catch (error) {
-    throw new Error(
-      `Publication unverified for ${url || repo}. Inspect GitHub before retrying. ${String(error)}`,
-    );
+    throw new Error(`publication-unverified ${url || repo} ${String(error)}`);
   }
 }
 
 async function investigate() {
   const [, , , review, id, file] = args;
   const detail = readFileSync(file, "utf8").replaceAll("\r\n", "\n").trim();
-  if (!detail) throw new Error("Supply investigation details.");
+  if (!detail) throw new Error("missing-investigation-details");
   const saved = readReview(review, id);
   if (
     saved.operation !== "--investigate" ||
     saved.number !== parameter ||
     saved.target.repository !== repo
   )
-    throw new Error("Repeat --save for this comment.");
+    throw new Error("comment-review-mismatch");
   const prior = saved.snapshot;
   const issue = await recheck(saved.target, view(repo, parameter));
   const contains = (current: typeof issue) =>
@@ -282,7 +271,7 @@ async function investigate() {
     );
   if (!contains(issue)) {
     if (!isDeepStrictEqual(issue, prior) || issue.state !== "OPEN")
-      throw new Error("Review the latest open Issue.");
+      throw new Error("comment-snapshot-changed");
     const input = investigationMarker(issue.title, issue.body) + "\n" + detail;
     spawnSync(
       "gh",
@@ -290,9 +279,7 @@ async function investigate() {
       { input },
     );
     if (!contains(await view(repo, parameter)))
-      throw new Error(
-        "Investigation unverified. Inspect GitHub before retrying.",
-      );
+      throw new Error("investigation-unverified");
   }
   return { url: issue.url, investigation: "confirmed" };
 }
@@ -364,7 +351,7 @@ async function run() {
   if (operation === "--save") {
     const [, path, id, title, file] = args;
     const source = readReview(path, id);
-    if (source.draft) throw new Error("Already prepared.");
+    if (source.draft) throw new Error("already-prepared");
     return prepare(path + ".draft", source, title, file);
   }
   if (operation === "--target") {
@@ -376,7 +363,7 @@ async function run() {
         role !== target.permission ||
         branch !== target.default_branch)
     ) {
-      throw new Error("GitHub actor, permission or default branch changed.");
+      throw new Error("publication-target-changed");
     }
     return target;
   }

@@ -491,11 +491,12 @@ test("the first publication stops with pr-edit-failed when the attaching edit fa
   const f = twoMedia();
   fakePublishGh(f, { failEdit: [1] });
   const out = assertStopped(publish(f), "pr-edit-failed", "verify");
-  assert.match((out.next as { instruction: string }).instruction, /再送せず人/);
-  assert.doesNotMatch(
-    (out.next as { instruction: string }).instruction,
-    /body/,
-  );
+  assert.deepEqual(out.next, {
+    action: "verify",
+    condition: "pr-attachments",
+    pull: 9,
+    args: ["resume", worktreeOf(f), "--recover", "published"],
+  });
   assert.equal(out.detail, "gh pr edit exited 1: gh edit failed on purpose");
   assert.equal(publicationCount(f), 0);
   assertStopped(publish(f), "branch-pr-exists");
@@ -621,7 +622,11 @@ test("publish requires renewed review of changed text before pushing, creating, 
       "body-changed",
       "resume",
     );
-    assert.match(String(stopped.detail), /launch.ts resume/);
+    assert.deepEqual(stopped.next, {
+      action: "resume",
+      condition: "publication-request",
+      args: ["resume", worktreeOf(f)],
+    });
     assert.equal(headOf(f), head);
     assert.equal(originBranchOf(f), before);
     assert.equal(publicationCount(f), count);

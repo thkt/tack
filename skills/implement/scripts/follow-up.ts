@@ -648,10 +648,9 @@ if (import.meta.main) {
   const [, , file, permission, digest] = process.argv;
   assert(
     file,
-    `Usage:
-  follow-up.ts <plan.json>: preview the body, permission and digest (FollowUpPlan)
-  follow-up.ts <plan.json> <issue|issue+draft> <digest>: publish the approved preview
-  follow-up.ts inspect <rein CLI> <fault.json>: measure a fault for TestPlan`,
+    `follow-up.ts <plan.json>
+follow-up.ts <plan.json> <issue|issue+draft> <digest>
+follow-up.ts inspect <rein CLI> <fault.json>`,
   );
   if (file === "inspect")
     console.log(JSON.stringify(inspect(process.cwd(), permission, digest)));

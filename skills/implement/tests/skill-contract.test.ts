@@ -38,7 +38,7 @@ test("the documented commands use launch.ts and its supported flags", () => {
 test("the skill follows the returned arguments and keeps publication decisions explicit", () => {
   for (const term of [
     "next.args",
-    "next.instruction",
+    "next.condition",
     "local_report",
     "summary.report",
     "inspect.local",

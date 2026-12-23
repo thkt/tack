@@ -609,7 +609,10 @@ test("a missing agreed export can be explained only after remeasurement", () => 
   );
   const attempts = roles().filter((role) => role === "implement").length;
   assert.ok(attempts <= 1);
-  assert.match((first.next as { instruction: string }).instruction, /resume/);
+  assert.equal(
+    (first.next as { condition: string }).condition,
+    "runner-remeasurement",
+  );
   assertStopped(resume(), "child-failed");
   const calls = roles();
   assert.equal(

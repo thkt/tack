@@ -591,8 +591,11 @@ export function assertStopped(
   assert.equal(out.ok, false);
   assert.equal(out.reason, reason, String(out.detail));
   assert.equal(typeof out.detail, "string");
-  const next = out.next as { action: string; instruction: string };
-  assert.ok(next?.action && next.instruction.trim(), JSON.stringify(out));
+  const next = out.next as { action: string; condition: string };
+  assert.ok(
+    next?.action && /^[a-z]+(?:-[a-z]+)*$/.test(next.condition ?? ""),
+    JSON.stringify(out),
+  );
   if (expectedAction) assert.equal(next.action, expectedAction, reason);
   return out;
 }
@@ -1706,7 +1709,7 @@ export const committed = reused(
 export const PR_URL = "https://github.com/owner/repo/pull/9";
 
 export const mismatchDetail = (names: string): string =>
-  `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}. Show the differences to a human. Do not overwrite or repost.`;
+  `The pull request ${PR_URL} differs from what launch.ts confirmed before the push: ${names}.`;
 
 export const publicationStop =
   (action: "publishable" | "published") =>

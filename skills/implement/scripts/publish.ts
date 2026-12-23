@@ -100,7 +100,7 @@ const actorOf = (worktree: string): string | Problem => {
   if (user.status === 0 && nonEmpty(user.stdout)) return user.stdout.trim();
   return {
     reason: "no-actor",
-    detail: "gh api user returned no login. Fix the gh authentication.",
+    detail: "gh api user returned no login.",
   };
 };
 
@@ -146,12 +146,7 @@ const branchPullProblem = (
   if (!Array.isArray(pulls)) return pulls;
   const [found] = pulls;
   if (found === undefined) return null;
-  const next = recoverWith(
-    worktree,
-    "published",
-    "今回作成した PR と確認できた場合だけ記録する。別の PR や作成者不明なら人に示す。",
-    "verify",
-  );
+  const next = recoverWith(worktree, "published", "created-pr", "verify");
   return {
     reason: "branch-pr-exists",
     next,
@@ -234,10 +229,7 @@ export const agree = (
         return stop({
           reason: "pr-ready",
           detail: last.url,
-          next: guide(
-            "ask",
-            "再公開する場合は人の確認後にこの PR を draft に戻し、start からやり直す。",
-          ),
+          next: guide("ask", "draft-restored"),
         });
     }
   }
@@ -265,12 +257,12 @@ const publishFactsOf = (
     return {
       reason: "no-publish",
       detail: "Publication disabled for this worktree.",
-      next: guide("report", "手元の結果と未確認事項を返して終える。"),
+      next: guide("report", "local-only"),
     };
   const next = nextOf(worktree, prepared, false, inspect);
   if (next.kind === "stop") return next;
   if (next.kind === "call") {
-    const detail = `run would call ${next.action} next for ${worktree}, so the current working tree has no accepted review against the agreed Issue. Resume the worktree first.`;
+    const detail = `run would call ${next.action} next for ${worktree}, so the current working tree has no accepted review against the agreed Issue.`;
     return { reason: "not-accepted", next: resumeWith(worktree), detail };
   }
   const state = worktreeStateOf(worktree, stored, launch);
@@ -280,7 +272,7 @@ const publishFactsOf = (
   if (last !== null && "reason" in last) return last;
   const reviewed = currentReviewOf(stored)?.tree;
   if (tree !== reviewed) {
-    const detail = `Commit ${head} in ${worktree} does not match the reviewed tree ${String(reviewed)}. Leave the worktree and history unchanged and ask the user how to proceed.`;
+    const detail = `Commit ${head} in ${worktree} does not match the reviewed tree ${String(reviewed)}.`;
     return { reason: "commit-mismatch", detail };
   }
   const remote = remoteProblem(worktree, launch.repository);
@@ -336,10 +328,7 @@ const headShaOf = (pull: Record<string, unknown>): unknown =>
   objectOf(pull.head)?.sha;
 
 const reviewBody = (worktree: string) =>
-  resumeWith(
-    worktree,
-    "公開依頼なら再開して本文を全文確認し、新しい next.args を使う。",
-  );
+  resumeWith(worktree, "publication-request");
 
 export const pullDifferences = (
   pull: Record<string, unknown>,
@@ -368,9 +357,7 @@ const selectedPullOf = (
       facts.last === null ? "" : ` Recorded pull request: ${facts.last.url}.`;
     return {
       reason: "no-pr",
-      next: facts.last
-        ? guide("ask", "記録の PR URL を示し、再作成しない。")
-        : reviewBody(worktree),
+      next: facts.last ? guide("ask", "existing-pr") : reviewBody(worktree),
       detail: `No open pull request of ${repository} uses the branch ${branch}.${recorded}`,
     };
   }
@@ -429,11 +416,7 @@ const recordedPullOf = (
   if (check.action !== "pushed" && !isDigest(digest)) {
     return {
       reason: "publications-unreadable",
-      next: recoverWith(
-        worktree,
-        "published",
-        "上書きしない。HEAD が公開済みで本文 digest だけが欠け、人が再照合を選んだ場合だけ記録する。",
-      ),
+      next: recoverWith(worktree, "published", "published-body"),
       detail: `Missing or invalid body digest for ${check.last.url}. Cannot verify the published body.`,
     };
   }
@@ -447,7 +430,7 @@ const recordedPullOf = (
 
 const noChecks = (): Problem => ({
   reason: "no-checks",
-  next: guide("report", "検査報告がないことを伝え、draft のまま終える。"),
+  next: guide("report", "missing-check-report"),
   detail: "No checks have been reported for this pull request.",
 });
 
@@ -483,19 +466,13 @@ export const checksOf = (
   if (failed.length > 0)
     return {
       reason: "checks-failed",
-      next: guide(
-        "verify",
-        "draft のまま失敗・取消・スキップの原因を調べる。成果物に原因があれば既存 PR の修正手順へ。環境が原因なら人に示す。",
-      ),
+      next: guide("verify", "ci-failure"),
       detail: `Unsuccessful checks: ${failed.map(({ name, bucket }) => `${name} (${bucket})`).join(", ")}`,
     };
   if (checks.some(({ bucket }) => bucket === "pending"))
     return {
       reason: "checks-pending",
-      next: resumeWith(
-        worktree,
-        "CI 完了を待ってから同じ worktree で再開する。",
-      ),
+      next: resumeWith(worktree, "ci-complete"),
       detail: "Checks are still pending.",
     };
   return result.status === 0 ? checks : unreadable;
@@ -521,10 +498,7 @@ export const ready = async (
       next,
       detail: `HEAD of ${worktree} has no publication record.`,
     });
-  const changedHead = guide(
-    "ask",
-    "確認中に HEAD が変わった。公開せず人に示す。",
-  );
+  const changedHead = guide("ask", "head-changed");
   if (moved()) return notPublished(changedHead);
   if (last === null || facts.head !== last.commit)
     return notPublished(reviewBody(worktree));
@@ -545,10 +519,7 @@ export const ready = async (
       ...fields,
       switched: false,
       checks: [],
-      next: guide(
-        "report",
-        "既に ready。添付の表示・再生、閉じる Issue、CI は今回未確認と伝える。",
-      ),
+      next: guide("report", "already-ready"),
     };
 
   const target = [String(number), "--repo", repository];
@@ -613,8 +584,7 @@ export const ready = async (
   if (built.attachments.size && matched?.missing.length !== 0) {
     return stop({
       reason: "media-mismatch",
-      detail:
-        "The published body does not include the reviewed media. Leave the PR in draft.",
+      detail: "The published body does not include the reviewed media.",
     });
   }
   const files = lastOf(facts.prepared.stored, "captures")?.files;
@@ -624,10 +594,7 @@ export const ready = async (
   if (mediaChecked !== undefined && mediaChecked !== confirmation) {
     return stop({
       reason: "media-confirmation-mismatch",
-      next: resumeWith(
-        worktree,
-        "確認値を使い回さず、--media-checked なしで同じ worktree で再開する。",
-      ),
+      next: resumeWith(worktree, "refresh-media"),
       detail: "The media confirmation does not match this publication.",
     });
   }
@@ -645,10 +612,7 @@ export const ready = async (
         {
           reason: "media-unverified",
           detail: String(error),
-          next: guide(
-            "verify",
-            "draft のままログイン済みの PR 画面で commit と全媒体の表示・再生をレビュー済みの内容に照らす。一致した場合だけ next.args で再開する。不明・不一致なら人に示す。",
-          ),
+          next: guide("verify", "media-review"),
         },
         { url, commit, confirmation },
       );
@@ -664,11 +628,7 @@ export const ready = async (
   if (moved()) return notPublished(changedHead);
   if (verifyOnly) return { ...fields, action: "verify", checks };
   const switched = runQuiet("gh", ["pr", "ready", ...target], worktree);
-  const verifySwitch = guide(
-    "verify",
-    "gh pr view で状態を確認し、まだ draft なら同じ worktree で再開する。",
-    ["resume", worktree],
-  );
+  const verifySwitch = guide("verify", "still-draft", ["resume", worktree]);
   if (switched.status !== 0)
     return stop({
       reason: "ready-failed",
@@ -710,10 +670,7 @@ export const ready = async (
           problem.detail +
           " Could not confirm return to draft. " +
           outputOf(undo),
-        next: guide(
-          "ask",
-          last.url + " の状態を確認し、未検証の変更をマージしない。",
-        ),
+        next: { ...guide("ask", "pr-state"), url: last.url },
       });
     return stop({
       ...problem,
@@ -731,7 +688,7 @@ export const ready = async (
     ...fields,
     switched: true,
     checks,
-    next: guide("report", "PR の URL と手元の報告を返す。マージは人が決める。"),
+    next: guide("report", "ready"),
   };
 };
 
@@ -750,10 +707,7 @@ const publishableAt = (
     const detail = `HEAD of ${worktree} is the commit ${facts.last.commit} that ${facts.last.url} already has, and it holds the reviewed tree. There is nothing to push.`;
     return {
       reason: "already-published",
-      next: resumeWith(
-        worktree,
-        "再送せず、同じ worktree で公開後の確認に進む。",
-      ),
+      next: resumeWith(worktree, "published"),
       detail,
     };
   }
@@ -800,12 +754,7 @@ const publishedPullOf = (
     const detail = `The pull request ${urlOf(pull)} still has the published commit ${last.commit} as its head. Reviewed commit: ${head}.`;
     return {
       reason: "not-pushed",
-      next: recoverWith(
-        worktree,
-        "published",
-        "PR の先端が今回の commit に進んだ場合だけ記録する。前回のままなら start から本文を再確認し、他は人に示す。",
-        "verify",
-      ),
+      next: recoverWith(worktree, "published", "published-head", "verify"),
       detail,
     };
   }
@@ -819,17 +768,14 @@ const publishedPullOf = (
   )
     differing.push("body");
   if (differing.length > 0) {
-    const detail = `The pull request ${urlOf(pull)} differs from what launch.ts confirmed before the push: ${differing.join(", ")}. Show the differences to a human. Do not overwrite or repost.`;
+    const detail = `The pull request ${urlOf(pull)} differs from what launch.ts confirmed before the push: ${differing.join(", ")}.`;
     return { reason: "pr-mismatch", detail };
   }
   if (sent?.phase !== "attach" && unattached?.length) {
     return {
       reason: "media-unattached",
-      next: guide(
-        "ask",
-        "添付が不足している。再送せず PR とレビューした媒体を人に示す。",
-      ),
-      detail: `The body of ${urlOf(pull)} still holds the relative reference of ${unattached.join(", ")}. Confirm the PR and reviewed media with a human before retrying.`,
+      next: guide("ask", "missing-attachments"),
+      detail: `The body of ${urlOf(pull)} still holds the relative reference of ${unattached.join(", ")}.`,
     };
   }
   return { pull, body: pull.body as string };
@@ -879,12 +825,7 @@ const recordPublication = (
 };
 
 const verifyDelivery = (worktree: string) =>
-  recoverWith(
-    worktree,
-    "published",
-    "git ls-remote と gh pr view で先端・本文・添付を照合し、今回の PR が完成済みの場合だけ記録する。未反映と確認できれば start から再確認。分岐・添付不足・成否不明なら再送せず人に示す。",
-    "verify",
-  );
+  recoverWith(worktree, "published", "published-pr", "verify");
 
 const commandFailure = (
   worktree: string,
@@ -1058,10 +999,10 @@ const sharePull = (
       const next = recoverWith(
         worktree,
         "published",
-        `PR #${number} の本文と添付を照合し、揃っている場合だけ記録する。不足や不明点があれば再送せず人に示す。`,
+        "pr-attachments",
         "verify",
       );
-      return { ...failure, next };
+      return { ...failure, next: { ...next, pull: number } };
     }
     return { created: number, attached: true };
   }
@@ -1086,8 +1027,7 @@ export const publish = ({ worktree, bodyDigest }: WorktreeCall): Result => {
     return stop({
       reason: "body-changed",
       next: reviewBody(worktree),
-      detail:
-        "The generated body changed. Use launch.ts resume <worktree> and review the new body before publishing.",
+      detail: "The generated body changed.",
     });
   }
   const ready = publishableAt(worktree, facts);
@@ -1260,8 +1200,7 @@ const publicationInput = (worktree: string, facts: PublishFacts) => {
     return {
       reason: "not-captured",
       next: resumeWith(worktree),
-      detail:
-        "Capture and review the current script and tree before publishing.",
+      detail: "No reviewed capture for the current script and tree.",
     };
   }
   const attachments =
@@ -1322,7 +1261,7 @@ const missingBody = (
   detail = "No validated publication for the accepted change.",
 ): Problem => ({
   reason: "no-assessments",
-  next: resumeWith(worktree, "生成結果を確認し、本文生成から再開する。"),
+  next: resumeWith(worktree, "body-regeneration"),
   detail,
 });
 

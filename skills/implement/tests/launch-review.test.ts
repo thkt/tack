@@ -949,7 +949,7 @@ test("review, repair, reread, and continue on an unfinished worktree stop with n
     );
     assert.equal(
       out.detail,
-      `The implementing session of ${worktreeOf(f)} has not finished. Use launch.ts resume <worktree>.`,
+      `The implementing session of ${worktreeOf(f)} has not finished.`,
       action,
     );
     assert.deepEqual(implementCalls(f), [], action);

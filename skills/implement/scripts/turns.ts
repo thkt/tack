@@ -817,11 +817,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   if (state === "finished" && !fresh)
     return stop({
       reason: "already-implemented",
-      next: recoverWith(
-        worktree,
-        "fresh",
-        "人が実装・レビュー記録の破棄を選んだ場合だけ新しく始める。",
-      ),
+      next: recoverWith(worktree, "fresh", "reset-approved"),
       detail: alreadyImplemented(worktree),
     });
   const issueText = agreedTextOf(launch, worktree, "start");
@@ -839,7 +835,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   if (parallel && objectOf(stored.verification)?.base !== launch.base)
     return stop({
       reason: "verification-failed",
-      detail: "Confirm the agreement against the new base before starting.",
+      detail: "Agreement not confirmed for the new base.",
     });
   if (parallel) {
     const runner = runnerOf(worktree, launch.base);
@@ -847,7 +843,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       return stop({
         reason: "check-environment",
         detail: "launcher: executable " + runner.file,
-        next: resumeWith(worktree, "実行環境の PATH を直して再開する。"),
+        next: resumeWith(worktree, "executable-path"),
       });
   }
   if (parallel && fresh) {
@@ -940,11 +936,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     return stop({
       reason: "child-failed",
       detail: "Missing saved implementation completion answer.",
-      next: recoverWith(
-        worktree,
-        "fresh",
-        "完了回答が空のため再利用できません。作業を保全し、人が実装のやり直しを選んだ場合だけ fresh を使ってください。",
-      ),
+      next: recoverWith(worktree, "fresh", "reset-approved"),
     });
   if (attempt && !attempt.start())
     return stop({
@@ -1091,10 +1083,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
         reason: "check-environment",
         detail: "implementation: " + condition,
         condition,
-        next: resumeWith(
-          worktree,
-          "実装担当のシェルで不足条件を直し、resume で検査の前提を再確認する。",
-        ),
+        next: resumeWith(worktree, "implementation-environment"),
       };
       return blocked.detail;
     }
@@ -1587,10 +1576,7 @@ const headOf = (root: string): string | null => {
 };
 
 const verifyChange = (worktree: string) =>
-  guide("verify", "意図した変更なら再開する。出所が不明なら人に示す。", [
-    "resume",
-    worktree,
-  ]);
+  guide("verify", "intended-diff", ["resume", worktree]);
 
 export const review = async (call: WorktreeCall): Promise<Result> => {
   const { worktree, model, effort } = call;
@@ -1624,10 +1610,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     if (head === after) return null;
     return {
       reason: "head-moved",
-      next: guide(
-        "ask",
-        "前後の HEAD と git reflog を示し、復元や再開は人の判断を待つ。",
-      ),
+      next: guide("ask", "head-changed"),
       detail: `The worktree's HEAD was ${head} before the reviews and ${after} after them.`,
     };
   };
@@ -1648,7 +1631,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     return stop({
       reason: "check-unverified",
       detail: "The integrated tree needs a passing check before review.",
-      next: recoverWith(worktree, "continue", "合流後の検査を確認する。"),
+      next: recoverWith(worktree, "continue", "joined-check"),
     });
   }
   const treeChanged = (
@@ -1736,7 +1719,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       detail:
         "Saved evaluation expired for round " +
         round +
-        ". Restore the same agreement, base, HEAD, tree, provider and review history or move the checkpoint aside to review afresh: " +
+        " (agreement, base, HEAD, tree, provider or history mismatch): " +
         draftPath,
     });
   if (
@@ -1747,10 +1730,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     return stop({
       reason: "review-stale",
       detail:
-        "Inconsistent saved evaluation for round " +
-        round +
-        ". Restore the intact checkpoint before resuming: " +
-        draftPath,
+        "Inconsistent saved evaluation for round " + round + ": " + draftPath,
     });
   const run = reviewProofs(gate.root);
   const rerun =
@@ -2135,11 +2115,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
           0o600,
         );
         throw Error(
-          detail +
-            ". Retry review with the same agreement, base, tree and history to resume " +
-            phase +
-            " round " +
-            round,
+          detail + ". Saved checkpoint for " + phase + " round " + round,
         );
       }
       throw Error(detail);
@@ -2261,7 +2237,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       return stop({
         reason: "review-stale",
         detail:
-          "Cannot replay saved evaluation. Restore the original evidence and checkpoint " +
+          "Cannot replay saved evaluation at " +
           draftPath +
           ". " +
           String(error),
@@ -2919,7 +2895,7 @@ export const continueWork = async (
     if (!tree || tree !== failedCheck.tree)
       return stop({
         reason: "tree-changed",
-        detail: "Inspect edits since the timed out check.",
+        detail: "Tree changed since the timed out check.",
         next: resumeWith(worktree),
       });
     if (
@@ -3094,11 +3070,7 @@ const reviewOrContinue = (
         kind: "stop",
         reason: "not-done",
         detail,
-        next: recoverWith(
-          worktree,
-          "continue",
-          "変更が進まない。再試行を人が選んだ場合だけ続行する。",
-        ),
+        next: recoverWith(worktree, "continue", "retry-approved"),
       };
     }
     return { kind: "call", action: "continue" };
@@ -3109,15 +3081,11 @@ const reviewOrContinue = (
   const { failed } = plan;
   if (failed === null) return { kind: "call", action: "capture" };
   if (last?.capture === failed.n) {
-    const detail = `Capture ${String(failed.n)} failed on the working tree ${String(failed.tree)}, and the implementing session changed nothing after it. See last_capture.log_tail in the summary.`;
+    const detail = `Capture ${String(failed.n)} failed on the working tree ${String(failed.tree)}, and the implementing session changed nothing after it (last_capture.log_tail).`;
     return {
       kind: "stop",
       reason: "capture-failed",
-      next: recoverWith(
-        worktree,
-        "capture",
-        "修正が進まない。last_capture.log_tail を人に示し、原因解消後に撮り直す。",
-      ),
+      next: recoverWith(worktree, "capture", "capture-retry"),
       detail,
     };
   }
@@ -3206,10 +3174,7 @@ export const nextOf = (
     return {
       kind: "stop",
       reason: "invalid-capture",
-      next: resumeWith(
-        worktree,
-        "媒体を確認し、原因解消後に撮り直して再レビューする。",
-      ),
+      next: resumeWith(worktree, "media-recapture"),
       detail: capture.invalid,
     };
   if (

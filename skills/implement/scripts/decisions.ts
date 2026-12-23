@@ -912,10 +912,7 @@ export function pendingProblem(pending: Item[]): Problem | null {
   return {
     reason: "review-pending",
     detail,
-    next: guide(
-      "ask",
-      "pending と required を示し、現行合意での判断と理由を人に聞く。decision_args に key、require または waive、理由を追加する。要求変更は /scoping。",
-    ),
+    next: guide("ask", "finding-decision"),
   };
 }
 
@@ -986,10 +983,7 @@ export function decide(
     return {
       action: "decide",
       ok: true,
-      next: resumeWith(
-        gate.root,
-        "判断を記録した。両者の確認が揃わなかった案を見送り、元の状態を再検査する。",
-      ),
+      next: resumeWith(gate.root, "original-state"),
     };
   }
   const updated = {
@@ -1007,10 +1001,7 @@ export function decide(
   return {
     action: "decide",
     ok: true,
-    next: resumeWith(
-      gate.root,
-      "判断を記録した。修正対象と停止条件を再計算して再開する。",
-    ),
+    next: resumeWith(gate.root, "decision-recorded"),
   };
 }
 

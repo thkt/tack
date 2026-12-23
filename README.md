@@ -94,7 +94,7 @@ bun "$tack/skills/implement/scripts/launch.ts" start https://github.com/owner/or
 ```
 
 1. 出力の `repository`、`base`、`worktree`、Issue 本文、検査方法を確認します。必須の検査や画面確認ができなければ、先に検証方法と担当を決めます。
-2. `next.instruction` の条件が満たされたら、同じ出力の `next.args` を配列のまま同じスクリプトに渡します。この例では初回の合意時に `--require-check` がなければ付け、担当を `--provider codex` か `--provider claude` で指定します。画面変更や必要媒体があれば `--capture` の有無も確認し、不足時に付けます。端末担当は引数と許可範囲を毎回照合します。
+2. `next.condition` の条件が満たされたら、同じ出力の `next.args` を配列のまま同じスクリプトに渡します。この例では初回の合意時に `--require-check` がなければ付け、担当を `--provider codex` か `--provider claude` で指定します。画面変更や必要媒体があれば `--capture` の有無も確認し、不足時に付けます。端末担当は引数と許可範囲を毎回照合します。
 3. 実装と独立検証を合流し、レビューと最終検査を経て対象の作業ブランチにコミットします。報告では9・10・11行の実測結果と、画面から注文できた根拠を確認します。画面が未確認なら、その点を残して報告します。
 
 公開も依頼する場合は開始時の `--no-publish` を外し、公開前に PR 本文、公開先、base、head を確認します。公開禁止で開始した作業の制限変更は人が判断します。

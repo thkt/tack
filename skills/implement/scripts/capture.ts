@@ -57,15 +57,9 @@ function isCaptureMedia(name: string, bytes: Buffer): boolean {
   }
 }
 
-const showChanges = guide(
-  "ask",
-  "撮影中に変わった worktree または撮影スクリプトの差分を示し、判断を待つ。",
-);
+const showChanges = guide("ask", "capture-diff");
 const retryCapture = (worktree: string) =>
-  resumeWith(
-    worktree,
-    "detail と、あれば last_capture.log_tail を読む。担当 AI が撮影スクリプトと tack の Chromium を確認し、原因解消後に再開する。",
-  );
+  resumeWith(worktree, "capture-environment");
 const ADAPTER = join(import.meta.dirname, "capture-runner.ts");
 const CAPTURE_TIMEOUT_MS = 570_000;
 const LONGEST_TIMER_MS = 2_147_483_647;
@@ -116,7 +110,7 @@ const verifiedCapture = (dir: string, record: Record<string, unknown>) => {
   const data = new Map<string, Buffer>();
   const files = captureFiles(output, data);
   if (JSON.stringify(record.files) !== JSON.stringify(files))
-    throw Error("Captured files changed. Capture and review again.");
+    throw Error("Captured files changed.");
   return { output, data, names: files.map((file) => file.name) };
 };
 
@@ -240,10 +234,7 @@ const shotOutcomeOf = (
       outcome: "failed",
       stop: {
         reason: "capture-failed",
-        next: resumeWith(
-          worktree,
-          "last_capture.log_tail を確認する。スクリプトの誤りは担当 AI が直して再開する。実装の修正が進まなければ人に示す。",
-        ),
+        next: resumeWith(worktree, "capture-retry"),
         detail: `The capture command exited ${shot.code ?? shot.signal}.`,
       },
     };
@@ -279,10 +270,7 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   if (!digest)
     return stop({
       reason: "capture-unavailable",
-      next: resumeWith(
-        worktree,
-        "担当 AI が指定パスに撮影スクリプトを書いてから再開する。",
-      ),
+      next: resumeWith(worktree, "capture-script"),
       detail: `Cannot read the harness script ${script} as a regular file.`,
     });
   const adapter = process.env.LAUNCH_CAPTURE_ADAPTER || ADAPTER;
@@ -349,10 +337,7 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   } catch (error) {
     return stopAfterStart("invalid_media", {
       reason: "invalid-capture",
-      next: resumeWith(
-        worktree,
-        "媒体の形式・内容を確認し、原因解消後に撮り直して再レビューする。",
-      ),
+      next: resumeWith(worktree, "media-recapture"),
       detail: String(error),
     });
   }

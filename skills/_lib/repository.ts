@@ -111,8 +111,7 @@ const remoteRepositoryOf = (repo: string): string | null => {
 export const fixAccess = {
   action: "ask" as const,
   args: undefined,
-  instruction:
-    "remote URL、gh の host・認証と権限を人に確認する。別の主体に切り替えない。",
+  condition: "repository-access",
 };
 type RepositoryProblem = {
   reason: string;

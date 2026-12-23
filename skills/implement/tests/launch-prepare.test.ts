@@ -251,6 +251,10 @@ test("prepare stops with issue-untyped when the title has no type prefix", () =>
 test("prepare stops with no-description when the title gives fewer than 2 English words and no --description is passed", () => {
   const f = fixture();
   fakeGh(f, { ...ISSUE_REPLY, title: "[Bug] launch が止まる" });
+  const plan = assertSucceeded(
+    run(f, ["start", String(ISSUE), "--repo", f.repo]),
+  );
+  assert.deepEqual(plan.required_flags, ["--description"]);
   assertStopped(prepare(f), "no-description");
   assert.equal(prepare(f, { description: "launch-stops" }).status, 0);
 });

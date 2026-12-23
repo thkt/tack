@@ -856,10 +856,7 @@ async function integrate(
   const stop = (detail: string, reason = "verification-failed"): Problem => ({
     reason,
     detail: dir + ": " + detail,
-    next: resumeWith(
-      gate.root,
-      "原本と合流用コピーの記録を保持し、未完了の検査を再開する。",
-    ),
+    next: resumeWith(gate.root, "integration-retry"),
   });
   const source = treeHash(gate.root);
   const head = git(["rev-parse", "HEAD"], gate.root);

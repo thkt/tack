@@ -42,16 +42,13 @@ const CITED_EXACTLY = "範囲";
 const CITED_PREFIXES = ["完了条件", "不変条件", "状態と遷移"];
 const REQUIRED = [CITED_EXACTLY, CITED_PREFIXES[0]];
 
-export const issueFormat = [
-  "Title prefixes: " + issuePrefixes.join(", "),
-  "--draft accepts incomplete plans. For implementation use an OPEN Issue with a typed title and both sections.",
-  ...REQUIRED.map((name) => "## " + name),
-  "Under ## 検証 use separate bullets - ローカル検査必須 or - 撮影必須 only when required.",
-  "Optional sections: " +
-    CITED_PREFIXES.slice(1)
-      .map((name) => "## " + name)
-      .join(", "),
-].join("\n");
+const headings = (names: string[]) => names.map((name) => "## " + name);
+export const issueFormat = {
+  title_prefixes: issuePrefixes,
+  required: headings(REQUIRED),
+  optional: headings(CITED_PREFIXES.slice(1)),
+  verification: { "## 検証": ["- ローカル検査必須", "- 撮影必須"] },
+};
 
 const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
 const closingFenceOf = (line: string) => {
@@ -62,14 +59,14 @@ const closingFenceOf = (line: string) => {
 
 export function checkedDraft(title: string, body: string) {
   const draft = issueDraftOf(title, body);
-  if ("reason" in draft) throw new Error(draft.detail);
+  if ("reason" in draft) throw new Error(draft.reason);
   const lines = body.trim().split(/\r\n?|\n/);
   const close = closingFenceOf(lines[0]);
   if (
     close &&
     lines.findIndex((line, i) => i > 0 && close.test(line)) === lines.length - 1
   )
-    throw new Error("Remove the outer fence from the Issue body.");
+    throw new Error("issue-outer-fence");
   return draft;
 }
 

@@ -124,17 +124,17 @@ test("trace finds the introduction, files added together, linked PRs and literal
     [23, 24, "invalid"],
   );
   assert.deepEqual(found.pulls[1].issues, [{ number: 21 }]);
-  assert.match(found.pulls[2].gap, /Invalid pull request/);
+  assert.match(found.pulls[2].gap, /invalid-pr-number/);
 
   assert.deepEqual(absent.references, []);
   assert.equal(absent.gap, undefined);
   git(f.repo, "rm", "-q", "new file.ts");
   const removed = trace("absent");
-  assert.match(removed.gap, /known match/);
+  assert.match(removed.gap, /unverified-empty-references/);
   assert.deepEqual(removed.pulls, found.pulls);
   fakeGh(f, ISSUE_REPLY, REPO_REPLY, { pulls: "malformed" });
   const incomplete = trace("absent");
-  assert.match(incomplete.gap, /known match/);
+  assert.match(incomplete.gap, /unverified-empty-references/);
   assert.match(incomplete.gap, /SyntaxError/);
 });
 

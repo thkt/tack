@@ -23,7 +23,15 @@ const result = spawnSync(
   { cwd: root, encoding: "utf8" },
 );
 assert.equal(result.status, 0, result.stderr);
-const help = result.stdout;
+const help = JSON.parse(result.stdout) as {
+  commands: string[];
+  issue: {
+    required: string[];
+    optional: string[];
+    title_prefixes: string[];
+    verification: Record<string, string[]>;
+  };
+};
 const agreement = scoping
   .split("## Verification agreement", 2)[1]
   .split("\n## ", 1)[0];
@@ -57,7 +65,7 @@ test("the agreement and completion report cover the outcome and counterexample",
 });
 
 test("the headings advertised by the CLI make draft requirements quotable", () => {
-  const headings = help.match(/^## .+$/gm);
+  const headings = help.issue.required;
   assert.deepEqual(headings, ["## 範囲", "## 完了条件"]);
   const example = headings
     .map((heading, index) => heading + "\n- Requirement " + index)
@@ -68,15 +76,22 @@ test("the headings advertised by the CLI make draft requirements quotable", () =
   for (const line of citable_lines)
     assert.ok(quoteValidIn(example, line.slice(2)), line);
   for (const heading of ["## 不変条件", "## 状態と遷移"]) {
-    assert.ok(help.includes(heading));
+    assert.ok(help.issue.optional.includes(heading));
     assert.ok(quoteValidIn(heading + "\n- Keep input", "Keep input"));
   }
+  const checks = help.issue.verification["## 検証"];
+  const parsed = requirementsOf(["## 検証", ...checks].join("\n"));
+  assert.equal(parsed.check_required, true);
+  assert.equal(parsed.capture_required, true);
   includesAll(scoping, ["--check", "--draft", "citable_lines"]);
 });
 
 test("scoping uses the reviewed search or Issue and confirmed target for publication", () => {
   for (const flag of scoping.match(/--[a-z][a-z-]*/g) ?? [])
-    assert.ok(help.includes(flag), flag);
+    assert.ok(
+      help.commands.some((cmd) => cmd.split(" ")[0] === flag),
+      flag,
+    );
   includesAll(scoping, [
     "](scripts/verify-issue.ts)",
     "--help",
@@ -96,7 +111,7 @@ test("new libraries require a human decision", () => {
 });
 
 test("each documented Issue title produces the expected branch type", () => {
-  const prefixes = help.match(/\[\w+\]/g) ?? [];
+  const prefixes = help.issue.title_prefixes;
   const untyped = issueDraftOf("Example", "Body");
   assert.ok("reason" in untyped);
   assert.equal(untyped.reason, "issue-untyped");

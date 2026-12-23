@@ -8,7 +8,7 @@ description: 合意済みの GitHub Issue を実装し、検証・レビュー�
 対象 repo からこのスキルの `scripts/launch.ts` を sandbox の外で呼ぶ。許可がなければ止め、合意済みの許可は聞き直さない。手動で編集・公開せず、マージは人が決める。
 
 1. `launch.ts start <Issue番号またはURL>`。公開しない依頼は `--no-publish` を付ける。確認だけなら必要に応じて出力の `inspect.local`（手元）か `inspect.publication`（公開可否）を引数に使い、結果を返して止める。
-2. [検証手順](../scoping/SKILL.md#verification-and-handoff) に未合意があれば人に確認し、合意を変更するときだけ `/scoping` に戻す。既存 PR の修正では、選んだ指摘の原因・再発性と必要なテスト・lint・撮影条件も合意する。Issue の更新は依頼がある場合だけ。
+2. 最新の `start` で公開権限と検査の実行可否を確認する。`handoff_id` が一致すれば合意を引き継ぎ、不一致・未指定なら題・本文・コメントを照合する。[検証手順](../scoping/SKILL.md#verification-and-handoff) に未合意があれば人に確認し、合意を変更するときだけ `/scoping` に戻す。既存 PR の修正では、選んだ指摘の原因・再発性と必要なテスト・lint・撮影条件も合意する。Issue の更新は依頼がある場合だけ。
 3. 依頼の範囲で `next.instruction` の条件を満たしたら、同じ出力の `next.args` をそのまま渡す。指定された追加オプションだけを付け、確認値を作ったり流用したりしない。長い処理はバックグラウンドで実行し、ポーリングせず待つ。
 4. 公開依頼がある場合だけ draft・ready に進む。各段階で不備・未確認があれば人に示して止める。
 

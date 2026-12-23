@@ -23,6 +23,7 @@ test("project instructions and skills resolve to the shared sources", () => {
   assert.doesNotMatch(shared, /repos\.local\.md|tack-verify\.ts/);
   for (const dir of [".agents/skills", ".claude/skills"]) {
     for (const name of [
+      "discovery",
       "scoping",
       "implement",
       "sweep",

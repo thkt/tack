@@ -476,7 +476,14 @@ test(
       const { search, create, live, run } = publication(home);
       const complete = body + "## 完了条件\n- Saved";
       writeFileSync(join(home, "draft.md"), complete);
-      assert.deepEqual(search().issues, [original]);
+      assert.deepEqual(search().issues, [
+        {
+          url: original.url,
+          title: original.title,
+          state: original.state,
+          body: original.body,
+        },
+      ]);
       const created = create();
       assert.equal(created.status, 0, created.stderr);
       const url = "https://github.com/owner/repo/issues/13";
@@ -492,6 +499,41 @@ test(
         original,
         { url, state: "OPEN", title, body: complete, comments: [] },
       ]);
+    });
+  },
+);
+
+test(
+  "search exposes a body-only match and guards edits outside the excerpt",
+  publicationOptions,
+  () => {
+    withTempHome((home) => {
+      const { save, run, review, live } = publication(home);
+      const issue = {
+        ...original,
+        body: "x".repeat(600) + "FORM INPUT" + "y".repeat(500),
+      };
+      save("live", [issue]);
+      const summary = JSON.parse(
+        run(["--search", repository, "form input"]).stdout,
+      );
+      const { snapshot, args } = review("--search", "form input");
+      assert.deepEqual(snapshot, summary);
+      const candidate = summary.issues[0];
+      assert.equal(candidate.state, issue.state);
+      assert.equal(candidate.url, issue.url);
+      assert.equal(candidate.truncated, true);
+      assert.match(candidate.excerpt, /FORM INPUT/);
+      assert.ok(candidate.excerpt.length <= 240);
+      assert.equal(candidate.body, undefined);
+      assert.equal(
+        JSON.parse(run(["--view", repository, "12"]).stdout).body,
+        issue.body,
+      );
+      const latest = { ...issue, body: issue.body + "!" };
+      save("live", [latest]);
+      assert.match(run(args).stderr, /Issue or search results changed/);
+      assert.deepEqual(live(), [latest]);
     });
   },
 );
@@ -598,6 +640,11 @@ for (const flag of ["FAIL_WRITE", "FAIL_READBACK"]) {
           /https:\/\/github.com\/owner\/repo\/issues\/13/,
         );
         assert.equal(live().length, 2);
+        const created = live();
+        writeFileSync(join(home, "live"), JSON.stringify([original]));
+        assert.match(create().stderr, /already submitted/);
+        assert.deepEqual(live(), [original]);
+        assert.equal(created[1].body, body);
       });
     },
   );
@@ -660,8 +707,7 @@ test("help gives the file arguments for review and publication without accessing
       "--handoff OWNER/REPO NUMBER",
       "--check REF",
       "--draft TITLE BODY_FILE",
-      "--create OWNER/REPO REVIEW ID TITLE BODY_FILE",
-      "--edit OWNER/REPO NUMBER REVIEW ID TITLE BODY_FILE",
+      "--publish REVIEW ID",
     ])
       assert.ok(result.stdout.includes(usage), usage);
   });
@@ -689,23 +735,27 @@ test(
         assert.deepEqual(missing_sections, ["完了条件"]);
         assert.deepEqual(live(), [original]);
         const write = () => run(args);
-        if (op === "--view") {
+        assert.equal(args.length, 3);
+        const [command, path, id] = args;
+        assert.equal(command, "--publish");
+        const saved = JSON.parse(readFileSync(path, "utf8"));
+        assert.equal(saved.operation, operation);
+        assert.deepEqual(saved.target, target);
+        if (op === "--view")
           assert.match(
-            run([
-              "--investigate",
-              repository,
-              key,
-              args.at(-4),
-              args.at(-3),
-              "draft.md",
-            ]).stderr,
+            run(["--investigate", repository, key, path, id, "draft.md"])
+              .stderr,
             /Repeat --save/,
           );
-        }
-        assert.match(
-          run([...args.slice(0, -2), "[Docs] Form", "draft.md"]).stderr,
-          /Draft changed/,
+        writeFileSync(
+          path,
+          JSON.stringify({
+            ...saved,
+            draft: { ...saved.draft, title: "[Docs] Form" },
+          }),
         );
+        assert.match(write().stderr, /snapshot does not match/);
+        writeFileSync(path, JSON.stringify(saved));
         writeFileSync(join(home, "draft.md"), body + "extra");
         assert.match(write().stderr, /Draft changed/);
         writeFileSync(join(home, "draft.md"), body);
@@ -713,10 +763,9 @@ test(
         save("live", [latest]);
         assert.match(write().stderr, /Issue or search results changed/);
         writeFileSync(
-          args.at(-4),
+          path,
           JSON.stringify({
-            target,
-            operation,
+            ...saved,
             snapshot:
               op === "--view" ? latest : { ...snapshot, issues: [latest] },
           }),

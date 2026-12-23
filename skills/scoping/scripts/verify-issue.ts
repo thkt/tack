@@ -5,7 +5,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { nonEmpty, remoteProblem } from "../../_lib/repository.ts";
 import {
   checkUrl,
@@ -14,6 +14,7 @@ import {
   readyHandoff,
   publicationCommand,
   reviewId,
+  searchSummary,
 } from "./publication.ts";
 import { check, packageInfo, trace } from "./investigate.ts";
 import {
@@ -36,9 +37,8 @@ const usage = new Map([
   ["--search", "OWNER/REPO TERMS"],
   ["--handoff", "OWNER/REPO NUMBER"],
   ["--target", "OWNER/REPO"],
-  ["--create", "OWNER/REPO REVIEW ID TITLE BODY_FILE"],
+  ["--publish", "REVIEW ID"],
   ["--investigate", "OWNER/REPO NUMBER REVIEW ID DETAILS_FILE"],
-  ["--edit", "OWNER/REPO NUMBER REVIEW ID TITLE BODY_FILE"],
 ]);
 const help = [
   "bun verify-issue.ts",
@@ -49,11 +49,12 @@ const help = [
   "--package reads npm registry metadata and root node_modules without installing packages.",
   "Repeat PATH TERM pairs to share commit lookups. --trace follows PATH to its introduction, lists co-added files, PRs and closing Issue references, and searches the checkout for literal TERM.",
   "For creation or edit append --save TITLE BODY_FILE to --search or --view. Check requirements, target and snapshot. A create or edit request authorizes that action. Wait for a preview decision only when requested. Run returned args unchanged. Re-save legacy snapshots.",
+  "Search returns excerpts. Use --view for plausible or unclear candidates. --publish checks the original body file and the full snapshot. Never reuse a submitted review.",
   "Keep the returned temporary directory until verification finishes, then remove it.",
   "For a comment use --view OWNER/REPO NUMBER --save, review target and snapshot, then append DETAILS_FILE to returned --investigate args after approval.",
   issueFormat,
   "REVIEW is the saved JSON file. ID binds it to the reviewed operation. An immediate handoff is included when eligible. Quote multiword arguments. Use raw Markdown in BODY_FILE.",
-  "Only --create, --edit and --investigate write to GitHub. Confirm approval and Issue access first. Only add a missing title prefix on edit.",
+  "Only --publish and --investigate write to GitHub. Confirm approval and Issue access first. Only add a missing title prefix on edit.",
   "--target also accepts ACTOR PERMISSION DEFAULT_BRANCH after OWNER/REPO to recheck access details.",
 ].join("\n");
 if (operation === "--help") {
@@ -74,7 +75,11 @@ const optional =
   save ||
   (operation === "--check" && args.length === 1) ||
   (operation === "--target" && args.length === 5);
-if (!args.every(nonEmpty) || (args.length !== length && !optional))
+if (
+  (!params && operation?.startsWith("--")) ||
+  !args.every(nonEmpty) ||
+  (args.length !== length && !optional)
+)
   throw new Error(help);
 if (operation === "--package") {
   console.log(JSON.stringify(packageInfo(repo)));
@@ -90,7 +95,7 @@ if (operation === "--check" || operation === "--trace") {
 }
 
 const execute = promisify(execFile);
-async function publicationTarget() {
+async function publicationTarget(repo: string) {
   const problem = remoteProblem(process.cwd(), repo);
   if (problem) throw new Error(problem.detail);
   const [owner, name] = repo.split("/");
@@ -129,7 +134,7 @@ async function publicationTarget() {
 
 if (operation === "--target") {
   const [, , expected, role, branch] = args;
-  const target = await publicationTarget();
+  const target = await publicationTarget(repo);
   if (
     expected &&
     (expected !== target.actor ||
@@ -152,7 +157,7 @@ const readIssueData = (params: string[]) =>
     }),
   );
 
-function search(terms: string) {
+function search(repo: string, terms: string) {
   if (!nonEmpty(terms)) throw new Error("Supply search terms.");
   const issues = readIssueData([
     "list",
@@ -175,8 +180,7 @@ function search(terms: string) {
   return { repository: repo, terms, issues: candidates };
 }
 
-function view() {
-  const number = parameter;
+function view(repo: string, number: string) {
   if (!/^[1-9]\d*$/.test(number)) throw new Error("Supply an Issue number.");
   const issue = viewIssue(number, repo, process.cwd(), "scoping");
   if (typeof issue === "string") throw new Error(issue);
@@ -204,29 +208,46 @@ function readback(
   );
 }
 
-async function reviewedSnapshot(
-  file: string,
-  id: string,
-  title?: string,
-  body?: string,
-) {
+function readReview(file: string, id: string) {
   const review = readJson(file);
-  if (review.operation !== operation || reviewId(review, title, body) !== id)
-    throw new Error("Draft changed or snapshot does not match. Repeat --save.");
-  if (!isDeepStrictEqual(review.target, await publicationTarget()))
-    throw new Error("Publication target changed. Recheck access.");
-  return review.snapshot;
+  if (reviewId(review) !== id)
+    throw new Error("Review or snapshot does not match. Repeat --save.");
+  return review;
 }
 
-async function publish(title: string, body: string) {
-  const [file, id] = args.slice(-4);
-  const snapshot = await reviewedSnapshot(file, id, title, body);
-  const current = operation === "--edit" ? view() : search(snapshot?.terms);
+function refresh<T>(repo: string, read: () => T) {
+  return Promise.all([publicationTarget(repo), Promise.resolve().then(read)]);
+}
+
+async function publish(file: string, id: string) {
+  const { target, snapshot, operation, number, draft } = readReview(file, id);
+  if (!draft || (operation !== "--create" && operation !== "--edit"))
+    throw new Error("Repeat --save with a draft.");
+  const { title } = draft;
+  const body = readFileSync(draft.file, "utf8");
+  checkedDraft(title, body);
+  if (reviewId(body) !== draft.digest)
+    throw new Error("Draft changed. Repeat --save.");
+  const repo = target.repository;
+  const [actual, current] = await refresh(repo, () =>
+    operation === "--edit" ? view(repo, number) : search(repo, snapshot.terms),
+  );
+  if (!isDeepStrictEqual(target, actual))
+    throw new Error("Publication target changed. Recheck access.");
   if (!isDeepStrictEqual(current, snapshot))
     throw new Error(
       "Issue or search results changed. Review the latest version.",
     );
-  const command = publicationCommand(title, current, parameter);
+  const command = publicationCommand(title, current, number);
+  if ("--" + command[0] !== operation) throw new Error("Operation mismatch.");
+  try {
+    writeFileSync(file + ".submitted", id, { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    throw new Error(
+      "Review already submitted. Inspect GitHub before saving again.",
+    );
+  }
   const result = spawnSync(
     "gh",
     ["issue", ...command, "--repo", repo, "--body-file", "-"],
@@ -259,8 +280,17 @@ if (operation === "--investigate") {
   const [, , , review, id, file] = args;
   const detail = readFileSync(file, "utf8").replaceAll("\r\n", "\n").trim();
   if (!detail) throw new Error("Supply investigation details.");
-  const prior = await reviewedSnapshot(review, id);
-  const issue = view();
+  const saved = readReview(review, id);
+  if (
+    saved.operation !== "--investigate" ||
+    saved.number !== parameter ||
+    saved.target.repository !== repo
+  )
+    throw new Error("Repeat --save for this comment.");
+  const prior = saved.snapshot;
+  const [target, issue] = await refresh(repo, () => view(repo, parameter));
+  if (!isDeepStrictEqual(target, saved.target))
+    throw new Error("Publication target changed.");
   const contains = (current: typeof issue) =>
     current.title === prior.title &&
     current.body === prior.body &&
@@ -277,7 +307,7 @@ if (operation === "--investigate") {
       ["issue", "comment", parameter, "--repo", repo, "--body-file", "-"],
       { input },
     );
-    if (!contains(view()))
+    if (!contains(view(repo, parameter)))
       throw new Error(
         "Investigation unverified. Inspect GitHub before retrying.",
       );
@@ -296,14 +326,15 @@ if (
     const [, , , , title, file] = args;
     const body = saveDraft ? readFileSync(file, "utf8") : undefined;
     const details = body === undefined ? undefined : inspectDraft(title, body);
-    const readSnapshot = async () =>
-      operation === "--search" ? search(parameter) : view();
-    const [target, snapshot] = await Promise.all([
-      save ? publicationTarget() : undefined,
-      readSnapshot(),
-    ]);
+    const number = operation === "--view" ? parameter : undefined;
+    const read = () =>
+      number === undefined ? search(repo, parameter) : view(repo, number);
+    const [target, snapshot] = save
+      ? await refresh(repo, read)
+      : [null, read()];
+    const display = "issues" in snapshot ? searchSummary(snapshot) : snapshot;
     if (!target) {
-      console.log(JSON.stringify(snapshot));
+      console.log(JSON.stringify(display));
       process.exit(0);
     }
     const action = !saveDraft
@@ -311,29 +342,34 @@ if (
       : operation === "--search"
         ? "--create"
         : "--edit";
-    const review = { operation: action, target, snapshot };
+    const review = {
+      operation: action,
+      target,
+      snapshot,
+      number,
+      ...(body !== undefined && {
+        draft: { title, file: resolve(file), digest: reviewId(body) },
+      }),
+    };
     const dir = mkdtempSync(join(tmpdir(), "scoping-"));
     const path = join(dir, "review.json");
     writeFileSync(path, JSON.stringify(review));
     console.log(
       JSON.stringify({
         dir,
-        ...review,
+        operation: action,
+        target,
+        snapshot: display,
         ...details,
         ...(saveDraft && { draft: { title, body } }),
-        args: [
-          action,
-          repo,
-          ...(action === "--create" ? [] : [parameter]),
-          path,
-          reviewId(review, title, body),
-          ...(saveDraft ? [title, file] : []),
-        ],
+        args: saveDraft
+          ? ["--publish", path, reviewId(review)]
+          : [action, repo, parameter, path, reviewId(review)],
       }),
     );
     process.exit(0);
   }
-  const handoff = readyHandoff(view());
+  const handoff = readyHandoff(view(repo, parameter));
   if ("detail" in handoff) throw new Error(handoff.detail);
   console.log(JSON.stringify(handoff));
   process.exit(0);
@@ -343,13 +379,15 @@ function inspectDraft(title: string, body: string) {
   return { ...checkedDraft(title, body), ...requirementsOf(body) };
 }
 
+if (operation === "--publish") {
+  const [, file, id] = args;
+  console.log(JSON.stringify(await publish(file, id)));
+  process.exit(0);
+}
 const [title, bodyFile] = args.slice(-2);
 const body = readFileSync(bodyFile, "utf8");
 if (operation === "--draft") {
   console.log(JSON.stringify(inspectDraft(title, body)));
-} else if (operation === "--create" || operation === "--edit") {
-  checkedDraft(title, body);
-  console.log(JSON.stringify(await publish(title, body)));
 } else {
   console.log(JSON.stringify(readback(operation, repo, title, body)));
 }

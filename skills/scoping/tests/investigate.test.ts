@@ -11,6 +11,7 @@ import {
   git,
   ISSUE_REPLY,
   launchEnv,
+  interceptGit,
   REPO_REPLY,
   useLaunchFixture,
 } from "../../implement/tests/_launch-fixture.ts";
@@ -65,7 +66,10 @@ test("trace finds the introduction, files added together, linked PRs and literal
   git(f.repo, "commit", "-qm", "initial pair");
   const commit = git(f.repo, "rev-parse", "HEAD");
   git(f.repo, "mv", "old file.ts", "new file.ts");
+  writeFileSync(join(f.repo, "later.ts"), "later");
+  git(f.repo, "add", "later.ts");
   git(f.repo, "commit", "-qm", "rename");
+  const laterCommit = git(f.repo, "rev-parse", "HEAD");
   writeFileSync(join(f.repo, "README.md"), "a.b\naxb\n");
   const trace = (term: string, ...more: string[]) =>
     JSON.parse(
@@ -84,10 +88,29 @@ test("trace finds the introduction, files added together, linked PRs and literal
     gh,
     '#!/bin/sh\necho "$1" >> "$LOGS/requests"\n' + readFileSync(gh, "utf8"),
   );
-  const [found, absent] = trace("a.b", "peer.ts", "absent");
+  interceptGit(f, 'echo "$*" >> "$LOGS/git-reads"');
+  const [found, absent, later, repeated] = trace(
+    "a.b",
+    "peer.ts",
+    "absent",
+    "later.ts",
+    "a.b",
+    "new file.ts",
+    "absent",
+  );
+  const reads = readFileSync(join(f.logs, "git-reads"), "utf8").split("\n");
+  assert.equal(reads.filter((line) => /\blog\b/.test(line)).length, 3);
+  assert.equal(
+    reads.filter((line) => /\bgrep\b.* (a\.b|absent)( |$)/.test(line)).length,
+    2,
+  );
+  assert.equal(later.commit, laterCommit);
+  assert.ok(later.added.includes("later.ts"));
+  assert.deepEqual(later.references, found.references);
+  assert.deepEqual(repeated, absent);
   assert.deepEqual(
     readFileSync(join(f.logs, "requests"), "utf8").trim().split("\n").sort(),
-    ["api", "pr", "pr"],
+    ["api", "api", "pr", "pr", "pr", "pr"],
   );
   assert.deepEqual(absent.pulls, found.pulls);
   assert.equal(absent.commit, commit);

@@ -394,10 +394,8 @@ else if (op === "list") {
     assert.equal(result.status, 0, result.stderr);
     const reviewed = JSON.parse(result.stdout);
     assert.equal(reviewed.target.actor, "alice");
-    assert.deepEqual(reviewed.draft, {
-      title: next,
-      body: readFileSync(join(home, "draft.md"), "utf8"),
-    });
+    assert.equal(reviewed.title, next);
+    assert.equal(reviewed.draft, undefined);
     return reviewed;
   };
   let createArgs: string[], editArgs: string[];
@@ -500,6 +498,67 @@ test(
         { url, state: "OPEN", title, body: complete, comments: [] },
       ]);
     });
+  },
+);
+
+test("batch view preserves order and comments and rejects partial results", () => {
+  withTempHome((home) => {
+    const { save, run } = publication(home);
+    const other = {
+      ...original,
+      url: original.url.replace("/12", "/13"),
+      comments: [{ body: "updated" }],
+    };
+    save("live", [original, other]);
+    const view = (numbers: string) => run(["--view", repository, numbers]);
+    assert.deepEqual(JSON.parse(view("13,12").stdout), [other, original]);
+    const failed = view("12,14");
+    assert.notEqual(failed.status, 0);
+    assert.equal(failed.stdout, "");
+    assert.notEqual(run(["--view", repository, "12,13", "--save"]).status, 0);
+  });
+});
+
+test(
+  "saved reads bind a draft locally and recheck the original before writing",
+  publicationOptions,
+  () => {
+    for (const [op, key] of [
+      ["--search", "form input"],
+      ["--view", "12"],
+    ])
+      withTempHome((home) => {
+        const { run, save, live } = publication(home);
+        const first = JSON.parse(
+          run([op, repository, key, "--save"], { TMPDIR: home }).stdout,
+        );
+        assert.equal(
+          first.snapshot.issues?.[0].url ?? first.snapshot.url,
+          original.url,
+        );
+        const calls = () => readFileSync(join(home, "calls"), "utf8").length;
+        const prepare = (args: string[]) => run([...args, title, "draft.md"]);
+        assert.match(
+          prepare([...first.prepare.slice(0, 2), "invalid"]).stderr,
+          /snapshot does not match/,
+        );
+        const ready = JSON.parse(prepare(first.prepare).stdout);
+        assert.equal(calls(), 2);
+        assert.equal(ready.snapshot, undefined);
+        assert.equal(ready.draft, undefined);
+        assert.deepEqual(ready.citable_lines, ["- Form"]);
+        assert.match(
+          run(ready.args, { ACTOR: "bob" }).stderr,
+          /Publication target changed/,
+        );
+        save("live", [{ ...original, body: "changed" }]);
+        assert.match(run(ready.args).stderr, /Issue or search results changed/);
+        save("live", [original]);
+        const sent = run(ready.args);
+        assert.equal(sent.status, 0, sent.stderr);
+        assert.equal(live().at(-1).body, body);
+        assert.equal(live().length, op === "--view" ? 1 : 2);
+      });
   },
 );
 

@@ -82,5 +82,33 @@ export function publicationCommand(
   return ["edit", number, "--title", title];
 }
 
-export const reviewId = (review: unknown, title?: string, body?: string) =>
-  hash("sha256", JSON.stringify([review, title, body]));
+export const reviewId = (value: unknown) =>
+  hash("sha256", JSON.stringify(value));
+
+export function searchSummary(snapshot: {
+  repository: string;
+  terms: string;
+  issues: ReturnType<typeof validateIssue>[];
+}) {
+  const terms = snapshot.terms
+    .replaceAll('"', "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  const issues = snapshot.issues.map(({ url, state, title, body }) => {
+    if (body.length <= 240) return { url, state, title, body };
+    const text = body.toLowerCase();
+    const match = terms
+      .map((term) => text.indexOf(term.toLowerCase()))
+      .find((index) => index >= 0);
+    const start = Math.max(0, (match ?? 0) - 90);
+    return {
+      url,
+      state,
+      title,
+      excerpt: body.slice(start, start + 240),
+      truncated: true,
+    };
+  });
+  return { ...snapshot, issues };
+}

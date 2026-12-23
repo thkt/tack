@@ -109,28 +109,50 @@ interface Trace {
 
 const execute = promisify(execFile);
 export async function trace(pairs: string[]) {
-  const cache = new Map<string, Pick<Trace, "added" | "pulls" | "gap">>();
-  const results: Trace[] = [];
+  const paths = new Map<string, string>();
+  const terms = new Map<string, string[]>();
+  const queries = [];
   for (let i = 0; i < pairs.length; i += 2) {
     const path = pairs[i],
       term = pairs[i + 1];
-    const { commit, references, gap } = localTrace(path, term);
+    const commit = paths.get(path) ?? introduction(path);
+    paths.set(path, commit);
+    const references = terms.get(term) ?? referencesOf(term);
+    terms.set(term, references);
+    queries.push({
+      commit: commit || null,
+      references,
+      gap: references.length ? undefined : absenceGap(path),
+    });
+  }
+  const commits = [...new Set(paths.values())].filter(Boolean);
+  const histories = new Map<string, Awaited<ReturnType<typeof historyOf>>>();
+  for (let i = 0; i < commits.length; i += 2) {
+    await Promise.all(
+      commits.slice(i, i + 2).map(async (commit) => {
+        histories.set(
+          commit,
+          await historyOf(commit, commits.length === 1 ? 4 : 2),
+        );
+      }),
+    );
+  }
+  const results = queries.map(({ commit, references, gap }) => {
     const history = commit
-      ? (cache.get(commit) ?? (await historyOf(commit)))
+      ? histories.get(commit)!
       : { added: [], gap: "Introduction not found in local history." };
-    if (commit) cache.set(commit, history);
-    results.push({
+    return {
       ...history,
       commit,
       references,
       gap: [gap, history.gap].filter(Boolean).join(" ") || undefined,
-    });
-  }
+    };
+  });
   return results.length === 1 ? results[0] : results;
 }
 
-function localTrace(path: string, term: string) {
-  const commit = git(
+const introduction = (path: string) =>
+  git(
     "--literal-pathspecs",
     "log",
     "--follow",
@@ -140,7 +162,8 @@ function localTrace(path: string, term: string) {
     "--",
     path,
   );
-  const grep = ["--literal-pathspecs", "grep", "-I", "--untracked"];
+const grep = ["--literal-pathspecs", "grep", "-I", "--untracked"];
+function referencesOf(term: string) {
   const matches = spawnSync(
     "git",
     [...grep, "--threads=4", "-n", "-F", "-e", term, "--"],
@@ -148,31 +171,28 @@ function localTrace(path: string, term: string) {
   );
   if (matches.status !== 0 && matches.status !== 1)
     throw new Error(matches.error?.message || matches.stderr);
-  const references = matches.stdout.split("\n").filter(Boolean);
-
-  let gap: string | undefined;
-  if (!references.length) {
-    const probe = [...grep, "--threads=1"];
-    const sample = spawnSync(
-      "git",
-      [...probe, "-h", "-m1", "-e", "[^[:space:]]", "--", path],
-      { encoding: "utf8" },
-    );
-    const known = sample.stdout?.trim().slice(0, 120);
-    if (
-      !known ||
-      sample.status !== 0 ||
-      spawnSync("git", [...probe, "-q", "-F", "-e", known, "--", path])
-        .status !== 0
-    ) {
-      gap =
-        "Empty reference search could not be verified against a known match.";
-    }
+  return matches.stdout.split("\n").filter(Boolean);
+}
+function absenceGap(path: string) {
+  const probe = [...grep, "--threads=1"];
+  const sample = spawnSync(
+    "git",
+    [...probe, "-h", "-m1", "-e", "[^[:space:]]", "--", path],
+    { encoding: "utf8" },
+  );
+  const known = sample.stdout?.trim().slice(0, 120);
+  if (
+    !known ||
+    sample.status !== 0 ||
+    spawnSync("git", [...probe, "-q", "-F", "-e", known, "--", path]).status !==
+      0
+  ) {
+    return "Empty reference search could not be verified against a known match.";
   }
-  return { commit: commit || null, references, gap };
 }
 async function historyOf(
   commit: string,
+  limit: number,
 ): Promise<Pick<Trace, "added" | "pulls" | "gap">> {
   const added = git(
     "diff-tree",
@@ -190,18 +210,17 @@ async function historyOf(
   const source = remoteRepository(process.cwd());
   if ("reason" in source) return incomplete(source.detail);
   try {
-    const pages = JSON.parse(
-      execFileSync(
-        "gh",
-        [
-          "api",
-          `repos/${source.repository}/commits/${commit}/pulls`,
-          "--paginate",
-          "--slurp",
-        ],
-        { encoding: "utf8" },
-      ),
+    const { stdout } = await execute(
+      "gh",
+      [
+        "api",
+        `repos/${source.repository}/commits/${commit}/pulls`,
+        "--paginate",
+        "--slurp",
+      ],
+      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
     );
+    const pages = JSON.parse(stdout);
     if (!Array.isArray(pages) || !pages.every(Array.isArray))
       throw new Error("Invalid pull request pages.");
     const pulls = [
@@ -238,8 +257,10 @@ async function historyOf(
       }
     };
     const linked: NonNullable<Trace["pulls"]> = [];
-    for (let i = 0; i < pulls.length; i += 4)
-      linked.push(...(await Promise.all(pulls.slice(i, i + 4).map(lookup))));
+    for (let i = 0; i < pulls.length; i += limit)
+      linked.push(
+        ...(await Promise.all(pulls.slice(i, i + limit).map(lookup))),
+      );
     return { added, pulls: linked };
   } catch (error) {
     return incomplete(String(error));

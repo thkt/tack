@@ -44,8 +44,9 @@ const REQUIRED = [CITED_EXACTLY, CITED_PREFIXES[0]];
 
 export const issueFormat = [
   "Title prefixes: " + issuePrefixes.join(", "),
-  "--draft accepts incomplete plans. --handoff requires an OPEN Issue with a typed title and both required sections.",
+  "--draft accepts incomplete plans. For implementation use an OPEN Issue with a typed title and both sections.",
   ...REQUIRED.map((name) => "## " + name),
+  "Under ## 検証 use separate bullets - ローカル検査必須 or - 撮影必須 only when required.",
   "Optional sections: " +
     CITED_PREFIXES.slice(1)
       .map((name) => "## " + name)
@@ -87,6 +88,8 @@ const isTableSeparator = (line: string): boolean =>
 
 export const requirementsOf = (body: string) => {
   const missing = new Set(REQUIRED);
+  const checks: { check_required?: true; capture_required?: true } = {};
+  let verification = false;
   let required = "";
   const lines = body.split(/\r\n?|\n/);
   const cited: string[] = [];
@@ -104,12 +107,17 @@ export const requirementsOf = (body: string) => {
     if (heading !== null) {
       const level = heading[1].length;
       if (section !== null && level <= section) section = null;
+      verification = level === 2 && heading[2].trim() === "検証";
       const name = citedHeading(heading[2].trim());
       if (section === null && name) {
         section = level;
         required = level === 2 ? name : "";
       }
       return;
+    }
+    if (verification && !fence) {
+      if (line.trimEnd() === "- ローカル検査必須") checks.check_required = true;
+      if (line.trimEnd() === "- 撮影必須") checks.capture_required = true;
     }
     if (
       section === null ||
@@ -120,7 +128,7 @@ export const requirementsOf = (body: string) => {
     if (citedTextOf(line)) missing.delete(required);
     cited.push(line);
   });
-  return { citable_lines: cited, missing_sections: [...missing] };
+  return { ...checks, citable_lines: cited, missing_sections: [...missing] };
 };
 
 const plainOf = (text: string): string =>
@@ -192,16 +200,6 @@ export const openDraftOf = (issue: number | string, found: ViewedIssue) =>
         reason: "issue-not-open",
         detail: `Issue #${issue} is ${found.state}, not OPEN.`,
       };
-
-export function handoffOf({ url, title, body, state, comments }: ViewedIssue) {
-  return {
-    ...requirementsOf(String(body)),
-    handoff_id: hash(
-      "sha256",
-      JSON.stringify([url, title, body, state, comments]),
-    ),
-  };
-}
 
 export const investigationMarker = (title: string, body: string) =>
   `<!-- tack:investigation ${hash("sha256", JSON.stringify([title, body]))} -->`;

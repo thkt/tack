@@ -57,7 +57,7 @@ import {
   checkDetailsOf,
   remoteRepository,
 } from "../../_lib/repository.ts";
-import { handoffOf } from "../../_lib/issue.ts";
+import { requirementsOf } from "../../_lib/issue.ts";
 import { decide } from "./decisions.ts";
 import { recordProblem, reviewOrderProblem } from "./review-history.ts";
 import {
@@ -249,7 +249,7 @@ const createWorktree = (
     return prepareStop(issue, {
       reason: "base-changed",
       next: restart(
-        "start から依頼先と検査条件を確認し直す。合わなければ /scoping に戻す。",
+        "start から依頼先と検査条件を確認し直す。要求・範囲・完了条件を変える場合だけ /scoping に戻す。",
       ),
       detail: `Expected ${expected}, found ${base}. Repeat start.`,
     });
@@ -498,13 +498,19 @@ const start = ([input, ...options]: string[]):
   )
     return mismatch();
   const limits = "--no-publish" in flags ? ["--no-publish"] : [];
+  const requirements = requirementsOf(String(body));
   const issueDigest = digestOf(opened.found);
   const state = confirmation(existing?.stored);
   const id = confirmation(base, issue, issueDigest, comments, state, limits);
   const instruction = [
-    "合意済みの各条件を現在の環境でどう検証するか決める。調査仮説は実装担当だけに渡り、期待値には使わない。検証担当の初回入力は合意確認後の verification だけ。コメントだけの決定や未合意、矛盾は根拠を示して人に確認し、合意の変更が必要な場合だけ /scoping へ戻す。",
-    "担当分を公開前・公開後・マージ後に分ける。必須のローカル検査が check: null で準備も合意外なら /scoping へ戻す。ローカル検査が必須なら --require-check を追加。CI だけで検証する条件は check: null でも戻さない。",
-    "画面変更か必要媒体があれば --capture を追加。",
+    requirements.missing_sections.length &&
+      `見出し不足（${requirements.missing_sections.join("、")}）。本文で同等の条件を特定できなければ合意前に人に確認する。`,
+    "題と本文を合意の根拠にする。コメントだけの決定や矛盾は人に確認し、要求・範囲・完了条件を変える場合だけ /scoping に戻す。調査仮説は実装担当だけに渡し、検証担当の初回入力は verification だけにする。",
+    "検証方法と担当を公開前・公開後・マージ後に分ける。必須の検査が check: null なら準備か代替手段を確認する。CI だけで検証する条件は check: null でも戻さない。",
+    !requirements.check_required &&
+      "ローカル検査が必須なら --require-check を追加。",
+    !requirements.capture_required &&
+      "画面変更か必要媒体があれば --capture を追加。",
     existing?.launch.no_publish &&
       !limits.length &&
       "公開禁止の解除を明示的に依頼された場合だけ --allow-publish を追加。",
@@ -516,7 +522,7 @@ const start = ([input, ...options]: string[]):
     .join("");
   const plan = {
     ...base,
-    ...handoffOf(opened.found),
+    ...requirements,
     action: "start",
     verification: { body, base: existing?.launch.base ?? base.base },
     confirmation: id,
@@ -536,7 +542,15 @@ const start = ([input, ...options]: string[]):
         publication: ["resume", worktree, "--inspect", "publication"],
       },
     }),
-    next: resumeWith(worktree, instruction, "--agree", id, ...limits),
+    next: resumeWith(
+      worktree,
+      instruction,
+      "--agree",
+      id,
+      ...limits,
+      ...(requirements.check_required ? ["--require-check"] : []),
+      ...(requirements.capture_required ? ["--capture"] : []),
+    ),
   };
   return { plan, opened };
 };
@@ -854,6 +868,8 @@ const resume = async ([
     const { plan, opened } = started;
     if (plan.worktree !== worktree || plan.confirmation !== flags[mode])
       return mismatch();
+    if (plan.check_required) restrictions.check_required = true;
+    if (plan.capture_required) restrictions.capture_required = true;
     if (plan.existing) {
       agreement = plan;
     } else {

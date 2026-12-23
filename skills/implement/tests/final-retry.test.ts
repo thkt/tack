@@ -56,7 +56,7 @@ const buildTimeout = (output = "", seed = false) => {
         }),
         ...checkedPackage(`"${rein}" affected --base HEAD`),
         "implementation.test.ts":
-          'import {test,expect} from "bun:test"; test("below",()=>{if(process.env.SLOW) Bun.sleepSync(20000); expect(9).toBeLessThan(10)});',
+          'import {test,expect} from "bun:test"; test("below",()=>{if(process.env.SLOW==="1"){require("node:fs").writeFileSync(process.env.LOGS+"/final-ready","ready"); Bun.sleepSync(20000);} expect(9).toBeLessThan(10)});',
       }),
       "tsconfig.json": JSON.stringify({
         compilerOptions: { noEmit: true },
@@ -126,7 +126,7 @@ if (role === "implement") {
   if [ "${output}" = invalid ] && [ "$result" = pass ]; then
     printf 'bun check\\000truncated' > tsconfig.bun-check.tsbuildinfo
   fi
-  case "$result" in wait) sleep 10;; fail) exit 1;; esac
+  case "$result" in wait) echo ready > "$LOGS/final-ready"; exec sleep 10;; fail) exit 1;; esac
   exit 0
 fi
 if [ "$1" = test ]; then echo "$PWD $2" >> "$LOGS/starts"; fi
@@ -139,13 +139,14 @@ exec `,
   const env = {
     TEST_FINAL_LIMIT:
       output.startsWith("rein") || output === "wait" || output === "pass"
-        ? "incremental"
-        : "1",
+        ? "2000"
+        : "300",
   };
   assertStopped(
     start(env),
     output === "leftover" ? "tree-changed" : "check-failed",
   );
+  assert.ok(existsSync(join(f.logs, "final-ready")), "final check started");
   const retry = (extra = {}) =>
     run(f, ["resume", worktree, "--recover", "continue"], { ...env, ...extra });
   const starts = () =>
@@ -153,14 +154,11 @@ exec `,
   return { ...f, f, worktree, roles, resume, retry, starts, outcome };
 };
 
-const standardTimeout = replayFixture(() => buildTimeout());
-const overflowTimeout = replayFixture(() => buildTimeout("overflow"));
+const timeouts = new Map<string, () => ReturnType<typeof buildTimeout>>();
 const timeout = (output = "", seed = false) =>
-  output === ""
-    ? standardTimeout()
-    : output === "overflow"
-      ? overflowTimeout()
-      : buildTimeout(output, seed);
+  timeouts.getOrInsertComputed(JSON.stringify([output, seed]), () =>
+    replayFixture(() => buildTimeout(output, seed)),
+  )();
 
 test("only explicit recovery repeats the final check on unchanged integration", () => {
   const { worktree, roles, retry, starts, outcome, resume } = timeout();

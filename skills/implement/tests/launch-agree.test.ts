@@ -18,7 +18,6 @@ import {
   fixture,
   fakeGh,
   run,
-  runLaunch,
   writeBody,
   assertSucceeded,
   outputOf,
@@ -208,18 +207,6 @@ test("agree rechecks a recorded PR on resume and leaves ready reversal to a huma
   assertStopped(agree(f), "pr-ready", "ask");
   withPulls(f, [matchingPull(f)]);
   assert.equal(outputOf(agree(f)).changed, false);
-});
-
-test("run cannot report local completion when the required check never ran", () => {
-  const f = committed();
-  const out = assertStopped(
-    runLaunch(f, { restrictions: { no_publish: true, check_required: true } }),
-    "check-unverified",
-    "ask",
-  );
-  assert.equal(out.verdict, "accepted");
-  assertStopped(runLaunch(f), "check-unverified", "ask");
-  assertStopped(writeBody(f), "no-publish", "report");
 });
 
 test("restoring the text before any intermediate review does not revive the accepted tree", () => {

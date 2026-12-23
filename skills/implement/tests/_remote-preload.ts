@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 
@@ -116,11 +116,19 @@ if (
   process.env.TEST_FINAL_LIMIT &&
   readFileSync(process.env.LOGS + "/outcome", "utf8") === "wait"
 ) {
+  const marker = process.env.LOGS + "/final-ready";
+  rmSync(marker, { force: true });
+  const limit = Number(process.env.TEST_FINAL_LIMIT);
   globalThis.setTimeout = new Proxy(globalThis.setTimeout, {
     apply(timer, receiver, args) {
-      if (args[1] === 600_000)
-        args[1] = process.env.TEST_FINAL_LIMIT === "incremental" ? 2000 : 300;
-      return Reflect.apply(timer, receiver, args);
+      if (args[1] !== 600_000) return Reflect.apply(timer, receiver, args);
+      const deadline = Date.now() + limit;
+      const interval = setInterval(() => {
+        if (!existsSync(marker) && Date.now() < deadline) return;
+        clearInterval(interval);
+        args[0]();
+      }, 10);
+      return interval;
     },
   });
 }

@@ -164,14 +164,15 @@ function compare(
 const preparedImprovement = reused("improvement-base", (guard: boolean) => {
   const f = fixture();
   fakeGh(f, { ...ISSUE_REPLY, body: "## 範囲\n- " + quote });
-  if (guard) commitFile(f.repo, "products.test.ts", products.content);
-  commitToBase(
-    f,
-    checkedPackage(
+  commitToBase(f, {
+    ...(guard && { "products.test.ts": products.content }),
+    ...checkedPackage(
       (guard ? "bun test ./products.test.ts && " : "") +
         'git hash-object calc.ts >> "$LOGS/checked-blobs"',
     ),
-  );
+    "other.ts": fixed + "\n",
+    "calc.ts": "export const double = (n: number) => n * 2;\n",
+  });
   writeFileSync(
     join(f.bin, "bun"),
     `#!/bin/sh
@@ -180,13 +181,6 @@ exec '${process.execPath}' "$@"
 `,
     { mode: 0o755 },
   );
-  commitFile(f.repo, "other.ts", fixed + "\n");
-  commitFile(
-    f.repo,
-    "calc.ts",
-    "export const double = (n: number) => n * 2;\n",
-  );
-  git(f.repo, "push", "-q", "origin", "main");
   assertSucceeded(prepare(f));
   return f;
 });
@@ -393,12 +387,15 @@ test("a pending question blocks an independent improvement until answered", () =
   assert.ok(!prompt.includes(pending.action));
 });
 
+const reviewedAssumption = replayFixture(() =>
+  start([improvement, assumption]),
+);
 for (const amended of [false, true]) {
   test(
     "try the redundant guard once and gate the resulting tree, amend = " +
       amended,
     () => {
-      const f = start([improvement, assumption]);
+      const f = reviewedAssumption();
       if (amended) amend(f);
       assert.deepEqual(lastReview(f).required, []);
       const prompt = dispatch(f, simpler);
@@ -1038,21 +1035,24 @@ test("real workload and product fault controls on the base launcher", async () =
   console.log(JSON.stringify({ before, after }));
 });
 
+const productCandidate = {
+  ...improvement,
+  location: "calc.ts:2",
+  condition: "Every call allocates 2048 equal products",
+  problem:
+    "Only the first product is read. Check latency for a workload dominated by ones.",
+  action:
+    "Specialize one and compute other products directly. Keep the same signed products.",
+};
+const reviewedProducts = replayFixture(() =>
+  start([productCandidate], slow, true),
+);
 for (const comparable of [true, false]) {
   test(
     "performance evidence from measured products, matching inputs = " +
       comparable,
     async () => {
-      const candidate = {
-        ...improvement,
-        location: "calc.ts:2",
-        condition: "Every call allocates 2048 equal products",
-        problem:
-          "Only the first product is read. Check latency for a workload dominated by ones.",
-        action:
-          "Specialize one and compute other products directly. Keep the same signed products.",
-      };
-      const f = start([candidate], slow, true);
+      const f = reviewedProducts();
       const baseline = headOf(f, "HEAD^{tree}");
       const before = await measure(f, 400);
       const trial = await interruptReview(f, fast);
@@ -1084,7 +1084,7 @@ for (const comparable of [true, false]) {
       reviewOut(f);
       settled(f);
       if (comparable) checkProducts(f);
-      const decision = trace(f, candidate.condition, baseline);
+      const decision = trace(f, productCandidate.condition, baseline);
       assert.equal(decision.adopted, comparable);
       assert.deepEqual(decision.measurement, data);
       if (comparable) assert.match(decision.reason, /elapsed|latency|faster/i);

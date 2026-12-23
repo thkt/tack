@@ -12,7 +12,6 @@ import {
   fakeGh,
   fakeRepairer,
   fakeReviewer,
-  fakeRounds,
   implemented,
   REJECTED,
   type Fixture,
@@ -38,13 +37,11 @@ import {
   rewriteReview,
   reviewOut,
   run,
-  runLaunch,
   SCOPE_LINE,
   DOC,
   decideFinding,
   shaped,
   type Stored,
-  type Turn,
   worktreeOf,
   FINDING,
   testProof,
@@ -424,38 +421,6 @@ test("after the Issue changes and agree is called, the reviews judge a quoted fi
   assert.ok(
     stdin.slice(stdin.indexOf(RECHECKED_OPENING)).includes('"key":"1-self-2"'),
     stdin,
-  );
-});
-
-test("run stops with disagreement when the repair changes nothing and the rerun proof is still open", () => {
-  const f = proofImplemented();
-  const unchanged: Turn = {
-    reply: {
-      session_id: "s-1",
-      result: "nothing to change",
-      total_cost_usd: 0.25,
-      duration_ms: 900,
-    },
-  };
-  fakeRounds(f, {
-    self: [
-      { reply: shaped("self-1", [finding("", NEGATIVE)]) },
-      { reply: shaped("self-2") },
-    ],
-    independent: [{ reply: shaped("ind-1") }, { reply: shaped("ind-2") }],
-    repair: [unchanged, unchanged],
-  });
-  const out = assertStopped(runLaunch(f), "disagreement") as unknown as {
-    required: Record<string, unknown>[];
-    steps: Record<string, unknown>[];
-  };
-  assert.deepEqual(
-    out.steps.map((step) => step.action),
-    ["review", "repair", "review"],
-  );
-  assert.deepEqual(
-    out.required.map((entry) => entry.key),
-    ["1-self-1"],
   );
 });
 

@@ -9,9 +9,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { panelContext } from "../scripts/decisions.ts";
+import { inspect } from "../scripts/turns.ts";
 import { treeHash } from "../../_lib/gate_record.ts";
 import {
   planCapture,
+  withMedia,
+  publishable,
   CONTINUE_REPLY,
   type Fixture,
   IMPLEMENTED,
@@ -411,4 +415,83 @@ test("an unplanned screen change needs a script and damaged media require a new 
   assert.deepEqual(actionsOf(ranOk(f)), ["capture", "review"]);
   assert.ok(existsSync(join(first.output, ".DS_Store")));
   assert.deepEqual(actionsOf(ranOk(f)), []);
+});
+
+function reviewedCapture(
+  root: string,
+  stored: Record<string, unknown>,
+  original: Record<string, unknown>,
+  capture: unknown,
+) {
+  const review = { ...original, capture };
+  return { ...review, empty_seal: panelContext(root, stored, review) };
+}
+
+test("changing the reviewed number to match a replacement capture cannot authorize publication", () => {
+  const f = withMedia();
+  const { captures, reviews } = launchRecord(worktreeOf(f)) as {
+    captures: Record<string, unknown>[];
+    reviews: Record<string, unknown>[];
+  };
+  rewriteLaunch(f, (stored) => ({
+    ...stored,
+    captures: [{ ...captures[0], n: 2 }],
+    reviews: [{ ...reviews[0], capture: 2 }],
+  }));
+  assertStopped(publishable(f), "review-inconsistent");
+});
+
+test("publication requires a positive safe capture number and a zero exit code even when the review agrees", () => {
+  const f = withMedia();
+  const { captures, reviews } = launchRecord(worktreeOf(f)) as {
+    captures: Record<string, unknown>[];
+    reviews: Record<string, unknown>[];
+  };
+  for (const [n, exit_code] of [
+    [undefined, 0],
+    [0, 0],
+    [-1, 0],
+    [1.5, 0],
+    [2 ** 53, 0],
+    [1, undefined],
+    [1, null],
+    [1, 1],
+  ]) {
+    rewriteLaunch(f, (stored) => ({
+      ...stored,
+      captures: [{ ...captures[0], n, exit_code }],
+      reviews: [reviewedCapture(worktreeOf(f), stored, reviews[0], n)],
+    }));
+    const before = launchRecord(worktreeOf(f));
+    assertStopped(publishable(f), "invalid-capture");
+    assert.equal(inspect({ worktree: worktreeOf(f) }).ok, true);
+    assert.deepEqual(launchRecord(worktreeOf(f)), before);
+  }
+  fakeRounds(f, CLEAN_REVIEWS);
+  const resumed = ranOk(f);
+  assert.deepEqual(actionsOf(resumed), ["capture", "review"]);
+  assert.equal(resumed.verdict, "accepted");
+  assert.equal(publishable(f).status, 0);
+});
+
+test("recapture cannot inherit an earlier review when a capture lost its number or reached the safe integer limit", () => {
+  const f = withMedia();
+  const { captures, reviews } = launchRecord(worktreeOf(f)) as {
+    captures: Record<string, unknown>[];
+    reviews: Record<string, unknown>[];
+  };
+  for (const n of [undefined, Number.MAX_SAFE_INTEGER]) {
+    const capture = n ?? 1;
+    rewriteLaunch(f, (stored) => ({
+      ...stored,
+      captures: [{ ...captures[0], n, exit_code: 1 }],
+      reviews: [reviewedCapture(worktreeOf(f), stored, reviews[0], capture)],
+    }));
+    const shot = outputOf(captureAt(f));
+    assert.equal(shot.decision, "execute");
+    assert.ok(
+      Number.isSafeInteger(shot.n) && Number(shot.n) > 0 && shot.n !== capture,
+    );
+    assertStopped(publishable(f), "not-accepted");
+  }
 });

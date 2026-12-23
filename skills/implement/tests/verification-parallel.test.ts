@@ -25,6 +25,7 @@ import {
   sampleTest,
   useLaunchFixture,
   replayVerification,
+  replayStart,
   worktreeOf,
   type Script,
 } from "./_launch-fixture.ts";
@@ -549,22 +550,23 @@ const gap = (stop: boolean) =>
   'test("gap", () => expect(stops([true,true,false,true])).toBe(' +
   stop +
   "));\n";
-const roundsFixture = () => {
-  const f = fixture();
-  fakeGh(f, { ...ISSUE_REPLY, body: roundsBody });
-  commitToBase(f, {
-    "settling.ts": stopCode,
-    ...checkedPackage("bun test"),
+const roundsFixture = () =>
+  replayStart(["rounds"], () => {
+    const f = fixture();
+    fakeGh(f, { ...ISSUE_REPLY, body: roundsBody });
+    commitToBase(f, {
+      "settling.ts": stopCode,
+      ...checkedPackage("bun test"),
+    });
+    writeFileSync(
+      join(f.bin, "bun"),
+      '#!/bin/sh\n[ "$1" = install ] && exit 0\nexec "' +
+        process.execPath +
+        '" "$@"\n',
+      { mode: 0o755 },
+    );
+    return f;
   });
-  writeFileSync(
-    join(f.bin, "bun"),
-    '#!/bin/sh\n[ "$1" = install ] && exit 0\nexec "' +
-      process.execPath +
-      '" "$@"\n',
-    { mode: 0o755 },
-  );
-  return f;
-};
 
 for (const bothWrong of [false, true]) {
   test(
@@ -624,7 +626,7 @@ for (const bothWrong of [false, true]) {
         f,
         'if (role === "compare" && fs.existsSync("gap.test.ts")) fs.writeFileSync(logs + "/seen-" + index, fs.readFileSync("gap.test.ts"));',
       );
-      const result = run(f, planFor(f));
+      const result = run(f, (f.plan.next as { args: string[] }).args);
       const input = JSON.parse(
         readLog(f, "compare-0-stdin").trim().split("\n").at(-1)!,
       );
@@ -686,7 +688,7 @@ for (const waiting of ["implement", "verify"]) {
           },
         ],
       });
-      const args = planFor(f);
+      const args = (f.plan.next as { args: string[] }).args;
       const root = worktreeOf(f);
       const marker = blockWorker(f, waiting);
       observe(

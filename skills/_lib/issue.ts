@@ -145,11 +145,10 @@ export interface ViewedIssue extends Record<string, unknown> {
 const issueFields = {
   implementation: "number,title,body,state,url",
   start: "number,title,body,state,url,comments",
-  scoping: "url,title,body,state,comments",
 };
 
 export const viewIssue = (
-  issue: number | string,
+  issue: number,
   repository: string,
   cwd: string,
   purpose: keyof typeof issueFields = "implementation",
@@ -179,7 +178,7 @@ export const viewIssue = (
   if (
     typeof found.url !== "string" ||
     found.url.toLowerCase() !== expected.toLowerCase() ||
-    (purpose !== "scoping" && found.number !== issue)
+    found.number !== issue
   ) {
     return `Cannot verify the requested Issue ${expected}.`;
   }

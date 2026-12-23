@@ -93,21 +93,18 @@ export function check(ref?: string) {
   };
 }
 
-interface Trace {
-  commit: string | null;
-  added: string[];
-  references: string[];
-  gap?: string;
-  pulls?: {
-    number: unknown;
-    url: unknown;
-    body: unknown;
-    issues?: unknown[];
-    gap?: string;
-  }[];
+const execute = promisify(execFile);
+export async function batches<T, U>(
+  items: T[],
+  limit: number,
+  read: (item: T) => Promise<U>,
+) {
+  const results: U[] = [];
+  for (let i = 0; i < items.length; i += limit)
+    results.push(...(await Promise.all(items.slice(i, i + limit).map(read))));
+  return results;
 }
 
-const execute = promisify(execFile);
 export async function trace(pairs: string[]) {
   const paths = new Map<string, string>();
   const terms = new Map<string, string[]>();
@@ -126,17 +123,14 @@ export async function trace(pairs: string[]) {
     });
   }
   const commits = [...new Set(paths.values())].filter(Boolean);
-  const histories = new Map<string, Awaited<ReturnType<typeof historyOf>>>();
-  for (let i = 0; i < commits.length; i += 2) {
-    await Promise.all(
-      commits.slice(i, i + 2).map(async (commit) => {
-        histories.set(
-          commit,
-          await historyOf(commit, commits.length === 1 ? 4 : 2),
-        );
-      }),
-    );
-  }
+  const limit = commits.length === 1 ? 4 : 2;
+  const histories = new Map(
+    await batches(
+      commits,
+      2,
+      async (commit) => [commit, await historyOf(commit, limit)] as const,
+    ),
+  );
   const results = queries.map(({ commit, references, gap }) => {
     const history = commit
       ? histories.get(commit)!
@@ -145,7 +139,10 @@ export async function trace(pairs: string[]) {
       ...history,
       commit,
       references,
-      gap: [gap, history.gap].filter(Boolean).join(" ") || undefined,
+      gap:
+        [gap, "gap" in history ? history.gap : undefined]
+          .filter(Boolean)
+          .join(" ") || undefined,
     };
   });
   return results.length === 1 ? results[0] : results;
@@ -190,10 +187,7 @@ function absenceGap(path: string) {
     return "Empty reference search could not be verified against a known match.";
   }
 }
-async function historyOf(
-  commit: string,
-  limit: number,
-): Promise<Pick<Trace, "added" | "pulls" | "gap">> {
+async function historyOf(commit: string, limit: number) {
   const added = git(
     "diff-tree",
     "--root",
@@ -256,12 +250,7 @@ async function historyOf(
         return { ...pr, gap: String(error) };
       }
     };
-    const linked: NonNullable<Trace["pulls"]> = [];
-    for (let i = 0; i < pulls.length; i += limit)
-      linked.push(
-        ...(await Promise.all(pulls.slice(i, i + limit).map(lookup))),
-      );
-    return { added, pulls: linked };
+    return { added, pulls: await batches(pulls, limit, lookup) };
   } catch (error) {
     return incomplete(String(error));
   }

@@ -13,16 +13,14 @@ import {
   worktreeOf,
   roundCalls,
   useLaunchFixture,
+  startIssue,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
 test("drift observed after a completed review invalidates the previous verification", () => {
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertSucceeded(run(f, (plan.next as { args: string[] }).args));
+  assertSucceeded(startIssue(f));
   const resume = () => run(f, ["resume", worktreeOf(f)]);
   fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " changed" });
   assertStopped(resume(), "requirements-changed");

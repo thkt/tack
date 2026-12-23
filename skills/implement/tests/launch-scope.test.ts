@@ -8,6 +8,7 @@ import test, { after } from "node:test";
 import {
   type Judgment,
   type Match,
+  reviewProofs,
   runProof,
   scanTree,
 } from "../scripts/proof.ts";
@@ -370,7 +371,7 @@ const scope = () => {
 };
 
 const treatedBy = (rule: string): Promise<Treated> =>
-  treat(repo, changed, base, "", findingOf(rule), scope);
+  treat(reviewProofs(repo), changed, base, "", findingOf(rule), scope);
 
 const placesOf = (matches: Match[] | undefined): string[] | undefined =>
   matches?.map(({ file, line, end_line }) => `${file}:${line}-${end_line}`);
@@ -485,7 +486,7 @@ test("different CLI failures on both trees preserve both observations without es
   const content =
     'import { expect, test } from "bun:test";\ntest("draft unknown", () => { const cli = Bun.spawnSync([process.execPath, "cli.ts", "ready"]); expect(cli.stderr.toString()).toBe(""); expect(cli.stdout.toString()).toBe(""); });\n';
   const treated = await treat(
-    repo,
+    reviewProofs(repo),
     changed,
     base,
     "",
@@ -520,7 +521,7 @@ const scopeFails = () => Promise.resolve({ failed: SCOPE_FAILED });
 
 test("an ast-grep proof matching on both trees is scope-unrunnable, not out-of-scope, and keeps the reason, when the changed lines cannot be found", async () => {
   const treated = await treat(
-    repo,
+    reviewProofs(repo),
     changed,
     base,
     "",
@@ -553,7 +554,7 @@ test("only a scope-unrunnable finding has a scope reason", async () => {
 
 test("a finding with a valid quote stays quoted and a match the change added stays proven when the changed lines cannot be found", async () => {
   const quoted = await treat(
-    repo,
+    reviewProofs(repo),
     changed,
     base,
     "## 範囲\n\n- scope item\n",
@@ -561,7 +562,7 @@ test("a finding with a valid quote stays quoted and a match the change added sta
     scopeFails,
   );
   const proven = await treat(
-    repo,
+    reviewProofs(repo),
     changed,
     base,
     "",

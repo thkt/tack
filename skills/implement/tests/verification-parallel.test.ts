@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { assessments, rechecked } from "./_verification-replies.ts";
@@ -24,8 +24,12 @@ import {
   run,
   sampleTest,
   useLaunchFixture,
+  startIssue,
+  planFor,
   replayVerification,
+  replayFixture,
   replayStart,
+  outputOf,
   worktreeOf,
   type Script,
 } from "./_launch-fixture.ts";
@@ -41,9 +45,13 @@ function launch(script: Script = {}) {
   return { f, root, roles, start };
 }
 
-function blockWorker(f: ReturnType<typeof fixture>, waiting: string) {
+function blockWorker(
+  f: ReturnType<typeof fixture>,
+  waiting: string,
+  ready?: string,
+) {
   const child = join(f.bin, "claude");
-  const signal = waiting === "implement" ? "compare" : "implement";
+  const signal = ready ?? (waiting === "implement" ? "compare" : "implement");
   const marker = join(f.logs, "released");
   const hook = `
 if (role === "verify" || role === "implement") {
@@ -78,19 +86,39 @@ for (const waiting of ["implement", "verify"]) {
     `while ${waiting} waits the other side can finish and both reach review once`,
     { timeout: 60000 },
     () => {
-      const { f, root, start, roles } = launch({
+      const { f, root, roles } = launch({
         implement: [
           {
             ...IMPLEMENTED,
+            files: { "package.json": "{}", "bun.lock": "{}" },
             reply: { session_id: "s-1", result: "finished-private-answer" },
           },
         ],
       });
-      const marker = blockWorker(f, waiting);
-      const outcome = start();
+      writeFileSync(
+        join(f.bin, "bun"),
+        `#!/bin/sh
+case "$PWD" in
+ */verification-*)
+  if [ "$1" = install ] && [ -f CHANGE.md ] && [ ! -f .git/implementation.patch ]; then echo install >> "$LOGS/branch-done"; fi
+  if [ "$1" = test ] && [ -f result.test.ts ] && [ ! -f CHANGE.md ]; then echo test >> "$LOGS/independent-run-done"; fi;;
+esac
+[ "$1" = install ] && exit 0
+exec '${process.execPath}' "$@"
+`,
+        { mode: 0o755 },
+      );
+      const marker = blockWorker(
+        f,
+        waiting,
+        waiting === "implement" ? "independent-run" : "branch",
+      );
+      const outcome = run(f, ["resume", root], { LAUNCH_TEST_JOBS: "2" });
       assertSucceeded(outcome);
       const log = (name: string) =>
         readFileSync(join(f.logs, name), "utf8").trim();
+      assert.equal(log("branch-done"), "install");
+      assert.equal(log("independent-run-done"), "test");
       assert.notEqual(log("verify-cwd"), log("implement-cwd"));
       for (const side of ["verify", "implement"])
         assert.equal(log(side + "-head"), launchRecord(root).base);
@@ -121,6 +149,34 @@ for (const waiting of ["implement", "verify"]) {
     },
   );
 }
+
+test("an independent comparison edited after its run cannot authorize integration", () => {
+  const { f, root } = launch();
+  const child = join(f.bin, "claude");
+  writeFileSync(
+    child,
+    readFileSync(child, "utf8").replace(
+      "const role = roleOf();",
+      `const role = roleOf();
+ if(role==="implement"){
+ const deadline=Date.now()+5000;
+ const parent=require("node:path").dirname(process.cwd());
+ while(Date.now()<deadline){
+ const copy=fs.readdirSync(parent).find(name=>name.startsWith("verification-") && fs.existsSync(parent+"/"+name+"/.git/runs.json"));
+ if(copy){fs.writeFileSync(parent+"/"+copy+"/result.test.ts","edited");break;}
+ Bun.sleepSync(10);
+ }
+ }`,
+    ),
+  );
+  const stopped = assertStopped(
+    run(f, ["resume", root], { LAUNCH_TEST_JOBS: "2" }),
+    "verification-technical",
+  );
+  assert.match(String(stopped.detail), /Stale comparison copy/);
+  assert.equal(existsSync(join(f.logs, "mapping-input")), false);
+  assert.equal(launchRecord(root).integration, undefined);
+});
 
 test(
   "verification interruption retains the completed implementation across resume",
@@ -165,10 +221,7 @@ for (const drift of ["A to B to A", "base only"]) {
       commitToBase(f, { "version.txt": "second" });
       const interrupt = (body: string) => {
         fakeGh(f, { ...ISSUE_REPLY, body });
-        const plan = assertSucceeded(
-          run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-        );
-        return run(f, (plan.next as { args: string[] }).args);
+        return startIssue(f);
       };
       fakeRounds(f, {
         verify: [{ exit: 1 }, { exit: 1 }, { exit: 1 }],
@@ -339,10 +392,7 @@ test("gap", () => expect(stops(["fails","fails","passes","fails"])).toBe(${stop}
           }),
         ],
       });
-      const plan = assertSucceeded(
-        run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-      );
-      const result = run(f, (plan.next as { args: string[] }).args);
+      const result = startIssue(f);
       const prompt = readFileSync(join(f.logs, "compare-0-stdin"), "utf8");
       const data = JSON.parse(prompt.trim().split("\n").at(-1)!);
       assert.equal(data.body, body);
@@ -389,12 +439,6 @@ const observe = (f: ReturnType<typeof fixture>, code: string) => {
     path,
     stub.replace(before, () => code + "\n" + before),
   );
-};
-const planFor = (f: ReturnType<typeof fixture>) => {
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  return (plan.next as { args: string[] }).args;
 };
 
 test("verification retry and summary reconsideration remain isolated from completed implementation", () => {
@@ -819,7 +863,7 @@ for (const late of ["implement", "verify"]) {
         commitToBase(f, { "edition.txt": "old base" });
         fakeGh(f, ISSUE_REPLY);
         fakeRounds(f, { verify: [{ exit: 1 }], implement: [{ exit: 1 }] });
-        assert.notEqual(run(f, planFor(f)).status, 0);
+        assert.notEqual(startIssue(f).status, 0);
         const previousCalls = (role: string) =>
           roundCalls(f).filter((call) => call.role === role).length;
         const lateIndex = previousCalls(late);
@@ -910,7 +954,7 @@ if (role === "${late}" && index === ${lateIndex}) {
             rewriteLaunch(f, (record) => ({ ...record, base }));
           }
           const startIndex = roundCalls(f).length;
-          const current = run(f, planFor(f));
+          const current = startIssue(f);
           assertSucceeded(current);
           approved = launchRecord(root);
           if (drift === "agreement")
@@ -1201,6 +1245,7 @@ function supplyMeasurement(f: ReturnType<typeof fixture>, source: string) {
     process.stdout.write(JSON.stringify({type:"result", session_id:"judge", result:JSON.stringify({ticket:data.failure.ticket,...result})}));
     process.exit(0);
   }
+  if(data.omittedInput) Object.assign(data,JSON.parse(fs.readFileSync(data.omittedInput,"utf8")));
   fs.appendFileSync(logs+"/tickets",data.checks[0].ticket+"\\n");
   fs.writeFileSync(logs+"/mapping-input"`,
       )
@@ -1256,6 +1301,7 @@ const limitRun = (ordinary: boolean, correct: boolean, variant = "") => {
             : ""),
       }),
       ...(variant === "npm" && { "package-lock.json": "{}" }),
+      ...(variant === "overflow" && { "large.txt": "x".repeat(50000) }),
     },
   });
   const script = handoff([
@@ -1394,6 +1440,13 @@ for (const ordinary of [true, false]) {
   );
 }
 
+function failedProbe(variant: string) {
+  const { f, start } = limitRun(false, true, variant);
+  assertStopped(start(), "verification-technical");
+  return f;
+}
+const pendingProbe = replayFixture(() => failedProbe("correct"));
+
 for (const mode of [
   "correct",
   "wrong",
@@ -1402,14 +1455,26 @@ for (const mode of [
   "skip",
   "npm",
   "timestamp",
+  "overflow",
   "tamper",
+  "unreadable",
 ]) {
   test(
     "probe-only failure requires one evidenced judgment and a measured replacement: " +
       mode,
     () => {
-      const { f, root, start, roles } = limitRun(false, true, mode);
-      assertStopped(start(), "verification-technical");
+      const f = [
+        "correct",
+        "wrong",
+        "unsupported",
+        "stale",
+        "tamper",
+        "unreadable",
+      ].includes(mode)
+        ? pendingProbe()
+        : failedProbe(mode);
+      const root = worktreeOf(f);
+      const roles = () => roundCalls(f).map((c) => c.role);
       assert.match(readLog(f, "judgments"), /toBe/);
       writeFileSync(
         join(f.logs, "judgment"),
@@ -1424,14 +1489,27 @@ for (const mode of [
               : limitProbe,
         }),
       );
-      if (mode === "tamper") {
-        const { references } = JSON.parse(readLog(f, "mapping-input"));
-        writeFileSync(references.joined.file, "[]");
-        assertStopped(run(f, ["resume", root]), "verification-technical");
+      if (mode === "tamper" || mode === "unreadable") {
+        if (mode === "tamper") {
+          const { references } = JSON.parse(readLog(f, "mapping-input"));
+          writeFileSync(references.joined.file, "[]");
+        } else {
+          const { dir } = preparedAt(root)!.gate;
+          const saved = readdirSync(dir).filter((name) =>
+            name.startsWith("probe-mapping-"),
+          );
+          assert.equal(saved.length, 1);
+          writeFileSync(join(dir, saved[0]), "{");
+        }
+        const { detail } = assertStopped(
+          run(f, ["resume", root]),
+          "verification-technical",
+        );
+        assert.match(String(detail), /changed mapping evidence/);
         return;
       }
       const resumed = run(f, ["resume", root]);
-      if (["correct", "skip", "npm", "timestamp"].includes(mode)) {
+      if (["correct", "skip", "npm", "timestamp", "overflow"].includes(mode)) {
         assertSucceeded(resumed);
         assert.deepEqual(roles().sort(), [
           "compare",
@@ -1444,6 +1522,27 @@ for (const mode of [
         assertStopped(resumed, "verification-technical");
         assertStopped(run(f, ["resume", root]), "verification-technical");
         assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
+      }
+      if (mode === "overflow") {
+        const { omittedInput } = JSON.parse(readLog(f, "mapping-input"));
+        const receipt = launchRecord(root).integration as {
+          dir: string;
+          overflow: string;
+        };
+        assert.ok(readFileSync(omittedInput, "utf8").length > 48000);
+        assert.equal(receipt.overflow, omittedInput);
+        const { stage_timing } = outputOf(resumed).summary as ReturnType<
+          typeof import("../scripts/stage-timing.ts").stageTimingOf
+        >;
+        assert.equal(
+          stage_timing.history.findLast((row) => row.stage === "workflow")
+            ?.counters?.mapping_reused,
+          1,
+        );
+        assert.equal(
+          existsSync(join(receipt.dir, ".git", "mapping-input.json")),
+          false,
+        );
       }
       const judgments = readLog(f, "judgments").trim().split("\n");
       assert.deepEqual(judgments, [judgments[0], judgments[0]]);

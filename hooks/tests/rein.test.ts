@@ -4,6 +4,7 @@ import {
   copyFileSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
@@ -571,41 +572,13 @@ test("registration without a host explains where to merge the output", () => {
     assert.ok(result.stderr.includes(file), file);
 });
 
-function withFeedback(
-  run: (context: {
-    repo: string;
-    module: string;
-    log: string;
-    input: string;
-    check: (phase: string, id?: string, fail?: boolean) => number;
-    commit: (name: string, fail?: boolean) => number;
-  }) => void,
-) {
+test("the registered hook leaves feedback reuse to Rein and manual checks always run", () => {
   withTempRepo((repo) => {
     const module = join(repo, "rein");
     mkdirSync(module);
     git(module, "init", "-q");
     git(module, "commit", "--allow-empty", "-qm", "pin");
-    const log = join(repo, ".git/checks");
-    const input = join(repo, "input");
-    const script = join(home, "bin/feedback.ts");
-    const check = (phase: string, id = "a", fail = false) => {
-      const result = spawnSync(process.execPath, [script], {
-        cwd: repo,
-        encoding: "utf8",
-        env: {
-          ...GIT_ENV,
-          REIN_FULL: undefined,
-          REIN_BASE: undefined,
-          TACK_FEEDBACK_CALL: phase + id.repeat(64),
-          FAIL: fail ? "1" : "0",
-        },
-      });
-      assert.equal(result.status, fail ? 1 : 0, result.stderr);
-      return readFileSync(log, "utf8").length;
-    };
-    writeFileSync(input, "base");
-    git(repo, "add", "input");
+    git(repo, "commit", "--allow-empty", "-qm", "base");
     git(
       repo,
       "update-index",
@@ -613,71 +586,50 @@ function withFeedback(
       "--cacheinfo",
       "160000," + git(module, "rev-parse", "HEAD") + ",rein",
     );
-    git(repo, "commit", "-qm", "base");
-    const commit = (name: string, fail = false) => {
-      writeFileSync(input, name);
-      git(repo, "add", "input");
-      const count = check("pre", "a", fail);
-      git(repo, "commit", "-qm", name);
-      return count;
-    };
+    const { scripts } = JSON.parse(
+      readFileSync(join(home, "package.json"), "utf8"),
+    );
     writeFileSync(join(repo, ".rein.json"), "{}");
     writeFileSync(
       join(repo, "package.json"),
       JSON.stringify({
         packageManager: "bun@1.5.0",
         scripts: {
-          "check:feedback": `bun "${script}"`,
-          "check:local": 'printf x >> .git/checks && test "$FAIL" != 1',
+          "check:feedback": scripts["check:feedback"],
+          "check:local": scripts["check:local"],
+          "check:static": "printf s >> .git/checks && true",
+          "check:affected": "printf a >> .git/checks && test ! -f fail",
         },
       }),
     );
     git(repo, "add", ".rein.json", "package.json");
-    run({ repo, module, log, input, check, commit });
-  });
-}
-
-test("the registered hook runs feedback once across a commit with a gitlink", () => {
-  withFeedback(({ repo, log }) => {
+    const checks = () => readFileSync(join(repo, ".git/checks"), "utf8");
     const command = "git commit -m feedback";
     assert.equal(hook(repo, command), "");
+    assert.equal(checks(), "sa");
+    assert.deepEqual(
+      readdirSync(join(repo, ".git")).filter((name) =>
+        name.startsWith("tack-feedback-"),
+      ),
+      [],
+    );
     git(repo, "commit", "-qm", "feedback");
-    assert.equal(hook(repo, command, "PostToolUse"), "");
-    assert.equal(readFileSync(log, "utf8"), "x");
-  });
-});
-
-test("only the original call can reuse successful feedback once", () => {
-  withFeedback(({ commit, check }) => {
-    const once = commit("same");
-    assert.equal(check("post"), once);
-    assert.equal(check("post"), once + 1);
-    const other = commit("other");
-    assert.equal(check("post", "b"), other + 1);
-    const failed = commit("failure", true);
-    assert.equal(check("post"), failed + 1);
-  });
-});
-
-test("feedback is repeated for changed or untracked files", () => {
-  withFeedback(({ repo, input, commit, check }) => {
-    const changed = commit("changed");
-    writeFileSync(input, "altered");
-    assert.equal(check("post"), changed + 1);
-    const untracked = commit("untracked");
-    const extra = join(repo, "extra");
-    writeFileSync(extra, "new");
-    assert.equal(check("post"), untracked + 1);
-  });
-});
-
-test("feedback is repeated for a second commit or moved gitlink", () => {
-  withFeedback(({ repo, module, commit, check }) => {
-    const amended = commit("amended");
-    git(repo, "commit", "--allow-empty", "-qm", "second");
-    assert.equal(check("post"), amended + 1);
-    const moved = commit("moved");
-    git(module, "commit", "--allow-empty", "-qm", "moved");
-    assert.equal(check("post"), moved + 1);
+    writeFileSync(join(repo, "fail"), "");
+    assert.equal(
+      JSON.parse(hook(repo, command, "PostToolUse")).decision,
+      "block",
+    );
+    assert.equal(checks(), "sasa");
+    for (const [index, command] of [
+      "check:feedback",
+      "check:feedback",
+      "check:local",
+    ].entries()) {
+      const result = spawnSync(process.execPath, ["run", command], {
+        cwd: repo,
+      });
+      assert.equal(result.status, 1);
+      assert.equal(checks(), "sa".repeat(3 + index));
+    }
   });
 });

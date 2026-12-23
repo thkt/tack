@@ -178,12 +178,10 @@ for (const phase of ["installation", "tests"] as const) {
       writeFileSync(
         editorPath,
         `import {existsSync,readFileSync,writeFileSync,statSync,utimesSync} from "node:fs";
-const active=${JSON.stringify(active)}, log=${JSON.stringify(join(f.logs, "copy-roots"))};
+const active=${JSON.stringify(active)};
 if(existsSync(active)&&process.argv[2]===${JSON.stringify(phase)}){
-const roots=existsSync(log)?JSON.parse(readFileSync(log,"utf8")):[];
-if(!roots.includes(process.cwd()))roots.push(process.cwd());
-writeFileSync(log,JSON.stringify(roots));
-if(roots.indexOf(process.cwd())===${["independent", "implementation", "joined"].indexOf(boundary)}&&!existsSync(${JSON.stringify(event)})){
+const copy=existsSync(".git/implementation.patch")?"joined":existsSync("independent.test.ts")?"independent":"implementation";
+if(copy===${JSON.stringify(boundary)}&&!existsSync(${JSON.stringify(event)})){
 const before=statSync("watched.txt");writeFileSync("watched.txt","safe1111\\n");utimesSync("watched.txt",before.atime,before.mtime);
 writeFileSync(${JSON.stringify(event)},JSON.stringify({root:process.cwd(),phase:process.argv[2],content:readFileSync("watched.txt","utf8")}));
 }
@@ -236,6 +234,8 @@ const event=JSON.parse(readFileSync(${JSON.stringify(event)},"utf8"));
 assert.notEqual(event.root,p.gate.root);
 assert.equal(event.content,"safe1111\\n");
 assert.ok(problem,"successful process edit must stop integration");
+assert.equal(problem.reason,"verification-technical");
+assert.ok(problem.detail.endsWith(${JSON.stringify(phase === "installation" ? "Installation changed the copy." : "Tests changed the copy.")}),problem.detail);
 assert.equal(mapped,false);
 assert.equal(p.stored.integration,undefined);
 assert.equal(treeHash(p.gate.root),before);

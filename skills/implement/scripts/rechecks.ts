@@ -10,7 +10,7 @@ import {
   isTestName,
   type Judgment,
   type Match,
-  runProof,
+  type ReviewProof,
 } from "./proof.ts";
 import { diffOf, type Found, pathOfHeader, splitByScope } from "./scope.ts";
 import { type ProofField, proofOf } from "./treatments.ts";
@@ -303,12 +303,14 @@ export function consistentRecheck(
 }
 
 export const recheckAll = (
-  root: string,
+  measure: ReviewProof,
   tree: string,
   entries: Record<string, unknown>[],
   scope: () => Promise<Found>,
 ): Promise<Recheck[]> =>
-  Array.fromAsync(entries, async (entry) => {
-    const now = await runProof(root, tree, proofOf(entry.proof as ProofField));
-    return recheckOf(entry, now, scope);
-  });
+  Promise.all(
+    entries.map(async (entry) => {
+      const now = await measure(tree, proofOf(entry.proof as ProofField));
+      return recheckOf(entry, now, scope);
+    }),
+  );

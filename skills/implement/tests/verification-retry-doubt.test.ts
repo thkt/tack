@@ -7,10 +7,10 @@ import {
   ISSUE_REPLY,
   IMPLEMENTED,
   CLEAN_REVIEWS,
-  assertSucceeded,
   run,
   roundCalls,
   useLaunchFixture,
+  startIssue,
   worktreeOf,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
@@ -32,10 +32,7 @@ test("a successful retry cannot silently discard unresolved evidence from the fi
     implement: [IMPLEMENTED],
     compare: [cmp("bad", "", [q]), cmp("retry", "checked the known case", [])],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assert.notEqual(run(f, (plan.next as { args: string[] }).args).status, 0);
+  assert.notEqual(startIssue(f).status, 0);
   run(f, ["resume", worktreeOf(f)]);
   const state =
     require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");

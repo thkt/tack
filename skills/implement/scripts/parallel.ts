@@ -13,6 +13,36 @@ import {
 } from "./launch-state.ts";
 import { missingReply, currentHandoff, type Ask } from "./verification.ts";
 
+export function parallelTiming(stored: Record<string, unknown>) {
+  return listOf(stored, "parallel_runs").map((entry) => {
+    const attempt = objectOf(entry);
+    const implementation = objectOf(attempt?.implementation);
+    const verification = objectOf(attempt?.verification);
+    const a = implementation?.elapsed_ms,
+      b = verification?.elapsed_ms;
+    const known =
+      typeof a === "number" &&
+      Number.isFinite(a) &&
+      a >= 0 &&
+      typeof b === "number" &&
+      Number.isFinite(b) &&
+      b >= 0;
+    return {
+      attempt: typeof attempt?.attempt === "number" ? attempt.attempt : null,
+      elapsed_ms: known ? Math.max(a, b) : null,
+      combined_ms: known ? a + b : null,
+      implementation_wait_ms: known ? Math.max(0, b - a) : null,
+      verification_wait_ms: known ? Math.max(0, a - b) : null,
+      implementation_reused:
+        typeof implementation?.reason === "string"
+          ? implementation.reason === "reused"
+          : null,
+      verification_reused:
+        typeof verification?.reused === "boolean" ? verification.reused : null,
+    };
+  });
+}
+
 export const parallelFields = (stored: Record<string, unknown>) =>
   stored.verification === undefined
     ? {}

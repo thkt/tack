@@ -11,6 +11,7 @@ import {
   run,
   moveBaseToParent,
   useLaunchFixture,
+  startIssue,
   worktreeOf,
   commitToBase,
 } from "./_launch-fixture.ts";
@@ -20,10 +21,7 @@ test("an accepted verification cannot be reused against another comparison commi
   commitToBase(f, { "base-version.txt": "second version" });
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertSucceeded(run(f, (plan.next as { args: string[] }).args));
+  assertSucceeded(startIssue(f));
   moveBaseToParent(f);
   const result = run(f, ["resume", worktreeOf(f)]);
   assert.notEqual(

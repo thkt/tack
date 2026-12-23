@@ -13,8 +13,8 @@ import {
   interceptGit,
   launchRecord,
   roundCalls,
-  run,
   useLaunchFixture,
+  startIssue,
 } from "./_launch-fixture.ts";
 import {
   rechecked,
@@ -212,10 +212,7 @@ for (const result of ["failure", "error", "pass"]) {
       "package-lock.json": "{}",
       "package.json": JSON.stringify({ scripts: { test: "true" } }),
     });
-    const plan = assertSucceeded(
-      run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-    );
-    const outcome = run(f, (plan.next as { args: string[] }).args);
+    const outcome = startIssue(f);
     if (result === "pass") assertStopped(outcome, "child-failed");
     else
       assert.match(

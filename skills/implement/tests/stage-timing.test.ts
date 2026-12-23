@@ -13,7 +13,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { StageTiming, stageTimingOf } from "../scripts/stage-timing.ts";
+import { parallelTiming } from "../scripts/parallel.ts";
+import { git } from "../../_lib/gate_record.ts";
+import {
+  StageTiming,
+  stageTimingOf,
+  timeWorkflow,
+} from "../scripts/stage-timing.ts";
 
 const temporary = (run: (dir: string) => void | Promise<void>) => async () => {
   const dir = mkdtempSync(join(tmpdir(), "tack-stage-timing-"));
@@ -25,6 +31,36 @@ const temporary = (run: (dir: string) => void | Promise<void>) => async () => {
 };
 const stage = (dir: string, name: string) =>
   stageTimingOf(dir).stage_timing.stages.find((row) => row.stage === name)!;
+
+test(
+  "overlapping workflows count only their own Git operations",
+  temporary(async (dir) => {
+    const gate = Promise.withResolvers<void>();
+    const version = () => git(["--version"], dir);
+    const first = timeWorkflow(dir, "--verify", async () => {
+      version();
+      await gate.promise;
+      version();
+      return { ok: true };
+    });
+    await timeWorkflow(dir, "--ready", async () => {
+      version();
+      return { ok: false };
+    });
+    gate.resolve();
+    await first;
+    const { history } = stageTimingOf(dir).stage_timing;
+    assert.deepEqual(
+      history.map((row) => [row.stage, row.status, row.counters?.git_count]),
+      [
+        ["workflow", "passed", 2],
+        ["verify", "passed", undefined],
+        ["workflow", "failed", 1],
+        ["ready", "failed", undefined],
+      ],
+    );
+  }),
+);
 
 test(
   "failed first attempt survives success on resume and absent stages have no duration",
@@ -270,3 +306,35 @@ for (const link of [symlinkSync, linkSync]) {
     }),
   );
 }
+
+test("parallel completion waits count only the gap and keep missing measurements unknown", () => {
+  const complete = (elapsed_ms: number) => ({ elapsed_ms });
+  const rows = parallelTiming({
+    parallel_runs: [
+      { implementation: complete(10), verification: complete(30) },
+      {
+        implementation: { ...complete(25), reason: "reused" },
+        verification: { ...complete(5), reused: true },
+      },
+      { implementation: complete(0), verification: complete(0) },
+      { implementation: complete(4) },
+    ],
+  });
+  assert.deepEqual(
+    rows.map((r) => [
+      r.elapsed_ms,
+      r.combined_ms,
+      r.implementation_wait_ms,
+      r.verification_wait_ms,
+    ]),
+    [
+      [30, 40, 20, 0],
+      [25, 30, 0, 20],
+      [0, 0, 0, 0],
+      [null, null, null, null],
+    ],
+  );
+  assert.equal(rows[1].implementation_reused, true);
+  assert.equal(rows[1].verification_reused, true);
+  assert.equal(rows[3].verification_reused, null);
+});

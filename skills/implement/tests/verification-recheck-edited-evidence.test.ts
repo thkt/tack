@@ -5,9 +5,9 @@ import {
   fakeGh,
   fakeRounds,
   ISSUE_REPLY,
-  assertSucceeded,
   run,
   useLaunchFixture,
+  startIssue,
   worktreeOf,
   launchRecord,
 } from "./_launch-fixture.ts";
@@ -46,10 +46,7 @@ test("an edited recheck keeps its newly reported unresolved evidence", () => {
       },
     ],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  const first = run(f, (plan.next as { args: string[] }).args);
+  const first = startIssue(f);
   const root = worktreeOf(f);
   const again = run(f, ["resume", root]);
   for (const result of [first, again]) {

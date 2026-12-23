@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
+import { testJobs } from "./test-pool.ts";
 import { runInGroup } from "./command-group.ts";
 import { errorMessage, msFromEnv, proofTimeoutMs } from "./launch-state.ts";
 
@@ -553,6 +554,31 @@ export const runProof = async (
       : judgeAstGrep(work, root, proof.rule);
   });
 };
+
+export function reviewProofs(repo: string) {
+  const results = new Map<string, Promise<Judgment>>();
+  const waiting: (() => void)[] = [];
+  let available = testJobs();
+  return (tree: string, proof: Proof, fault?: Fault) => {
+    const key = JSON.stringify([
+      tree,
+      proof,
+      fault && [fault.path, fault.before, fault.after],
+    ]);
+    return results.getOrInsertComputed(key, async () => {
+      if (available) available--;
+      else await new Promise<void>((resolve) => waiting.push(resolve));
+      try {
+        return await runProof(repo, tree, proof, fault);
+      } finally {
+        const next = waiting.shift();
+        if (next) next();
+        else available++;
+      }
+    });
+  };
+}
+export type ReviewProof = ReturnType<typeof reviewProofs>;
 
 export const scanTree = (
   repo: string,

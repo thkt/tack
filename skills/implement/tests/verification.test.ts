@@ -22,6 +22,8 @@ import {
   run,
   SCOPE_LINE,
   useLaunchFixture,
+  startIssue,
+  plannedFixture,
   worktreeOf,
 } from "./_launch-fixture.ts";
 import {
@@ -147,9 +149,7 @@ test("verification rejects Issue drift after implementation without committing e
     reread: [IMPLEMENTED],
     ...CLEAN_REVIEWS,
   });
-  const revised = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
+  const { plan: revised } = plannedFixture(f);
   assertSucceeded(run(f, (revised.next as { args: string[] }).args));
   assert.equal(read("result.spec.ts"), sampleTest("verify 1"));
   assert.equal(launchRecord(worktree).test_comparison, undefined);
@@ -776,10 +776,7 @@ test("a successful return to A repeats verification, integration and review even
   assertSucceeded(start());
   const change = (body: string) => {
     fakeGh(f, { ...ISSUE_REPLY, body });
-    const plan = assertSucceeded(
-      run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-    );
-    return run(f, (plan.next as { args: string[] }).args);
+    return startIssue(f);
   };
   fakeRounds(f, {
     verify: [
@@ -885,9 +882,14 @@ test("checkout failure before recheck resumes without using another correction",
   });
   interceptGit(
     f,
-    'if [ "$1" = fetch ] && [ -f "$LOGS/verify-1-stdin" ]; then exit 1; fi',
+    'if [ "$1" = checkout ] && [ -f "$LOGS/verify-1-stdin" ]; then exit 1; fi',
   );
-  assertStopped(start(), "verification-failed");
+  const stopped = assertStopped(start(), "verification-failed");
+  assert.match(String(stopped.detail), /Cannot prepare comparison commit/);
+  assert.deepEqual(
+    roles().filter((role) => role !== "implement"),
+    ["verify", "compare", "verify"],
+  );
   interceptGit(f, "");
   assertSucceeded(resume());
   assert.equal(read("gap.test.ts"), sampleTest("kept"));

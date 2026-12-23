@@ -16,6 +16,7 @@ import { limitEvidence } from "./_verification.ts";
 import { gateLocation } from "../../_lib/gate_record.ts";
 import { stageTimingOf } from "../scripts/stage-timing.ts";
 import {
+  replayFixture,
   checkedPackage,
   assertStopped,
   assertSucceeded,
@@ -38,35 +39,41 @@ import {
   sampleTest,
   SCRIPT,
   useLaunchFixture,
+  startIssue,
+  planFor,
   waitFor,
   worktreeOf,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
+const interruptedMapping = replayFixture(() => {
+  const f = fixture();
+  commitToBase(f, {
+    "existing.test.ts": sampleTest("existing"),
+    ...checkedPackage("exit 0", "fixture"),
+  });
+  writeFileSync(
+    join(f.bin, "bun"),
+    `#!/bin/sh
+if [ "$1" = install ]; then
+  [ -f "$LOGS/fail-install" ] && exit 6
+  exit 0
+fi
+exec '${process.execPath}' "$@"
+`,
+    { mode: 0o755 },
+  );
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
+  const first = assertStopped(startIssue(f), "verification-failed");
+  assert.match(String(first.detail), /Independent mapping required/);
+  return f;
+});
 for (const unavailable of [false, true]) {
   test(`mapping failure followed by resume preserves the gate outcome with timing unavailable=${unavailable}`, () => {
-    const f = fixture();
-    commitToBase(f, {
-      "existing.test.ts": sampleTest("existing"),
-      ...checkedPackage("exit 0", "fixture"),
-    });
-    writeFileSync(
-      join(f.bin, "bun"),
-      `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`,
-      { mode: 0o755 },
-    );
-    fakeGh(f, ISSUE_REPLY);
-    fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-    writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-    const plan = assertSucceeded(
-      run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-    );
-    const first = assertStopped(
-      run(f, (plan.next as { args: string[] }).args),
-      "verification-failed",
-    );
-    assert.match(String(first.detail), /Independent mapping required/);
+    const f = interruptedMapping();
     const root = worktreeOf(f);
     const directory = gateLocation(root)!.dir;
     const before = stageTimingOf(directory).stage_timing;
@@ -128,19 +135,20 @@ for (const unavailable of [false, true]) {
       timing.stages.find((row) => row.stage === "install")!.count,
       6,
     );
-    assert.deepEqual(
-      timing.history
-        .filter((row) => row.stage === "install")
-        .map((row) => row.variant),
-      [
-        "independent",
-        "implementation",
-        "joined",
-        "independent",
-        "implementation",
-        "joined",
-      ],
-    );
+    for (const attempt of timing.history.filter(
+      (row) => row.stage === "integration",
+    )) {
+      const installs = timing.history
+        .filter(
+          (row) => row.stage === "install" && row.attempt === attempt.attempt,
+        )
+        .map((row) => row.variant);
+      assert.equal(installs.pop(), "joined");
+      assert.deepEqual(
+        new Set(installs),
+        new Set(["implementation", "independent"]),
+      );
+    }
     assert.equal(
       timing.stages.find((row) => row.stage === "final-check")!.passed,
       1,
@@ -154,16 +162,119 @@ for (const unavailable of [false, true]) {
     assert.ok(timing.between_attempts_ms! >= timing.between_invocations_ms!);
     assert.ok(timing.history.every((row) => row.duration_ms! > 0));
     assert.deepEqual(inspected.stage_timing, timing);
+    const workflows = timing.history.filter((row) => row.stage === "workflow");
+    assert.deepEqual(
+      workflows.map((row) => row.status),
+      ["failed", "passed"],
+    );
+    assert.ok(
+      workflows.every(
+        (row) => row.counters!.git_count > 0 && row.counters!.git_ms > 0,
+      ),
+    );
+    assert.ok(timing.workflow!.active_ms! >= timing.active_ms!);
+    assert.ok(timing.workflow!.between_invocations_ms! > 0);
+    assert.equal(
+      timing.stages.find((row) => row.stage === "integration")!.later_count,
+      1,
+    );
+    assert.equal(
+      timing.stages.find((row) => row.stage === "step-review")!.passed,
+      1,
+    );
     const local = assertSucceeded(
       run(f, ["resume", root, "--inspect", "local"]),
     );
     assert.match(String(local.local_report), /工程別の時間・回数/);
+    assert.match(String(local.local_report), /実装側の合流待ち/);
+    assert.deepEqual(stageTimingOf(directory).stage_timing, timing);
     assert.doesNotMatch(
       readFileSync(join(directory, "stage-timing.jsonl"), "utf8"),
       /\/private\/|mapping required|fixture|LOGS/,
     );
   });
 }
+
+test("isolated setup overlaps development and a failed development stops setup before the isolated command", () => {
+  const f = fixture();
+  commitToBase(f, {
+    "package.json": JSON.stringify({
+      scripts: { "check:feedback": "fixture check" },
+    }),
+    "package-lock.json": "{}\n",
+  });
+  writeFileSync(
+    join(f.bin, "npm"),
+    `#!/bin/sh
+if [ "$1" = ci ]; then
+  echo "$PWD" > "$LOGS/setup"
+  [ ! -f "$LOGS/install-failure" ] || exit 29
+  if [ ! -f "$LOGS/retry" ]; then sleep 10; touch "$LOGS/late"; fi
+  exit 0
+fi
+case "$PWD" in
+  */tack-verify-*/repo)
+    [ -f "$LOGS/passed" ] || exit 31
+    echo isolated >> "$LOGS/calls";;
+  *)
+    for i in $(seq 1 250); do [ -s "$LOGS/setup" ] && break; sleep 0.01; done
+    [ -s "$LOGS/setup" ] || exit 32
+    echo development >> "$LOGS/calls"
+    [ -f "$LOGS/retry" ] || exit 7
+    sleep 0.2
+    touch "$LOGS/passed";;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const check = () => {
+    const child = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        `
+    import {checkTurn} from ${JSON.stringify(new URL("../scripts/check.ts", import.meta.url).pathname)};
+    const root=process.cwd();
+    console.log(JSON.stringify(await checkTurn(root,root,{},false,process.env.LOGS)));
+    `,
+      ],
+      { cwd: f.repo, env: launchEnv(f), encoding: "utf8" },
+    );
+    assert.equal(child.status, 0, child.stderr);
+    return JSON.parse(child.stdout);
+  };
+  const first = check();
+  assert.equal(first.exit_code, 7, first.log_tail);
+  assert.equal(existsSync(join(f.logs, "late")), false);
+  const setup = join(f.logs, "setup");
+  assert.equal(existsSync(readFileSync(setup, "utf8").trim()), false);
+  rmSync(setup);
+  writeFileSync(join(f.logs, "retry"), "yes");
+  const second = check();
+  assert.equal(second.isolated, true, second.log_tail);
+  assert.equal(
+    readFileSync(join(f.logs, "calls"), "utf8"),
+    "development\ndevelopment\nisolated\n",
+  );
+  assert.equal(existsSync(readFileSync(setup, "utf8").trim()), false);
+  rmSync(setup);
+  writeFileSync(join(f.logs, "install-failure"), "yes");
+  const failed = check();
+  assert.equal(failed.development.outcome, "passed");
+  assert.equal(failed.exit_code, 29);
+  assert.equal(failed.isolated, false);
+  const history = stageTimingOf(f.logs).stage_timing.history;
+  assert.deepEqual(
+    history
+      .filter((row) => row.stage === "isolated-prepare")
+      .map((row) => row.status),
+    ["failed", "passed", "failed"],
+  );
+  assert.equal(
+    history.filter((row) => row.stage === "isolated-check").length,
+    1,
+  );
+});
 
 test("final check failure and retry remain separate while cached success adds no execution", () => {
   const f = fixture();
@@ -195,11 +306,16 @@ exit 0
       "-e",
       `
 import { checkTurn } from ${JSON.stringify(module)};
+import {timeWorkflow} from ${JSON.stringify(new URL("../scripts/stage-timing.ts", import.meta.url).pathname)};
 const root = process.argv[1];
 const check = stored => checkTurn(root, root, stored, false, process.argv[2]);
 const first = await check({});
 const second = await check({ checks: [first] });
-const cached = await check({ checks: [first, second] });
+let cached;
+await timeWorkflow(process.argv[2],undefined,async()=>{
+ cached = await check({ checks: [first, second] });
+ return {ok:true};
+});
 console.log(JSON.stringify([first, second, cached]));
 `,
       root,
@@ -216,15 +332,32 @@ console.log(JSON.stringify([first, second, cached]));
   assert.equal(cached, null);
   const timing = stageTimingOf(gateLocation(root)!.dir).stage_timing;
   assert.deepEqual(
-    timing.history.map((row) => row.status),
-    ["failed", "passed"],
+    timing.history
+      .filter((row) => row.stage !== "isolated-prepare")
+      .map((row) => [row.stage, row.status]),
+    [
+      ["final-check", "failed"],
+      ["development-check", "failed"],
+      ["final-check", "passed"],
+      ["development-check", "passed"],
+      ["isolated-check", "passed"],
+      ["workflow", "passed"],
+    ],
   );
+  const setups = timing.history.filter(
+    (row) => row.stage === "isolated-prepare",
+  );
+  assert.equal(setups.length, 2);
+  assert.equal(setups[1].status, "passed");
   assert.equal(timing.between_invocations_ms, 0);
   assert.ok(
-    timing.history.every(
-      (row) => row.stage === "final-check" && row.duration_ms! >= 180,
-    ),
+    timing.history
+      .filter(
+        (row) => row.stage !== "workflow" && row.stage !== "isolated-prepare",
+      )
+      .every((row) => row.duration_ms! >= 180),
   );
+  assert.equal(timing.history.at(-1)?.counters?.check_reused, 1);
 });
 
 test("deferred tests after conflict resolution record the additional measurement separately", () => {
@@ -301,13 +434,7 @@ test("deferred tests after conflict resolution record the additional measurement
     ],
     resolve: [{ files: { [path]: keep + branch + extra } }],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertStopped(
-    run(f, (plan.next as { args: string[] }).args),
-    "verification-technical",
-  );
+  assertStopped(startIssue(f), "verification-technical");
   const root = worktreeOf(f);
   assertSucceeded(run(f, ["resume", root]));
   const timing = stageTimingOf(gateLocation(root)!.dir).stage_timing;
@@ -337,10 +464,7 @@ test("normal completion distinguishes absent runner, empty implementation invent
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertSucceeded(run(f, (plan.next as { args: string[] }).args));
+  assertSucceeded(startIssue(f));
   const timing = stageTimingOf(gateLocation(worktreeOf(f))!.dir).stage_timing;
   assert.equal(
     timing.stages.find((row) => row.stage === "integration")!.passed,
@@ -362,31 +486,7 @@ test("normal completion distinguishes absent runner, empty implementation invent
 });
 
 test("a failed dependency installation is retained without inventing a completed measurement", () => {
-  const f = fixture();
-  commitToBase(f, {
-    ...checkedPackage("exit 0", "fixture"),
-  });
-  writeFileSync(
-    join(f.bin, "bun"),
-    `#!/bin/sh
-if [ "$1" = install ]; then
-  [ -f "$LOGS/fail-install" ] && exit 6
-  exit 0
-fi
-exec '${process.execPath}' "$@"
-`,
-    { mode: 0o755 },
-  );
-  fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-  writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertStopped(
-    run(f, (plan.next as { args: string[] }).args),
-    "verification-failed",
-  );
+  const f = interruptedMapping();
   const root = worktreeOf(f);
   writeFileSync(join(f.logs, "fail-install"), "yes");
   assertStopped(
@@ -410,7 +510,7 @@ exec '${process.execPath}' "$@"
     "verification-technical",
   );
   const both = stageTimingOf(directory).stage_timing.history;
-  const latest = both.at(-1)!.attempt;
+  const latest = both.findLast((row) => row.stage === "integration")!.attempt;
   const installs = both.filter(
     (row) => row.attempt === latest && row.stage === "install",
   );
@@ -469,13 +569,7 @@ test("a mapped case absent from the actual run fails mapping", () => {
     implement: [IMPLEMENTED],
     ...CLEAN_REVIEWS,
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  const stopped = assertStopped(
-    run(f, (plan.next as { args: string[] }).args),
-    "verification-technical",
-  );
+  const stopped = assertStopped(startIssue(f), "verification-technical");
   assert.match(String(stopped.detail), /unexecuted/);
   const timing = stageTimingOf(gateLocation(worktreeOf(f))!.dir).stage_timing;
   assert.deepEqual(
@@ -490,14 +584,12 @@ test("live local inspection leaves the running launch and its exclusive lock int
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
+  const args = planFor(f);
   const pause = join(f.logs, "pause-mapping");
   writeFileSync(pause, "");
   const root = worktreeOf(f);
   const inspect = () => run(f, ["resume", root, "--inspect", "local"]);
-  const child = spawn(SCRIPT, (plan.next as { args: string[] }).args, {
+  const child = spawn(SCRIPT, args, {
     env: launchEnv(f),
     stdio: "ignore",
   });
@@ -573,11 +665,9 @@ test("interrupting joined files stops every active group and resumes without res
   });
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
+  const args = planFor(f);
   writeFileSync(pause, "");
-  const child = spawn(SCRIPT, (plan.next as { args: string[] }).args, {
+  const child = spawn(SCRIPT, args, {
     env: launchEnv(f, { LAUNCH_TEST_JOBS: "2" }),
     stdio: "ignore",
   });

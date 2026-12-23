@@ -1,10 +1,14 @@
 /// <reference types="node" />
 import { join } from "node:path";
-import { StageTiming } from "./stage-timing.ts";
+import { countReuse, StageTiming } from "./stage-timing.ts";
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
 import { fileURLToPath } from "node:url";
 import { git, treeHash } from "../../_lib/gate_record.ts";
-import { logTailOf, runInGroup } from "./command-group.ts";
+import {
+  type DevelopmentGate,
+  logTailOf,
+  runInGroup,
+} from "./command-group.ts";
 import {
   recoverWith,
   resumeWith,
@@ -124,14 +128,15 @@ const runCheck = async (
   worktree: string,
   tree: string | null,
   n: number,
-  isolated = false,
+  development?: DevelopmentGate,
 ): Promise<CheckRecord> => {
   const ran = await runInGroup(
     command,
     worktree,
     CHECK_TIMEOUT_MS,
-    isolated
+    development
       ? {
+          development,
           supervisor: true,
           env: { ...process.env, REIN_FULL: "1", REIN_BASE: "HEAD" },
         }
@@ -174,16 +179,20 @@ export const checkTurn = async (
   const command = checkCommandOf(worktree);
   if (command === null) return null;
   const tree = startTree ?? treeHash(root);
-  if (!force && passedCheckFor(lastOf(stored, "checks"), tree)) return null;
+  if (!force && passedCheckFor(lastOf(stored, "checks"), tree)) {
+    countReuse("check_reused");
+    return null;
+  }
+  const timing = timingDir ? new StageTiming(timingDir) : null;
+  const n = listOf(stored, "checks").length + 1;
   const run = async (): Promise<CheckRecord> => {
-    const development = await runCheck(
-      command,
-      worktree,
-      tree,
-      listOf(stored, "checks").length + 1,
-    );
-    let checked = development;
-    if (development.outcome === "passed" && tree) {
+    const execute = () => runCheck(command, worktree, tree, n);
+    const checking = timing
+      ? timing.run("development-check", execute, passed)
+      : execute();
+    const prepare = async (tree: string) => {
+      const prepared = timing?.start("isolated-prepare");
+      let finish: ReturnType<StageTiming["start"]> | undefined;
       const snapshot = git(
         [
           "-c",
@@ -202,23 +211,56 @@ export const checkTurn = async (
       const verify = fileURLToPath(
         new URL("../../../bin/tack-verify.ts", import.meta.url),
       );
-      const isolated = snapshot
-        ? await runCheck(
-            [process.execPath, verify, snapshot, "--", ...command],
-            worktree,
-            tree,
-            development.n,
-            true,
-          )
-        : {
-            ...development,
-            outcome: "failed",
-            exit_code: null,
-            log_tail: "Cannot create verification snapshot.",
-          };
+      if (!snapshot) {
+        prepared?.("failed");
+        return null;
+      }
+      let released = false;
+      const result = await runCheck(
+        [
+          process.execPath,
+          verify,
+          snapshot,
+          "--wait-for-development",
+          ...command,
+        ],
+        worktree,
+        tree,
+        n,
+        {
+          passed: checking.then(passed, () => false),
+          prepared: () => prepared?.("passed"),
+          released: () => {
+            released = true;
+            finish = timing?.start("isolated-check");
+          },
+        },
+      );
+      if (!released) prepared?.("failed");
+      finish?.(passed(result) ? "passed" : "failed");
+      if (!released && passed(result))
+        return {
+          ...result,
+          outcome: "failed",
+          exit_code: null,
+          log_tail: "Missing isolated verification.",
+        };
+      return result;
+    };
+    const [development, isolated] = await Promise.all([
+      checking,
+      tree ? prepare(tree) : null,
+    ]);
+    let checked = development;
+    if (passed(development) && tree) {
       checked = {
-        ...isolated,
-        isolated: isolated.outcome === "passed",
+        ...(isolated ?? {
+          ...development,
+          outcome: "failed",
+          exit_code: null,
+          log_tail: "Cannot create verification snapshot.",
+        }),
+        isolated: passed(isolated),
         development,
         stage: "isolated",
       };
@@ -235,12 +277,8 @@ export const checkTurn = async (
           ),
         };
   };
-  return timingDir
-    ? new StageTiming(timingDir).run(
-        "final-check",
-        run,
-        (value) => value.outcome === "passed",
-      )
+  return timing
+    ? timing.run("final-check", run, (value) => value.outcome === "passed")
     : run();
 };
 

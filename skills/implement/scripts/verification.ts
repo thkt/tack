@@ -28,7 +28,7 @@ import { readBlobs } from "../../_lib/git-blobs.ts";
 import { conditionOf, tackCommand } from "./preflight.ts";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import {
-  matchingIntegration,
+  passedIntegration,
   fetchSubmodules,
   installDependencies,
   guide,
@@ -370,19 +370,28 @@ const unresolved = (
   return { reason, detail: `${dir}: ${JSON.stringify(findings)}`, next };
 };
 
-type Checkout = (parent?: string) => string | Problem;
+export type Checkout = (parent?: string) => string | Problem;
 
-export function comparisonCopies(root: string, parent: string, base: string) {
+export function comparisonCopies(
+  root: string,
+  parent: string,
+  base: string,
+  shared?: Checkout,
+) {
   let seed: string | undefined;
-  return {
-    checkout: (destination = parent): string | Problem => {
-      if (!seed) {
-        seed = createTempDir("tack-integration-");
-        if (!fetchBase(seed, root, base))
-          return failed(root, "Cannot prepare comparison commit.");
+  const checkout: Checkout = (destination = parent) => {
+    if (!seed) {
+      seed = createTempDir("tack-integration-");
+      if (!fetchBase(seed, root, base)) {
+        removeTempDir(seed);
+        seed = undefined;
+        return failed(root, "Cannot prepare comparison commit.");
       }
-      return comparisonCopy(root, destination, base, seed);
-    },
+    }
+    return comparisonCopy(root, destination, base, seed);
+  };
+  return {
+    checkout: shared ?? checkout,
     [Symbol.dispose]() {
       if (seed) removeTempDir(seed);
     },
@@ -455,10 +464,21 @@ const comparisonCopy = (
   return problem ? failed(dir, problem) : dir;
 };
 
+export function comparisonCommands(dir: string) {
+  const runner = runnerOf(dir);
+  const command =
+    runner?.file === "npm" ? ["npm", "test", "--"] : ["bun", "test"];
+  if (!runner) return { command, runner };
+  const install = [...runner.install, "--prefer-offline"];
+  if (runner.file === "bun" && process.platform !== "darwin")
+    install.push("--backend=copyfile");
+  return { command, runner: { file: runner.file, install } };
+}
+
 const workerCopy = (checkout: Checkout, patch?: string) => {
   const dir = checkout();
   if (typeof dir !== "string") return dir;
-  const problem = installDependencies(dir);
+  const problem = installDependencies(dir, comparisonCommands(dir).runner);
   if (problem) return failed(dir, problem);
   const clean = treeHash(dir);
   if (!clean || clean !== git(["rev-parse", "HEAD^{tree}"], dir))
@@ -833,7 +853,7 @@ const rerun = async (
     reason,
     remaining: "Restore the runner and resume execution in " + dir,
   });
-  const runner = runnerOf(dir);
+  const { runner, command } = comparisonCommands(dir);
   if (runner) {
     const install = await runInGroup(
       [runner.file, ...runner.install],
@@ -858,8 +878,6 @@ const rerun = async (
         "Comparison checkout changed during installation.",
       );
   }
-  const command =
-    runner?.file === "npm" ? ["npm", "test", "--"] : ["bun", "test"];
   const files = [...(state.execution?.files ?? [])];
   const discarded = [...(state.execution?.discarded ?? [])];
   for (const path of state.changed) {
@@ -1969,6 +1987,7 @@ const advanceVerification = async (
   body: string,
   ask: Ask,
   checked?: Checked,
+  shared?: Checkout,
 ): Promise<Failure | null> => {
   const { gate, stored, launch } = prepared;
   if (stored.verification === undefined) return null;
@@ -2007,7 +2026,7 @@ const advanceVerification = async (
       history,
     );
 
-  using copies = comparisonCopies(gate.root, gate.dir, base);
+  using copies = comparisonCopies(gate.root, gate.dir, base, shared);
   const { checkout } = copies;
   let state = previous.history as History | undefined;
   if (!state) {
@@ -2245,8 +2264,15 @@ export const verify = async (
   body: string,
   ask: Ask,
   checked?: Checked,
+  shared?: Checkout,
 ): Promise<Problem | null> => {
-  const failure = await advanceVerification(prepared, body, ask, checked);
+  const failure = await advanceVerification(
+    prepared,
+    body,
+    ask,
+    checked,
+    shared,
+  );
   if (!failure) return null;
   const {
     gate,
@@ -2405,7 +2431,7 @@ export const joinDecision = (
 const validateJoin = (
   prepared: Prepared,
   session: unknown,
-  inspect: boolean,
+  mode: "prepare" | "join" | "inspect",
 ): Problem | null => {
   const { gate, stored, launch, launchPath } = prepared;
   if (stored.verification === undefined) return null;
@@ -2460,7 +2486,8 @@ const validateJoin = (
       ),
     };
   }
-  if (history.isolated && !record.mixedReported && !inspect) {
+  if (history.isolated && !record.mixedReported && mode !== "inspect") {
+    if (mode === "prepare") return failed(gate.root, "Unreported mixed draft.");
     const current = currentHandoff(prepared);
     if (!current) return failed(gate.root, "Verification handoff changed.");
     const original = history.original as Draft;
@@ -2484,23 +2511,26 @@ const validateJoin = (
       JSON.stringify(record.correctedCases)
   )
     return failed(gate.root, "Unreviewed verification patch.");
-  if (!nonEmpty(session) || !currentHandoff(prepared))
+  if ((mode !== "prepare" && !nonEmpty(session)) || !currentHandoff(prepared))
     return failed(gate.root, "Invalid verification handoff.");
   return null;
 };
 
+export const readyForComparison = (prepared: Prepared) =>
+  !validateJoin(prepared, null, "prepare");
+
 export const joinTests = (prepared: Prepared, session: unknown) =>
-  validateJoin(prepared, session, false);
+  validateJoin(prepared, session, "join");
 
 export const reviewTree = (
   prepared: Prepared,
   session: unknown,
 ): { tree: string | null; problem: Problem | null } => {
   const { gate, stored } = prepared;
-  const problem = validateJoin(prepared, session, true);
+  const problem = validateJoin(prepared, session, "inspect");
   const tree = treeHash(gate.root);
   if (problem || stored.verification === undefined) return { tree, problem };
-  const receipt = matchingIntegration(stored.integration, stored, session);
+  const receipt = passedIntegration(stored, session, tree);
   const measurements = receipt?.measurements;
   const confirmed =
     tree &&
@@ -2514,13 +2544,7 @@ export const reviewTree = (
         measurements[index]?.ticket === ticket &&
         measurements[index].passed === true,
     );
-  if (
-    !receipt ||
-    !confirmed ||
-    receipt.tree !== tree ||
-    !nonEmpty(receipt.evidence) ||
-    receipt.passed !== true
-  )
+  if (!receipt || !confirmed)
     return {
       tree,
       problem: {

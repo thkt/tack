@@ -6,12 +6,37 @@ export const testJobs = () => {
     : Math.min(4, availableParallelism());
 };
 
-export async function together<T>(tasks: (() => Promise<T>)[]) {
-  const settled = await Promise.allSettled(tasks.map((task) => task()));
+export async function together<T>(tasks: Promise<T>[]) {
+  const settled = await Promise.allSettled(tasks);
   return settled.map((result) => {
     if (result.status === "rejected") throw result.reason;
     return result.value;
   });
+}
+
+export type Slots = { initial: number; spare: Promise<number> };
+
+export function baselinePool(jobs: number) {
+  if (jobs === 1) return null;
+  const leftDone = Promise.withResolvers<number>();
+  const rightDone = Promise.withResolvers<number>();
+  const first = Math.ceil(jobs / 2),
+    second = jobs - first;
+  const independent = { initial: first, spare: rightDone.promise };
+  return {
+    independent,
+    run<T>(
+      left: (slots: Slots) => Promise<T>,
+      right: (slots: Slots) => Promise<T>,
+    ) {
+      return together([
+        left(independent).finally(() => leftDone.resolve(first)),
+        right({ initial: second, spare: leftDone.promise }).finally(() =>
+          rightDone.resolve(second),
+        ),
+      ]);
+    },
+  };
 }
 
 export function canStart(
@@ -26,9 +51,10 @@ export function canStart(
 
 export async function runFiles<T extends object>(
   paths: string[],
-  limit: number,
+  slots: number | Slots,
   run: (path: string, index: number) => Promise<T | string>,
 ): Promise<T[] | string> {
+  let limit = typeof slots === "number" ? slots : slots.initial;
   if (!Number.isSafeInteger(limit) || limit < 1)
     throw new RangeError("Invalid test job limit");
   const results: T[] = [];
@@ -54,10 +80,18 @@ export async function runFiles<T extends object>(
       }
     }
   };
-  const workers = Array.from(
-    { length: Math.min(limit, paths.length) },
-    () => worker,
-  );
-  const errors = await together(workers);
-  return errors.find((error) => typeof error === "string") ?? results;
+  const start = (n: number) =>
+    together(Array.from({ length: Math.min(n, paths.length - next) }, worker));
+  const initial = start(limit);
+  let errors = initial;
+  if (typeof slots !== "number" && next < paths.length) {
+    const extra = await Promise.race([slots.spare, initial.then(() => 0)]);
+    if (extra && !stopped && next < paths.length) {
+      limit += extra;
+      errors = together([initial, start(extra)]).then((groups) =>
+        groups.flat(),
+      );
+    }
+  }
+  return (await errors).find((error) => typeof error === "string") ?? results;
 }

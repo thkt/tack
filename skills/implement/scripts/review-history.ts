@@ -1,7 +1,12 @@
+import { candidates } from "./improvements.ts";
 import { citedTextOf } from "../../_lib/issue.ts";
 import { checkRecordProblem } from "./check.ts";
 import {
   reviewHistory,
+  type EffectiveReview,
+  needsReview,
+  pendingProblem,
+  reviewRoute,
   agreementPeriod,
   groupOf,
   decisionProblem,
@@ -10,6 +15,8 @@ import {
 } from "./decisions.ts";
 import {
   type Problem,
+  finishedSessionOf,
+  nonEmpty,
   SIDES,
   guide,
   recoverWith,
@@ -31,6 +38,85 @@ export const repairAnswering = (
   const last = lastOf(stored, "repairs");
   return last !== null && last.review_round === reviewRound ? last : null;
 };
+
+interface CurrentReview extends Record<string, unknown>, EffectiveReview {}
+
+export const currentReviewOf = (
+  stored: Record<string, unknown>,
+): CurrentReview | null => {
+  const last = objectOf(reviewHistory(stored).at(-1));
+  return last !== null && Array.isArray(last.required)
+    ? { ...last, ...effective(last) }
+    : null;
+};
+
+export const separateReviewer = (
+  id: unknown,
+  implemented: unknown,
+  self: unknown,
+) => nonEmpty(id) && id !== implemented && id !== self;
+
+export function reviewStatus(stored: Record<string, unknown>, issue: string) {
+  const current = currentReviewOf(stored);
+  const repairing = !!repairAnswering(stored, current?.round);
+  const sameIssue = current?.issue_digest === issue;
+  return {
+    current,
+    repairing,
+    sameIssue,
+    pending: sameIssue ? current.pending : [],
+  };
+}
+
+export function reviewPlan(
+  stored: Record<string, unknown>,
+  issue: string,
+  tree: string | null,
+) {
+  const { current, repairing, sameIssue, pending } = reviewStatus(
+    stored,
+    issue,
+  );
+  const changed = tree !== null && tree !== current?.tree;
+  const fresh =
+    current &&
+    tree !== null &&
+    !changed &&
+    sameIssue &&
+    current.agreement_generation === stored.agreement_generation &&
+    !repairing;
+  const route = reviewRoute(
+    needsReview(current),
+    pending.length > 0,
+    !!current?.repairable.length,
+    changed ||
+      repairing ||
+      (!!current?.unverified.length && !current.repairable.length),
+    !!fresh &&
+      !pending.length &&
+      !current.repairable.length &&
+      candidates(stored, current).length > 0,
+  );
+  if (route === "stop" || route === "refresh")
+    return {
+      kind: route,
+      pending: pendingProblem(pending)!,
+      repairing,
+    } as const;
+  if (!fresh || route === "review") return { kind: "review" } as const;
+  if (route === "repair") return { kind: "repair", current } as const;
+  const independentId = objectOf(current.independent)?.session_id;
+  if (
+    independentId !== undefined &&
+    !separateReviewer(
+      independentId,
+      finishedSessionOf(stored),
+      objectOf(current.self)?.session_id,
+    )
+  )
+    return { kind: "review" } as const;
+  return { kind: "accept", current, tree } as const;
+}
 
 const reopenedAgain = (entry: unknown): boolean => {
   return listOf(objectOf(entry) ?? {}, "reopened").length > 0;

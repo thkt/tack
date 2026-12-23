@@ -18,8 +18,8 @@
     "update:rein": "bun bin/update-rein.ts",
     "check:affected": "./bin/rein affected",
     "check:classification": "./bin/rein classification",
-    "check:feedback": "bun bin/feedback.ts",
-    "check:local": "bun run check:static --incremental && bun run check:affected",
+    "check:feedback": "bun run check:static --incremental && bun run check:affected",
+    "check:local": "bun run check:feedback",
     "check": "bun run check:static && bun run check:classification && bun run test",
     "mutation": "./bin/rein mutation"
   },

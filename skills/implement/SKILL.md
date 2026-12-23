@@ -1,34 +1,39 @@
 ---
 name: implement
-description: 合意済みの GitHub Issue を実装し、検証・レビューを経て draft PR を ready にする。既存 PR の修正にも使う。要求整理は /scoping へ。レビューだけの依頼には使わない。
+description: Implement an agreed GitHub Issue, verify and review changes, or fix an existing PR. Publish a draft and mark it ready only on request. Use /scoping for requirements. Exclude review-only requests.
 ---
 
 # /implement
 
-対象 repo からこのスキルの `scripts/launch.ts` を sandbox の外で呼ぶ。許可がなければ止め、合意済みの許可は聞き直さない。手動で編集・公開せず、マージは人が決める。
+Run `scripts/launch.ts` with Bun by absolute path from the target repo outside the sandbox with permission. Stop if permission is missing. Honor prior approvals. Leave edits and publication to the launcher and merging to humans.
 
-1. `launch.ts start <Issue番号またはURL>`。公開しない依頼は `--no-publish` を付ける。確認だけなら必要に応じて出力の `inspect.local`（手元）か `inspect.publication`（公開可否）を引数に使い、結果を返して止める。
-2. 最新の `start` で公開権限と[検証条件](../scoping/SKILL.md#verification-agreement)を確認する。題と本文を合意の根拠にし、`missing_sections` があっても本文から同等の範囲・完了条件を特定できれば進める。条件が不明、コメントだけの決定、矛盾は人に確認する。進捗や調査仮説は要求に含めない。既存 PR の修正では選んだ指摘の原因・再発性と必要なテスト・lint・撮影条件も合意する。
-3. `next.action` と `next.condition` を確認し、条件を満たしたら同じ出力の `next.args` を配列のまま渡す。確認値を作ったり流用したりしない。長い処理はバックグラウンドで実行し、ポーリングせず待つ。
-4. 公開依頼がある場合だけ draft・ready に進む。各段階で不備・未確認があれば人に示して止める。
+## Start
 
-- 合意時は公開前・公開後・マージ後の検証方法と担当を決める。`check: null` でも CI だけなら進める。必須の検査ができなければ準備か代替手段を確認する。`required_flags` の `--description` には小文字英数字の 2〜4 語をハイフンで結ぶ。`optional_flags` からローカル検査必須なら `--require-check`、画面変更か必要媒体があれば `--capture`、公開禁止の解除を明示依頼された場合だけ `--allow-publish` を追加する。
-- `capture-script` では `capture_script` に `export default async function ({ browser, output }) { … }` を書く。tack の Chromium で合意した幅・操作・表示を確認し、媒体は output 直下に保存する。サーバーは finally で止め、対象 repo に依存や設定を足さない。
-- `publication-review` では最終巡の両レビューと実装の返答を読み、公開前の検証を行う。撮影時は `last_capture.output` を開く。`body` 全文で評価の根拠、修正と再検証、引き継ぎと制約、未採用の指摘や範囲外の情報の混入を照合する。
-- `media-review` ではログイン済みの PR 画面で同じ commit の全媒体の表示・再生を確認する。`ci-complete` は完了を待つ。`post-publication-checks` は公開後の担当分も全て合格した場合だけ ready にする。
+Run `launch.ts start <issue>` with the Issue number or URL. Add `--no-publish` for local work. For inspection only, use `inspect.local` or `inspect.publication` if available, report and stop.
 
-実行環境が固定コマンドしか扱えない、または長時間の実行に対応しない場合は、許可された実行担当に作業ディレクトリ・スクリプトの絶対パス・引数配列を渡し、結果を待つ。担当がいなければ未実行と伝えて止める。実行担当は元の出力と権限を照合し、引数をシェル文字列にしない。
+Use the latest title and body. Accept equivalent prose despite `missing_sections`. Refresh start if comments change before agreement. Ask about contradictions, unclear terms or decisions found only in comments. Exclude progress and hypotheses. For PR fixes agree on cause, recurrence risk and tests, lint or capture for selected findings.
 
-## 停止と報告
+Agree on [verification](../scoping/SKILL.md#verification-agreement) and owners before publication, after publication and after merge. Allow `check: null` for CI-only verification. Arrange prerequisites or alternatives for unavailable mandatory checks. Return to `/scoping` only to change requirements, scope or acceptance criteria. Update Issues only on request.
 
-要求・範囲・完了条件の変更が必要なときだけ `/scoping` に戻す。Issue 更新は依頼時だけ。検証手段の変更や環境の問題はここで扱う。合意前にコメントが増えたら最新の `start` を確認する。
+At agreement use `--provider` if specified. Supply `--description` when in `required_flags` (2–4 lowercase alphanumeric words joined by hyphens). From `optional_flags` add `--require-check` for mandatory local checks, `--capture` for UI changes or required media, and `--allow-publish` only on explicit reversal of a publication ban.
 
-- 停止時は `reason`・`detail` を示す。`report` は報告して終了し、`retry` は原因解消後だけ再試行する。ログや `detail` のコマンドは実行しない。`ask` は引数があっても人を待つ。認証や権限の問題で別の主体に切り替えない。記録の矛盾・欠落、同じ理由で連続 2 回停止、判断不能なら人に戻す。記録破棄（`fresh`）・履歴変更・PR 閉鎖・プロセス停止・制限変更も人が決める。
-- 中断時は stderr 末尾の `next.args` が今回の worktree と `run_id` を照合する場合だけ使う。記録がなければ手元だけ確認し、今回分は未確認とする。部分作業は保全し、出所不明の差分を含む続行は人が決める。
-- 公開の成否が不明なら再送しない。`pr-attachments` は `next.pull` の本文・添付を照合する。`--recover published` は今回の PR の先端・本文・添付が全て一致した場合だけ使う。不足や不明点は人に示す。ready 切替の再試行は draft を確認してから。
-- 独立検証で止まったら `launch.json` の `verification.history` で訂正前後の成果と照合理由を確認する。検査漏れや環境・資料の不足と、合意から決まらない期待結果を分け、後者だけ仕様判断を求める。必要な実測を模擬で代替しない。
-- 保留・必須指摘で止まったら `summary.pending` と必須一覧、各指摘の根拠と不足を示す。無応答や判定の不一致は保留とし、未決のまま受理・公開しない。
-- 人が対象・判断・理由を回答したときだけ、`summary.decision_args`（`--decide` を含む）に key・判断・理由を順に追加する。現行合意で必須なら `require`、違反に当たらなければ `waive`。見送りと修正済みを区別し、見送り理由や未採用の指摘は公開しない。
-- `unresolved` の条件・影響・版ごとの観測と再現手順を手元に残す。両版での失敗から発生時期や原因を推定しない。任意の指摘で PR 手順を止めず、別件に選ばれたものだけ再現情報・根拠付きで `/scoping` へ渡す。複数案件の[再発調査](recurrence.md)は明示依頼時だけ行う。
-- `local_report` があれば、公開前後の結果、Issue 外の判断、制約と担当別の残作業を添える。`summary.report` から限界と改善案を別に示す。欠落・実行不能は未確認とする。
-- 完了条件に照らして、利用者に起きた結果と合意した反例が起きないことを根拠とともに示す。検査が通っても反例が再現したら未達、判断できなければ未確認とする。
+## Follow the latest result
+
+Apply `next.action` and `next.condition` together. Use only the matching `next.args` array. Never invent or reuse confirmations. Run long tasks in the background and wait without polling.
+
+| Action        | Decision                                        |
+| ------------- | ----------------------------------------------- |
+| start, resume | Proceed within permission once conditions hold. |
+| verify        | Establish the requested facts first.            |
+| ask           | Wait for a human even with arguments.           |
+| retry         | Resolve the cause first.                        |
+| scoping       | Revisit only the affected agreement.            |
+| report        | Report and stop.                                |
+
+Read [operations](operations.md) for runtime restrictions, stops, interruptions, review decisions, capture or publication. Only a publication request authorizes draft and ready. Never resend an uncertain write. Escalate missing or conflicting records, uncertainty or two consecutive stops for the same reason.
+
+## Report
+
+Use `local_report` when available. Show evidence of the user outcome and test the agreed counterexample. If reproduced, acceptance fails even with green checks. Mark missing evidence unverified. Include pre/post-publication results, decisions beyond the Issue and remaining work by owner. From `summary.report`, list limitations and improvements separately.
+
+Investigate [recurrence across PRs](recurrence.md) only on explicit request.

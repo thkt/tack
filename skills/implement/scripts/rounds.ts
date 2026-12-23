@@ -1,3 +1,4 @@
+import { StageTiming } from "./stage-timing.ts";
 import { appendFileSync } from "node:fs";
 
 import {
@@ -121,7 +122,15 @@ export const runRounds = async (
     };
     process.once("exit", interrupted);
     const result = await stepUsage
-      .run(measured, async () => run(childCall))
+      .run(measured, async () =>
+        prepared && progressPath
+          ? new StageTiming(prepared.gate.dir).run(
+              `step-${next.action}`,
+              () => run(childCall),
+              (value) => value.ok,
+            )
+          : run(childCall),
+      )
       .finally(() => process.off("exit", interrupted));
     prepared = preparedAt(worktree);
     const failure = () =>

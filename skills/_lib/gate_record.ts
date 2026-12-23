@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import { createTempDir, removeTempDir } from "./sweep-temp-dirs.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,13 +9,27 @@ import { indexEntries, sameIndexEntries } from "./git-index.ts";
 const GATE_DIR_NAME = "agent-gate";
 export const LAUNCH_FILE = "launch.json";
 
+export interface WorkflowCounters {
+  git_count: number;
+  git_ms: number;
+  mapping_reused: number;
+  check_reused: number;
+}
+export const flowCounters = new AsyncLocalStorage<WorkflowCounters>();
+
 export function git(
   args: string[],
   cwd: string,
   env?: NodeJS.ProcessEnv,
   input?: string,
 ): string | null {
+  const timing = flowCounters.getStore();
+  const start = timing ? performance.now() : 0;
   const result = spawnSync("git", args, { cwd, env, input, encoding: "utf8" });
+  if (timing) {
+    timing.git_count++;
+    timing.git_ms += performance.now() - start;
+  }
   return result.status === 0 ? result.stdout.replace(/\n$/, "") : null;
 }
 

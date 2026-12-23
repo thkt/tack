@@ -17,6 +17,7 @@ import {
   launchRecord,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
+import { implementationBlock } from "../scripts/preflight.ts";
 import { setup } from "./_verification.ts";
 
 useLaunchFixture();
@@ -86,13 +87,25 @@ for (const kind of ["bun-lint", "bun-check"]) {
   });
 }
 
+test("implementation preflight accepts whitespace and redacts missing or unknown codes only after a leading marker", () => {
+  assert.equal(implementationBlock("preflight: cache"), "cache");
+  assert.equal(implementationBlock("preflight:"), "feature");
+  assert.equal(implementationBlock("preflight:private-value"), "feature");
+  for (const value of [
+    "none",
+    "see preflight:cache",
+    "preflight",
+    undefined,
+    {},
+  ])
+    assert.equal(implementationBlock(value), null);
+});
+
 for (const [outside, condition, other] of [
   ["preflight:cache", "cache", "none"],
-  ["preflight: cache", "cache", "none"],
   ["  preflight: bun-lint  \n", "bun-lint", "None"],
   ["preflight:baseline", "baseline", "N/A"],
   ["preflight:private-value", "feature", "未確認"],
-  ["preflight:", "feature", "none"],
 ]) {
   test(
     "implementation resumes without repeating accepted verification after " +

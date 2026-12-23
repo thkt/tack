@@ -115,6 +115,10 @@ test("joined mapping requires one executed match per target and resolves suites 
   );
   assert.equal(checkMapping([target], [path], {}, both, both), "unexecuted");
   assert.equal(checkMapping([first], [], {}, both, both), "incomplete");
+  assert.equal(
+    checkMapping([first, target], [path], {}, [], [{ path, cases: [a] }]),
+    "incomplete",
+  );
   assert.equal(checkMapping([first, first], [], {}, [], both), "incomplete");
   assert.equal(
     checkMapping([first], ["other.test.ts"], {}, [], both),

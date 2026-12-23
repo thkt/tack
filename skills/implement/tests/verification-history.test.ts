@@ -16,6 +16,7 @@ import {
   roundCalls,
   run,
   useLaunchFixture,
+  startIssue,
   worktreeOf,
 } from "./_launch-fixture.ts";
 import {
@@ -308,10 +309,7 @@ test("direct agreement after scoping preserves the original and corrected verifi
   assertStopped(start(), "verification-conflict", "scoping");
   const before = launchRecord(worktree).verification as HistoricalVerification;
   fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " revised" });
-  const revised = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertSucceeded(run(f, (revised.next as { args: string[] }).args));
+  assertSucceeded(startIssue(f));
   assert.deepEqual(launchRecord(worktree).invalidated_verification_dirs, [
     before.history.original.dir,
     before.history.correction!.dir,

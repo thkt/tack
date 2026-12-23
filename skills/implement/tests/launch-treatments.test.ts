@@ -238,6 +238,79 @@ test("the key of a required finding counts every finding of its review, so only 
   );
 });
 
+for (const jobs of [1, 3]) {
+  test(
+    "review shares matching reproductions and limits concurrent measurements to " +
+      jobs,
+    () => {
+      const f = proofImplemented();
+      const source = `
+import {appendFileSync,readFileSync} from "node:fs";
+const log=process.env.LOGS+"/proof-events";
+const id=import.meta.file+" "+double(-1);
+test("negative",()=>{
+  appendFileSync(log,"start "+id+"\\n");
+  const end=Date.now()+2000;
+  while(readFileSync(log,"utf8").trim().split("\\n").length<${jobs} && Date.now()<end) Bun.sleepSync(10);
+  appendFileSync(log,"end "+id+"\\n");
+  expect(double(-1)).toBe(-2);
+});
+`;
+      const first = {
+        ...FINDING,
+        ...NEGATIVE_INPUT,
+        quote: "",
+        proof: testProof("first.test.ts", source),
+      };
+      const second = {
+        ...first,
+        condition: "other",
+        proof: testProof("second.test.ts", source),
+      };
+      fakeReviewer(f, {
+        self: { reply: shaped("self-1", [first, second]) },
+        independent: {
+          reply: shaped("ind-1", [{ ...first, ...QUOTED, proof: first.proof }]),
+        },
+      });
+      const result = review(f, {}, { LAUNCH_TEST_JOBS: String(jobs) });
+      assert.equal(result.status, 0, result.stdout);
+      const events = readFileSync(join(f.logs, "proof-events"), "utf8")
+        .trim()
+        .split("\n");
+      const active = new Set<string>();
+      const seen: string[] = [];
+      let peak = 0;
+      for (const event of events) {
+        const [op, file, value] = event.split(" ");
+        const id = file + " " + value;
+        if (op === "start") {
+          seen.push(id);
+          active.add(id);
+          peak = Math.max(peak, active.size);
+        } else assert.ok(active.delete(id));
+      }
+      assert.deepEqual(seen.sort(), [
+        "first.test.ts -2",
+        "first.test.ts 0",
+        "second.test.ts -2",
+        "second.test.ts 0",
+      ]);
+      assert.equal(peak, jobs);
+      assert.equal(active.size, 0);
+      const { self, independent } = lastReview(
+        f,
+      ) as unknown as Reviewed["record"];
+      assert.equal(self.treatments[0].treatment, "proven");
+      assert.equal(independent.treatments[0].treatment, "quoted");
+      assert.deepEqual(
+        self.treatments[0].current,
+        independent.treatments[0].current,
+      );
+    },
+  );
+}
+
 test("a test proof at the path of a tracked file runs over it in the expanded tree and leaves the worktree file and HEAD as they were", () => {
   const f = proofImplemented();
   const head = git(worktreeOf(f), "rev-parse", "HEAD");

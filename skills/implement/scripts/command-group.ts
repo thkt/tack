@@ -73,6 +73,14 @@ export const gatedCommand = (file: string, args: string[]) => [
   ...args,
 ];
 
+export const ISOLATION_READY = "\x06";
+
+export interface DevelopmentGate {
+  passed: Promise<boolean>;
+  prepared: () => void;
+  released: () => void;
+}
+
 export const runInGroup = (
   [file, ...args]: string[],
   cwd: string,
@@ -81,8 +89,10 @@ export const runInGroup = (
     env,
     tail,
     keepStdout,
+    development,
     supervisor = false,
   }: {
+    development?: DevelopmentGate;
     supervisor?: boolean;
     env?: NodeJS.ProcessEnv;
     tail?: number;
@@ -104,7 +114,8 @@ export const runInGroup = (
       output += chunk;
       if (tail) output = output.slice(-tail);
     };
-    child.stdout.setEncoding("utf8").on("data", collect);
+    child.stdout.setEncoding("utf8");
+    if (!development) child.stdout.on("data", collect);
     child.stderr.setEncoding("utf8").on("data", collect);
     if (keepStdout)
       child.stdout.on("data", (chunk) => {
@@ -116,7 +127,8 @@ export const runInGroup = (
     if (!pid) return;
     try {
       holding?.started(pid, true);
-      child.stdin.end(holding ? "go\n" : "");
+      if (!development) child.stdin.end(holding ? "go\n" : "");
+      else if (holding) child.stdin.write("go\n");
     } catch (error) {
       endGroup(pid, "SIGKILL");
       return done({ error: String(error) });
@@ -130,7 +142,11 @@ export const runInGroup = (
       holding?.ended();
       if (!interrupted) done({ code, signal, timedOut, output, stdout });
     };
+    let stopping = false;
     const terminate = () => {
+      if (stopping) return;
+      stopping = true;
+      if (development) child.stdin.end();
       clearTimeout(timer);
       if (supervisor) endGroup(pid, "SIGTERM");
       else endSessions([pid], "SIGKILL");
@@ -143,10 +159,37 @@ export const runInGroup = (
         supervisor ? 5_000 : KILL_DELAY_MS,
       );
     };
-    let timer = setTimeout(() => {
+    const timeout = () => {
       timedOut = true;
       terminate();
-    }, timeoutMs);
+    };
+    let timer = setTimeout(timeout, timeoutMs);
+    if (development) {
+      const started = performance.now();
+      let allowed = false;
+      let remaining: number | undefined;
+      const release = () => {
+        if (stopping || !runningGroups.has(pid)) return;
+        if (remaining !== undefined) timer = setTimeout(timeout, remaining);
+        development.released();
+        child.stdin.end("go\n");
+      };
+      child.stdout.once("data", (chunk: string) => {
+        if (stopping) return;
+        if (chunk !== ISOLATION_READY) return terminate();
+        child.stdout.on("data", collect);
+        development.prepared();
+        if (allowed) return release();
+        clearTimeout(timer);
+        remaining = Math.max(0, timeoutMs - (performance.now() - started));
+      });
+      void development.passed.then((passed) => {
+        if (stopping || !runningGroups.has(pid)) return;
+        if (!passed) return terminate();
+        allowed = true;
+        if (remaining !== undefined) release();
+      });
+    }
     runningGroups.set(pid, () => {
       if (!supervisor) return endSessions([pid], "SIGKILL");
       if (child.exitCode !== null || child.signalCode !== null) return;
@@ -159,6 +202,7 @@ export const runInGroup = (
     });
     child.once("exit", (code, signal) => {
       if (!runningGroups.has(pid)) return;
+      stopping = true;
       clearTimeout(timer);
       endGroup(pid, "SIGKILL");
       timer = setTimeout(() => finish(code, signal), KILL_DELAY_MS);

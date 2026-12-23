@@ -12,6 +12,7 @@ import {
   run,
   roundCalls,
   useLaunchFixture,
+  startIssue,
   worktreeOf,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
@@ -19,10 +20,7 @@ test("observed drift after acceptance invalidates the earlier verification", () 
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertSucceeded(run(f, (plan.next as { args: string[] }).args));
+  assertSucceeded(startIssue(f));
   const resume = () => run(f, ["resume", worktreeOf(f)]);
   fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " B" });
   assertStopped(resume(), "requirements-changed");

@@ -30,6 +30,14 @@ export function recoveryFor(
 export const conditionOf = (value: unknown) =>
   conditions.find((item) => item === value) ?? null;
 
+export function implementationBlock(outside: unknown): Condition | null {
+  if (typeof outside !== "string") return null;
+  const text = outside.trimStart(),
+    marker = "preflight:";
+  if (!text.startsWith(marker)) return null;
+  return conditionOf(text.slice(marker.length).trim()) ?? "feature";
+}
+
 export const tackCommand = (script: string) =>
   [process.execPath, script]
     .map((path) => "'" + path.replaceAll("'", "'\\''") + "'")

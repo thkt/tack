@@ -10,8 +10,44 @@ import {
 } from "node:fs";
 
 import { join } from "node:path";
+import { flowCounters, type WorkflowCounters } from "../../_lib/gate_record.ts";
 
-export const STAGES = [
+export function countReuse(key: "mapping_reused" | "check_reused") {
+  const counters = flowCounters.getStore();
+  if (counters) counters[key]++;
+}
+
+export function timeWorkflow<T extends { ok: boolean }>(
+  dir: string,
+  mode: string | undefined,
+  advance: () => Promise<T>,
+) {
+  const counters = {
+    git_count: 0,
+    git_ms: 0,
+    mapping_reused: 0,
+    check_reused: 0,
+  };
+  const timing = new StageTiming(dir);
+  const phase =
+    mode === "--publish"
+      ? "publish"
+      : mode === "--ready"
+        ? "ready"
+        : mode === "--verify"
+          ? "verify"
+          : null;
+  const passed = (value: T) => value.ok;
+  return flowCounters.run(counters, () =>
+    timing.run(
+      "workflow",
+      phase ? () => timing.run(phase, advance, passed) : advance,
+      passed,
+    ),
+  );
+}
+
+const integrationStages = [
   "integration",
   "copy",
   "install",
@@ -21,6 +57,23 @@ export const STAGES = [
   "remeasure",
   "mapping",
   "final-check",
+] as const;
+export const STAGES = [
+  ...integrationStages,
+  "development-check",
+  "isolated-prepare",
+  "isolated-check",
+  "workflow",
+  "publish",
+  "ready",
+  "verify",
+  "step-implement",
+  "step-integrate",
+  "step-review",
+  "step-capture",
+  "step-repair",
+  "step-reread",
+  "step-continue",
 ] as const;
 export type Stage = (typeof STAGES)[number];
 const variants = [
@@ -42,6 +95,7 @@ type Start = {
   pid: number;
 };
 type End = {
+  counters?: WorkflowCounters;
   event: "end";
   id: string;
   at: number;
@@ -99,6 +153,7 @@ export class StageTiming {
   }
 
   start(stage: Stage, variant?: Variant) {
+    const counters = stage === "workflow" ? flowCounters.getStore() : undefined;
     const id = `${this.attempt}-${++sequence}`;
     const started = performance.now();
     this.write({
@@ -120,6 +175,7 @@ export class StageTiming {
         duration_ms: performance.now() - started,
         outcome,
         complete: this.complete,
+        counters,
       });
     };
     this.pending.add(finish);
@@ -150,6 +206,16 @@ export class StageTiming {
 
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
+function validCounters(value: unknown) {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return (
+    finite(row.git_ms) &&
+    ["git_count", "mapping_reused", "check_reused"].every(
+      (k) => finite(row[k]) && Number.isSafeInteger(row[k]),
+    )
+  );
+}
 const eventOf = (line: string): Event | null => {
   try {
     const parsed: unknown = JSON.parse(line);
@@ -175,6 +241,7 @@ const eventOf = (line: string): Event | null => {
     if (
       value.event === "end" &&
       finite(value.duration_ms) &&
+      (value.counters === undefined || validCounters(value.counters)) &&
       (value.outcome === "passed" || value.outcome === "failed") &&
       typeof value.complete === "boolean"
     )
@@ -194,11 +261,11 @@ const stateOf = (pid: number) => {
   }
 };
 
-interface TimingHistory {
-  attempt: string;
-  invocation: string;
-  stage: Stage;
-  variant?: Variant;
+interface TimingHistory extends Pick<
+  Start,
+  "attempt" | "invocation" | "stage" | "variant"
+> {
+  counters?: WorkflowCounters;
   started_at: number;
   ended_at: number | null;
   status: "interrupted" | "running" | "unknown" | Outcome;
@@ -208,6 +275,7 @@ interface TimingHistory {
 interface StageSummary {
   stage: Stage;
   count: number;
+  later_count: number;
   status: "partial" | "recorded" | "unknown" | "not-run";
   passed: number;
   failed: number;
@@ -215,10 +283,13 @@ interface StageSummary {
   duration_ms: number | null;
 }
 
-interface TimingReport {
+interface TimingReport extends Intervals {
+  workflow?: Intervals;
   status: "unavailable" | "partial" | "recorded";
   history: TimingHistory[];
   stages: StageSummary[];
+}
+interface Intervals {
   active_ms: number | null;
   between_attempts_ms: number | null;
   between_invocations_ms: number | null;
@@ -234,29 +305,18 @@ export const stageTimingOf = (
     )
       .split("\n")
       .filter(Boolean);
-    if (!lines.length)
-      return {
-        stage_timing: {
-          status: "unavailable",
-          history: [],
-          stages: [],
-          active_ms: null,
-          between_attempts_ms: null,
-          between_invocations_ms: null,
-        },
-      };
   } catch {
+    lines = [];
+  }
+  if (!lines.length)
     return {
       stage_timing: {
         status: "unavailable",
         history: [],
         stages: [],
-        active_ms: null,
-        between_attempts_ms: null,
-        between_invocations_ms: null,
+        ...unknownIntervals(),
       },
     };
-  }
   const starts = new Map<string, Start>();
   const ends = new Map<string, End>();
   let incomplete = false;
@@ -277,6 +337,14 @@ export const stageTimingOf = (
   const history = Array.from(starts.values(), (start) => {
     const end = ends.get(start.id);
     return {
+      ...(end?.counters && {
+        counters: {
+          git_count: end.counters.git_count,
+          git_ms: end.counters.git_ms,
+          mapping_reused: end.counters.mapping_reused,
+          check_reused: end.counters.check_reused,
+        },
+      }),
       attempt: start.attempt,
       invocation: start.invocation,
       stage: start.stage,
@@ -289,13 +357,17 @@ export const stageTimingOf = (
   });
   if (ends.keys().some((id) => !starts.has(id))) incomplete = true;
   const byStage = Map.groupBy(history, (row) => row.stage);
-  const stages = STAGES.map((stage): StageSummary => {
+  const stages = [
+    ...new Set<Stage>([...integrationStages, ...byStage.keys()]),
+  ].map((stage): StageSummary => {
     const rows = byStage.get(stage) ?? [];
     let passed = 0,
       failed = 0,
+      later = 0,
       unfinished = 0,
       duration = 0;
     for (const row of rows) {
+      if (row.invocation !== rows[0].invocation) later++;
       if (row.status === "passed") passed++;
       if (row.status === "failed") failed++;
       if (row.duration_ms === null) unfinished++;
@@ -304,6 +376,7 @@ export const stageTimingOf = (
     return {
       stage,
       count: rows.length,
+      later_count: later,
       status: rows.length
         ? incomplete
           ? "partial"
@@ -320,41 +393,54 @@ export const stageTimingOf = (
   const attempts = history.filter(
     (row) => row.stage === "integration" || row.stage === "final-check",
   );
-  const intervals = attempts
-    .filter((row) => row.ended_at !== null && row.ended_at >= row.started_at)
-    .map((row) => ({
-      start: row.started_at,
-      end: row.ended_at!,
-      invocation: row.invocation,
-    }))
-    .sort((a, b) => a.start - b.start);
-  let active = 0,
-    gaps = 0,
-    betweenInvocations = 0;
-  let previous: (typeof intervals)[number] | undefined;
-  for (const interval of intervals) {
-    if (previous && interval.start > previous.end) {
-      const gap = interval.start - previous.end;
-      gaps += gap;
-      if (interval.invocation !== previous.invocation)
-        betweenInvocations += gap;
-    }
-    active += Math.max(
-      0,
-      interval.end - Math.max(interval.start, previous?.end ?? 0),
-    );
-    if (!previous || interval.end > previous.end) previous = interval;
-  }
-  const known =
-    !incomplete && attempts.length > 0 && intervals.length === attempts.length;
+  const workflow = byStage.get("workflow") ?? [];
+  const totals = intervalsOf(attempts, incomplete);
   return {
     stage_timing: {
       status: incomplete ? "partial" : "recorded",
       history,
       stages,
-      active_ms: known ? active : null,
-      between_attempts_ms: known ? gaps : null,
-      between_invocations_ms: known ? betweenInvocations : null,
+      ...totals,
+      workflow: intervalsOf(workflow, incomplete),
     },
   };
 };
+
+const unknownIntervals = (): Intervals => ({
+  active_ms: null,
+  between_attempts_ms: null,
+  between_invocations_ms: null,
+});
+
+function intervalsOf(
+  attempts: TimingHistory[],
+  incomplete: boolean,
+): Intervals {
+  if (incomplete || !attempts.length) return unknownIntervals();
+  let active = 0,
+    gaps = 0,
+    betweenInvocations = 0;
+  let end = 0,
+    invocation: string | undefined;
+  for (const {
+    started_at: start,
+    ended_at: finish,
+    invocation: id,
+  } of attempts.sort((a, b) => a.started_at - b.started_at)) {
+    if (finish === null || finish < start) return unknownIntervals();
+    if (invocation !== undefined && start > end) {
+      gaps += start - end;
+      if (id !== invocation) betweenInvocations += start - end;
+    }
+    if (invocation === undefined || finish > end) {
+      active += finish - Math.max(start, end);
+      end = finish;
+      invocation = id;
+    }
+  }
+  return {
+    active_ms: active,
+    between_attempts_ms: gaps,
+    between_invocations_ms: betweenInvocations,
+  };
+}

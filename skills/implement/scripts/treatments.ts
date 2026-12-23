@@ -8,7 +8,7 @@ import {
   type Judgment,
   type Match,
   type Proof,
-  runProof,
+  type ReviewProof,
 } from "./proof.ts";
 import { type Found, splitByScope } from "./scope.ts";
 
@@ -153,13 +153,12 @@ export const proofOf = ({ kind, path, content, rule }: ProofField): Proof =>
   kind === "test" ? { kind, path, content } : { kind: "ast-grep", rule };
 
 export const treat = async (
-  repo: string,
+  measure: ReviewProof,
   tree: string,
   base: string,
   body: string,
   { quote, proof }: Finding,
   scope: () => Promise<Found>,
-  measured?: Judgment,
 ): Promise<Treated> => {
   const quoteValid = quoteValidIn(body, quote);
   const as = (
@@ -175,8 +174,8 @@ export const treat = async (
   if (proof.kind === "none") return as(quoteValid ? "quoted" : "unproven");
   const runnable = proofOf(proof);
   const [current, atBase] = await Promise.all([
-    measured ?? runProof(repo, tree, runnable),
-    runProof(repo, base, runnable),
+    measure(tree, runnable),
+    measure(base, runnable),
   ]);
   if (current.verdict === "passes") return as("not-shown", current, atBase);
   if (current.verdict === "unrunnable")

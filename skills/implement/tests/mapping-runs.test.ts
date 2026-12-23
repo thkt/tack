@@ -220,9 +220,12 @@ test("quiet identical passes share one prompt entry and keep independent evidenc
       'import {test,expect} from "bun:test"; test("same",()=>expect(1).toBe(1));',
   });
   assertSucceeded(start());
-  const { runs, references } = JSON.parse(
+  const { runs, references, patch, resolution, resolutionFrom } = JSON.parse(
     readFileSync(join(f.logs, "mapping-input"), "utf8"),
   );
+  assert.match(patch, /verify 0/);
+  assert.equal(resolutionFrom, "patch");
+  assert.equal(resolution, undefined);
   const index = runs.independent.findIndex(
     (row: unknown) => Array.isArray(row) && row[0] === "same.test.ts",
   );

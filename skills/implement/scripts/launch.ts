@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /// <reference types="node" />
 import { exactRoot, workspaceOf, sourceOf } from "./workspace.ts";
+import { stageTimingOf, timeWorkflow } from "./stage-timing.ts";
 import { warningOf } from "./usage.ts";
 import {
   existsSync,
@@ -580,6 +581,7 @@ const verifyDraft = async (
 
 const localReport = (
   summary: Record<string, unknown>,
+  detailed: boolean,
   runId?: string,
 ): string => {
   const publication = objectOf(summary.last_publication);
@@ -629,6 +631,17 @@ const localReport = (
       }
     }
   }
+  if (Array.isArray(summary.parallel_timing))
+    for (const row of summary.parallel_timing) {
+      if (row.elapsed_ms !== null)
+        lines.push(
+          `第${row.attempt}回 並行区間 ${row.elapsed_ms} ms、担当別の合計 ${row.combined_ms} ms、実装側の合流待ち ${row.implementation_wait_ms} ms、検証側の合流待ち ${row.verification_wait_ms} ms`,
+        );
+      if (row.implementation_reused || row.verification_reused)
+        lines.push(
+          `第${row.attempt}回 再利用 ${[row.implementation_reused && "実装", row.verification_reused && "独立検証"].filter(Boolean).join("・")}`,
+        );
+    }
   if (objectOf(summary.last_check)?.outcome === "failed")
     lines.push("直近のローカル検査は失敗");
   if (Array.isArray(recorded_runs)) {
@@ -670,16 +683,31 @@ const localReport = (
     if (warning) lines.push(warning);
   }
   const timing = objectOf(summary.stage_timing);
-  if (timing) {
+  if (detailed && timing) {
     const duration = (value: unknown) =>
       typeof value === "number" ? `${value} ms` : "計測不能";
     lines.push(
-      `工程別の時間・回数 ${text(timing.status)}、実行区間 ${duration(timing.active_ms)}、試行間の空白 ${duration(timing.between_attempts_ms)}、うち起動をまたぐ空白 ${duration(timing.between_invocations_ms)}`,
+      `工程別の時間・回数 ${text(timing.status)}、合流・最終検査の実行区間 ${duration(timing.active_ms)}、試行間の空白 ${duration(timing.between_attempts_ms)}、うち起動をまたぐ空白 ${duration(timing.between_invocations_ms)}`,
     );
-    if (Array.isArray(timing.stages))
-      for (const stage of timing.stages)
+    const workflow = objectOf(timing.workflow);
+    if (workflow)
+      lines.push(
+        `準備後のフロー全体の実行区間 ${duration(workflow.active_ms)}、再開までの空白 ${duration(workflow.between_attempts_ms)}`,
+      );
+    if (Array.isArray(timing.history))
+      for (const row of timing.history) {
+        if (row.stage !== "workflow" || !row.counters) continue;
+        const c = row.counters;
         lines.push(
-          `${stage.stage}: ${stage.count} 回、成功 ${stage.passed}、失敗 ${stage.failed}、未完了 ${stage.unfinished}、${stage.status}、${duration(stage.duration_ms)}`,
+          `起動 ${row.invocation}、Git ${c.git_count} 回 ${duration(c.git_ms)}、照合の再利用 ${c.mapping_reused} 回、最終検査の再利用 ${c.check_reused} 回`,
+        );
+      }
+    if (Array.isArray(timing.stages))
+      for (const stage of timing.stages.filter(
+        (row) => row.count || row.status === "unknown",
+      ))
+        lines.push(
+          `${stage.stage}: ${stage.count} 回${stage.later_count ? "（後続の起動で " + stage.later_count + " 回）" : ""}、成功 ${stage.passed}、失敗 ${stage.failed}、未完了 ${stage.unfinished}、${stage.status}、${duration(stage.duration_ms)}`,
         );
     if (Array.isArray(timing.history))
       for (const attempt of timing.history.filter(
@@ -815,6 +843,7 @@ const resume = async ([
     mediaChecked: flags["--media-checked"],
     restrictions,
   };
+  const preparing = performance.now();
   let agreement: Result | undefined;
   if (mode === "--agree") {
     const issue = /^implement-([1-9]\d*)$/.exec(basename(worktree))?.[1];
@@ -849,6 +878,8 @@ const resume = async ([
   }
   const dir = gateDirOf(worktree);
   if (!dir) return mismatch();
+  const preparation =
+    mode === "--agree" ? { preparation_ms: performance.now() - preparing } : {};
   const advance = async (): Promise<Result> => {
     const prepared = currentWorktree(worktree);
     if (!prepared) return mismatch();
@@ -1003,10 +1034,14 @@ const resume = async ([
     const local = mode === "--run-id" || localInspection;
     const result: Result = local
       ? { action: "inspect", ok: true }
-      : await advance();
+      : mode === "--inspect"
+        ? await advance()
+        : await timeWorkflow(dir, mode, advance);
     const summary =
       objectOf(result.summary) ??
       inspect({ ...call, runId: flags["--run-id"] });
+    if (result.summary && summary.ok)
+      Object.assign(summary, stageTimingOf(dir));
     if (local && !summary.ok) return summary as Result;
     if (mode === "--inspect")
       result.next = guide("report", "確認結果を返して終了する。");
@@ -1019,8 +1054,9 @@ const resume = async ([
     return summary.ok
       ? {
           ...result,
+          ...preparation,
           summary,
-          local_report: localReport(summary, flags["--run-id"]),
+          local_report: localReport(summary, local, flags["--run-id"]),
         }
       : result;
   };
@@ -1081,8 +1117,13 @@ if (import.meta.main) {
   const [action, ...args] = process.argv.slice(2);
   process.exitCode = await execute(async () => {
     if (action === "start") {
+      const before = performance.now();
       const started = start(args);
-      return started && !("ok" in started) ? started.plan : started;
+      if (!started) return null;
+      return {
+        ...("ok" in started ? started : started.plan),
+        start_ms: performance.now() - before,
+      };
     }
     if (action === "resume") return resume(args);
     return null;

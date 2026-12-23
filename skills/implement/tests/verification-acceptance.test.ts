@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
   existsSync,
+  readdirSync,
   readFileSync,
   symlinkSync,
   unlinkSync,
@@ -16,6 +17,11 @@ import {
   verify,
 } from "../scripts/verification.ts";
 import {
+  assertSucceeded,
+  checkedPackage,
+  interceptGit,
+  logLines,
+  IMPLEMENTED,
   prepareVerification,
   assertStopped,
   commitToBase,
@@ -53,6 +59,56 @@ test("verification fetches the base once and isolates each checkout and its Git 
   assert.ok(!existsSync(join(second, "extra")));
 });
 
+test("implementation fetches one base for verification and integration but installs in each private checkout", () => {
+  const f = fixture();
+  const files = checkedPackage("exit 0");
+  const manifest = JSON.parse(files["package.json"]);
+  delete manifest.scripts;
+  commitToBase(f, {
+    ...files,
+    "package.json": JSON.stringify(manifest),
+    "control/index.js": "module.exports=42;",
+    ".gitignore": "node_modules/\n",
+  });
+  fakeGh(f, ISSUE_REPLY);
+  prepareVerification(f);
+  fakeRounds(f, { implement: [IMPLEMENTED] });
+  interceptGit(
+    f,
+    `if [ "$1" = fetch ]; then case "$PWD" in */tack-integration-*) echo "$PWD" >> "$LOGS/seeds";; esac; fi
+ if [ "$1" = checkout ]; then case "$PWD" in */verification-*) echo "$PWD" >> "$LOGS/copies";; esac; fi`,
+  );
+  writeFileSync(
+    join(f.bin, "bun"),
+    `#!/bin/sh
+ if [ "$1" = install ]; then
+  case "$PWD" in */verification-*) echo "$PWD $*" >> "$LOGS/installs";; esac
+ fi
+ exec '${process.execPath}' "$@"
+ `,
+    { mode: 0o755 },
+  );
+  assertSucceeded(implementAt(f));
+  const copies = logLines(f, "copies");
+  assert.equal(new Set(copies).size, 5);
+  const seeds = logLines(f, "seeds");
+  assert.equal(seeds.length, 1);
+  assert.equal(existsSync(seeds[0]), false);
+  const installs = logLines(f, "installs");
+  assert.equal(installs.length, copies.length);
+  for (const dir of copies) {
+    const install = installs.find((line) => line.startsWith(dir + " "));
+    assert.ok(
+      install?.includes("--prefer-offline") &&
+        install.includes("--frozen-lockfile") &&
+        install.includes("--ignore-scripts"),
+    );
+    const dep = join(dir, "node_modules", "control", "index.js");
+    assert.equal(readFileSync(dep, "utf8"), "module.exports=42;");
+    writeFileSync(dep, "changed");
+  }
+});
+
 const agreement =
   "同じ合意が連続する期間内で同じ行の新しい反例を3巡数えると停止する。比較元失敗と実行不能は別集計し、成功は除く。初めて検証済みかつ修正可能になった時点で初出巡に計上する。";
 const summary = "連続する3巡に反例があると停止する。";
@@ -71,7 +127,11 @@ const interruptedDraft = (body: string) => {
   fakeGh(f, { ...ISSUE_REPLY, body });
   prepareVerification(f);
   fakeRounds(f, { verify: [{ exit: 1 }] });
-  assertStopped(implementAt(f), "verification-failed");
+  assertStopped(implementAt(f, {}, { TMPDIR: f.root }), "verification-failed");
+  assert.deepEqual(
+    readdirSync(f.root).filter((name) => name.startsWith("tack-integration-")),
+    [],
+  );
   return f;
 };
 

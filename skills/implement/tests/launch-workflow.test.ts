@@ -140,6 +140,8 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   clean(f);
   const plan = start(f);
   const review = resume(f, plan);
+  assert.ok(Number(plan.start_ms) > 0);
+  assert.ok(Number(review.preparation_ms) > 0);
   for (const term of ["body", "last_capture.output", "未採用"])
     assert.ok(instruction(review).includes(term), term);
   assert.match(String(review.body), /Closes #42/);
@@ -164,6 +166,21 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   assert.equal(ghCallsOf(f, "ready").length, 0);
   const done = resume(f, draft);
   assert.equal(done.switched, true);
+  const { stage_timing } = done.summary as ReturnType<
+    typeof import("../scripts/stage-timing.ts").stageTimingOf
+  >;
+  assert.deepEqual(
+    stage_timing.history
+      .filter((row) => row.stage === "publish" || row.stage === "ready")
+      .map((row) => [row.stage, row.status]),
+    [
+      ["publish", "failed"],
+      ["publish", "passed"],
+      ["publish", "failed"],
+      ["ready", "failed"],
+      ["ready", "passed"],
+    ],
+  );
   assert.ok(String(done.local_report).includes(String(review.commit)));
   assert.ok(String(done.local_report).includes(PR_URL));
   assert.equal(ghCallsOf(f, "ready").length, 1);
@@ -362,7 +379,27 @@ test("publication inspection only reports, and recovery records the existing dra
     "--recover",
     "published",
   ]);
-  assert.deepEqual(blocked.summary, review.summary);
+  const beforeSummary = review.summary as Record<string, unknown>;
+  const afterSummary = blocked.summary as Record<string, unknown>;
+  assert.deepEqual(
+    { ...afterSummary, stage_timing: beforeSummary.stage_timing },
+    beforeSummary,
+  );
+  const history = (summary: Record<string, unknown>) =>
+    (
+      summary.stage_timing as ReturnType<
+        typeof import("../scripts/stage-timing.ts").stageTimingOf
+      >["stage_timing"]
+    ).history;
+  const added = history(afterSummary).slice(history(beforeSummary).length);
+  assert.deepEqual(history(afterSummary).slice(0, -2), history(beforeSummary));
+  assert.deepEqual(
+    added.map((row) => [row.stage, row.status]),
+    [
+      ["workflow", "failed"],
+      ["publish", "failed"],
+    ],
+  );
   assert.equal(blocked.local_report, review.local_report);
   assert.equal(launchRecord(worktree).publications, undefined);
   const recorded = run(f, args(blocked));

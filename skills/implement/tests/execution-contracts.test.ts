@@ -1,14 +1,12 @@
+import { reviewPlan } from "../scripts/review-history.ts";
+import { resumePlan } from "../scripts/turns.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fc from "fast-check";
-import { runFiles } from "../scripts/test-pool.ts";
+import { baselinePool, runFiles } from "../scripts/test-pool.ts";
 import { chargesFor, totalsAfter } from "../scripts/usage.ts";
 import { recoveryFor } from "../scripts/preflight.ts";
-import {
-  mappingInput,
-  mappingRuns,
-  restoreMapping,
-} from "../scripts/integration.ts";
+import { mappingInput, mappingRuns } from "../scripts/integration.ts";
 import { retryEligible, stableSnapshot } from "../scripts/retry.ts";
 
 test("a blocked worker stops admission and waits for the outstanding report", async () => {
@@ -74,17 +72,90 @@ test("mapping references restore summaries in each checkout's order", async () =
           joined,
           files.filter((_, i) => rows[i].required).map((file) => file.path),
         );
-        assert.deepEqual(
-          restoreMapping(JSON.parse(JSON.stringify(mappingInput(summary)))),
-          summary,
+        const encoded: ReturnType<typeof mappingInput> = JSON.parse(
+          JSON.stringify(mappingInput(summary)),
         );
+        for (const side of [
+          "independent",
+          "implementation",
+          "joined",
+        ] as const) {
+          const restored = encoded[side].map((entry) => {
+            const row =
+              typeof entry === "number" ? encoded.independent[entry] : entry;
+            if (typeof entry === "number") assert.ok(Array.isArray(row));
+            return Array.isArray(row)
+              ? { path: row[0], identicalPassed: row[1], code: 0, output: "" }
+              : row;
+          });
+          assert.deepEqual(restored, summary[side]);
+        }
       },
     ),
   );
-  assert.throws(
-    () => restoreMapping({ independent: [], implementation: [0], joined: [] }),
-    /reference/,
+});
+
+test("baseline slots move to the unfinished checkout without exceeding the shared limit", async () => {
+  const gate = Promise.withResolvers<void>();
+  const short = Promise.withResolvers<void>();
+  const started: string[] = [];
+  const pool = baselinePool(3)!;
+  const early = runFiles(
+    ["a", "b", "c", "d"],
+    pool.independent,
+    async (path) => {
+      started.push(path);
+      await gate.promise;
+      return { path };
+    },
   );
+  assert.deepEqual(started, ["a", "b"]);
+  const done = pool.run(
+    () => early,
+    (slots) =>
+      runFiles(["e"], slots, async (path) => {
+        started.push(path);
+        await short.promise;
+        return { path };
+      }),
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, ["a", "b", "e"]);
+  short.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, ["a", "b", "e", "c"]);
+  gate.resolve();
+  assert.deepEqual(await done, [
+    [{ path: "a" }, { path: "b" }, { path: "c" }, { path: "d" }],
+    [{ path: "e" }],
+  ]);
+});
+
+test("a borrowed slot that blocks stops admission and drains its checkout", async () => {
+  const held = Promise.withResolvers<void>();
+  const started: string[] = [];
+  let finished = false;
+  const done = baselinePool(2)!
+    .run(
+      (slots) =>
+        runFiles(["a", "b", "c"], slots, async (path) => {
+          started.push(path);
+          if (path === "b") throw new Error("blocked");
+          await held.promise;
+          return { path };
+        }),
+      (slots) => runFiles([], slots, async (path) => ({ path })),
+    )
+    .finally(() => {
+      finished = true;
+    });
+  const rejected = assert.rejects(done, /blocked/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, ["a", "b"]);
+  assert.equal(finished, false);
+  held.resolve();
+  await rejected;
+  assert.deepEqual(started, ["a", "b"]);
 });
 
 test("only a matching worker blocked by a recognized condition rechecks it", () => {
@@ -200,5 +271,93 @@ test("timeout reuse requires stable inputs, no pending work and preserved output
         );
       },
     ),
+  );
+});
+
+test("unfinished work and changed agreements take precedence over interrupted trials", () => {
+  const launch = {
+    issue: 1,
+    repository: "org/repo",
+    branch: "fix",
+    base: "base",
+    base_branch: "main",
+    issue_digest: "new",
+  };
+  const implement = {
+    session_id: "worker",
+    at: "now",
+    issue_digest: "new",
+    agreement_generation: 2,
+  };
+  const trial = { pending: { key: "question" } };
+  const plan = (fields: object) =>
+    resumePlan({
+      launch,
+      stored: { implement, agreement_generation: 2, trial, ...fields },
+    });
+  assert.deepEqual(plan({ pending_implementation: true }), {
+    kind: "call",
+    action: "implement",
+  });
+  for (const change of [
+    { agreement_generation: 3 },
+    { implement: { ...implement, issue_digest: "old" } },
+    { verification: {} },
+  ])
+    assert.deepEqual(plan(change), { kind: "call", action: "reread" });
+  const blocked = plan({});
+  assert.ok(blocked?.kind === "stop" && blocked.reason === "review-pending");
+  assert.deepEqual(plan({ trial: {} }), { kind: "call", action: "repair" });
+  assert.equal(plan({ trial: undefined }), null);
+});
+
+test("only a current independent review can advance to final checks", () => {
+  const review = {
+    round: 1,
+    tree: "tip",
+    issue_digest: "issue",
+    agreement_generation: 2,
+    verdict: "accepted",
+    required: [],
+    self: { session_id: "self" },
+    independent: { session_id: "other" },
+  };
+  const plan = (
+    change: object,
+    tree: string | null = "tip",
+    fields: object = {},
+  ) =>
+    reviewPlan(
+      {
+        agreement_generation: 2,
+        implement: { session_id: "worker", at: "now" },
+        reviews: [{ ...review, ...change }],
+        ...fields,
+      },
+      "issue",
+      tree,
+    ).kind;
+  assert.equal(plan({}), "accept");
+  for (const change of [
+    { issue_digest: "old" },
+    { agreement_generation: 1 },
+    { independent: { session_id: "self" } },
+    { independent: { session_id: "worker" } },
+  ])
+    assert.equal(plan(change), "review");
+  assert.equal(plan({}, null), "review");
+  const required = [{ key: "fix" }],
+    pending = [{ key: "question" }];
+  assert.equal(plan({ required, pending }), "repair");
+  assert.equal(plan({ pending }), "stop");
+  assert.equal(plan({ pending, required }, "edited"), "refresh");
+  assert.equal(plan({ required }, "edited"), "review");
+  assert.equal(
+    plan({ required }, "tip", { repairs: [{ review_round: 1 }] }),
+    "review",
+  );
+  assert.equal(
+    plan({ pending }, "tip", { repairs: [{ review_round: 1 }] }),
+    "refresh",
   );
 });

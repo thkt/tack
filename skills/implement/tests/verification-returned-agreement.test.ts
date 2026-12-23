@@ -7,10 +7,10 @@ import {
   ISSUE_REPLY,
   IMPLEMENTED,
   CLEAN_REVIEWS,
-  run,
   assertSucceeded,
   assertStopped,
   useLaunchFixture,
+  startIssue,
   worktreeOf,
   launchRecord,
 } from "./_launch-fixture.ts";
@@ -19,10 +19,7 @@ test("returning to A after interrupted B cannot accept the earlier A review with
   const f = fixture();
   const start = (body: string) => {
     fakeGh(f, { ...ISSUE_REPLY, body });
-    const plan = assertSucceeded(
-      run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-    );
-    return run(f, (plan.next as { args: string[] }).args);
+    return startIssue(f);
   };
   fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
   assertSucceeded(start(ISSUE_REPLY.body));

@@ -231,13 +231,12 @@ export function retrySnapshot(
     const original = parseObject(
       archive(receipt.dir, "original.json").toString(),
     );
+    const isCopy = (dir: unknown): dir is string =>
+      nonEmpty(dir) &&
+      dirname(dir) === gateDir &&
+      basename(dir).startsWith("verification-");
     for (const dir of [original?.independentDir, original?.branchDir]) {
-      if (
-        !nonEmpty(dir) ||
-        dirname(dir) !== gateDir ||
-        !basename(dir).startsWith("verification-")
-      )
-        return null;
+      if (!isCopy(dir)) return null;
       archive(dir, "runs.json");
     }
     for (const file of [
@@ -248,7 +247,16 @@ export function retrySnapshot(
       "runs.json",
     ])
       archive(receipt.dir, file);
-    if (receipt.overflow) archive(receipt.dir, "mapping-input.json");
+    if (receipt.overflow) {
+      if (!nonEmpty(receipt.overflow)) return null;
+      const dir = dirname(dirname(receipt.overflow));
+      if (
+        !isCopy(dir) ||
+        receipt.overflow !== join(dir, ".git", "mapping-input.json")
+      )
+        return null;
+      archive(dir, "mapping-input.json");
+    }
     for (const tool of new Set(["bun", command[0]])) {
       const result = runQuiet(
         "sh",

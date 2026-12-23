@@ -5,6 +5,10 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  replayFixture,
+  run,
+  worktreeOf,
+  roundCalls,
   checkedPackage,
   REJECTED,
   REPAIRED,
@@ -39,75 +43,83 @@ import {
 
 useLaunchFixture();
 
+const stoppedLimit = (load: boolean) =>
+  replayFixture(() => {
+    const path = "limit.test.ts";
+    const testSource =
+      boundary.replace(
+        'test("limit"',
+        'const check = globalThis.process.env.HIDE ? test.skip : test; check("limit"',
+      ) + 'if (process.env.DUPLICATE) test("limit",()=>{});';
+    const { start, f } = setup(
+      {
+        verify: [
+          { files: { [path]: "wrong" }, reply: verified },
+          {
+            files: { [path]: testSource },
+            reply: {
+              session_id: "v2",
+              result: JSON.stringify({
+                expected: "limit is ten",
+                findings: [],
+                correctedCases: { [path]: ["limit"] },
+              }),
+            },
+          },
+        ],
+        compare: [
+          comparison("c", finding("test", "limit", [path])),
+          {
+            reply: {
+              session_id: "c2",
+              result: JSON.stringify({
+                reason: "new API",
+                outsideEvidence: limitEvidence(path),
+                assessments: assessments(),
+                expectedFailures: {
+                  [path]: "value.ts lacks the agreed limit export",
+                },
+                findings: [],
+              }),
+            },
+          },
+        ],
+        implement: [
+          {
+            ...IMPLEMENTED,
+            files: {
+              "value.ts": load
+                ? "export const allowed = () => true;"
+                : limitSource,
+              "package.json": checkedPackage(
+                "bun test ./implementation.test.ts",
+              )["package.json"],
+            },
+          },
+        ],
+      },
+      true,
+      "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.",
+    );
+    assertStopped(start(), "verification-technical");
+    return f;
+  });
+const limitReady = stoppedLimit(false);
+const limitUnloaded = stoppedLimit(true);
 for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
   test(
     "joined copy requires the formerly unloaded limit case once: " + mode,
     () => {
-      const path = "limit.test.ts";
-      const testSource =
-        boundary.replace(
-          'test("limit"',
-          'const check = globalThis.process.env.HIDE ? test.skip : test; check("limit"',
-        ) + 'if (process.env.DUPLICATE) test("limit",()=>{});';
-      const { start, resume, worktree, roles, f } = setup(
-        {
-          verify: [
-            { files: { [path]: "wrong" }, reply: verified },
-            {
-              files: { [path]: testSource },
-              reply: {
-                session_id: "v2",
-                result: JSON.stringify({
-                  expected: "limit is ten",
-                  findings: [],
-                  correctedCases: { [path]: ["limit"] },
-                }),
-              },
-            },
-          ],
-          compare: [
-            comparison("c", finding("test", "limit", [path])),
-            {
-              reply: {
-                session_id: "c2",
-                result: JSON.stringify({
-                  reason: "new API",
-                  outsideEvidence: limitEvidence(path),
-                  assessments: assessments(),
-                  expectedFailures: {
-                    [path]: "value.ts lacks the agreed limit export",
-                  },
-                  findings: [],
-                }),
-              },
-            },
-          ],
-          implement: [
-            {
-              ...IMPLEMENTED,
-              files: {
-                "value.ts":
-                  mode === "load"
-                    ? "export const allowed = () => true;"
-                    : limitSource,
-                "package.json": checkedPackage(
-                  "bun test ./implementation.test.ts",
-                )["package.json"],
-              },
-            },
-          ],
-        },
-        true,
-        "## 範囲\n\n- Add a named export limit to value.ts with numeric value 10.",
-      );
-      assertStopped(start(), "verification-technical");
+      const f = mode === "load" ? limitUnloaded() : limitReady();
+      const worktree = worktreeOf(f);
+      const roles = () => roundCalls(f).map((c) => c.role);
       const bun = join(f.bin, "bun");
       if (mode !== "pass" && mode !== "load") {
         const action =
           mode === "skip"
             ? "export HIDE=1"
             : mode === "missing"
-              ? 'set -- test ./implementation.test.ts "$3" "$4"'
+              ? 'shift 2; set -- test ./implementation.test.ts "$@"'
               : "export DUPLICATE=1";
         writeFileSync(
           bun,
@@ -119,17 +131,44 @@ for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
           ),
         );
       }
-      const result = resume();
+      const result = run(f, ["resume", worktree]);
       if (mode === "pass") {
         assertSucceeded(result);
         const record = launchRecord(worktree);
+        const input = JSON.parse(
+          readFileSync(join(f.logs, "mapping-input"), "utf8"),
+        );
+        const original = JSON.parse(
+          readFileSync(input.correctionRecord, "utf8"),
+        );
+        assert.equal(input.execution, undefined);
+        assert.equal(original.execution.files[0].path, "limit.test.ts");
+        assert.deepEqual(input.runs.correctedFromJoined, ["limit.test.ts"]);
+        assert.ok(
+          input.runs.joined.some(
+            (run: { path: string }) => run.path === "limit.test.ts",
+          ),
+        );
         assert.equal(
           (record.integration as { tree: string }).tree,
           git(worktree, "rev-parse", "HEAD^{tree}"),
         );
         assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
       } else {
-        assert.notEqual(result.status, 0);
+        const { detail } = assertStopped(result, "verification-technical");
+        const issue = JSON.parse(
+          String(detail).split(
+            "Missing, duplicate or unexecuted original cases: ",
+          )[1],
+        ).issue;
+        if (mode === "skip")
+          assert.match(issue, /^Unexecuted addition: .*limit\.test\.ts/);
+        else if (mode === "duplicate")
+          assert.equal(
+            issue,
+            'corrected to joined: ["limit.test.ts","","limit"]',
+          );
+        else assert.equal(issue, "Invalid joined result: limit.test.ts");
         assert.ok(
           !roles().includes("self") && !roles().includes("independent"),
         );
@@ -159,6 +198,12 @@ test("resume resolves competing edits in a copy and preserves both inputs exactl
   fakeRounds(f, { resolve: [{ files: { [path]: merged } }], ...CLEAN_REVIEWS });
   assertSucceeded(resume());
   assert.equal(read(path), merged);
+  const mapping = JSON.parse(
+    readFileSync(join(f.logs, "mapping-input"), "utf8"),
+  );
+  assert.equal(mapping.resolutionFrom, undefined);
+  assert.match(mapping.resolution, /verify 0/);
+  assert.notEqual(mapping.resolution, mapping.patch.trimEnd());
   const record = launchRecord(worktree).integration as {
     files: { cases: { name: string }[] }[];
   };
@@ -331,6 +376,76 @@ for (const disabled of [true, false]) {
   );
 }
 
+const observedFiles = {
+  "observe.test.ts":
+    sampleTest("observe") +
+    `
+      import { appendFileSync, existsSync } from "node:fs";
+      const side=existsSync(".git/implementation.patch")?"joined":existsSync("CHANGE.md")?"implementation":"independent";
+      appendFileSync(process.env.LOGS + "/observations", side+"\\n");
+    `,
+};
+const interruptedMapping = replayFixture(() => {
+  const { f, start } = setup({}, false, ISSUE_REPLY.body, observedFiles);
+  writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
+  assertStopped(start(), "verification-failed");
+
+  return f;
+});
+
+for (const mode of ["unchanged", "damaged", "environment"]) {
+  test(
+    "mapping resume reuses only intact baselines and runs joined tests: " +
+      mode,
+    () => {
+      const f = interruptedMapping();
+      const { references } = JSON.parse(
+        readFileSync(join(f.logs, "mapping-input"), "utf8"),
+      );
+      const observations = () =>
+        readFileSync(join(f.logs, "observations"), "utf8").trim().split("\n");
+      assert.deepEqual(observations().sort(), [
+        "implementation",
+        "independent",
+        "joined",
+      ]);
+      if (mode === "damaged") {
+        const path = references.implementation.file;
+        const runs = JSON.parse(readFileSync(path, "utf8"));
+        runs[0].output = "altered";
+        writeFileSync(path, JSON.stringify(runs, null, 2) + "\n");
+      }
+      assertSucceeded(
+        run(
+          f,
+          ["resume", worktreeOf(f)],
+          mode === "environment" ? { CHANGED_TEST_INPUT: "yes" } : {},
+        ),
+      );
+      assert.deepEqual(
+        observations().slice(3).sort(),
+        mode === "unchanged"
+          ? ["joined"]
+          : mode === "damaged"
+            ? ["implementation", "joined"]
+            : ["implementation", "independent", "joined"],
+      );
+      const current = JSON.parse(
+        readFileSync(join(f.logs, "mapping-input"), "utf8"),
+      ).references;
+      for (const side of ["independent", "implementation", "joined"]) {
+        assert.notEqual(current[side].file, references[side].file);
+        assert.equal(
+          JSON.parse(readFileSync(current[side].file, "utf8")).some(
+            (file: { path: string }) => file.path === "observe.test.ts",
+          ),
+          true,
+        );
+      }
+    },
+  );
+}
+
 test("continue resumes integration without repeating work or resolving the same conflict", () => {
   const path = "result.test.ts";
   const original = sampleTest("branch");
@@ -356,21 +471,40 @@ test("continue resumes integration without repeating work or resolving the same 
 });
 
 test("repair resumes its pending integration before the next review", () => {
-  const { start, resume, f, roles, worktree } = setup({
-    self: [
-      REJECTED.self as Turn,
-      { reply: judging("self-2", allStates("fixed")) },
-    ],
-    independent: [
-      REJECTED.independent as Turn,
-      { reply: judging("ind-2", allStates("fixed")) },
-    ],
-    repair: [REPAIRED],
-  });
+  const { start, resume, f, roles, worktree } = setup(
+    {
+      implement: [
+        { ...IMPLEMENTED, files: { "result.test.ts": sampleTest("verify 0") } },
+      ],
+      self: [
+        REJECTED.self as Turn,
+        { reply: judging("self-2", allStates("fixed")) },
+      ],
+      independent: [
+        REJECTED.independent as Turn,
+        { reply: judging("ind-2", allStates("fixed")) },
+      ],
+      repair: [REPAIRED],
+    },
+    false,
+    ISSUE_REPLY.body,
+    observedFiles,
+  );
+
   writeFileSync(join(f.logs, "interrupt-mapping"), "repair");
   assertStopped(start(), "verification-failed");
   assert.ok(launchRecord(worktree).pending_turn);
+  const runs = () =>
+    readFileSync(join(f.logs, "observations"), "utf8").trim().split("\n");
+  assert.deepEqual(runs().sort(), [
+    "implementation",
+    "implementation",
+    "independent",
+    "joined",
+    "joined",
+  ]);
   assertSucceeded(resume());
+  assert.deepEqual(runs().slice(5), ["joined"]);
   assert.equal(roles().filter((r) => r === "repair").length, 1);
   assert.equal((launchRecord(worktree).repairs as unknown[]).length, 1);
   assert.equal(launchRecord(worktree).pending_turn, undefined);
@@ -642,13 +776,14 @@ test("limit", () => expect(v.limit).toBe(10));`;
   assert.ok(!roles().some((role) => role === "self" || role === "independent"));
 });
 
-test("two slots overlap the baselines then run joined files together without mixing their reports", () => {
+test("two slots overlap the baselines, lend a slot to implementation and keep joined reports separate", () => {
   const file = (id: string) => `
  import {test, expect} from "bun:test";
  import {existsSync,writeFileSync} from "node:fs";
- const variant=existsSync(".git/implementation.patch")?"joined":existsSync("result.test.ts")?"independent":"implementation";
+ const variant=existsSync(".git/implementation.patch")?"joined":existsSync("CHANGE.md")?"implementation":"independent";
  const path=process.env.LOGS+"/waiting-";
- const partner=variant==="joined"?"joined-${id === "a" ? "b" : "a"}":(variant==="independent"?"implementation":"independent")+"-a";
+ const partner=variant==="joined"?"joined-${id === "a" ? "b" : "a"}":
+   variant==="independent"?"implementation-a":"${id === "b" ? "implementation-c" : "independent-a"}";
  test("${id}",()=>{
  writeFileSync(path+variant+"-${id}","ready");
  const stop=Date.now()+3000;
@@ -656,10 +791,15 @@ test("two slots overlap the baselines then run joined files together without mix
  expect(existsSync(path+partner)).toBe(true);
  });
  `;
-  const { start, f } = setup({}, false, undefined, {
-    "a.test.ts": file("a"),
-    "b.test.ts": file("b"),
-  });
+  const { start, f } = setup(
+    { implement: [{ ...IMPLEMENTED, files: { "c.test.ts": file("c") } }] },
+    false,
+    undefined,
+    {
+      "a.test.ts": file("a"),
+      "b.test.ts": file("b"),
+    },
+  );
   assertSucceeded(start({ LAUNCH_TEST_JOBS: "2" }));
   const { references } = JSON.parse(
     readFileSync(join(f.logs, "mapping-input"), "utf8"),

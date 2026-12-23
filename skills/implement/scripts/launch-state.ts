@@ -72,8 +72,10 @@ export const fetchSubmodules = (worktree: string): string | null => {
     : `git submodule update --init --recursive ${exitOf(run)}`;
 };
 
-export const installDependencies = (worktree: string): string | null => {
-  const runner = runnerOf(worktree);
+export const installDependencies = (
+  worktree: string,
+  runner = runnerOf(worktree),
+): string | null => {
   if (runner === null) return null;
   const run = runShown(runner.file, runner.install, worktree);
   return run.status === 0
@@ -196,7 +198,7 @@ export const placeJson = (
   value: unknown,
   spaces?: number,
   mode?: number,
-): void => {
+): string => {
   const text = `${JSON.stringify(value, null, spaces)}\n`;
   const temp = `${path}.${randomUUID()}.tmp`;
   const fd = openSync(temp, "wx", mode);
@@ -207,19 +209,20 @@ export const placeJson = (
       closeSync(fd);
     }
     renameSync(temp, path);
+    return text;
   } catch (error) {
     rmSync(temp, { force: true });
     throw error;
   }
 };
 
-export const writeLaunch = (path: string, value: unknown): void => {
+export const writeLaunch = (path: string, value: unknown): string => {
   const target = lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()
     ? realpathSync(path)
     : path;
   const prior = statSync(target, { throwIfNoEntry: false });
   if (prior) accessSync(target, constants.W_OK);
-  placeJson(target, value, 2, prior && prior.mode & 0o777);
+  return placeJson(target, value, 2, prior && prior.mode & 0o777);
 };
 
 export const gateAt = (worktree: string): GateLocation | null =>
@@ -295,6 +298,20 @@ export const matchingIntegration = (
     ? receipt
     : null;
 };
+
+export function passedIntegration(
+  stored: Record<string, unknown>,
+  session: unknown,
+  tree: string | null,
+) {
+  const receipt = matchingIntegration(stored.integration, stored, session);
+  return receipt &&
+    receipt.tree === tree &&
+    receipt.passed === true &&
+    nonEmpty(receipt.evidence)
+    ? receipt
+    : null;
+}
 
 export const appliedImplementation = (stored: Record<string, unknown>) => {
   const work = objectOf(stored.implement);

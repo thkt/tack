@@ -19,6 +19,7 @@ import {
   introducedMatches,
   type Judgment,
   type Proof,
+  reviewProofs,
   runProof,
   junitReport,
 } from "../scripts/proof.ts";
@@ -759,4 +760,44 @@ test("equal outside messages preserve both source locations in report order", ()
     { file: "x.test.ts", trace: "undefined\n at x.test.ts:3:8" },
     { file: "x.test.ts", trace: "undefined\n at x.test.ts:7:8" },
   ]);
+});
+
+test("review measurements distinguish fault changes and test content and expire after review", async () => {
+  await withRoot(async (root) => {
+    const { repo, commit } = repoWith(root, {
+      "package.json": BUN_MANIFEST,
+      "value.ts": "export const value = 1;",
+    });
+    const log = join(root, "values");
+    const proof: Proof = {
+      kind: "test",
+      path: "value.test.ts",
+      content: `
+import {test,expect} from "bun:test";
+import {value} from "./value";
+test("value",()=>{
+  require("node:fs").appendFileSync(${JSON.stringify(log)},String(value));
+  expect(value).toBe(1);
+});`,
+    };
+    const run = reviewProofs(repo);
+    const fault = { path: "value.ts", before: "1", after: "2" };
+    const results = await Promise.all([
+      run(commit, proof),
+      run(commit, proof, fault),
+      run(commit, proof, { ...fault, after: "3" }),
+      run(commit, {
+        ...proof,
+        content: proof.content.replace("toBe(1)", "toBe(2)"),
+      }),
+    ]);
+    assert.deepEqual(
+      results.map((r) => r.verdict),
+      ["passes", "fails", "fails", "fails"],
+    );
+    assert.equal((await run(commit, proof, { ...fault })).verdict, "fails");
+    assert.equal(readFileSync(log, "utf8").split("").sort().join(""), "1123");
+    await reviewProofs(repo)(commit, proof);
+    assert.equal(readFileSync(log, "utf8").at(4), "1");
+  });
 });

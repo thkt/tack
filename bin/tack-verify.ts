@@ -20,6 +20,7 @@ import {
 } from "../skills/_lib/sweep-temp-dirs.ts";
 import {
   endGroup,
+  ISOLATION_READY,
   sessionGroups,
 } from "../skills/implement/scripts/command-group.ts";
 
@@ -56,7 +57,7 @@ function checkAncestors(parent: string) {
   }
 }
 
-async function verify(ref: string, command: string[]) {
+async function verify(ref: string, command: string[], gated: boolean) {
   const resolve = (...args: string[]) =>
     execFileSync("git", ["rev-parse", ...args], { encoding: "utf8" }).trimEnd();
   const root = realpathSync(resolve("--show-toplevel"));
@@ -104,7 +105,10 @@ async function verify(ref: string, command: string[]) {
     if (interrupted) return;
     interrupted = signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143;
     const pid = active;
-    if (!pid) return;
+    if (!pid) {
+      if (gated) process.stdin.destroy();
+      return;
+    }
     const started = performance.now();
     const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
       encoding: "utf8",
@@ -212,6 +216,12 @@ async function verify(ref: string, command: string[]) {
       if (status) return status;
     }
     env.PATH = join(cwd, "node_modules/.bin") + delimiter + env.PATH;
+    if (gated) {
+      process.stdout.write(ISOLATION_READY);
+      let permit = "";
+      for await (const chunk of process.stdin) permit += chunk;
+      if (permit !== "go\n" || interrupted) return interrupted || 125;
+    }
     return await run(command, "command");
   } finally {
     removeTempDir(scratch);
@@ -220,6 +230,7 @@ async function verify(ref: string, command: string[]) {
 }
 
 const [ref, separator, ...command] = process.argv.slice(2);
-if (!ref || separator !== "--" || !command.length)
+const gated = separator === "--wait-for-development";
+if (!ref || (!gated && separator !== "--") || !command.length)
   throw new Error("Usage: tack-verify <revision> -- <command> [args...]");
-process.exitCode = await verify(ref, command);
+process.exitCode = await verify(ref, command, gated);

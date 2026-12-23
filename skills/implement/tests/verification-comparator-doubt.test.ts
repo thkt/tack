@@ -8,8 +8,8 @@ import {
   IMPLEMENTED,
   CLEAN_REVIEWS,
   assertSucceeded,
-  run,
   useLaunchFixture,
+  startIssue,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
 test("a doubt raised by the comparator can be resolved with an additional independent test", () => {
@@ -53,8 +53,5 @@ test("a doubt raised by the comparator can be resolved with an additional indepe
     ],
     compare: [compare("c", [question]), rechecked("c2")],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertSucceeded(run(f, (plan.next as { args: string[] }).args));
+  assertSucceeded(startIssue(f));
 });

@@ -11,7 +11,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { invalidateWork } from "../scripts/launch-state.ts";
 import {
-  type Fixture,
   launchFile,
   launchPathOf,
   CLEAN_REVIEWS,
@@ -32,6 +31,7 @@ import {
   launchRecord,
   run,
   useLaunchFixture,
+  startIssue,
   worktreeOf,
 } from "./_launch-fixture.ts";
 
@@ -64,25 +64,12 @@ test("a verification stop preserves the saved implementation before any retry", 
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], verify: [{ exit: 1 }] });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertStopped(
-    run(f, (plan.next as { args: string[] }).args),
-    "verification-failed",
-  );
+  assertStopped(startIssue(f), "verification-failed");
   const saved = launchRecord(worktreeOf(f));
   assert.equal((saved.implement as { session_id: string }).session_id, "s-1");
   assert.ok((saved.implement as { tree: string }).tree);
   assert.ok(saved.verification);
 });
-
-function startIssue(f: Fixture) {
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  return run(f, (plan.next as { args: string[] }).args);
-}
 
 function interruptedImplementation(edit: boolean, again: boolean) {
   const f = fixture();
@@ -242,10 +229,7 @@ const submittedImplementation = (reviewed: boolean) => {
       },
     ],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  const first = run(f, (plan.next as { args: string[] }).args);
+  const first = startIssue(f);
   if (reviewed) assertSucceeded(first);
   else assertStopped(first, "verification-failed");
   return f;
@@ -466,13 +450,7 @@ for (const edited of [false, true]) {
         ),
       });
       writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-      const plan = assertSucceeded(
-        run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-      );
-      assertStopped(
-        run(f, (plan.next as { args: string[] }).args),
-        "verification-failed",
-      );
+      assertStopped(startIssue(f), "verification-failed");
       const root = worktreeOf(f);
       const pending = launchRecord(root);
       const resume = () => run(f, ["resume", root]);
@@ -542,16 +520,10 @@ for (const mode of [
           CLEAN_REVIEWS.independent,
         ),
       });
-      const start = () => {
-        const plan = assertSucceeded(
-          run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-        );
-        return run(f, (plan.next as { args: string[] }).args);
-      };
       const reread = mode === "reread fresh";
       if (!manual && !reread)
         writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-      const first = start();
+      const first = startIssue(f);
       const root = worktreeOf(f);
       const resume = () => run(f, ["resume", root]);
       if (reread) {
@@ -561,7 +533,7 @@ for (const mode of [
         git(root, "rebase", base);
         rewriteLaunch(f, (record) => ({ ...record, base, reviews: undefined }));
         fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
-        assertSucceeded(start());
+        assertSucceeded(startIssue(f));
         const record = launchRecord(root);
         assert.equal((record.integration as { base: string }).base, base);
         assert.notEqual((record.implement as { base: string }).base, base);
@@ -615,7 +587,7 @@ for (const mode of [
         );
       } else {
         fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
-        assertSucceeded(start());
+        assertSucceeded(startIssue(f));
         assert.equal(
           git(root, "show", "HEAD:ok.test.ts"),
           sampleTest("v1").trim(),
@@ -671,13 +643,7 @@ for (const mode of [
           },
         })),
       });
-      const start = () => {
-        const plan = assertSucceeded(
-          run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-        );
-        return run(f, (plan.next as { args: string[] }).args);
-      };
-      assertSucceeded(start());
+      assertSucceeded(startIssue(f));
       const root = worktreeOf(f);
       const old = launchRecord(root);
       if (moved) {
@@ -688,7 +654,7 @@ for (const mode of [
       }
       fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
       assertStopped(
-        start(),
+        startIssue(f),
         failedVerification ? "verification-failed" : "child-failed",
       );
       const fresh = () => run(f, ["resume", root, "--recover", "fresh"]);
@@ -735,9 +701,16 @@ test(
     const root = worktreeOf(f);
     const original = launchRecord(root);
     const receipt = original.integration as Record<string, unknown>;
-    for (const change of [{ session: "other" }, { passed: false }, null]) {
-      if (!change)
-        unlinkSync(join(String(receipt.dir), ".git", "integration.json"));
+    const path = join(String(receipt.dir), ".git", "integration.json");
+    for (const change of [
+      { session: "other" },
+      { passed: false },
+      { evidence: "" },
+      null,
+    ]) {
+      if (!change) unlinkSync(path);
+      else if (!("session" in change))
+        writeFileSync(path, JSON.stringify({ ...receipt, ...change }));
       rewriteLaunch(f, () => ({
         ...original,
         integration: { ...receipt, ...change },

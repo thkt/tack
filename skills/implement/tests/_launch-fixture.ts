@@ -197,6 +197,12 @@ export function plannedFixture(f: Fixture): PlannedFixture {
   return { ...f, plan };
 }
 
+export function planFor(f: Fixture) {
+  return (plannedFixture(f).plan.next as { args: string[] }).args;
+}
+
+export const startIssue = (f: Fixture) => run(f, planFor(f));
+
 export function replayStart(
   inputs: unknown[],
   build: () => Fixture,

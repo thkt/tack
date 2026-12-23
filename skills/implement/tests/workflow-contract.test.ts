@@ -61,7 +61,7 @@ test("scoping and implement share three options for verification gaps", () => {
 
 test("the agreement and completion report cover the outcome and counterexample", () => {
   includesAll(agreement, ["## 完了条件", "counterexample"]);
-  includesAll(skill, ["利用者に起きた結果", "反例", "未確認"]);
+  includesAll(skill.toLowerCase(), ["outcome", "counterexample", "unverified"]);
 });
 
 test("the headings advertised by the CLI make draft requirements quotable", () => {

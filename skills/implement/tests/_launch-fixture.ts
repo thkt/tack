@@ -865,19 +865,12 @@ const CHANGED_CALC =
 
 export const proofImplemented = reused("proofImplemented", (): Fixture => {
   const f = fixture();
-  commitFile(
-    f.repo,
-    "package.json",
-    `${JSON.stringify({ name: "fixture", packageManager: "bun@1.4.5" })}\n`,
-  );
-  commitFile(
-    f.repo,
-    "calc.ts",
-    "export const double = (n: number): number => n * 2;\n",
-  );
-  commitFile(f.repo, "calc.test.ts", CALC_TEST);
-  commitFile(f.repo, "a.ts", "console.log(1);\n");
-  git(f.repo, "push", "-q", "origin", "main");
+  commitToBase(f, {
+    "package.json": `${JSON.stringify({ name: "fixture", packageManager: "bun@1.4.5" })}\n`,
+    "calc.ts": "export const double = (n: number): number => n * 2;\n",
+    "calc.test.ts": CALC_TEST,
+    "a.ts": "console.log(1);\n",
+  });
   assert.equal(prepare(f).status, 0);
   fakeClaude(
     f,

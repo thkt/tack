@@ -5,6 +5,12 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import {
   legacyReview,
+  committed,
+  writeBody,
+  NEGATIVE_INPUT,
+  testProof,
+  digestOf,
+  ISSUE_REPLY,
   commitChange,
   commitFile,
   baseOf,
@@ -1545,4 +1551,88 @@ test("unavailable usage history warns without blocking review", () => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(runOut(result).verdict, "accepted");
   assert.match(result.stderr, /warning.*usage.jsonl/);
+});
+
+test("implement, review, repair, and run stop with not-prepared and start no claude when issue_digest is missing or not 64 lowercase hex characters", () => {
+  const digest = digestOf(ISSUE_REPLY);
+  const values: unknown[] = [
+    undefined,
+    digest.toUpperCase(),
+    digest.slice(1),
+    `${digest}0`,
+    42,
+  ];
+  for (const value of values) {
+    const f = rejected();
+    rewriteLaunch(f, ({ issue_digest: _digest, ...rest }) =>
+      value === undefined ? rest : { ...rest, issue_digest: value },
+    );
+    const before = launchRecord(worktreeOf(f));
+    fakeRounds(f, { implement: [IMPLEMENTED], repair: [REPAIRED] });
+    for (const action of ["implement", "review", "repair", "run"] as const) {
+      const out = assertStopped(
+        run(f, { action, worktree: worktreeOf(f) }),
+        "not-prepared",
+      );
+      assert.equal(out.action, action, String(value));
+    }
+    assert.deepEqual(roundCalls(f), [], String(value));
+    assert.deepEqual(launchRecord(worktreeOf(f)), before, String(value));
+  }
+});
+
+test("run stops with disagreement when the repair changes nothing and the rerun proof is still open", () => {
+  const f = proofImplemented();
+  const unchanged: Turn = {
+    reply: {
+      session_id: "s-1",
+      result: "nothing to change",
+      total_cost_usd: 0.25,
+      duration_ms: 900,
+    },
+  };
+  fakeRounds(f, {
+    self: [
+      {
+        reply: shaped("self-1", [
+          {
+            ...FINDING,
+            quote: "",
+            proof: testProof(
+              "negative.test.ts",
+              'test("doubles a negative number", () => expect(double(-1)).toBe(-2));',
+            ),
+            ...NEGATIVE_INPUT,
+          },
+        ]),
+      },
+      { reply: shaped("self-2") },
+    ],
+    independent: [{ reply: shaped("ind-1") }, { reply: shaped("ind-2") }],
+    repair: [unchanged, unchanged],
+  });
+  const out = assertStopped(runLaunch(f), "disagreement") as unknown as {
+    required: Record<string, unknown>[];
+    steps: Record<string, unknown>[];
+  };
+  assert.deepEqual(
+    out.steps.map((step) => step.action),
+    ["review", "repair", "review"],
+  );
+  assert.deepEqual(
+    out.required.map((entry) => entry.key),
+    ["1-self-1"],
+  );
+});
+
+test("run cannot report local completion when the required check never ran", () => {
+  const f = committed();
+  const out = assertStopped(
+    runLaunch(f, { restrictions: { no_publish: true, check_required: true } }),
+    "check-unverified",
+    "ask",
+  );
+  assert.equal(out.verdict, "accepted");
+  assertStopped(runLaunch(f), "check-unverified", "ask");
+  assertStopped(writeBody(f), "no-publish", "report");
 });

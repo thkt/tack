@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { inspect } from "../scripts/turns.ts";
 import {
   legacyReview,
   commitChange,
@@ -683,9 +684,7 @@ function assertBlockedRecord(f: Fixture, reason: string) {
       .steps,
     [],
   );
-  const summary = outputOf(
-    run(f, { action: "inspect", worktree: worktreeOf(f) }),
-  );
+  const summary = inspect({ worktree: worktreeOf(f) });
   assert.equal(summary.ok, true);
   assert.equal(launchFile(f), before);
   return summary;

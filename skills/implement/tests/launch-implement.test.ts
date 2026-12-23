@@ -304,34 +304,6 @@ test("implement, review, and repair stop with issue-unreadable and start no clau
   }
 });
 
-test("implement, review, repair, and run stop with not-prepared and start no claude when issue_digest is missing or not 64 lowercase hex characters", () => {
-  const digest = digestOf(ISSUE_REPLY);
-  const values: unknown[] = [
-    undefined,
-    digest.toUpperCase(),
-    digest.slice(1),
-    `${digest}0`,
-    42,
-  ];
-  for (const value of values) {
-    const f = rejected();
-    rewriteLaunch(f, ({ issue_digest: _digest, ...rest }) =>
-      value === undefined ? rest : { ...rest, issue_digest: value },
-    );
-    const before = launchRecord(worktreeOf(f));
-    fakeRounds(f, { implement: [IMPLEMENTED], repair: [REPAIRED] });
-    for (const action of ["implement", "review", "repair", "run"] as const) {
-      const out = assertStopped(
-        run(f, { action, worktree: worktreeOf(f) }),
-        "not-prepared",
-      );
-      assert.equal(out.action, action, String(value));
-    }
-    assert.deepEqual(roundCalls(f), [], String(value));
-    assert.deepEqual(launchRecord(worktreeOf(f)), before, String(value));
-  }
-});
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const assertImplementPrompt = (stdin: string): void => {

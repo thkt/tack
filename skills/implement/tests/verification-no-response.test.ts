@@ -14,6 +14,7 @@ import {
   fakeRounds,
   providerCalls,
   replayVerification,
+  replayFixture,
   fixture,
   IMPLEMENTED,
   ISSUE_REPLY,
@@ -93,7 +94,7 @@ function setup(verifyTurns: Turn[], compareTurns: Turn[]) {
     }
     assert.ok(!existsSync(join(root, "abandoned.test.ts")));
   };
-  return { root, roles, start: resume, resume, record, checkTree };
+  return { f, root, roles, start: resume, resume, record, checkTree };
 }
 
 const absent = [
@@ -218,6 +219,15 @@ for (const stage of ["correction", "recheck"]) {
   }
 }
 
+const interruptedVerification = replayFixture(() => {
+  const state = setup(
+    [{ exit: 1 }, { files: extra, reply: correction }],
+    [{ reply: recheck }],
+  );
+  assertStopped(state.start(), "verification-failed");
+  return { ...state.f, state };
+});
+
 for (const stage of ["correction", "recheck"])
   for (const reason of ["interrupt", "timeout", "launch"]) {
     test(
@@ -225,11 +235,8 @@ for (const stage of ["correction", "recheck"])
       { timeout: 60000 },
       async () => {
         const correcting = stage === "correction";
-        const { root, start, resume, roles, checkTree, record } = setup(
-          [{ exit: 1 }, { files: extra, reply: correction }],
-          [{ reply: recheck }],
-        );
-        assertStopped(start(), "verification-failed");
+        const { root, resume, roles, checkTree, record } =
+          interruptedVerification().state;
         checkTree(false);
         const dirs: string[] = [];
         const inject = () =>

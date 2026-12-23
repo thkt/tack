@@ -3,20 +3,17 @@ import assert from "node:assert/strict";
 import {
   editId,
   fixture,
-  fakeGh,
   fakeRounds,
-  ISSUE_REPLY,
   IMPLEMENTED,
   CLEAN_REVIEWS,
-  assertSucceeded,
-  run,
+  implementAt,
+  prepareVerification,
   roundCalls,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
 test("a passing unrelated case cannot establish execution of a skipped correction", () => {
   const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
   const draft = (id: string, value: boolean) => ({
     files: {
       "boundary.test.ts": `import test from 'node:test';import assert from 'node:assert/strict';test('unrelated',()=>assert.equal(1,1));test('ten',{skip:true},()=>assert.equal(10===10,${value}));`,
@@ -51,16 +48,14 @@ test("a passing unrelated case cannot establish execution of a skipped correctio
     remaining: "fix",
     paths: ["boundary.test.ts"],
   };
+  prepareVerification(f);
   fakeRounds(f, {
     ...CLEAN_REVIEWS,
     verify: [draft("v", false), draft("v2", true)],
     compare: [compare("c", [problem]), compare("c2", [])],
     implement: [IMPLEMENTED],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  run(f, (plan.next as { args: string[] }).args);
+  implementAt(f);
   const state =
     require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
   const root = state.worktreeOf(f);

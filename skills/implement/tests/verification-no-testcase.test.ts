@@ -3,20 +3,17 @@ import assert from "node:assert/strict";
 import {
   editId,
   fixture,
-  fakeGh,
   fakeRounds,
-  ISSUE_REPLY,
   IMPLEMENTED,
   CLEAN_REVIEWS,
-  assertSucceeded,
-  run,
+  implementAt,
+  prepareVerification,
   roundCalls,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
 test("a skipped corrected test is not evidence of a rerun", () => {
   const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
   const draft = (id: string, text: string) => ({
     files: { "boundary.test.ts": text },
     reply: {
@@ -45,6 +42,7 @@ test("a skipped corrected test is not evidence of a rerun", () => {
     remaining: "fix",
     paths: ["boundary.test.ts"],
   };
+  prepareVerification(f);
   fakeRounds(f, {
     ...CLEAN_REVIEWS,
     verify: [
@@ -57,10 +55,7 @@ test("a skipped corrected test is not evidence of a rerun", () => {
     compare: [compare("c", [problem]), compare("c2", [])],
     implement: [IMPLEMENTED],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  run(f, (plan.next as { args: string[] }).args);
+  implementAt(f);
   const state =
     require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
   const root = state.worktreeOf(f);

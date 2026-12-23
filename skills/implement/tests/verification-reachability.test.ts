@@ -10,14 +10,13 @@ import {
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 import {
-  limitEvidence,
   assessments,
-  setup,
   verified,
   finding,
   draft,
   comparison,
-} from "./_verification.ts";
+} from "./_verification-replies.ts";
+import { limitEvidence, setup } from "./_verification.ts";
 
 useLaunchFixture();
 

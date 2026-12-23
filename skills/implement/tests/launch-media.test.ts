@@ -4,15 +4,13 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { panelContext } from "../scripts/decisions.ts";
+import { fakePublishGh, ghCallsOf, onOrigin } from "./_publish-fixture.ts";
 import {
   ASSET_A,
-  fakePublishGh,
   fakeRounds,
   CLEAN_REVIEWS,
   ranOk,
   actionsOf,
-  ghCallsOf,
-  onOrigin,
   run,
   ASSET_B,
   BRANCH,

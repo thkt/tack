@@ -2,20 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fixture,
-  fakeGh,
   fakeRounds,
-  ISSUE_REPLY,
   IMPLEMENTED,
   CLEAN_REVIEWS,
-  assertSucceeded,
-  run,
+  implementAt,
+  prepareVerification,
   roundCalls,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
 test("coverage-only correction cannot discard the existing independent case", () => {
   const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
   const draft = (id: string, name: string) => ({
     files: {
       "boundary.test.ts": `import test from 'node:test'; import assert from 'node:assert/strict'; test('${name}',()=>assert.equal(${name},${name}));`,
@@ -39,16 +36,14 @@ test("coverage-only correction cannot discard the existing independent case", ()
     remaining: "add ten",
     paths: ["boundary.test.ts"],
   };
+  prepareVerification(f);
   fakeRounds(f, {
     ...CLEAN_REVIEWS,
     implement: [IMPLEMENTED],
     verify: [draft("v", "0"), draft("v2", "10")],
     compare: [compare("c", [coverage]), compare("c2", [])],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  run(f, (plan.next as { args: string[] }).args);
+  implementAt(f);
   const state =
     require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
   const root = state.worktreeOf(f);

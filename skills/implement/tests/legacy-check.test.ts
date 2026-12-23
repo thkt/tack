@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { fakePublishGh, ghCallsOf } from "./_publish-fixture.ts";
 import {
   assertStopped,
   assertSucceeded,
@@ -9,11 +10,9 @@ import {
   CLEAN_REVIEWS,
   commitToBase,
   fakeClaude,
-  fakePublishGh,
   fakeRounds,
   fixture,
   IMPLEMENTED,
-  ghCallsOf,
   git,
   implementAt,
   launchRecord,

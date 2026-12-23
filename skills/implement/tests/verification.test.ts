@@ -25,17 +25,15 @@ import {
   worktreeOf,
 } from "./_launch-fixture.ts";
 import {
-  limitEvidence,
   assessments,
   rechecked,
-  setup,
-  freshVerification,
   verified,
   finding,
   draft,
   comparison,
   summary,
-} from "./_verification.ts";
+} from "./_verification-replies.ts";
+import { limitEvidence, setup, freshVerification } from "./_verification.ts";
 
 useLaunchFixture();
 

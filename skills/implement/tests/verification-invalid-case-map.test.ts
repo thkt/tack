@@ -2,11 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fixture,
-  fakeGh,
   fakeRounds,
-  ISSUE_REPLY,
-  assertSucceeded,
-  run,
+  implementAt,
+  prepareVerification,
   worktreeOf,
   launchRecord,
   useLaunchFixture,
@@ -14,7 +12,6 @@ import {
 useLaunchFixture();
 test("an invalid case map does not erase an independently valid question", () => {
   const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
   const q = {
     kind: "question",
     clause: "V1",
@@ -32,6 +29,7 @@ test("an invalid case map does not erase an independently valid question", () =>
   const reply = (session_id: string, data: unknown) => ({
     reply: { session_id, result: JSON.stringify(data) },
   });
+  prepareVerification(f);
   fakeRounds(f, {
     verify: [
       {
@@ -46,10 +44,7 @@ test("an invalid case map does not erase an independently valid question", () =>
     ],
     compare: [reply("c", { reason: "incomplete", findings: [issue] })],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  run(f, (plan.next as { args: string[] }).args);
+  implementAt(f);
   const record = launchRecord(worktreeOf(f)).verification;
   assert.match(JSON.stringify(record), /save or reject require/);
 });

@@ -2,20 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fixture,
-  fakeGh,
   fakeRounds,
-  ISSUE_REPLY,
   IMPLEMENTED,
   CLEAN_REVIEWS,
-  assertSucceeded,
-  run,
+  implementAt,
+  prepareVerification,
   roundCalls,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
 test("an explicit unresolved comparison conflict cannot certify a patch", () => {
   const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
+  prepareVerification(f);
   fakeRounds(f, {
     ...CLEAN_REVIEWS,
     compare: [
@@ -32,10 +30,7 @@ test("an explicit unresolved comparison conflict cannot certify a patch", () => 
     ],
     implement: [IMPLEMENTED],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  run(f, (plan.next as { args: string[] }).args);
+  implementAt(f);
   const state =
     require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
   const root = state.worktreeOf(f);

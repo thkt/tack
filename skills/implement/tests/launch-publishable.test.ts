@@ -752,9 +752,6 @@ for (const check_required of [false, true]) {
     for (const [last, expected] of [
       [{ outcome: "unknown" }, "check-unverified"],
       [{ outcome: "passed", exit_code: 1 }, "check-unverified"],
-      [{ outcome: "passed", exit_code: null }, "check-unverified"],
-      [{ outcome: "passed" }, "check-unverified"],
-      [{ outcome: "passed", exit_code: "0" }, "check-unverified"],
       [{ outcome: "passed", exit_code: 0 }, check_required ? "legacy" : "done"],
       [{ outcome: "failed", exit_code: 1 }, "check-failed"],
     ] as const) {

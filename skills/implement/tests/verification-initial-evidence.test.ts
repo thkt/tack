@@ -2,11 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fixture,
-  fakeGh,
   fakeRounds,
-  ISSUE_REPLY,
-  assertSucceeded,
-  run,
+  implementAt,
+  prepareVerification,
   worktreeOf,
   launchRecord,
   useLaunchFixture,
@@ -14,7 +12,6 @@ import {
 useLaunchFixture();
 test("a malformed sibling finding does not erase an initial pre-test question", () => {
   const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
   const q = {
     kind: "question",
     clause: "V1",
@@ -22,6 +19,7 @@ test("a malformed sibling finding does not erase an initial pre-test question", 
     reason: "two readings remain",
     remaining: "ask the user",
   };
+  prepareVerification(f);
   fakeRounds(f, {
     verify: [
       {
@@ -36,10 +34,7 @@ test("a malformed sibling finding does not erase an initial pre-test question", 
       },
     ],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  const result = run(f, (plan.next as { args: string[] }).args);
+  const result = implementAt(f);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /save or reject require/);
   assert.match(

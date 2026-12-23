@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fakePublishGh, ghCallsOf, onOrigin } from "./_publish-fixture.ts";
 import {
   assertStopped,
   builtBodyAt,
-  fakePublishGh,
-  ghCallsOf,
   headOf,
-  onOrigin,
   publishedOnce,
   run,
   useLaunchFixture,

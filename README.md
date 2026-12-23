@@ -112,9 +112,10 @@ bun install --frozen-lockfile
 
 版が合わないときは `./bin/rein --doctor` で調べます。コードやテストを変えたらコミット前と作業終了前に `bun run check:feedback` を実行します。assurance のテストを変えた場合や影響範囲が不明な場合は `bun run check` も実行します。
 
+- 全テストは `bun run test` で実行します。CI は `test-timings.json` の所要時間を使って3組に分けます。各組は `bun run test --shard=1/3` の分子を 1〜3 に替えて再現できます。
 - 証明とモデルは `bun run check:proofs`（Lean、elan が必要）と `bun run check:tla`（TLA-ts）で検査します。保証は証明とモデルの範囲に限られ、実際の Git やプロセスの動作は通常のテストで確かめます。
 - コミットを版ごとに比べるには `bin/tack-verify.ts <revision> -- <command>` を使います。外部への書き込みは制限しないので、信頼できる版だけを指定します。
-- コミット前後に検査する hook は任意です。`bun hooks/rein.ts <claude|codex|agy>` が登録内容を出力します。
+- コミット前後に検査する hook は任意です。`bun hooks/rein.ts <claude|codex|agy>` が登録内容を出力します。tack 自身では同じツール呼び出しで検査に成功し、そのまま1件だけコミットした場合に限り、ファイルと Rein の固定版が変わっていなければ成功結果を一度だけ再利用します。手動の `bun run check:feedback` は毎回実行します。
 - [読み取り専用の点検](skills/sweep/SKILL.md)、[外部資料の調査](skills/use-cli-scout/SKILL.md)、[過去の判断の検索](skills/use-cli-recall/SKILL.md)
 
 ## 対応環境と制約

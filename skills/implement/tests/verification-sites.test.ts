@@ -17,13 +17,12 @@ import {
 } from "./_launch-fixture.ts";
 import {
   rechecked,
-  verificationRetryWorktree,
   verified,
   finding,
   draft,
   comparison,
-  numbersPath,
-} from "./_verification.ts";
+} from "./_verification-replies.ts";
+import { verificationRetryWorktree, numbersPath } from "./_verification.ts";
 
 useLaunchFixture();
 

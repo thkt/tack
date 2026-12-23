@@ -9,7 +9,11 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
     steps:
       - name: actions/checkout v4
@@ -28,8 +32,19 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
-      - name: Check
-        run: bun run check
+      - name: Static checks and classification
+        if: matrix.shard == 1
+        run: bun run check:static && bun run check:classification
+
+      - name: Test
+        run: bun run test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  check:
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.tests.result }}" = success
 
   proofs:
     runs-on: ubuntu-latest

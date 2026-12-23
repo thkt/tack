@@ -104,7 +104,11 @@ function diagnostics({ path, cases, output }: Run) {
       item.suite ? item.suite + " > " + item.name : item.name,
     ),
   );
-  const lines = output.split("\n").filter((line) => {
+  const raw = output.split("\n");
+  const group = raw.indexOf("::group::" + path + ":");
+  const end = group < 0 ? -1 : raw.lastIndexOf("::endgroup::");
+  const lines = raw.filter((line, index) => {
+    if (end > group && (index === group || index === end)) return false;
     if (
       !line ||
       line === path + ":" ||

@@ -241,3 +241,27 @@ test("quiet identical passes share one prompt entry and keep independent evidenc
     ),
   );
 });
+
+test("GitHub Actions groups are quiet only for the matching file and preserve diagnostics", () => {
+  const path = "nested/same.test.ts";
+  const summary = (output: string) => {
+    const file = {
+      path,
+      code: 0,
+      cases: [{ name: "same", failed: false, skipped: false }],
+      output,
+    };
+    return mappingRuns([file], [file], [file], []).joined[0].output;
+  };
+  const header = "::group::" + path + ":";
+  const end = "::endgroup::";
+  assert.equal(summary([header, "(pass) same [0.03ms]", end].join("\n")), "");
+  assert.equal(
+    summary([header, "::warning::keep", end].join("\n")),
+    "::warning::keep",
+  );
+  assert.equal(summary(header), header);
+  assert.equal(summary(end), end);
+  const other = "::group::other.test.ts:\n" + end;
+  assert.equal(summary(other), other);
+});

@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
+import { resolve } from "node:path";
 import { PASSED_CHECK } from "../scripts/check.ts";
 import { designCriteria } from "../../_lib/design.ts";
 import {
@@ -60,6 +61,14 @@ const changingPrompts: [string, string][] = [
     }),
   ],
 ];
+
+test("implementation turns locate the Home Repo proof skill from external worktrees", () => {
+  const skill = resolve(import.meta.dirname, "../../prove/SKILL.md");
+  for (const [name, prompt] of changingPrompts)
+    assert.ok(prompt.includes(skill), name);
+  for (const reviewer of [self, independent])
+    assert.ok(!reviewer.prompt.includes(skill));
+});
 
 test("every implementation turn receives only the short design principles relevant to the Issue and change", () => {
   for (const [name, prompt] of changingPrompts) {

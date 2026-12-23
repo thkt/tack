@@ -76,3 +76,9 @@ jobs:
 
       - name: Prove all Lean models and compare with TypeScript
         run: bun run check:proofs
+
+      - name: Check formal verification runners and project discovery
+        run: |
+          python3 -m pip install uv==0.14.0
+          bun test --timeout 120000 bin/verify.test.ts
+          bun run check:formal .

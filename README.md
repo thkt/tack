@@ -128,3 +128,19 @@ bun install --frozen-lockfile
 - 出典確認には `scout`、X の記事には `xr`、過去のセッション検索には `recall` を使います。Antigravity CLI はログイン要求まで確認し、プロジェクト指示の読み込みと全工程は未確認です。
 
 [MIT License](LICENSE)
+
+## 形式検証
+
+`/prove` は対象全体、`/prove src/auth` は指定範囲、`/prove 今回の変更` は差分に検証を追加します。`/implement` は判定や状態遷移などが変わると自動で同じ手順を使います。
+
+Home Repo で Bun 1.5.0、Node 26、elan、uv を用意し、`bun install --frozen-lockfile` と `elan toolchain install leanprover/lean4:v4.36.0` を実行します。Z3 は初回に uvx が取得します。
+
+`bun run check:formal repos/example` で対象の `proofs/` 以下を検証します。引数には複数のパスや worktree も指定できます。引数を省くと Home Repo と `repos/*` 直下の全プロジェクトが対象です。コードを実行するため、信頼できる対象だけで使ってください。CI は Git 管理外の `repos/` を検査しません。
+
+| ファイル | 検査内容 |
+| --- | --- |
+| `*.lean` | Lean の証明。同名の `*.compare.ts` があれば main の標準出力を渡して実装と照合 |
+| `*.smt2` | Z3 で反例を探索。全判定が unsat の場合だけ成功 |
+| `*.tla.ts` | TLA-ts で状態探索。依存するモデルも proofs 内に置く |
+| `*.qnt` | Quint の init・step で inv を検査。固定シードで最大20ステップを1,000回試行 |
+| `*.check.ts` | 対象ルートで Bun を実行。不一致は非ゼロで終了 |

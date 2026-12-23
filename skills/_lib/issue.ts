@@ -53,11 +53,24 @@ export const issueFormat = [
 ].join("\n");
 
 const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
-export const closingFenceOf = (line: string) => {
+const closingFenceOf = (line: string) => {
   const fence = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
   if (!fence) return null;
   return new RegExp("^ {0,3}" + fence[0] + "{" + fence.length + ",}[ \\t]*$");
 };
+
+export function checkedDraft(title: string, body: string) {
+  const draft = issueDraftOf(title, body);
+  if ("reason" in draft) throw new Error(draft.detail);
+  const lines = body.trim().split(/\r\n?|\n/);
+  const close = closingFenceOf(lines[0]);
+  if (
+    close &&
+    lines.findIndex((line, i) => i > 0 && close.test(line)) === lines.length - 1
+  )
+    throw new Error("Remove the outer fence from the Issue body.");
+  return draft;
+}
 
 const ONLY_TABLE_MARKS = /^[|\-:\s]*$/;
 const BULLET = /^(?:[-*]|\d+\.) /;
@@ -180,6 +193,16 @@ export const openDraftOf = (issue: number | string, found: ViewedIssue) =>
         reason: "issue-not-open",
         detail: `Issue #${issue} is ${found.state}, not OPEN.`,
       };
+
+export function handoffOf({ url, title, body, state, comments }: ViewedIssue) {
+  return {
+    ...requirementsOf(String(body)),
+    handoff_id: hash(
+      "sha256",
+      JSON.stringify([url, title, body, state, comments]),
+    ),
+  };
+}
 
 export const investigationMarker = (title: string, body: string) =>
   `<!-- tack:investigation ${hash("sha256", JSON.stringify([title, body]))} -->`;

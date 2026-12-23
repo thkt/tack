@@ -5,7 +5,17 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { runCli, withTempHome } from "../../_lib/tests/_cli-fixture.ts";
+import {
+  checkedDraft,
+  issueDraftOf,
+  requirementsOf,
+} from "../../_lib/issue.ts";
 
+import {
+  publicationResult,
+  publicationCommand,
+  readyHandoff,
+} from "../scripts/publication.ts";
 const script = join(import.meta.dirname, "../scripts/verify-issue.ts");
 
 test("issue readback checks the repository, URL, title and exact draft through gh issue view", () => {
@@ -43,11 +53,25 @@ exit "$GH_STATUS"
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(JSON.parse(result.stdout), { url, state });
     }
+    for (const [change, reason] of [
+      [{ state: "UNKNOWN" }, /Invalid GitHub Issue/],
+      [{ url: url.replace("/12", "/21") }, /different Issue URL/],
+      [{ title: "Other" }, /Title mismatch/],
+    ] as const)
+      assert.throws(
+        () =>
+          publicationResult(
+            "owner/repo",
+            { ...issue, ...change },
+            url,
+            title,
+            body,
+          ),
+        reason,
+      );
     for (const failure of [
       run(issue, "owner/other"),
-      run({ ...issue, state: "UNKNOWN" }),
-      run({ ...issue, url: url.replace("/12", "/21") }),
-      run({ ...issue, title: "Other" }),
+
       run({ ...issue, body: body.trimEnd() }),
       run(issue, "owner/repo", "1"),
     ]) {
@@ -63,84 +87,85 @@ test("draft checks the Issue type and body locally without gh", () => {
     const draft = (title: string) =>
       runCli(script, home, "", ["--draft", title, file]);
     writeFileSync(file, "本文");
-    for (const type of ["Bug", "Feature", "Docs", "Chore"]) {
-      const result = draft(`[${type}] 題`);
-      assert.equal(result.status, 0, result.stderr);
-    }
+    for (const [prefix, type] of Object.entries({
+      Bug: "fix",
+      Feature: "feat",
+      Docs: "docs",
+      Chore: "chore",
+    }))
+      assert.deepEqual(issueDraftOf(`[${prefix}] 題`, "本文"), { type });
     for (const title of ["", "題", "[Idea] 題", "[constructor] 題"])
-      assert.notEqual(draft(title).status, 0);
+      assert.equal("reason" in issueDraftOf(title, "本文"), true);
+    assert.match(draft("[Idea] 題").stderr, /Start the Issue title/);
+    assert.deepEqual(JSON.parse(draft("[Docs] 題").stdout), {
+      type: "docs",
+      missing_sections: ["範囲", "完了条件"],
+      citable_lines: [],
+    });
+    writeFileSync(file, "## 範囲\n- Form");
+    assert.deepEqual(JSON.parse(draft("[Feature] 題").stdout).citable_lines, [
+      "- Form",
+    ]);
     writeFileSync(file, " \n");
     assert.notEqual(draft("[Docs] 題").status, 0);
   });
 });
 
 test("draft shows the requirements implement can cite without blocking a planning-only draft", () => {
-  withTempHome((home) => {
-    const file = join(home, "issue.md");
-    const draft = (body: string) => {
-      writeFileSync(file, body);
-      const result = runCli(script, home, "", [
-        "--draft",
-        "[Feature] Form",
-        file,
-      ]);
-      assert.equal(result.status, 0, result.stderr);
-      return JSON.parse(result.stdout);
-    };
-    const lines = (body: string) => draft(body).citable_lines;
-    for (const inner of ["~~~", "~~~~text", "    ~~~~"]) {
-      const example = [
-        "Example",
-        "~~~~md",
-        inner,
-        "## 範囲",
-        "- Fake",
-        "## 完了条件",
-        "- Fake",
-        "~~~~~",
-      ].join("\n");
-      assert.deepEqual(draft(example).missing_sections, ["範囲", "完了条件"]);
-      assert.deepEqual(lines("## 範囲\n" + example + "\n## Notes\n- No"), [
-        "Example",
-        inner,
-        "## 範囲",
-        "- Fake",
-        "## 完了条件",
-        "- Fake",
-      ]);
-    }
-    assert.deepEqual(
-      draft("## 範囲\r- Form\r## 完了条件\r- Warn").missing_sections,
-      [],
-    );
-    assert.deepEqual(draft("## 範囲\n## 完了条件\n- Warn").missing_sections, [
-      "範囲",
+  const draft = requirementsOf;
+  const lines = (body: string) => draft(body).citable_lines;
+  for (const inner of ["~~~", "~~~~text", "    ~~~~"]) {
+    const example = [
+      "Example",
+      "~~~~md",
+      inner,
+      "## 範囲",
+      "- Fake",
+      "## 完了条件",
+      "- Fake",
+      "~~~~~",
+    ].join("\n");
+    assert.deepEqual(draft(example).missing_sections, ["範囲", "完了条件"]);
+    assert.deepEqual(lines("## 範囲\n" + example + "\n## Notes\n- No"), [
+      "Example",
+      inner,
+      "## 範囲",
+      "- Fake",
+      "## 完了条件",
+      "- Fake",
     ]);
-    assert.deepEqual(
-      draft("~~~\n## 範囲\n- Fake\n~~~\n## 不変条件\n- Hold").missing_sections,
-      ["範囲", "完了条件"],
-    );
-    assert.deepEqual(
-      draft("## 範囲\n- Form\n## 完了条件 (UI)\n- Warn").missing_sections,
-      [],
-    );
-    assert.deepEqual(
-      draft("## 範囲\n- Form\n## 完了条件\n| H |\n|---|").missing_sections,
-      ["完了条件"],
-    );
-    assert.deepEqual(
-      lines("## Acceptance criteria\n- Success\n## 実装範囲\n- UI"),
-      [],
-    );
-    assert.deepEqual(
-      lines("## 範囲\n- Form\n## 完了条件 (UI)\n- Warn\n## Notes\n- No"),
-      ["- Form", "- Warn"],
-    );
-    assert.deepEqual(lines("## 不変条件\n- Read only\n## 状態と遷移\n- Open"), [
-      "- Read only",
-      "- Open",
-    ]);
-  });
+  }
+  assert.deepEqual(
+    draft("## 範囲\r- Form\r## 完了条件\r- Warn").missing_sections,
+    [],
+  );
+  assert.deepEqual(draft("## 範囲\n## 完了条件\n- Warn").missing_sections, [
+    "範囲",
+  ]);
+  assert.deepEqual(
+    draft("~~~\n## 範囲\n- Fake\n~~~\n## 不変条件\n- Hold").missing_sections,
+    ["範囲", "完了条件"],
+  );
+  assert.deepEqual(
+    draft("## 範囲\n- Form\n## 完了条件 (UI)\n- Warn").missing_sections,
+    [],
+  );
+  assert.deepEqual(
+    draft("## 範囲\n- Form\n## 完了条件\n| H |\n|---|").missing_sections,
+    ["完了条件"],
+  );
+  assert.deepEqual(
+    lines("## Acceptance criteria\n- Success\n## 実装範囲\n- UI"),
+    [],
+  );
+  assert.deepEqual(
+    lines("## 範囲\n- Form\n## 完了条件 (UI)\n- Warn\n## Notes\n- No"),
+    ["- Form", "- Warn"],
+  );
+  assert.deepEqual(lines("## 不変条件\n- Read only\n## 状態と遷移\n- Open"), [
+    "- Read only",
+    "- Open",
+  ]);
 });
 
 test("target checks origin, GitHub repository and actor without requiring push access for Issue work", () => {
@@ -151,10 +176,7 @@ test("target checks origin, GitHub repository and actor without requiring push a
       "git",
       'printf "origin git@github.com:owner/repo.git (fetch)\\norigin https://github.com/%s (push)\\n" "$PUSH"',
     );
-    fake(
-      "gh",
-      'case "$1" in repo) printf %s "$REPO";; api) echo alice;; *) exit 1;; esac',
-    );
+    fake("gh", '[ "$1 $2" = "api graphql" ] && printf %s "$REPO"');
     const info = {
       nameWithOwner: "owner/repo",
       viewerPermission: "READ",
@@ -172,7 +194,9 @@ test("target checks origin, GitHub repository and actor without requiring push a
             PATH: home,
             GH_HOST: "github.com",
             PUSH: push,
-            REPO: JSON.stringify(repo),
+            REPO: JSON.stringify({
+              data: { repository: repo, viewer: { login: "alice" } },
+            }),
           },
         },
       );
@@ -286,6 +310,29 @@ const original = {
 const title = "[Feature] Form";
 const body = "合意済み\n\n## 範囲\n- Form\n";
 
+test("publication confirms the write without promising an incomplete handoff", () => {
+  const issue = {
+    ...original,
+    title,
+    body: body + "## 完了条件\n- Saved",
+    state: "OPEN",
+  };
+  for (const change of [{ state: "CLOSED" }, { body }, { comments: null }]) {
+    const data = { ...issue, ...change };
+    assert.deepEqual(
+      publicationResult(
+        repository,
+        data,
+        data.url,
+        title,
+        data.body,
+        data.state,
+      ),
+      { url: data.url, state: data.state },
+    );
+  }
+});
+
 const publicationOptions = { timeout: 20_000 };
 
 function publication(home: string) {
@@ -302,20 +349,20 @@ function publication(home: string) {
   writeFileSync(
     join(home, "gh"),
     `#!${process.execPath}
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+appendFileSync("calls","1");
 const [group, op, ...args] = process.argv.slice(2);
 const value = flag => args[args.indexOf(flag) + 1];
 const issues = JSON.parse(readFileSync("live", "utf8"));
 const result = data => console.log(JSON.stringify(data));
-if (group === "repo") result({ nameWithOwner: "owner/repo", viewerPermission: "WRITE", defaultBranchRef: { name: "main" } });
-else if (group === "api") console.log(process.env.ACTOR || "alice");
+if(group==="api" && op==="graphql" && args.includes("owner=owner") && args.includes("name=repo"))result({data:{viewer:{login:process.env.ACTOR||"alice"},repository:{nameWithOwner:"owner/repo",viewerPermission:"WRITE",defaultBranchRef:{name:"main"}}}});
 else if (op === "list") {
   if (value("--state") !== "all" || value("--search") !== "form input" || value("--repo") !== "owner/repo" || process.env.FAIL_SEARCH) process.exit(1);
   result(issues);
 } else if (op === "view") {
   const issue = issues.find(i => i.url === args[0] || i.url.endsWith("/" + args[0]));
   if (!issue || (process.env.FAIL_READBACK && issue.body !== "Before")) process.exit(1);
-  result(issue);
+  result(value("--json")?.includes("comments")?issue:{...issue,comments:undefined});
 } else if (op === "comment") {
   if (args[0] !== "12" || value("--repo") !== "owner/repo" || value("--body-file") !== "-" || args.includes("--edit-last")) process.exit(2);
   issues[0].comments.push({ body: readFileSync(0, "utf8") });
@@ -340,22 +387,34 @@ else if (op === "list") {
       cwd: home,
       env: { PATH: home, GH_HOST: "github.com", ...env },
     });
-  const snapshot = (name: string, args: string[]) => {
-    const result = run(args);
+  const review = (op: string, key: string, next = title) => {
+    const result = run([op, repository, key, "--save", next, "draft.md"], {
+      TMPDIR: home,
+    });
     assert.equal(result.status, 0, result.stderr);
-    writeFileSync(join(home, name), result.stdout);
-    return JSON.parse(result.stdout);
+    const reviewed = JSON.parse(result.stdout);
+    assert.equal(reviewed.target.actor, "alice");
+    assert.deepEqual(reviewed.draft, {
+      title: next,
+      body: readFileSync(join(home, "draft.md"), "utf8"),
+    });
+    return reviewed;
   };
-  snapshot("target", ["--target", repository]);
-  const search = () =>
-    snapshot("search", ["--search", repository, "form input"]);
-  const view = () => snapshot("view", ["--view", repository, "12"]);
-  const create = (env = {}) =>
-    run(["--create", repository, "target", "search", title, "draft.md"], env);
-  const edit = (next = title, env = {}) =>
-    run(["--edit", repository, "12", "target", "view", next, "draft.md"], env);
+  let createArgs: string[], editArgs: string[];
+  const search = () => {
+    const result = review("--search", "form input");
+    createArgs = result.args;
+    return result.snapshot;
+  };
+  const view = (next = title) => {
+    const result = review("--view", "12", next);
+    editArgs = result.args;
+    return result.snapshot;
+  };
+  const create = (env = {}) => run(createArgs, env);
+  const edit = (env = {}) => run(editArgs, env);
   const handoff = () => run(["--handoff", repository, "12"]);
-  return { search, view, create, edit, handoff, live, save, run };
+  return { search, view, create, edit, handoff, live, save, run, review };
 }
 
 test(
@@ -374,31 +433,37 @@ test(
         ["~~~~", "\r"],
         ["````", "\n"],
       ]) {
-        write(
-          [
-            fence + "markdown",
-            body.trim().replaceAll("\n", newline),
-            fence,
-            "",
-          ].join(newline),
-        );
-        for (const result of [draft(), create(), edit()]) {
-          assert.notEqual(result.status, 0);
-          assert.match(result.stderr, /outer fence/);
-        }
-        assert.deepEqual(live(), [original]);
-        write(
+        const wrapped = [
+          fence + "markdown",
+          body.trim().replaceAll("\n", newline),
+          fence,
+          "",
+        ].join(newline);
+        assert.throws(() => checkedDraft(title, wrapped), /outer fence/);
+        const example =
           fence +
-            "ts\nexample\n" +
-            fence +
-            "\n" +
-            body +
-            fence +
-            "\noutput\n" +
-            fence,
-        );
-        assert.equal(draft().status, 0);
+          "ts\nexample\n" +
+          fence +
+          "\n" +
+          body +
+          fence +
+          "\noutput\n" +
+          fence;
+        assert.deepEqual(checkedDraft(title, example), { type: "feat" });
       }
+      write("~~~md\n" + body + "~~~");
+      for (const result of [
+        draft(),
+        create(),
+        edit(),
+        run(["--view", repository, "12", "--save", title, "draft.md"], {
+          TMPDIR: home,
+        }),
+      ]) {
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /outer fence/);
+      }
+      assert.deepEqual(live(), [original]);
     });
   },
 );
@@ -408,15 +473,24 @@ test(
   publicationOptions,
   () => {
     withTempHome((home) => {
-      const { search, create, live } = publication(home);
+      const { search, create, live, run } = publication(home);
+      const complete = body + "## 完了条件\n- Saved";
+      writeFileSync(join(home, "draft.md"), complete);
       assert.deepEqual(search().issues, [original]);
       const created = create();
       assert.equal(created.status, 0, created.stderr);
       const url = "https://github.com/owner/repo/issues/13";
-      assert.deepEqual(JSON.parse(created.stdout), { url, state: "OPEN" });
+      const { handoff, ...result } = JSON.parse(created.stdout);
+      assert.deepEqual(result, { url, state: "OPEN" });
+      assert.equal(readFileSync(join(home, "calls"), "utf8").length, 6);
+      assert.deepEqual(handoff.citable_lines, ["- Form", "- Saved"]);
+      assert.deepEqual(
+        handoff,
+        JSON.parse(run(["--handoff", repository, "13"]).stdout),
+      );
       assert.deepEqual(live(), [
         original,
-        { url, state: "OPEN", title, body, comments: [] },
+        { url, state: "OPEN", title, body: complete, comments: [] },
       ]);
     });
   },
@@ -430,13 +504,15 @@ test(
       const { search, create, live, save } = publication(home);
       search();
       assert.notEqual(create({ FAIL_SEARCH: "1" }).status, 0);
-      assert.notEqual(create({ ACTOR: "bob" }).status, 0);
+      assert.match(
+        create({ ACTOR: "bob" }).stderr,
+        /Publication target changed/,
+      );
       assert.deepEqual(live(), [original]);
       save("live", []);
       assert.notEqual(create().status, 0);
-      search();
       writeFileSync(join(home, "draft.md"), " ");
-      assert.notEqual(create().status, 0);
+      assert.match(create().stderr, /body is empty/);
       assert.deepEqual(live(), []);
     });
   },
@@ -457,11 +533,14 @@ test(
       ]) {
         const latest = { ...original, ...change };
         save("live", [latest]);
-        assert.notEqual(edit().status, 0);
+        assert.match(edit().stderr, /Issue or search results changed/);
         assert.deepEqual(live(), [latest]);
       }
       save("live", [original]);
-      assert.notEqual(edit("[Bug] Other").status, 0);
+      assert.throws(
+        () => publicationCommand("[Bug] Other", original, "12"),
+        /Only add a missing prefix/,
+      );
       assert.deepEqual(live(), [original]);
       const updated = edit();
       assert.equal(updated.status, 0, updated.stderr);
@@ -470,10 +549,11 @@ test(
         state: "CLOSED",
       });
       assert.deepEqual(live(), [{ ...original, title, body }]);
-      view();
-      assert.notEqual(edit("[Docs] " + title).status, 0);
+      view("[Docs] " + title);
+      assert.match(edit().stderr, /Only add a missing prefix/);
       assert.equal(live()[0].title, title);
       writeFileSync(join(home, "draft.md"), "Second");
+      view();
       assert.equal(edit().status, 0);
       assert.equal(live()[0].body, "Second");
     });
@@ -489,7 +569,7 @@ test(
       search();
       view();
       const env = { FLIP_STATE: "1" };
-      for (const result of [create(env), edit(title, env)]) {
+      for (const result of [create(env), edit(env)]) {
         assert.notEqual(result.status, 0);
         assert.equal(result.stdout, "");
         assert.match(result.stderr, /Publication unverified.*State mismatch/);
@@ -539,24 +619,32 @@ test(
       save("live", [issue]);
       const result = handoff();
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(JSON.parse(result.stdout), {
+      const { handoff_id, ...data } = JSON.parse(result.stdout);
+      assert.match(handoff_id, /^[a-f0-9]{64}$/);
+      assert.deepEqual(data, {
+        missing_sections: [],
         issue,
         type: "feat",
         citable_lines: ["- Form", "- Saved"],
       });
-      for (const change of [
-        { state: "CLOSED" },
-        { body },
-        { body: "## 完了条件\n- Saved" },
-        { title: "Untyped" },
-      ]) {
-        const latest = { ...issue, ...change };
-        save("live", [latest]);
-        const blocked = handoff();
-        assert.notEqual(blocked.status, 0);
-        assert.equal(blocked.stdout, "");
-        assert.deepEqual(live(), [latest]);
+      save("live", [{ ...issue, comments: [] }]);
+      assert.notEqual(JSON.parse(handoff().stdout).handoff_id, handoff_id);
+      for (const [change, reason] of [
+        [{ state: "CLOSED" }, /not OPEN/],
+        [{ body }, /完了条件/],
+        [{ body: "## 完了条件\n- Saved" }, /範囲/],
+        [{ title: "Untyped" }, /Start the Issue title/],
+      ] as const) {
+        const blocked = readyHandoff({ ...issue, ...change });
+        assert.ok("detail" in blocked);
+        assert.match(blocked.detail ?? "", reason);
       }
+      save("live", [{ ...issue, body }]);
+      const blocked = handoff();
+      assert.notEqual(blocked.status, 0);
+      assert.match(blocked.stderr, /Missing requirements in 完了条件/);
+      assert.equal(blocked.stdout, "");
+      assert.deepEqual(live(), [{ ...issue, body }]);
     });
   },
 );
@@ -572,8 +660,8 @@ test("help gives the file arguments for review and publication without accessing
       "--handoff OWNER/REPO NUMBER",
       "--check REF",
       "--draft TITLE BODY_FILE",
-      "--create OWNER/REPO TARGET SEARCH TITLE BODY_FILE",
-      "--edit OWNER/REPO NUMBER TARGET VIEW TITLE BODY_FILE",
+      "--create OWNER/REPO REVIEW ID TITLE BODY_FILE",
+      "--edit OWNER/REPO NUMBER REVIEW ID TITLE BODY_FILE",
     ])
       assert.ok(result.stdout.includes(usage), usage);
   });
@@ -588,23 +676,53 @@ test(
       ["--search", "form input"],
     ]) {
       withTempHome((home) => {
-        const { run, live, save } = publication(home);
-        const result = run([op, repository, key, "--save"], { TMPDIR: home });
-        assert.equal(result.status, 0, result.stderr);
-        const { target, snapshot, args } = JSON.parse(result.stdout);
-        assert.equal(target.actor, "alice");
-        assert.deepEqual(
-          op === "--view" ? snapshot : snapshot.issues[0],
-          original,
-        );
+        const { run, live, save, review } = publication(home);
+        const {
+          args,
+          snapshot,
+          target,
+          operation,
+          citable_lines,
+          missing_sections,
+        } = review(op, key);
+        assert.deepEqual(citable_lines, ["- Form"]);
+        assert.deepEqual(missing_sections, ["完了条件"]);
         assert.deepEqual(live(), [original]);
-        save("live", [{ ...original, body: "Changed" }]);
-        const write = () => run([...args, title, "draft.md"]);
-        assert.notEqual(write().status, 0);
-        assert.equal(live()[0].body, "Changed");
-        save("live", [original]);
-        assert.equal(write().status, 0);
-        assert.equal(live().at(-1).body, body);
+        const write = () => run(args);
+        if (op === "--view") {
+          assert.match(
+            run([
+              "--investigate",
+              repository,
+              key,
+              args.at(-4),
+              args.at(-3),
+              "draft.md",
+            ]).stderr,
+            /Repeat --save/,
+          );
+        }
+        assert.match(
+          run([...args.slice(0, -2), "[Docs] Form", "draft.md"]).stderr,
+          /Draft changed/,
+        );
+        writeFileSync(join(home, "draft.md"), body + "extra");
+        assert.match(write().stderr, /Draft changed/);
+        writeFileSync(join(home, "draft.md"), body);
+        const latest = { ...original, body: "Changed" };
+        save("live", [latest]);
+        assert.match(write().stderr, /Issue or search results changed/);
+        writeFileSync(
+          args.at(-4),
+          JSON.stringify({
+            target,
+            operation,
+            snapshot:
+              op === "--view" ? latest : { ...snapshot, issues: [latest] },
+          }),
+        );
+        assert.match(write().stderr, /snapshot does not match/);
+        assert.deepEqual(live(), [latest]);
       });
     }
   },
@@ -615,7 +733,7 @@ test(
   publicationOptions,
   () => {
     withTempHome((home) => {
-      const { view, run, live, save } = publication(home);
+      const { run, live, save } = publication(home);
       const other = { author: { login: "bob" }, body: "preserve this" };
       const issue = {
         ...original,
@@ -625,11 +743,10 @@ test(
         comments: [other],
       };
       save("live", [issue]);
-      view();
-      const publish = () =>
-        run(["--investigate", repository, "12", "target", "view", "details"], {
-          FAIL_WRITE: "1",
-        });
+      const { args } = JSON.parse(
+        run(["--view", repository, "12", "--save"], { TMPDIR: home }).stdout,
+      );
+      const publish = () => run([...args, "details"], { FAIL_WRITE: "1" });
       writeFileSync(join(home, "details"), "wrong cause\n");
       assert.equal(publish().status, 0);
       assert.equal(publish().status, 0);

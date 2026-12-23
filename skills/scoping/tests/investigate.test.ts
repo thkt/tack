@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -52,7 +52,12 @@ test("trace finds the introduction, files added together, linked PRs and literal
     f,
     { ...ISSUE_REPLY, closingIssuesReferences: [{ number: 21 }] },
     REPO_REPLY,
-    { pulls: JSON.stringify(pulls) },
+    {
+      pulls: JSON.stringify([
+        pulls,
+        [...pulls, { number: 24 }, { number: "invalid" }],
+      ]),
+    },
   );
   for (const name of ["old file.ts", "peer.ts"])
     writeFileSync(join(f.repo, name), "content");
@@ -62,21 +67,42 @@ test("trace finds the introduction, files added together, linked PRs and literal
   git(f.repo, "mv", "old file.ts", "new file.ts");
   git(f.repo, "commit", "-qm", "rename");
   writeFileSync(join(f.repo, "README.md"), "a.b\naxb\n");
-  const trace = (term: string) =>
+  const trace = (term: string, ...more: string[]) =>
     JSON.parse(
-      execFileSync(process.execPath, [cli, "--trace", "new file.ts", term], {
-        cwd: f.repo,
-        env: launchEnv(f),
-        encoding: "utf8",
-      }),
+      execFileSync(
+        process.execPath,
+        [cli, "--trace", "new file.ts", term, ...more],
+        {
+          cwd: f.repo,
+          env: launchEnv(f),
+          encoding: "utf8",
+        },
+      ),
     );
-  const found = trace("a.b");
+  const gh = join(f.bin, "gh");
+  writeFileSync(
+    gh,
+    '#!/bin/sh\necho "$1" >> "$LOGS/requests"\n' + readFileSync(gh, "utf8"),
+  );
+  const [found, absent] = trace("a.b", "peer.ts", "absent");
+  assert.deepEqual(
+    readFileSync(join(f.logs, "requests"), "utf8").trim().split("\n").sort(),
+    ["api", "pr", "pr"],
+  );
+  assert.deepEqual(absent.pulls, found.pulls);
+  assert.equal(absent.commit, commit);
   assert.equal(found.commit, commit);
   assert.deepEqual(found.added, ["old file.ts", "peer.ts"]);
   assert.deepEqual(found.references, ["README.md:1:a.b"]);
   assert.equal(found.pulls[0].body, "Closes #21");
   assert.deepEqual(found.pulls[0].issues, [{ number: 21 }]);
-  const absent = trace("absent");
+  assert.deepEqual(
+    found.pulls.map((pr: { number: unknown }) => pr.number),
+    [23, 24, "invalid"],
+  );
+  assert.deepEqual(found.pulls[1].issues, [{ number: 21 }]);
+  assert.match(found.pulls[2].gap, /Invalid pull request/);
+
   assert.deepEqual(absent.references, []);
   assert.equal(absent.gap, undefined);
   git(f.repo, "rm", "-q", "new file.ts");

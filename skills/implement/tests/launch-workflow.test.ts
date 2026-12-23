@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +26,7 @@ import {
   fixture,
   refusing,
   launchRecord,
+  launchEnv,
   outputOf,
   run,
   useLaunchFixture,
@@ -76,6 +78,33 @@ test("start refuses a PR or an Issue from another repository with the same numbe
       "issue-unreadable",
     );
   }
+});
+
+test("start matches a scoped Issue until a comment changes", () => {
+  const f = fresh();
+  const issue = {
+    ...ISSUE_REPLY,
+    body: ISSUE_REPLY.body + "\n## 完了条件\n- Saved",
+    comments: [{ body: "hypothesis" }],
+  };
+  fakeGh(f, issue);
+  const handoff = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        join(import.meta.dirname, "../../scoping/scripts/verify-issue.ts"),
+        "--handoff",
+        "owner/repo",
+        "42",
+      ],
+      { cwd: f.repo, env: launchEnv(f), encoding: "utf8" },
+    ),
+  );
+  const plan = start(f);
+  assert.equal(plan.handoff_id, handoff.handoff_id);
+  assert.deepEqual(plan.citable_lines, handoff.citable_lines);
+  fakeGh(f, { ...issue, comments: [{ body: "changed" }] });
+  assert.notEqual(start(f).handoff_id, handoff.handoff_id);
 });
 
 test("start shows comments before preparation and refuses another repository or changed agreement", () => {

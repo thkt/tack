@@ -13,6 +13,7 @@ import {
   IMPLEMENTED,
   ISSUE_REPLY,
   launchRecord,
+  rewriteLaunch,
   useLaunchFixture,
   worktreeOf,
 } from "./_launch-fixture.ts";
@@ -360,3 +361,97 @@ test("comparison baseline timeout records the check separately from the correcti
   assert.equal(run.verification.reason, "test-timeout");
   assert.ok(run.verification.check_ms >= 900);
 });
+
+for (const outcome of [
+  "resolved",
+  "unresolved",
+  "base failure",
+  "no assessment",
+]) {
+  test(
+    "environment recovery requires an independent disposition and preserves the earlier report: " +
+      outcome,
+    () => {
+      const issue = finding("technical", "runner unavailable", [
+        "implementation.test.ts",
+      ]);
+      const { f, start, resume, worktree, roles } = setup(
+        {
+          verify: [
+            {
+              files: { "proof.test.ts": passing },
+              reply: draft("v", "proof", [issue]),
+            },
+            { reply: draft("v2", "unchanged", [issue]) },
+          ],
+          compare: [
+            {
+              reply: { session_id: "blocked", result: '{"preflight":"cache"}' },
+            },
+            rechecked("c", 1, issue),
+            rechecked("c2", 1, issue),
+            outcome === "unresolved"
+              ? rechecked("c3", 1, issue)
+              : outcome === "no assessment"
+                ? comparison("c3")
+                : rechecked("c3"),
+          ],
+        },
+        true,
+        ISSUE_REPLY.body,
+        outcome === "base failure"
+          ? {
+              "implementation.test.ts": passing.replace(
+                "{}",
+                '{throw Error("still broken")}',
+              ),
+            }
+          : undefined,
+      );
+      rewriteLaunch(f, (stored) => ({ ...stored, check_required: true }));
+      assertStopped(start(), "check-environment", "resume");
+      assertStopped(resume(), "verification-technical", "resume");
+      if (outcome === "base failure" || outcome === "no assessment") {
+        const stop = assertStopped(
+          resume(),
+          "verification-technical",
+          "report",
+        );
+        assert.match(
+          String(stop.detail),
+          outcome === "base failure"
+            ? /still broken/
+            : /Account for every concern/,
+        );
+        assert.equal(
+          roles().filter((role) => role === "compare").length,
+          outcome === "base failure" ? 3 : 4,
+        );
+        return;
+      }
+      if (outcome === "resolved") assertSucceeded(resume());
+      else {
+        assertStopped(resume(), "verification-technical", "report");
+        assertStopped(resume(), "verification-technical", "report");
+      }
+      const history = (
+        launchRecord(worktree).verification as {
+          history: {
+            recheck: { findings: unknown[] };
+            environmentReview: { session_id: string };
+            measurements: { path: string; code: number }[];
+          };
+        }
+      ).history;
+      assert.deepEqual(
+        history.recheck.findings,
+        JSON.parse(JSON.stringify([issue])),
+      );
+      assert.equal(history.environmentReview.session_id, "c3");
+      assert.equal(history.measurements[0].path, "implementation.test.ts");
+      assert.equal(history.measurements[0].code, 0);
+      assert.equal(roles().filter((role) => role === "verify").length, 2);
+      assert.equal(roles().filter((role) => role === "compare").length, 4);
+    },
+  );
+}

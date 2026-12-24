@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ChildOutcome, type ChildRun, runOnce } from "./claude-child.ts";
 import { nonEmpty, objectOf, parseObject } from "./launch-state.ts";
@@ -11,7 +11,7 @@ export const NO_ROLLOUT = "no rollout found for thread id";
 
 const setting = (key: string, value: string): string[] => [
   "-c",
-  `${key}="${value}"`,
+  `${key}=${JSON.stringify(value)}`,
 ];
 
 const commonOf = ({ model, effort }: ChildRun): string[] => [
@@ -22,12 +22,21 @@ const commonOf = ({ model, effort }: ChildRun): string[] => [
   "-",
 ];
 
-export const codexArgv = (
-  run: ChildRun,
-  schemaFile: string | null,
-): string[] => {
+export const codexArgv = (run: ChildRun, dir: string): string[] => {
   const sandbox = run.schema === undefined || run.writeReport ? WRITES : READS;
-  const output = schemaFile === null ? [] : ["--output-schema", schemaFile];
+  const output =
+    run.schema === undefined
+      ? []
+      : ["--output-schema", join(dir, "schema.json")];
+  const common = [
+    ...(sandbox === WRITES
+      ? setting(
+          "shell_environment_policy.set.BUN_INSTALL_CACHE_DIR",
+          join(dir, "bun-cache"),
+        )
+      : []),
+    ...commonOf(run),
+  ];
   if (run.resume) {
     const subcommand = run.fork ? "fork" : "resume";
     return [
@@ -37,19 +46,10 @@ export const codexArgv = (
       "--json",
       ...output,
       ...setting("sandbox_mode", sandbox),
-      ...commonOf(run),
+      ...common,
     ];
   }
-  return [
-    "exec",
-    "--json",
-    "-s",
-    sandbox,
-    "-C",
-    run.cwd,
-    ...output,
-    ...commonOf(run),
-  ];
+  return ["exec", "--json", "-s", sandbox, "-C", run.cwd, ...output, ...common];
 };
 
 export const eventsOf = (text: string): Record<string, unknown>[] =>
@@ -135,17 +135,17 @@ export const codexReplyOf = (
 };
 
 export const runCodexOnce = async (run: ChildRun): Promise<ChildOutcome> => {
-  const dir =
-    run.schema === undefined ? null : createTempDir("launch-codex-schema-");
-  const schemaFile = dir === null ? null : join(dir, "schema.json");
+  const dir = createTempDir("launch-codex-schema-");
   try {
-    if (schemaFile !== null)
-      writeFileSync(schemaFile, JSON.stringify(run.schema));
-    return await runOnce("codex", codexArgv(run, schemaFile), run, {
+    if (run.schema !== undefined)
+      writeFileSync(join(dir, "schema.json"), JSON.stringify(run.schema));
+    if (run.schema === undefined || run.writeReport)
+      mkdirSync(join(dir, "bun-cache"));
+    return await runOnce("codex", codexArgv(run, dir), run, {
       idOf: threadIdOf,
       noun: "thread id",
     });
   } finally {
-    if (dir !== null) removeTempDir(dir);
+    removeTempDir(dir);
   }
 };

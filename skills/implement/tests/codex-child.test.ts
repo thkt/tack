@@ -32,10 +32,19 @@ const COMMON = [
 const schemaFileOf = (argv: string[]): string =>
   argv[argv.indexOf("--output-schema") + 1];
 
+function cacheArgs(argv: string[]) {
+  const key = "shell_environment_policy.set.BUN_INSTALL_CACHE_DIR=";
+  const entry = argv.find((arg) => arg.startsWith(key));
+  assert.ok(entry);
+  const path = JSON.parse(entry.slice(key.length));
+  assert.ok(!existsSync(path));
+  return ["-c", entry];
+}
+
 function callOf(extra: ChildOverrides) {
   const given = codexArgv(
     childRun({ ...extra, model: "gpt-5.5", effort: "high" }),
-    extra.schema ? "schema.json" : null,
+    "temp",
   );
   const at = given.indexOf("-m");
   assert.deepEqual(given.slice(at, at + 4), [
@@ -57,6 +66,7 @@ function callOf(extra: ChildOverrides) {
 test("report schemas preserve implementation access on initial and resumed turns", async () => {
   for (const resume of [undefined, "worker"]) {
     const call = await invoke({ schema: SCHEMA, writeReport: true, resume });
+    cacheArgs(call.argv);
     assert.deepEqual(call.schema, SCHEMA);
     assert.ok(
       call.argv.includes(
@@ -76,6 +86,7 @@ test("a new implementing session runs codex exec --json -s workspace-write -C <c
     "workspace-write",
     "-C",
     call.dir,
+    ...cacheArgs(call.argv),
     ...COMMON,
     "-",
   ]);
@@ -92,6 +103,7 @@ test("a resumed implementing session runs codex exec resume <id> --json with san
     "--json",
     "-c",
     'sandbox_mode="workspace-write"',
+    ...cacheArgs(call.argv),
     ...COMMON,
     "-",
   ]);

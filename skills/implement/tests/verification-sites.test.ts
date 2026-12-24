@@ -97,6 +97,25 @@ const roles=()=>["verify","compare","verify","compare"];
             }
             const reply = report(sites[1].id);
             assert.equal(run("compare", reply.result).status, 0);
+            if (mode === "correct" && count === 3) {
+              const changed = original + "void 342343;\n";
+              writeFileSync(join(dir, path), changed);
+              const rejected = run("compare", reply.result);
+              assert.equal(rejected.status, 1);
+              assert.match(rejected.stdout, /edited tests/);
+              const hash = spawnSync("git", ["hash-object", path], {
+                cwd: dir,
+                encoding: "utf8",
+              });
+              assert.equal(hash.status, 0);
+              assert.equal(
+                spawnSync("git", ["cat-file", "-e", hash.stdout.trim()], {
+                  cwd: dir,
+                }).status,
+                1,
+              );
+              writeFileSync(join(dir, path), original);
+            }
             return mode === "stale"
               ? report(editId(path, original + "\n", line))
               : mode === "wrong case"

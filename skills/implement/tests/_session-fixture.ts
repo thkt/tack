@@ -121,6 +121,8 @@ export const callsFor =
       command,
       `
 const argv = process.argv.slice(2);
+const cache = argv.find(arg => arg.startsWith("shell_environment_policy.set.BUN_INSTALL_CACHE_DIR="));
+if (cache) fs.writeFileSync(JSON.parse(cache.slice(cache.indexOf("=") + 1)) + "/probe", "");
 const at = argv.indexOf("--output-schema");
 const schema = at < 0 ? null : JSON.parse(fs.readFileSync(argv[at + 1], "utf8"));
 fs.writeFileSync("call.json", JSON.stringify({ argv, stdin: fs.readFileSync(0, "utf8"), cwd: process.cwd(), schema }));

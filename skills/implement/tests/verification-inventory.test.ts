@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -162,7 +162,7 @@ for (const mode of [
     const remove = ["delete", "rename", "alias", "lost suite"].includes(mode);
     const suite =
       mode === "lost suite"
-        ? 'describe("other",()=>{if(!process.env.HIDE) test("unsupported",()=>expect(2).toBe(2));});\n'
+        ? 'import {existsSync} from "node:fs"; describe("other",()=>{if(!existsSync(".git/implementation.patch")) test("unsupported",()=>expect(2).toBe(2));});\n'
         : "";
     const before = keep + suite + (remove ? old : "");
     const rename =
@@ -196,7 +196,7 @@ for (const mode of [
     const noop = mode === "noop" || mode === "failing noop";
     const conflict = noop || ["drop", "swap", "merge"].includes(mode);
     const branch = 'test("branch",()=>expect(3).toBe(3));';
-    const { start, resume, roles, f } = setup(
+    const { start, resume, roles } = setup(
       {
         verify: [
           { files: { [path]: before }, reply: verified },
@@ -261,16 +261,6 @@ for (const mode of [
       "Add a named export limit to value.ts with numeric value 10.",
     );
     assertStopped(start(), "verification-technical");
-    if (suite) {
-      const bun = join(f.bin, "bun");
-      writeFileSync(
-        bun,
-        readFileSync(bun, "utf8").replace(
-          "exec ",
-          "if [ -f .git/implementation.patch ]; then export HIDE=1; fi\nexec ",
-        ),
-      );
-    }
     const result = resume();
     if (mode === "alias") {
       assert.match(

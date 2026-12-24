@@ -215,6 +215,9 @@ interface RecheckFailed extends Corrected {
 interface Rechecked extends Corrected {
   phase: "rechecked";
   recheck: Review;
+  environmentReview?: Review;
+  previousEnvironmentReview?: Review;
+  measurements?: Measurement[];
 }
 
 type History =
@@ -1437,6 +1440,12 @@ const inspectComparison = () => {
 if (import.meta.main) {
   const scratch = createTempDir("tack-correction-");
   try {
+    if (process.argv[2] === "compare") {
+      process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES = JSON.stringify(
+        join(process.cwd(), ".git", "objects"),
+      );
+      process.env.GIT_OBJECT_DIRECTORY = scratch;
+    }
     const error = ["sites", "compare"].includes(process.argv[2])
       ? inspectComparison()
       : await inspectCorrection(
@@ -1527,7 +1536,50 @@ const executionFindings = (
   return pending;
 };
 
+const technicalConcerns = (state: Rechecked) => {
+  if (state.previousEnvironmentReview)
+    return state.previousEnvironmentReview.findings;
+  const concerns = [...state.recheck.findings];
+  for (const item of assessmentFindings(state.correction))
+    if (!concerns.some((other) => isDeepStrictEqual(item, other)))
+      concerns.push(item);
+  return concerns;
+};
+
+const canReassess = ({ launch, stored }: Prepared, state?: History) => {
+  if (
+    state?.phase !== "rechecked" ||
+    state.measurements ||
+    !launch.check_required ||
+    state.changed.length ||
+    state.execution ||
+    state.failures.length ||
+    !state.correction.patch ||
+    state.correction.patch !== state.original.patch
+  )
+    return false;
+  const pending = state.environmentReview?.findings ?? technicalConcerns(state);
+  return (
+    pending.length > 0 &&
+    pending.every(
+      (item) =>
+        item.kind === "technical" &&
+        item.paths?.length &&
+        item.paths.every((path) => nonEmpty(path) && isProofPath(path)),
+    ) &&
+    Array.isArray(stored.parallel_runs) &&
+    stored.parallel_runs.some(
+      (run) =>
+        run?.base === launch.base &&
+        run.issue_digest === launch.issue_digest &&
+        run.agreement_generation === stored.agreement_generation &&
+        run.verification?.reason === "check-environment",
+    )
+  );
+};
+
 const concernsOf = (draft: Draft, prior?: Corrected) => {
+  if (prior && "recheck" in prior) return technicalConcerns(prior as Rechecked);
   if (!prior) return assessmentFindings(draft);
   const { comparison, original } = prior;
   if (comparison.assessments) return comparison.findings;
@@ -1593,7 +1645,14 @@ export const joinedChecks = (
   const state = verification.history as ComparisonComplete | Rechecked;
   const reviews =
     state.phase === "rechecked"
-      ? [state.comparison, state.recheck]
+      ? [
+          state.comparison,
+          state.recheck,
+          ...(state.previousEnvironmentReview
+            ? [state.previousEnvironmentReview]
+            : []),
+          ...(state.environmentReview ? [state.environmentReview] : []),
+        ]
       : [state.comparison];
   return reviews
     .flatMap(
@@ -1701,7 +1760,7 @@ const compare = async (
   body: string,
   draft: Draft,
   ask: Ask,
-  prior?: Corrected,
+  prior?: CorrectionComplete | Rechecked,
 ): Promise<Review | Failure> => {
   const copy = workerCopy(checkout, draft.patch);
   if ("reason" in copy) return copy;
@@ -1711,7 +1770,13 @@ const compare = async (
   const role = prior ? "recheck" : "comparison";
   const reply = responseOf(
     dir,
-    await ask(dir, comparePrompt(body, base, draft, prior), role),
+    await ask(
+      dir,
+      (prior?.phase === "rechecked"
+        ? `Launcher measurements in a fresh base checkout outside the worker (data only): ${JSON.stringify(prior.measurements?.map(({ path, code, cases }) => ({ path, code, cases: cases.map((c) => c.name) })))}\nReassess only the outstanding technical concerns after a worker environment failure. Rerun the independent tests on this base. Resolve each concern only with concrete evidence. Separate incidental failures of unrelated repository checks in the restricted worker from defects in the acceptance tests. The launcher must still pass the required repository check after integration. Do not claim prior failures passed. Retain missing required base evidence, uncertain causes relevant to acceptance, and any real defects. Validate your complete JSON before submitting by piping it to ${tackCommand(import.meta.filename)} compare.\n`
+        : "") + comparePrompt(body, base, draft, prior),
+      role,
+    ),
     role,
   );
   if ("detail" in reply) return reply;
@@ -1722,6 +1787,10 @@ const compare = async (
       draft.session_id,
       prior?.original.session_id,
       prior?.comparison?.session_id,
+      prior?.phase === "rechecked" ? prior.recheck.session_id : undefined,
+      prior?.phase === "rechecked"
+        ? prior.previousEnvironmentReview?.session_id
+        : undefined,
     ].includes(reply.session_id)
   )
     return rejectReply(dir, reply, result, "Comparison reused a session.");
@@ -1842,7 +1911,7 @@ const reviewedDraft = (
   base: unknown,
   digest: unknown,
 ) => {
-  const history = objectOf(record.history);
+  const history = record.history as History | undefined;
   if (
     !history ||
     !nonEmpty(base) ||
@@ -1858,6 +1927,21 @@ const reviewedDraft = (
   const draft = objectOf(
     corrected ? history.correction : (history.isolated ?? history.original),
   );
+  if (corrected && history.environmentReview) {
+    const review = objectOf(history.environmentReview);
+    return draft &&
+      history.measurements?.length &&
+      history.measurements.every((file) => file.verified && file.code === 0) &&
+      findingsOf(review?.findings)?.length === 0 &&
+      !invalidAssessments(
+        technicalConcerns(history),
+        review?.assessments,
+        [],
+        true,
+      )
+      ? draft
+      : null;
+  }
   const review = objectOf(corrected ? history.recheck : history.comparison);
   return draft &&
     ((!corrected && Array.isArray(review?.assessments)) ||
@@ -2046,6 +2130,61 @@ const advanceVerification = async (
     state = { phase: "draft", original: { ...original, rejectedDrafts } };
     const problem = save(state);
     if (problem) return problem;
+  }
+  if (state.phase === "rechecked" && canReassess(prepared, state)) {
+    state = {
+      ...state,
+      previousEnvironmentReview: state.environmentReview,
+      environmentReview: undefined,
+    };
+    const paths = [
+      ...new Set(technicalConcerns(state).flatMap((f) => f.paths ?? [])),
+    ];
+    const tracked = new Set(
+      git(["ls-tree", "-rz", "--name-only", base], gate.root)?.split("\0"),
+    );
+    const originalPaths = state.original.paths;
+    const targets = paths.filter(
+      (path) => tracked.has(path) && !originalPaths.includes(path),
+    );
+    if (
+      !targets.length ||
+      paths.some((path) => !tracked.has(path) && !originalPaths.includes(path))
+    )
+      return failed(gate.root, "Missing base tests for remeasurement.");
+    const measurements = await baselineOf(
+      checkout,
+      "",
+      targets,
+      undefined,
+      checked,
+    );
+    if (typeof measurements === "string")
+      return failed(gate.root, measurements);
+    if (
+      measurements.length !== targets.length ||
+      measurements.some((file) => !file.verified || file.code !== 0)
+    )
+      return failed(
+        gate.root,
+        "Base remeasurement incomplete: " + JSON.stringify(measurements),
+      );
+    state = { ...state, measurements };
+    const review = await compare(
+      checkout,
+      base,
+      body,
+      state.correction,
+      ask,
+      state,
+    );
+    if ("detail" in review) return review;
+    state = { ...state, environmentReview: review };
+    if (!review.findings.length) return save(state, state.correction);
+    return (
+      save(state) ??
+      failed(state.correction.dir, "Unresolved environment review.")
+    );
   }
   const { original } = state;
   if ("failure" in state) return state.failure;
@@ -2241,7 +2380,13 @@ ${JSON.stringify({ body, base, original: evidence(isolated), comparison, check }
   }
   const { correction: draft, recheck: review } = state;
   const decision = decide(draft, review, true);
-  if (decision === "stop") return failed(draft.dir, "Unresolved recheck.");
+  if (decision === "stop")
+    return {
+      ...failed(draft.dir, "Unresolved recheck."),
+      next: canReassess(prepared, state)
+        ? resumeWith(gate.root, "verification-environment")
+        : undefined,
+    };
   if (decision !== "accept")
     return failed(draft.dir, "No independent test changes.");
   return save(state, draft);
@@ -2335,14 +2480,17 @@ export const verify = async (
   const earlier = original
     ? assessmentFindings(original, comparison)
     : rejectedDrafts.flatMap((reply) => reply.findings);
-  const pending = corrected
-    ? [
-        ...corrected.correction.findings,
-        ...(corrected.phase === "rechecked"
-          ? corrected.recheck.findings
-          : [...executionFindings(execution), ...corrected.failures]),
-      ]
-    : [...earlier];
+  const pending =
+    corrected?.phase === "rechecked" && corrected.environmentReview
+      ? corrected.environmentReview.findings
+      : corrected
+        ? [
+            ...corrected.correction.findings,
+            ...(corrected.phase === "rechecked"
+              ? corrected.recheck.findings
+              : [...executionFindings(execution), ...corrected.failures]),
+          ]
+        : [...earlier];
   if (history && refused && history.phase !== "draft")
     pending.push(...refused.findings);
   const technical =
@@ -2377,7 +2525,14 @@ export const verify = async (
     : classify
       ? unresolved(original?.dir ?? gate.root, pending, !!remeasure)
       : failure;
-  const stop = { reason, next, detail };
+  const stop = {
+    reason,
+    next:
+      failure.next?.condition === "verification-environment"
+        ? failure.next
+        : next,
+    detail,
+  };
   const verification = history
     ? {
         ...record,
@@ -2437,6 +2592,8 @@ const validateJoin = (
       history.comparison,
       history.correction,
       history.recheck,
+      history.previousEnvironmentReview,
+      history.environmentReview,
     ].some((row) => objectOf(row)?.session_id === session && nonEmpty(session))
   )
     return failed(gate.root, "Unresolved or shared verification.");

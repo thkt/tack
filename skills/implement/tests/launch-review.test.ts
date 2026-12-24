@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { designCriteria } from "../../_lib/design.ts";
 import { GIVE_REPLY } from "../scripts/claude-child.ts";
 import {
   ISSUE_REPLY,
@@ -285,7 +284,7 @@ test("a design principle alone without a quote or proof is unproven and the roun
   const finding = {
     ...UNQUOTED,
     ...FINDING,
-    problem: designCriteria.modules.principle,
+    problem: "Move this validation into a separate module.",
   };
   fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [finding]) } });
   const out = assertSucceeded(review(f)) as {

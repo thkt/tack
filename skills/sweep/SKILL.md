@@ -1,19 +1,19 @@
 ---
 name: sweep
-description: Inspect a repository or path from one angle. Report findings, evidence, and verification steps without editing files or publishing anything.
+description: Find codebase problems from one angle in a repository or path. Report evidence without editing or publishing. Use /discovery for product questions and /scoping for a selected change.
 ---
 
 # /sweep
 
-Run [inspect.ts](scripts/inspect.ts) with Bun in the target repo. Without a focus, run it without arguments and offer the lenses or a custom focus. Clarify ambiguity. Preserve the wording of `--focus`. Use `path_hint` only for intended paths. Stop and explain inspection failures.
+Stay read-only. Run [inspect.ts](scripts/inspect.ts) by absolute path with Bun in the target repo. Without a focus, run without arguments and offer the returned lenses or custom text. Exit 2 lists usage. Clarify ambiguity and use `path_hint` only for an intended path. Stop on inspection failure.
 
-Apply the lens and any `instruction` to `files`. Check callers and tests. Report in Japanese unless asked otherwise. Give file:line, trigger, impact, evidence, fix and verification. Separate assumptions and unknowns. Always state coverage, `excluded` paths with reasons and unexamined areas.
+Use `LENS [PATH]` or `--focus TEXT [PATH]`. Preserve custom wording. Inspect submodules only on request by naming their path or adding `--submodules` before PATH. Use only the chosen lens or custom focus. Check callers and tests.
 
-- `instructions` — Judge claims individually against code, checks and human decisions. Keep unique guidance. Look beyond `documents` for extensionless files. Verify defaults against the version, effective settings and behavior without the rule.
-- `simplify` — `modules` can miss types, `require()` and re-exports. Report `parse-failed` gaps. Explain how inputs, outputs, side effects and failures are preserved.
-- `state` — Include implicit contracts. Show transitions, guards and effects in a table or diagram. Ground invariants in callers, writes or tests. Distinguish reachable violations from valid or hypothetical traces.
-- `dead` and `tests` — Identify what still detects the same faults and failure effects under the same inputs.
+- `simplify` — For large results use `module_counts` and `files` to narrow by path or run `simplify --details` with the same scope. Detailed results split paths between `modules` and remaining `files`. Verify types, require calls and re-exports in source. Report parse failures. Preserve inputs, outputs, effects and failures.
+- `instructions` — Check individual claims against code, checks and human decisions. Keep unique guidance. Look beyond `documents` for extensionless files. Verify defaults against versions, effective settings and behavior without the rule.
+- `state` — Include implicit contracts. Map transitions, guards and effects in a table or diagram. Ground invariants in callers, writes or tests. Distinguish reachable violations from valid or hypothetical traces.
+- `dead` and `tests` — Before recommending test removal, name the remaining test and assertion that detect the same fault and effects under identical inputs. Describe how to break the behavior to verify detection. Retain uncertain cases.
 
-For reductions cite the agreed goal and show why it still holds. For retained items identify what would break. Defer uncertain recommendations and say how to resolve them.
+Report in Japanese unless asked otherwise. State `commit`, `scope`, actual coverage, `excluded` paths with reasons and unexamined areas. For each finding give file:line, trigger, impact, evidence, verification inputs and expected results. Separate assumptions and unknowns. Explain how reductions preserve the agreed goal, what removal would break and how to resolve uncertainty.
 
-Stay read-only. Describe verification inputs and expected results. Hand only the findings the user selects to `/scoping` with evidence and verification. Publication needs a separate request.
+Stop at findings. Hand only user-selected findings to [scoping](../scoping/SKILL.md) with the same evidence, revision, scope, inputs, environment and verification gaps. Recheck stale evidence. Leave solution design and agreement to scoping. Publication requires a separate request.

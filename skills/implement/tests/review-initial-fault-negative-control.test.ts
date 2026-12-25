@@ -50,17 +50,13 @@ test("an initial targeted fault needs a passing normal control", () => {
         ),
       ],
     };
-    try {
-      const r = { ...src, panel, ...project(panel, [], src) };
-      return (
-        r.verdict === "accepted" &&
-        recordProblem(".", {
-          reviews: [{ ...r, panel_seal: sealPanel(".", {}, r) }],
-        }) === null
-      );
-    } catch {
-      return false;
-    }
+    const r = { ...src, panel, ...project(panel, [], src) };
+    return (
+      r.verdict === "accepted" &&
+      recordProblem(".", {
+        reviews: [{ ...r, panel_seal: sealPanel(".", {}, r) }],
+      }) === null
+    );
   };
   assert.equal(read({ verdict: "passes" as const, output: "" }), true);
   assert.equal(read(failed), false);

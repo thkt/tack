@@ -19,7 +19,6 @@ import {
   fakeGh,
   fakeReviewer,
   lastReview,
-  launchFile,
   outputOf,
   proofImplemented,
   reviewOut,
@@ -29,6 +28,7 @@ import {
   testProof,
   useLaunchFixture,
   worktreeOf,
+  storedLaunch,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -123,7 +123,7 @@ for (const { name, first, exchange, pending } of [
       reviews: [{ ...record, panel_seal: sealPanel(root, stored, record) }],
     }));
     const saved = lastReview(f);
-    const stored = JSON.parse(launchFile(f));
+    const stored = storedLaunch(f);
     const reject = (review: object) =>
       assert.equal(
         recordProblem(root, { ...stored, reviews: [review] })?.reason,

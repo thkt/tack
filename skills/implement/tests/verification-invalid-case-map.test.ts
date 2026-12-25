@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  assertStopped,
   fixture,
   fakeRounds,
   implementAt,
@@ -44,7 +45,9 @@ test("an invalid case map does not erase an independently valid question", () =>
     ],
     compare: [reply("c", { reason: "incomplete", findings: [issue] })],
   });
-  implementAt(f);
+  assertStopped(implementAt(f), "verification-conflict", "ask");
   const record = launchRecord(worktreeOf(f)).verification;
-  assert.match(JSON.stringify(record), /save or reject require/);
+  assert.partialDeepStrictEqual(record, {
+    history: { rejected: { findings: [q] } },
+  });
 });

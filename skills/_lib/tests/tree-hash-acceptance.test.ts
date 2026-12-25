@@ -1,3 +1,4 @@
+import { realGit } from "./_real-git.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import {
@@ -83,15 +84,33 @@ test("treeHash preserves mixed index/worktree state across unchanged, small and 
     git(root, ["commit", "-qm", "fixture"]);
     entries.push({ name: "untracked", content: "new\n" });
     writeFileSync(join(root, "untracked"), "new\n");
-    verify(root, entries);
+    const verifyFiles = () => {
+      const names = entries.map(({ name, content }) => {
+        assert.equal(readFileSync(join(root, name), "utf8"), content);
+        return name;
+      });
+      const ids = git(root, [
+        "hash-object",
+        "-w",
+        "--no-filters",
+        "--",
+        ...names,
+      ]).split("\n");
+      assert.equal(ids.length, entries.length);
+      verify(
+        root,
+        entries.map((entry, i) => ({ ...entry, oid: ids[i] })),
+      );
+    };
+    verifyFiles();
     entries[0].content = "small edit\n";
     writeFileSync(join(root, entries[0].name), entries[0].content);
-    verify(root, entries);
+    verifyFiles();
     for (const entry of entries) {
       entry.content = `bulk-${entry.name}\n`;
       writeFileSync(join(root, entry.name), entry.content);
     }
-    verify(root, entries);
+    verifyFiles();
   });
 });
 
@@ -156,7 +175,6 @@ test("a corrupted temporary Git index cannot produce a successful wrong tree", (
     const bin = join(root, ".git", "corrupting-bin");
     const marker = join(root, ".git", "corruption-observed");
     mkdirSync(bin);
-    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
     writeFileSync(
       join(bin, "git"),
       `#!/bin/sh
@@ -371,9 +389,6 @@ for (const operation of ["add", "update-index"] as const) {
       const bin = join(root, ".git", "selective-bin");
       const marker = join(root, ".git", "selective-operations");
       mkdirSync(bin);
-      const realGit = execFileSync("which", ["git"], {
-        encoding: "utf8",
-      }).trim();
       writeFileSync(
         join(bin, "git"),
         `#!/bin/sh

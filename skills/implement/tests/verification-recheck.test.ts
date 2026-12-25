@@ -8,6 +8,7 @@ import { verify, joinTests } from "../scripts/verification.ts";
 import {
   editId,
   sampleTest,
+  assertNoReview,
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
@@ -30,6 +31,7 @@ import {
   twoCorrections,
   passing,
   legacyMatch,
+  stubBun,
 } from "./_verification.ts";
 
 useLaunchFixture();
@@ -60,7 +62,7 @@ test("integration rejects a failure mixed with an error outside tests", () => {
     String(stopped.detail),
     /Unhandled error outside a testcase in extra.test.ts/,
   );
-  assert.ok(!roles().includes("self"));
+  assertNoReview(roles());
 });
 
 for (const timedOut of [false, true]) {
@@ -110,12 +112,7 @@ for (const skipped of [true, false]) {
         skipped ? passing.replace("()=>", "{skip:true},()=>") : passing,
         passing,
       );
-      const bun = join(f.bin, "bun");
-      const script = readFileSync(bun, "utf8");
-      writeFileSync(
-        bun,
-        script.replace("exec ", '[ "$2" = ./b.test.ts ] && sleep 6\nexec '),
-      );
+      stubBun(f, '[ "$2" = ./b.test.ts ] && sleep 6');
       const stopped = assertStopped(
         start({ LAUNCH_PROOF_TIMEOUT_MS: "1000" }),
         "verification-technical",
@@ -139,7 +136,7 @@ for (const skipped of [true, false]) {
         ).history.execution.files;
       const first = files();
       assert.equal(first.length, 1);
-      writeFileSync(bun, script);
+      stubBun(f);
       if (skipped) assertStopped(resume(), "verification-technical");
       else assertSucceeded(resume());
       assert.equal(files().length, 2);
@@ -341,14 +338,7 @@ test("recheck cannot discard missing coverage reported outside findings", () => 
 
 test("comparison baseline timeout records the check separately from the correction worker", () => {
   const { f, start } = twoCorrections(passing, passing);
-  const bun = join(f.bin, "bun");
-  writeFileSync(
-    bun,
-    readFileSync(bun, "utf8").replace(
-      "exec ",
-      '[ "$2" = ./a.test.ts ] && grep -q wrong a.test.ts && sleep 6\nexec ',
-    ),
-  );
+  stubBun(f, '[ "$2" = ./a.test.ts ] && grep -q wrong a.test.ts && sleep 6');
   const stopped = assertStopped(
     start({ LAUNCH_PROOF_TIMEOUT_MS: "1000" }),
     "verification-failed",

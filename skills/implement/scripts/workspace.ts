@@ -1,22 +1,39 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { git } from "../../_lib/gate_record.ts";
+import { git, gitLocation } from "../../_lib/gate_record.ts";
 
-export const exactRoot = (directory: string): string | null => {
+function atRoot(directory: string, root: string | null) {
+  return root && realpathSync(root) === realpathSync(directory);
+}
+
+export function exactRoot(directory: string): string | null {
   try {
     const root = git(["rev-parse", "--show-toplevel"], directory);
-    return root && realpathSync(root) === realpathSync(directory) ? root : null;
+    return atRoot(directory, root) ? root : null;
   } catch {
     return null;
   }
-};
+}
+
+function location(directory: string) {
+  try {
+    const result = gitLocation(directory, "--git-common-dir");
+    return result && atRoot(directory, result.root) ? result : null;
+  } catch {
+    return null;
+  }
+}
 
 export const workspacePaths = (repo: string, issue: number) => [
   join(dirname(repo), `${basename(repo)}-worktrees`, `implement-${issue}`),
   join(repo, ".claude", "worktrees", `implement-${issue}`),
 ];
 
-export const workspaceOf = (repo: string, issue: number): string | null => {
+export const workspaceOf = (
+  repo: string,
+  issue: number,
+  mode: "prepare" | "resume" = "prepare",
+): string | null => {
   const paths = workspacePaths(repo, issue);
   const existing = paths.filter((path) => {
     try {
@@ -28,6 +45,7 @@ export const workspaceOf = (repo: string, issue: number): string | null => {
   if (existing.length > 1) return null;
   const path = existing[0] ?? paths[0];
   if (!existing.length) {
+    if (mode === "resume") return null;
     const parent = dirname(path);
     try {
       if (
@@ -39,14 +57,10 @@ export const workspaceOf = (repo: string, issue: number): string | null => {
       return null;
     }
   } else {
-    const common = (directory: string) =>
-      git(
-        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        directory,
-      );
-    const source = common(repo);
-    if (!source || exactRoot(path) !== path || common(path) !== source)
-      return null;
+    const source = location(repo);
+    if (!source) return null;
+    const target = location(path);
+    if (target?.root !== path || target.dir !== source.dir) return null;
   }
   return path;
 };

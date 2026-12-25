@@ -120,14 +120,20 @@ export function fixtureGit(
 ): typeof read {
   const detached = new Map<string, string>();
   return (args, root, env, input) => {
+    if (env || input !== undefined) return read(args, root, env, input);
     if (
-      env ||
-      input !== undefined ||
-      args.length !== 2 ||
-      args[0] !== "rev-parse" ||
-      args[1] !== "HEAD"
-    )
-      return read(args, root, env, input);
+      args.length === 4 &&
+      args[0] === "checkout" &&
+      args[1] === "--quiet" &&
+      args[2] === "--detach" &&
+      /^[a-f0-9]{40}$/.test(args[3])
+    ) {
+      const result = read(args, root);
+      if (result !== null) detached.set(root, args[3]);
+      return result;
+    }
+    if (args.length !== 2 || args[0] !== "rev-parse" || args[1] !== "HEAD")
+      return read(args, root);
     const dir = join(root, ".git");
     const last = detached.get(root);
     if (last) {

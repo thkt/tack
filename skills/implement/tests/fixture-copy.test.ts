@@ -1,7 +1,13 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
+  existsSync,
   readdirSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -13,11 +19,20 @@ import test from "node:test";
 import * as fc from "fast-check";
 import { panelContext } from "../scripts/decisions.ts";
 import {
+  interceptGit,
+  planFor,
   type Fixture,
+  bunCommand,
+  executable,
+  launchEnv,
   assertSucceeded,
   run,
   reused,
-  replayStart,
+  plannedFixture,
+  replayFixture,
+  builtBodyAt,
+  matchingPull,
+  headOf,
   fixture,
   git,
   implemented,
@@ -31,6 +46,7 @@ import {
   withMedia,
   worktreeOf,
   useLaunchFixture,
+  storedLaunch,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -91,7 +107,7 @@ for (const [label, arrange] of ARRANGEMENTS) {
         readFileSync(join(worktreeOf(copy), "README.md"), "utf8"),
         readme,
       );
-      const stored = JSON.parse(launchFile(copy));
+      const stored = storedLaunch(copy);
       for (const review of stored.reviews ?? []) {
         assert.equal(
           review.empty_seal,
@@ -153,6 +169,28 @@ test("implementation is shared across copies even with distinct capture commands
   assert.ok(readFileSync(join(second.bin, FAKE), "utf8").endsWith("exit 2"));
 });
 
+test("copied commands keep separate scripts when switching between Bun and shell", () => {
+  const copy = reused("command-copy", () => {
+    const f = fixture();
+    bunCommand(f, "example", "console.log(args[0])");
+    return f;
+  });
+  const first = copy();
+  const second = copy();
+  const read = (f: Fixture) =>
+    execFileSync("example", ["one argument"], {
+      cwd: f.repo,
+      env: launchEnv(f),
+      encoding: "utf8",
+    });
+  assert.equal(read(first), "one argument\n");
+  executable(first, "example", "#!/bin/sh\necho shell\n");
+  assert.equal(read(first), "shell\n");
+  bunCommand(first, "example", 'console.log("replaced")');
+  assert.equal(read(first), "replaced\n");
+  assert.equal(read(second), "one argument\n");
+});
+
 test("fixture() called twice writes the same fake git and fake gh scripts", () => {
   const first = fixture();
   const second = fixture();
@@ -168,22 +206,9 @@ test("fixture() called twice writes the same fake git and fake gh scripts", () =
 
 test("resume uses the fake remote only for remote -v", () => {
   const f = fixture();
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  const shim = join(f.bin, "remote", "git");
-  const script = readFileSync(shim, "utf8");
-  writeFileSync(
-    shim,
-    script.replace(
-      "#!/bin/sh",
-      `#!/bin/sh
-[ "$3 $4" = "remote -v" ] || exit 1`,
-    ),
-  );
-  const result = assertSucceeded(
-    run(f, [...(plan.next as { args: string[] }).args, "--capture"]),
-  );
+  const args = planFor(f);
+  interceptGit(f, '[ "$3 $4" = "remote -v" ] || exit 1', "remote/git");
+  const result = assertSucceeded(run(f, [...args, "--capture"]));
   assert.equal(typeof result.capture_script, "string");
 });
 
@@ -204,16 +229,48 @@ test("a copy replaces every root and preserves arbitrary bytes between roots", a
 });
 
 test("replaying start restores the same repository and isolates plan and file changes", () => {
-  const prepare = () => replayStart(["fixture-copy"], fixture);
+  const prepare = replayFixture(() => {
+    const f = fixture();
+    symlinkSync("README.md", join(f.logs, "readme-link"));
+    return plannedFixture(f);
+  });
   const first = prepare();
-  const args = (first.plan.next as { args: string[] }).args;
+  const args = first.plan.next.args;
   const expected = [...args];
   const path = join(first.repo, "README.md");
   const original = readFileSync(path, "utf8");
   args.length = 0;
   writeFileSync(path, "changed");
+  const extra = join(first.repo, "leftover");
+  const link = join(first.logs, "readme-link");
+  const command = join(first.bin, "gh");
+  const mode = statSync(command).mode;
+  chmodSync(command, 0o600);
+  unlinkSync(link);
+  writeFileSync(extra, "extra");
   const second = prepare();
+  assert.equal(statSync(command).mode, mode);
+  assert.equal(readlinkSync(link), "README.md");
+  assert.equal(existsSync(extra), false);
   assert.equal(second.repo, first.repo);
-  assert.deepEqual((second.plan.next as { args: string[] }).args, expected);
+  assert.deepEqual(second.plan.next.args, expected);
   assert.equal(readFileSync(path, "utf8"), original);
+});
+
+test("replaying a stacked fixture restores only the original published body", () => {
+  const restore = replayFixture(() => stacked().f);
+  const first = restore();
+  const published = headOf(first, "HEAD^");
+  const current = headOf(first);
+  const original = builtBodyAt(first, published);
+  assert.ok(original);
+  assert.equal(builtBodyAt(first, current), undefined);
+  const pull = matchingPull(first);
+  assert.ok(pull.body);
+  assert.equal(builtBodyAt(first, current), pull.body);
+
+  const second = restore();
+  assert.equal(builtBodyAt(second, published), original);
+  assert.equal(builtBodyAt(second, current), undefined);
+  assert.equal(builtBodyAt(first, current), pull.body);
 });

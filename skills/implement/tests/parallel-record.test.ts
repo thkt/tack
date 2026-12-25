@@ -11,6 +11,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { invalidateWork } from "../scripts/launch-state.ts";
 import {
+  assertPlan,
+  CLEAN_RUN,
   launchFile,
   launchPathOf,
   CLEAN_REVIEWS,
@@ -33,6 +35,7 @@ import {
   useLaunchFixture,
   startIssue,
   worktreeOf,
+  roundWorker,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -165,9 +168,9 @@ for (const mode of [
         );
       }
       if (mode.includes("peer")) {
-        for (const stop of [result, resume()])
+        for (const attempt of [() => result, resume])
           assert.match(
-            String(assertStopped(stop, "verification-failed").detail),
+            String(assertStopped(attempt(), "verification-failed").detail),
             /Cannot restore implementation/,
           );
         assert.equal(readFileSync(file, "utf8"), "peer edit\n");
@@ -238,6 +241,7 @@ const submittedImplementation = (reviewed: boolean) => {
 const beforeVerificationRetry = reused("before-verification-retry", () =>
   submittedImplementation(false),
 );
+const afterReview = replayFixture(() => submittedImplementation(true));
 
 for (const mode of [
   "fresh",
@@ -256,9 +260,7 @@ for (const mode of [
     () => {
       const reviewed = mode.startsWith("fresh after review");
       const fresh = mode.startsWith("fresh");
-      const f = reviewed
-        ? submittedImplementation(true)
-        : beforeVerificationRetry();
+      const f = reviewed ? afterReview() : beforeVerificationRetry();
       const root = worktreeOf(f);
       const file = join(root, "CHANGE.md");
       assert.equal(readFileSync(file, "utf8"), "old");
@@ -272,14 +274,9 @@ for (const mode of [
         writeFileSync(file, "peer");
       if (mode === "delete") unlinkSync(file);
       if (mode === "fresh late edit") {
-        const agent = join(f.bin, "claude");
-        writeFileSync(
-          agent,
-          readFileSync(agent, "utf8").replace(
-            "if (turn.change)",
-            `if (role === "implement") fs.writeFileSync(${JSON.stringify(file)}, "late peer"); if (turn.change)`,
-          ),
-        );
+        roundWorker(f, {
+          beforeChange: `if (role === "implement") fs.writeFileSync(${JSON.stringify(file)}, "late peer");`,
+        });
       }
       const before = () => ({
         calls: roundCalls(f),
@@ -386,27 +383,21 @@ for (const relative of [false, true])
         }),
       });
       fakeGh(f, ISSUE_REPLY);
-      fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
-      const agent = join(f.bin, "claude");
-      writeFileSync(
-        agent,
-        readFileSync(agent, "utf8").replace(
-          "const role = roleOf();",
-          `
-const role = roleOf();
+      fakeRounds(f, CLEAN_RUN);
+      roundWorker(f, {
+        beforeTurn: `
 if (role === "verify" || role === "compare")
   fs.writeFileSync(logs + "/" + role + "-prepared", JSON.stringify({
     dir: process.cwd(), installed: fs.existsSync("node_modules/support/package.json"), pinned: fs.existsSync("vendor/.git"),
   }));
 `,
-        ),
-      );
+      });
       const cli = (args: string[]) =>
         run(f, args, { GIT_ALLOW_PROTOCOL: "file" });
-      const plan = assertSucceeded(
+      const plan = assertPlan(
         cli(["start", "42", "--repo", f.repo, "--no-publish"]),
       );
-      const result = cli((plan.next as { args: string[] }).args);
+      const result = cli(plan.next.args);
       assertSucceeded(result);
       for (const role of ["verify", "compare"]) {
         const { dir, installed, pinned } = JSON.parse(
@@ -435,28 +426,33 @@ if (role === "verify" || role === "compare")
     },
   );
 
+const appliedIntegration = replayFixture(() => {
+  const f = fixture();
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, {
+    implement: [IMPLEMENTED],
+    self: CLEAN_REVIEWS.self.concat(CLEAN_REVIEWS.self),
+    independent: CLEAN_REVIEWS.independent.concat(CLEAN_REVIEWS.independent),
+  });
+  writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
+  assertStopped(startIssue(f), "verification-failed");
+  const root = worktreeOf(f);
+  const pending = launchRecord(root);
+  const resume = () => run(f, ["resume", root]);
+  assertSucceeded(resume());
+  const { integration } = launchRecord(root);
+  rewriteLaunch(f, () => ({ ...pending, integration }));
+  return f;
+});
+
 for (const edited of [false, true]) {
   test(
     `resume from an applied integration before completion, edited=${edited}`,
     { timeout: 60000 },
     () => {
-      const f = fixture();
-      fakeGh(f, ISSUE_REPLY);
-      fakeRounds(f, {
-        implement: [IMPLEMENTED],
-        self: CLEAN_REVIEWS.self.concat(CLEAN_REVIEWS.self),
-        independent: CLEAN_REVIEWS.independent.concat(
-          CLEAN_REVIEWS.independent,
-        ),
-      });
-      writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-      assertStopped(startIssue(f), "verification-failed");
+      const f = appliedIntegration();
       const root = worktreeOf(f);
-      const pending = launchRecord(root);
       const resume = () => run(f, ["resume", root]);
-      assertSucceeded(resume());
-      const { integration } = launchRecord(root);
-      rewriteLaunch(f, () => ({ ...pending, integration }));
       if (edited) writeFileSync(join(root, "CHANGE.md"), "peer");
       const result = resume();
       if (edited) {
@@ -603,6 +599,42 @@ for (const mode of [
   );
 }
 
+const beforeReread = (failedVerification: boolean) =>
+  replayFixture(() => {
+    const f = fixture();
+    fakeGh(f, ISSUE_REPLY);
+    fakeRounds(f, {
+      ...CLEAN_REVIEWS,
+      implement: [IMPLEMENTED, IMPLEMENTED],
+      reread: [{ exit: 1 }],
+      verify: ["old", ...(failedVerification ? ["failed"] : []), "new"].map(
+        (session_id) =>
+          session_id === "failed"
+            ? { exit: 1 }
+            : {
+                files: { "result.test.ts": sampleTest(session_id) },
+                reply: {
+                  session_id,
+                  result: JSON.stringify({
+                    expected: "observable outcome",
+                    findings: [],
+                  }),
+                },
+              },
+      ),
+      compare: ["first", "second"].map((session_id) => ({
+        reply: {
+          session_id,
+          result: JSON.stringify({ reason: "ok", findings: [] }),
+        },
+      })),
+    });
+    assertSucceeded(startIssue(f));
+    return f;
+  });
+const failingVerification = beforeReread(true);
+const failingReread = beforeReread(false);
+
 for (const mode of [
   "reread failure",
   "verification failure",
@@ -613,37 +645,9 @@ for (const mode of [
     `fresh before reread completes after ${mode}`,
     { timeout: 120000 },
     () => {
-      const f = fixture();
       const moved = mode.startsWith("rebased");
       const failedVerification = mode.includes("verification");
-      fakeGh(f, ISSUE_REPLY);
-      fakeRounds(f, {
-        ...CLEAN_REVIEWS,
-        implement: [IMPLEMENTED, IMPLEMENTED],
-        reread: [{ exit: 1 }],
-        verify: ["old", ...(failedVerification ? ["failed"] : []), "new"].map(
-          (session_id) =>
-            session_id === "failed"
-              ? { exit: 1 }
-              : {
-                  files: { "result.test.ts": sampleTest(session_id) },
-                  reply: {
-                    session_id,
-                    result: JSON.stringify({
-                      expected: "observable outcome",
-                      findings: [],
-                    }),
-                  },
-                },
-        ),
-        compare: ["first", "second"].map((session_id) => ({
-          reply: {
-            session_id,
-            result: JSON.stringify({ reason: "ok", findings: [] }),
-          },
-        })),
-      });
-      assertSucceeded(startIssue(f));
+      const f = failedVerification ? failingVerification() : failingReread();
       const root = worktreeOf(f);
       const old = launchRecord(root);
       if (moved) {
@@ -696,7 +700,7 @@ test(
   () => {
     const f = fixture();
     fakeGh(f, ISSUE_REPLY);
-    fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+    fakeRounds(f, CLEAN_RUN);
     assertSucceeded(startIssue(f));
     const root = worktreeOf(f);
     const original = launchRecord(root);

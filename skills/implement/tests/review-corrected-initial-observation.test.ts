@@ -84,17 +84,13 @@ test("a correction cannot conceal contradictory initial measurements", () => {
         stage("verification", fixed, optional),
       ],
     };
-    try {
-      const r = { ...source, panel, ...project(panel, history, source) };
-      return (
-        r.verdict === "accepted" &&
-        recordProblem(".", {
-          reviews: [...history, { ...r, panel_seal: sealPanel(".", {}, r) }],
-        }) === null
-      );
-    } catch {
-      return false;
-    }
+    const r = { ...source, panel, ...project(panel, history, source) };
+    return (
+      r.verdict === "accepted" &&
+      recordProblem(".", {
+        reviews: [...history, { ...r, panel_seal: sealPanel(".", {}, r) }],
+      }) === null
+    );
   }
   assert.equal(
     read(
@@ -107,5 +103,5 @@ test("a correction cannot conceal contradictory initial measurements", () => {
     true,
   );
   assert.equal(read(check), true);
-  assert.equal(read(good), false);
+  assert.throws(() => read(good), /Contradictory recheck 1-self-1/);
 });

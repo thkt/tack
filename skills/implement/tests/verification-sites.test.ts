@@ -331,7 +331,13 @@ test("escaped correction identities match Bun names and reject other cases", () 
     test(${JSON.stringify(name)},()=>expect(1).toBe(1));
     test('it\\'s \\x41\\u{1F600} ' + 2,()=>expect(2).toBe(2));
   });
-  describe(${JSON.stringify(suite)} + 3,()=>test("other",()=>expect(3).toBe(3)));`;
+  describe(${JSON.stringify(suite)} + 3,()=>test("other",()=>expect(3).toBe(3)));
+  test("octal \\101\\8\\9",()=>expect(4).toBe(4));
+  describe(/* 説明 */ "group",()=>{
+    test(/* 😀 */ "commented" /* label */,()=>expect(5).toBe(5));
+    test("item " // prefix
+      + 6,()=>expect(6).toBe(6));
+  });`;
   const { repo } = fixture();
   writeFileSync(join(repo, numbersPath), original);
   const run = spawnSync(
@@ -350,6 +356,9 @@ test("escaped correction identities match Bun names and reject other cases", () 
       [suite, name],
       [suite, "it's A😀 2"],
       [suite + 3, "other"],
+      ["", "octal A89"],
+      ["group", "commented"],
+      ["group", "item 6"],
     ],
   );
   const targets = cases.map(({ suite, name }, index) => ({
@@ -365,7 +374,7 @@ test("escaped correction identities match Bun names and reject other cases", () 
   const [first, second, third] = targets;
   const ranges = rangesOf(numbersPath, original, targets);
   assert.ok(
-    Array.isArray(ranges) && ranges.length === 3,
+    Array.isArray(ranges) && ranges.length === targets.length,
     JSON.stringify(ranges),
   );
   for (const target of [
@@ -373,6 +382,9 @@ test("escaped correction identities match Bun names and reject other cases", () 
     { ...first, name: second.name },
     { ...second, name },
     { ...third, suite: "other" },
+    { ...targets[4], name: "other" },
+    { ...targets[4], suite: "other" },
+    { ...targets[5], name: "other" },
   ]) {
     assert.match(
       JSON.stringify(rangesOf(numbersPath, original, [target])),

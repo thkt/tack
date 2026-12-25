@@ -1,8 +1,4 @@
 import { editId } from "./_launch-fixture.ts";
-export const verified = {
-  session_id: "v",
-  result: JSON.stringify({ expected: "allow ten", findings: [] }),
-};
 export const finding = (kind: string, example: string, paths?: string[]) => ({
   kind,
   clause: "same agreement",
@@ -24,15 +20,20 @@ export const draft = (
   expected: string,
   findings: unknown[] = [],
 ) => ({ session_id, result: JSON.stringify({ expected, findings }) });
-export const comparison = (session_id: string, ...findings: unknown[]) => ({
-  reply: {
-    session_id,
-    result: JSON.stringify({
-      reason: "checked the gap against the assertion",
-      findings,
-    }),
-  },
+export const verified = draft("v", "allow ten");
+export const comparisonWithReason = (
+  session_id: string,
+  reason: string,
+  findings: unknown[] = [],
+) => ({
+  reply: { session_id, result: JSON.stringify({ reason, findings }) },
 });
+export const comparison = (session_id: string, ...findings: unknown[]) =>
+  comparisonWithReason(
+    session_id,
+    "checked the gap against the assertion",
+    findings,
+  );
 export const assessments = (count = 1, remaining = 0) =>
   Array.from({ length: count }, (_, id) => ({
     id,

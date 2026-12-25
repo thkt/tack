@@ -54,12 +54,7 @@ test("a silent passing syntax watch cannot retain a match", () => {
         { ...watch, check: { ...check, base, current: { ...pass, matches } } },
       ],
     };
-    let record;
-    try {
-      record = { ...source, panel, ...project(panel, [first], source) };
-    } catch {
-      return false;
-    }
+    const record = { ...source, panel, ...project(panel, [first], source) };
     const second = { ...record, panel_seal: sealPanel(".", {}, record) };
     return (
       record.verdict === "accepted" &&
@@ -67,7 +62,16 @@ test("a silent passing syntax watch cannot retain a match", () => {
     );
   };
   assert.equal(accepts([]), true);
-  assert.equal(accepts([m]), false);
-  assert.equal(accepts([], { ...pass, matches: [m] }), false);
-  assert.equal(accepts([{ ...m, line: 0 }]), false);
+  assert.throws(
+    () => accepts([m]),
+    /Missing or contradictory measurement 1-self-1/,
+  );
+  assert.throws(
+    () => accepts([], { ...pass, matches: [m] }),
+    /Missing or contradictory measurement 1-self-1/,
+  );
+  assert.throws(
+    () => accepts([{ ...m, line: 0 }]),
+    /Missing or contradictory measurement 1-self-1/,
+  );
 });

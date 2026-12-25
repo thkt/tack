@@ -1,5 +1,6 @@
 /// <reference types="node" />
-import { execFileSync } from "node:child_process";
+import { realGit } from "../../_lib/tests/_real-git.ts";
+import { snapshotFixture } from "../../_lib/tests/_snapshot-fixture.ts";
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -77,6 +78,8 @@ const withRoot = async (
   }
 };
 
+const repositories = new Map<string, ReturnType<typeof snapshotFixture>>();
+
 const repoWith = (
   root: string,
   files: Record<string, string>,
@@ -84,15 +87,21 @@ const repoWith = (
 ): { repo: string; commit: string } => {
   const repo = join(root, "repo");
   mkdirSync(repo);
-  git(repo, "init", "-q");
-  for (const [path, content] of Object.entries(files)) {
-    mkdirSync(dirname(join(repo, path)), { recursive: true });
-    writeFileSync(join(repo, path), content);
+  const key = JSON.stringify([files, links]);
+  const restore = repositories.get(key);
+  if (restore) restore(repo);
+  else {
+    git(repo, "init", "-q");
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true });
+      writeFileSync(join(repo, path), content);
+    }
+    for (const [path, target] of Object.entries(links))
+      symlinkSync(target, join(repo, path));
+    git(repo, "add", "-A");
+    git(repo, "-c", "maintenance.auto=false", "commit", "-q", "-m", "fixture");
+    repositories.set(key, snapshotFixture(repo));
   }
-  for (const [path, target] of Object.entries(links))
-    symlinkSync(target, join(repo, path));
-  git(repo, "add", "-A");
-  git(repo, "commit", "-q", "-m", "fixture");
   git(repo, "status", "--porcelain");
   return { repo, commit: git(repo, "rev-parse", "HEAD") };
 };
@@ -392,10 +401,7 @@ for (const failure of [
         if (failure === "install timeout")
           env.LAUNCH_PROOF_INSTALL_TIMEOUT_MS = "1";
         if (failure === "missing executable") {
-          symlinkSync(
-            execFileSync("which", ["git"], { encoding: "utf8" }).trim(),
-            join(root, "git"),
-          );
+          symlinkSync(realGit, join(root, "git"));
           symlinkSync(process.execPath, join(root, "bun"));
           env.PATH = root;
         }
@@ -631,6 +637,24 @@ test("an ast-grep proof is unrunnable for no-ast-grep when LAUNCH_AST_GREP names
       [judged.verdict, judged.verdict === "unrunnable" && judged.reason],
       ["unrunnable", "no-ast-grep"],
     );
+  });
+});
+
+test("a proof tree cannot redirect the temporary index through a Git option", async () => {
+  await withRoot(async (root) => {
+    const { repo } = repoWith(root, { "package.json": BUN_MANIFEST });
+    const judged = await judgedLeavingNoTrace(
+      root,
+      repo,
+      "--index-output=shadow",
+      {
+        kind: "test",
+        path: "x.test.ts",
+        content: passingTest,
+      },
+    );
+    assert.equal(judged.verdict, "unrunnable");
+    assert.equal(judged.reason, "expand");
   });
 });
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import {
+  assertPlan,
   assertStopped,
   assertSucceeded,
   checkedPackage,
@@ -55,7 +56,7 @@ test("two repositories run issue 42 concurrently and resume their own checked co
       f.repo,
       "--no-publish",
     ];
-    const plan = assertSucceeded(run(f, start));
+    const plan = assertPlan(run(f, start));
     fakeRounds(f, {
       implement: [{ ...IMPLEMENTED, files: { "target.txt": name + "\n" } }],
       ...CLEAN_REVIEWS,
@@ -65,7 +66,7 @@ test("two repositories run issue 42 concurrently and resume their own checked co
       name,
       repository,
       start,
-      args: (plan.next as { args: string[] }).args,
+      args: plan.next.args,
     };
   });
   const results = await Promise.all(

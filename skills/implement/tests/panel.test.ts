@@ -38,6 +38,7 @@ import {
   testProof,
   useLaunchFixture,
   worktreeOf,
+  storedLaunch,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -453,7 +454,7 @@ test("an empty accepted review remains bound to both versions and both replies",
   const f = proofImplemented();
   fakeReviewer(f, CLEAN);
   assert.equal(reviewOut(f).verdict, "accepted");
-  const original = JSON.parse(launchFile(f));
+  const original = storedLaunch(f);
   const root = worktreeOf(f);
   assert.equal(recordProblem(root, original), null);
   for (const field of ["base", "tree", "self", "independent"]) {
@@ -532,7 +533,7 @@ for (const change of ["answer", "tree"]) {
       change === "answer" ? /Inconsistent saved/ : /expired/,
     );
     assert.equal(readFileSync(join(f.logs, "calls"), "utf8"), calls);
-    assert.equal(JSON.parse(launchFile(f)).reviews, undefined);
+    assert.equal(storedLaunch(f).reviews, undefined);
   });
 }
 
@@ -624,7 +625,7 @@ test("a sealed batch still has to match the original evaluator and stage", () =>
   const path = join(dirname(launchPathOf(f)), "evaluation.json");
   const { draft } = JSON.parse(readFileSync(path, "utf8"));
   draft.batches[0] = { independent: draft.batches[0].self };
-  const seal = sealPanel(worktreeOf(f), JSON.parse(launchFile(f)), draft);
+  const seal = sealPanel(worktreeOf(f), storedLaunch(f), draft);
   writeFileSync(path, JSON.stringify({ draft, seal }));
   const stopped = assertStopped(review(f), "review-stale");
   assert.match(String(stopped.detail), /independent.*token mismatch/);

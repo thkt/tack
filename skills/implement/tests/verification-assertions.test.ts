@@ -1,12 +1,11 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
 import { rangesOf } from "../scripts/correction-sites.ts";
 import {
   editId,
   useLaunchFixture,
+  assertNoReview,
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
@@ -28,6 +27,7 @@ import {
   setup,
   limitSource,
   numbersPath,
+  stubBun,
 } from "./_verification.ts";
 
 useLaunchFixture();
@@ -126,7 +126,7 @@ test("empty",()=>{ if (allowed(11)) return; ${fragment}; });`;
             ? /Missing replacement.*empty/s
             : /Unexplained exit/,
         );
-        assert.ok(!roles().includes("self"));
+        assertNoReview(roles());
       }
     },
   );
@@ -231,11 +231,7 @@ for (const mode of [
     );
     assertStopped(start(), "verification-technical");
     if (mode === "lost") {
-      const bun = join(f.bin, "bun");
-      writeFileSync(
-        bun,
-        readFileSync(bun, "utf8").replace("exec ", "export HIDE=1\nexec "),
-      );
+      stubBun(f, "export HIDE=1");
     }
     const result = resume();
     const rejection: Record<string, RegExp> = {
@@ -260,7 +256,7 @@ for (const mode of [
         assertStopped(resume(), "verification-technical");
         assert.equal(roles().filter((role) => role === "compare").length, 2);
       }
-      assert.ok(!roles().includes("self"));
+      assertNoReview(roles());
       return;
     }
     assertSucceeded(result);
@@ -358,11 +354,7 @@ for (const mode of [
       "Add limit() returning 10.",
     );
     assertStopped(start(), "verification-technical");
-    const bun = join(f.bin, "bun");
-    writeFileSync(
-      bun,
-      readFileSync(bun, "utf8").replace("exec ", "export RETRY=1\nexec "),
-    );
+    stubBun(f, "export RETRY=1");
     const result = resume();
     if (mode === "preserved") {
       assertSucceeded(result);
@@ -375,7 +367,7 @@ for (const mode of [
         ? /Unhandled error/
         : /Missing, duplicate or unexecuted/,
     );
-    assert.ok(!roles().includes("self"));
+    assertNoReview(roles());
   });
 }
 
@@ -443,11 +435,7 @@ for (const mode of ["error", "assertion", "unexplained", "explained"]) {
       "Allow ten and add a limit function returning 10.",
     );
     assertStopped(start(), "verification-technical");
-    const bun = join(f.bin, "bun");
-    writeFileSync(
-      bun,
-      readFileSync(bun, "utf8").replace("exec ", "export RETRY=1\nexec "),
-    );
+    stubBun(f, "export RETRY=1");
     const result = resume();
     if (mode === "explained") {
       assertSucceeded(result);
@@ -462,6 +450,6 @@ for (const mode of ["error", "assertion", "unexplained", "explained"]) {
           ? /Unexplained earlier assertion/
           : /Unexplained outside error: limit.test.ts#1.1/,
     );
-    assert.ok(!roles().includes("self"));
+    assertNoReview(roles());
   });
 }

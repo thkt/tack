@@ -23,7 +23,6 @@ import {
   fakeReviewer,
   FINDING,
   git,
-  launchFile,
   proofImplemented,
   repair,
   reviewOut,
@@ -32,6 +31,7 @@ import {
   shaped,
   useLaunchFixture,
   worktreeOf,
+  storedLaunch,
 } from "./_launch-fixture.ts";
 import { emptyProof } from "./_panel.ts";
 
@@ -94,12 +94,12 @@ for (const separate of [false, true])
        ${SESSION_REPLY} ;;
   esac`,
         );
-        const reviewed = JSON.parse(launchFile(f));
+        const reviewed = storedLaunch(f);
         const keys = candidates(reviewed, reviewed.reviews[0])
           .map((t) => t.key)
           .join(",");
         assertSucceeded(repair(f, {}, separate ? { TACK_SEPARATE: keys } : {}));
-        const stored = JSON.parse(launchFile(f));
+        const stored = storedLaunch(f);
         const entry = stored.repairs[0];
         assert.equal(entry.trial.before, before);
         assert.equal(
@@ -160,7 +160,7 @@ test("performance needs distinct results under the same conditions", () => {
 });
 
 test("no optional work for pending, waived, missing evidence or out of scope", () => {
-  const stored = JSON.parse(launchFile(scenario()));
+  const stored = storedLaunch(scenario());
   const current = stored.reviews[0];
   assert.equal(candidates(stored, current).length, 1);
   assert.deepEqual(
@@ -187,7 +187,7 @@ test("pending plus optional waits for the human and refreshes before repair", ()
   const f = scenario([{ ...finding, ...NEGATIVE_INPUT }]);
   assertStopped(repair(f), "review-pending");
   assertStopped(runLaunch(f), "review-pending");
-  assert.equal(JSON.parse(launchFile(f)).repairs, undefined);
+  assert.equal(storedLaunch(f).repairs, undefined);
   assertSucceeded(
     decideFinding(f, "1-self-2", "waive", "negative input is excluded"),
   );
@@ -206,7 +206,7 @@ test("mandatory work precedes the trial, unrelated changes cannot resolve it", (
   const root = worktreeOf(f);
   fakeClaude(f, "echo mandatory > b.ts\n" + SESSION_REPLY);
   assertSucceeded(repair(f));
-  assert.deepEqual(JSON.parse(launchFile(f)).repairs[0].targets, ["1-self-2"]);
+  assert.deepEqual(storedLaunch(f).repairs[0].targets, ["1-self-2"]);
   const before = git(root, "rev-parse", "HEAD^{tree}");
   const fixed = [{ key: "1-self-2", state: "fixed", reason: "documented" }];
   const reviewer = (name: string, findings: object[]) => ({
@@ -222,7 +222,7 @@ test("mandatory work precedes the trial, unrelated changes cannot resolve it", (
   reviewOut(f);
   fakeClaude(f, "echo unrelated > b.ts\n" + SESSION_REPLY);
   assertSucceeded(repair(f));
-  const trial = JSON.parse(launchFile(f)).repairs[1].trial;
+  const trial = storedLaunch(f).repairs[1].trial;
   assert.equal(trial.before, before);
   assert.equal(trial.decision, "skip");
   assert.equal(readFileSync(join(root, "b.ts"), "utf8"), "mandatory\n");
@@ -239,12 +239,12 @@ test("a concurrent edit stops transfer and resume uses the sealed decision", () 
   );
   assertStopped(repair(f), "review-stale");
   assert.equal(readFileSync(other, "utf8"), "concurrent\n");
-  const pending = JSON.parse(launchFile(f));
+  const pending = storedLaunch(f);
   assert.equal(pending.trial.decision, "skip");
   fakeClaude(f, "exit 9");
   writeFileSync(other, original);
   assertSucceeded(repair(f));
-  assert.deepEqual(JSON.parse(launchFile(f)).repairs[0].trial, pending.trial);
+  assert.deepEqual(storedLaunch(f).repairs[0].trial, pending.trial);
   rewriteLaunch(f, (current) => ({
     ...current,
     trial: pending.trial,
@@ -272,7 +272,7 @@ function publishAfterMerge(f: Fixture, plan: DesignPlan) {
   const url = "https://github.com/owner/repo/pull/71";
   const publication = { number, url, commit: head, tree, base_branch: "main" };
   rewriteLaunch(f, (stored) => ({ ...stored, publications: [publication] }));
-  const original = JSON.parse(launchFile(f));
+  const original = storedLaunch(f);
   const issue = {
     ...ISSUE_REPLY,
     state: "CLOSED",

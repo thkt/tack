@@ -91,3 +91,14 @@ test("fixture HEAD follows detached checkouts, branch movement and an unreadable
   writeFileSync(join(root, ".git/HEAD"), "invalid");
   assert.equal(read(["rev-parse", "HEAD"], root), null);
 });
+
+test("fixture HEAD checks the actual commit after a detached checkout", () => {
+  const root = prepared().repo;
+  const read = fixtureGit(readGit);
+  const base = git(root, "rev-parse", "HEAD");
+  const previous = git(root, "rev-parse", "HEAD^");
+  assert.notEqual(base, previous);
+  assert.equal(read(["checkout", "--quiet", "--detach", base], root), "");
+  git(root, "checkout", "--quiet", "--detach", previous);
+  assert.equal(read(["rev-parse", "HEAD"], root), previous);
+});

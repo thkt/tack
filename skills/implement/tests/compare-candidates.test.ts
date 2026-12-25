@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { realGit } from "../../_lib/tests/_real-git.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -242,9 +243,6 @@ function intercepted(
   mode: string,
   compare: boolean | "correction" = false,
 ) {
-  const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], {
-    encoding: "utf8",
-  }).trim();
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
   const log = join(root, "calls");
@@ -408,11 +406,16 @@ test("correction scope reads both trees and rejects deletions, links and directo
     assert.deepEqual(correctionScope(root, plan, tree), {
       kept: [other, path],
     });
-    assert.match(JSON.stringify(scope()), /Invalid correction scope/);
+    const assertInvalidScope = () => {
+      const result = scope();
+      assert.ok(typeof result === "string");
+      assert.match(result, /^Invalid correction scope/);
+    };
+    assertInvalidScope();
     unlinkSync(join(root, path));
-    assert.match(JSON.stringify(scope()), /Invalid correction scope/);
+    assertInvalidScope();
     symlinkSync(other, join(root, path));
-    assert.match(JSON.stringify(scope()), /Invalid correction scope/);
+    assertInvalidScope();
     unlinkSync(join(root, path));
     write(path + "/nested.test.ts", "added\n");
     assert.equal(scope(), "Cannot inspect correction.");

@@ -6,14 +6,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import {
-  type Judgment,
   type Match,
   reviewProofs,
   runProof,
   scanTree,
 } from "../scripts/proof.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
-import { scopeOf, splitByScope } from "../scripts/scope.ts";
+import { type Found, scopeOf, splitByScope } from "../scripts/scope.ts";
 import {
   basisOf,
   type Finding,
@@ -356,22 +355,30 @@ const findingOf = (rule: string): Finding => ({
   action: "a",
 });
 
-const scans = new Map<string, Judgment>();
-const scanFixture: typeof scanTree = async (...args) => {
-  const key = JSON.stringify(args);
-  const scanned = scans.get(key) ?? (await scanTree(...args));
-  if (scanned.verdict !== "unrunnable") scans.set(key, scanned);
-  return structuredClone(scanned);
+const scopes = new Map<string, Found>();
+const fixtureScope = async (from: string, to: string) => {
+  const key = JSON.stringify([from, to]);
+  const found = scopes.get(key) ?? (await scopeOf(repo, from, to));
+  if ("scope" in found) scopes.set(key, found);
+  return structuredClone(found);
 };
 
+const proofs = reviewProofs(repo);
 let scopeCalls = 0;
 const scope = () => {
   scopeCalls += 1;
-  return scopeOf(repo, base, changed, scanFixture);
+  return fixtureScope(base, changed);
 };
 
 const treatedBy = (rule: string): Promise<Treated> =>
-  treat(reviewProofs(repo), changed, base, "", findingOf(rule), scope);
+  treat(
+    async (...args) => structuredClone(await proofs(...args)),
+    changed,
+    base,
+    "",
+    findingOf(rule),
+    scope,
+  );
 
 const placesOf = (matches: Match[] | undefined): string[] | undefined =>
   matches?.map(({ file, line, end_line }) => `${file}:${line}-${end_line}`);
@@ -591,7 +598,7 @@ const recheckAfterRepair = async (
   return recheckOf(
     JSON.parse(JSON.stringify(entry)),
     await runProof(repo, tree, { kind: "ast-grep", rule }),
-    () => scopeOf(repo, scopeBase, tree, scanFixture),
+    () => fixtureScope(scopeBase, tree),
   );
 };
 

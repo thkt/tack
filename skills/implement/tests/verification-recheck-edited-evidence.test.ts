@@ -1,6 +1,8 @@
+import { draft, comparisonWithReason } from "./_verification-replies.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  assertStopped,
   fixture,
   fakeGh,
   fakeRounds,
@@ -22,40 +24,32 @@ test("an edited recheck keeps its newly reported unresolved evidence", () => {
     reason: "evidence",
     remaining: "resolve this condition",
   });
-  const draft = (session_id: string) => ({
-    session_id,
-    result: JSON.stringify({ expected: "known case", findings: [] }),
-  });
-  const compare = (session_id: string, findings: unknown[]) => ({
-    session_id,
-    result: JSON.stringify({ reason: "checked V1", findings }),
-  });
+  const findings = [
+    finding("question", "save versus reject V1"),
+    finding("technical", "missing V7 mapping"),
+  ];
   fakeRounds(f, {
     verify: [
-      { files: { "known.test.ts": "known" }, reply: draft("v") },
-      { reply: draft("v2") },
+      { files: { "known.test.ts": "known" }, reply: draft("v", "known case") },
+      { reply: draft("v2", "known case") },
     ],
     compare: [
-      { reply: compare("c", [finding("summary", "summary omitted")]) },
+      comparisonWithReason("c", "checked V1", [
+        finding("summary", "summary omitted"),
+      ]),
       {
         files: { "known.test.ts": "edited" },
-        reply: compare("c2", [
-          finding("question", "save versus reject V1"),
-          finding("technical", "missing V7 mapping"),
-        ]),
+        ...comparisonWithReason("c2", "checked V1", findings),
       },
     ],
   });
-  const first = startIssue(f);
   const root = worktreeOf(f);
-  const again = run(f, ["resume", root]);
-  for (const result of [first, again]) {
-    assert.notEqual(result.status, 0);
-    assert.match(result.stdout, /save versus reject V1/);
-    assert.match(result.stdout, /missing V7 mapping/);
+  for (const attempt of [() => startIssue(f), () => run(f, ["resume", root])]) {
+    const stop = assertStopped(attempt(), "verification-conflict", "ask");
+    for (const item of findings)
+      assert.ok(String(stop.detail).includes(item.example), item.example);
+    assert.partialDeepStrictEqual(launchRecord(root).verification, {
+      history: { failure: { rejected: { findings } } },
+    });
   }
-  assert.match(
-    JSON.stringify(launchRecord(root).verification),
-    /save versus reject V1/,
-  );
 });

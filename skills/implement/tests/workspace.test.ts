@@ -20,14 +20,18 @@ test("independent targets keep same issue separate and reject inherited Git root
       mkdirSync(repo);
       assert.equal(spawnSync("git", ["init", "-q", repo]).status, 0);
       const path = workspaceOf(repo, 42)!;
+      assert.equal(workspaceOf(repo, 42, "resume"), null);
       assert.equal(path, join(root, name + "-worktrees", "implement-42"));
       assert.equal(sourceOf(path), repo);
       mkdirSync(join(repo, "empty"));
       assert.equal(exactRoot(join(repo, "empty")), null);
+      assert.equal(exactRoot(repo + "\0"), null);
       assert.notEqual(exactRoot(repo), null);
       const [fresh, legacy] = workspacePaths(repo, 42);
       mkdirSync(fresh, { recursive: true });
       assert.equal(workspaceOf(repo, 42), null);
+      assert.equal(spawnSync("git", ["init", "-q", fresh]).status, 0);
+      assert.equal(workspaceOf(repo, 42, "resume"), null);
       mkdirSync(legacy, { recursive: true });
       assert.equal(workspaceOf(repo, 42), null);
       assert.equal(sourceOf(legacy), repo);
@@ -44,7 +48,7 @@ test("legacy and sibling worktrees retain their own clone and refuse competing c
     assert.equal(result.status, 0, result.stderr);
   };
   try {
-    for (const name of ["app", "api"]) {
+    for (const name of ["app", "api", "space and\nnewline"]) {
       const repo = join(root, name);
       mkdirSync(repo);
       run(repo, "init", "-q");
@@ -62,6 +66,7 @@ test("legacy and sibling worktrees retain their own clone and refuse competing c
       const [fresh, legacy] = workspacePaths(repo, 42);
       run(repo, "worktree", "add", "-qb", "legacy-42", legacy);
       assert.equal(workspaceOf(repo, 42), legacy);
+      assert.equal(workspaceOf(repo, 42, "resume"), legacy);
       const before = spawnSync("git", ["status", "--porcelain"], {
         cwd: repo,
         encoding: "utf8",

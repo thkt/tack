@@ -1,10 +1,19 @@
 {
   "runner": "bun",
-  "bunWorkers": 7,
+  "bunWorkers": 10,
   "testArgs": ["--timings=./test-timings.json"],
   "testGlobs": ["skills/**/*.test.ts", "hooks/**/*.test.ts"],
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
+  "globalChanges": ["skills/implement/tests/_launch-command.sh"],
   "dependencies": [
+    {
+      "inputs": ["skills/implement/tests/_session-command.sh"],
+      "tests": [
+        "skills/implement/tests/agy-child.test.ts",
+        "skills/implement/tests/claude-child.test.ts",
+        "skills/implement/tests/codex-child.test.ts"
+      ]
+    },
     {
       "inputs": ["bin/rein", "hooks/rein.ts", "hooks/dispatch.cjs", "global/settings.json"],
       "tests": ["hooks/tests/rein.test.ts", "skills/_lib/tests/rein.test.ts"]

@@ -39,6 +39,7 @@ import {
   SESSION_REPLY,
   shaped,
   useLaunchFixture,
+  reused,
   worktreeOf,
 } from "./_launch-fixture.ts";
 
@@ -74,7 +75,7 @@ const locks = ["owner", "expiry", "release"].map((name) =>
   example('read("' + name + '")', "1", "0"),
 );
 
-function queue(
+function reviewedQueue(
   findings = [reverse],
   line = quote,
   independent: typeof findings = [],
@@ -111,6 +112,8 @@ exec '${process.execPath}' "$@"
   reviewOut(f);
   return f;
 }
+
+const queue = reused("queue-review", reviewedQueue);
 
 test("the same failed mock needs an explicit requirement or a verified occurrence and expectation", () => {
   const general = "read => 2";

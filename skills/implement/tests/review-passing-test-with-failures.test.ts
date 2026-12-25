@@ -40,19 +40,18 @@ test("a passing test measurement cannot contain assertion failures", () => {
         },
       ],
     };
-    try {
-      const r = { ...src, panel, ...project(panel, [], src) };
-      return (
-        r.verdict === "accepted" &&
-        recordProblem(".", {
-          reviews: [{ ...r, panel_seal: sealPanel(".", {}, r) }],
-        }) === null
-      );
-    } catch {
-      return false;
-    }
+    const r = { ...src, panel, ...project(panel, [], src) };
+    return (
+      r.verdict === "accepted" &&
+      recordProblem(".", {
+        reviews: [{ ...r, panel_seal: sealPanel(".", {}, r) }],
+      }) === null
+    );
   };
   assert.equal(read(), true);
   assert.equal(read([]), true);
-  assert.equal(read([{ line: 1, column: 1, message: "wrong" }]), false);
+  assert.throws(
+    () => read([{ line: 1, column: 1, message: "wrong" }]),
+    /Missing or contradictory measurement 1-self-1/,
+  );
 });

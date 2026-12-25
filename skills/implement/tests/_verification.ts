@@ -10,22 +10,20 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { investigationMarker } from "../../_lib/issue.ts";
 import {
+  CLEAN_RUN,
   checkedPackage,
   type PlannedFixture,
   plannedFixture,
   replayFixture,
-  replayVerification,
   reused,
   assertStopped,
   implementAt,
   prepareVerification,
   assertSucceeded,
-  CLEAN_REVIEWS,
   commitToBase,
   fakeGh,
   fakeRounds,
   fixture,
-  IMPLEMENTED,
   ISSUE_REPLY,
   rewriteLaunch,
   roundCalls,
@@ -34,16 +32,21 @@ import {
   worktreeOf,
 } from "./_launch-fixture.ts";
 
-const checkedFixture = reused("verification-with-check", () => {
-  const f = fixture();
+export function stubBun(f: ReturnType<typeof fixture>, beforeDispatch = "") {
   writeFileSync(
     join(f.bin, "bun"),
     `#!/bin/sh
+${beforeDispatch}
 [ "$1" = install ] && exit 0
 exec '${process.execPath}' "$@"
 `,
     { mode: 0o755 },
   );
+}
+
+const checkedFixture = reused("verification-with-check", () => {
+  const f = fixture();
+  stubBun(f);
   commitToBase(f, {
     ...checkedPackage("bun test"),
     "value.ts": "export const allowed = (n:number) => n < 10;",
@@ -73,44 +76,36 @@ function verificationBase(
   return f;
 }
 
-const scripted = (f: PlannedFixture, script: Script, prepared = false) => {
+export const verificationRun = (f: PlannedFixture, script: Script) => {
   const { plan } = f;
-  fakeRounds(f, { ...CLEAN_REVIEWS, implement: [IMPLEMENTED], ...script });
+  fakeRounds(f, { ...CLEAN_RUN, ...script });
   const worktree = worktreeOf(f);
-  const start = (env = {}) =>
-    run(
-      f,
-      prepared ? ["resume", worktree] : (plan.next as { args: string[] }).args,
-      env,
-    );
-  const resume = () => run(f, ["resume", worktree]);
+  const resume = (env = {}) => run(f, ["resume", worktree], env);
   const roles = () => roundCalls(f).map((call) => call.role);
   const read = (name: string) => readFileSync(join(worktree, name), "utf8");
-  return { f, plan, worktree, start, resume, roles, read };
+  return { f, plan, worktree, start: resume, resume, roles, read };
 };
+
+const verificationFixture = replayFixture(
+  (check: boolean, body: string, files?: Record<string, string>) =>
+    prepareVerification(verificationBase(check, body, files)),
+);
 
 export const setup = (
   script: Script,
   check = false,
   body = ISSUE_REPLY.body,
   baseFiles?: Record<string, string>,
-) =>
-  scripted(
-    replayVerification([check, body, baseFiles], () =>
-      verificationBase(check, body, baseFiles),
-    ),
-    script,
-    true,
-  );
+) => verificationRun(verificationFixture(check, body, baseFiles), script);
 
 export const freshVerification = (
   script: Script,
   files?: Record<string, string>,
-) =>
-  scripted(
-    plannedFixture(verificationBase(false, ISSUE_REPLY.body, files)),
-    script,
-  );
+) => {
+  const f = plannedFixture(verificationBase(false, ISSUE_REPLY.body, files));
+  const start = (env = {}) => run(f, f.plan.next.args, env);
+  return { ...verificationRun(f, script), start };
+};
 
 export const completedVerification = (script: Script) =>
   replayFixture(() => {
@@ -125,8 +120,7 @@ const beforeRetry = reused(
     const f = verificationBase(false, ISSUE_REPLY.body, baseFiles);
     prepareVerification(f);
     fakeRounds(f, {
-      ...CLEAN_REVIEWS,
-      implement: [IMPLEMENTED],
+      ...CLEAN_RUN,
       verify: [{ exit: 1 }],
     });
     assertStopped(implementAt(f), "verification-failed");

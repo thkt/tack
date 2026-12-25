@@ -1,12 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  CLEAN_RUN,
   fixture,
   fakeGh,
   fakeRounds,
   ISSUE_REPLY,
-  IMPLEMENTED,
-  CLEAN_REVIEWS,
   assertSucceeded,
   assertStopped,
   useLaunchFixture,
@@ -21,7 +20,7 @@ test("returning to A after interrupted B cannot accept the earlier A review with
     fakeGh(f, { ...ISSUE_REPLY, body });
     return startIssue(f);
   };
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, CLEAN_RUN);
   assertSucceeded(start(ISSUE_REPLY.body));
   fakeRounds(f, { verify: [{}, { exit: 1 }, { exit: 1 }] });
   assertStopped(start(ISSUE_REPLY.body + " changed"), "verification-failed");

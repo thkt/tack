@@ -35,7 +35,12 @@ import {
   comparison,
   summary,
 } from "./_verification-replies.ts";
-import { limitEvidence, setup, freshVerification } from "./_verification.ts";
+import {
+  limitEvidence,
+  setup,
+  freshVerification,
+  stubBun,
+} from "./_verification.ts";
 
 useLaunchFixture();
 
@@ -465,8 +470,8 @@ test("pre-test ambiguity and missing inputs survive a split recheck and repeated
     ],
     compare: [comparison("c", table), rechecked("c2", 2, table)],
   });
-  for (const result of [start(), resume(), resume()]) {
-    const problem = assertStopped(result, "verification-conflict", "ask");
+  for (const attempt of [start, resume, resume]) {
+    const problem = assertStopped(attempt(), "verification-conflict", "ask");
     assert.match(String(problem.detail), /save or reject/);
     assert.match(String(problem.detail), /V7–V10/);
   }
@@ -513,8 +518,8 @@ test("missing revisions stay technical while runnable tests are kept", () => {
     ],
     compare: [comparison("c", missing), rechecked("c2", 1, missing)],
   });
-  for (const reply of [start(), resume()])
-    assertStopped(reply, "verification-technical", "report");
+  for (const attempt of [start, resume])
+    assertStopped(attempt(), "verification-technical", "report");
   const record = launchRecord(worktree).verification as {
     history: { correction: { patch: string } };
   };
@@ -650,8 +655,8 @@ test("an unexplained failed rerun cannot be waived by a clean comparison", () =>
   });
   const stopped = assertStopped(start(), "verification-technical", "report");
   assert.match(String(stopped.detail), /missing fixture/);
-  for (const result of [resume(), resume()]) {
-    const stop = assertStopped(result, "verification-technical", "report");
+  for (const retry of [resume, resume]) {
+    const stop = assertStopped(retry(), "verification-technical", "report");
     assert.match(String(stop.detail), /recheck is exhausted/);
     const { execution } = JSON.parse(String(stop.detail));
     assert.equal(execution.discarded.length, 1);
@@ -689,8 +694,8 @@ test("a pre-test conflict still requires reconsideration when the first comparis
     ],
     compare: [comparison("c"), rechecked("c2")],
   });
-  for (const result of [start(), resume()]) {
-    const stopped = assertStopped(result, "verification-conflict", "ask");
+  for (const attempt of [start, resume]) {
+    const stopped = assertStopped(attempt(), "verification-conflict", "ask");
     assert.ok(String(stopped.detail).includes(v9.example));
   }
   assert.equal(existsSync(join(worktree, "known.test.ts")), false);
@@ -721,20 +726,18 @@ test("a failed installation records the remaining question and resumes only exec
     },
     true,
   );
-  const bun = join(f.bin, "bun");
-  const script = readFileSync(bun, "utf8");
-  writeFileSync(
-    bun,
-    script.replace(
-      "&& exit 0",
-      '&& [ -f correct.test.ts ] && { echo offline; exit 1; }\n[ "$1" = install ] && exit 0',
-    ),
+  stubBun(
+    f,
+    'if [ "$1" = install ] && [ -f correct.test.ts ]; then echo offline; exit 1; fi',
   );
   const stopped = assertStopped(start(), "verification-conflict", "ask");
   assert.match(String(stopped.detail), /offline/);
   assert.match(String(stopped.detail), /save or reject/);
-  assert.match(JSON.stringify(launchRecord(worktree).verification), /offline/);
-  writeFileSync(bun, script);
+  const { history } = launchRecord(worktree).verification as {
+    history: { failures: { reason: string }[] };
+  };
+  assert.match(history.failures[0].reason, /offline/);
+  stubBun(f);
   assertStopped(resume(), "verification-conflict", "ask");
   assert.deepEqual(
     roles().filter((role) => role !== "implement"),
@@ -824,14 +827,7 @@ test("an npm script ignoring the corrected file cannot provide evidence", () => 
     "package-lock.json": "{}",
     "package.json": JSON.stringify({ scripts: { test: "true" } }),
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertStopped(
-    run(f, (plan.next as { args: string[] }).args),
-    "verification-technical",
-    "report",
-  );
+  assertStopped(startIssue(f), "verification-technical", "report");
   assertStopped(
     run(f, ["resume", worktreeOf(f)]),
     "verification-technical",
@@ -913,9 +909,9 @@ test("an entirely undecided agreement remains a question after the second assess
     ],
     compare: [comparison("c", question), rechecked("c2")],
   });
-  for (const result of [start(), resume()]) {
+  for (const attempt of [start, resume]) {
     assert.match(
-      String(assertStopped(result, "verification-conflict", "ask").detail),
+      String(assertStopped(attempt(), "verification-conflict", "ask").detail),
       /input 7/,
     );
   }

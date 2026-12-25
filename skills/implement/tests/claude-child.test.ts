@@ -1,16 +1,13 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
-import {
-  bunInterpreter,
-  waitFor,
-  useLaunchFixture,
-} from "./_launch-fixture.ts";
+import { waitFor, useLaunchFixture } from "./_launch-fixture.ts";
 import {
   childRun,
   checkSessionCleanup,
   checkSessionStop,
   cleanGrandchild,
   isAlive,
+  sessionCommand,
   spawnGrandchild,
 } from "./_session-fixture.ts";
 import { test } from "node:test";
@@ -132,11 +129,7 @@ const hangingClaude = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "claude-child-hang-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  writeFileSync(
-    join(bin, "claude"),
-    `#!${bunInterpreter}\nsetTimeout(() => {}, 60_000);\n`,
-    { mode: 0o755 },
-  );
+  sessionCommand(bin, "claude", "setTimeout(() => {}, 60_000);");
   return bin;
 };
 
@@ -238,15 +231,15 @@ const runWithSettings = async (
   const bin = join(dir, "bin");
   mkdirSync(bin);
   const called = join(dir, "called");
-  writeFileSync(
-    join(bin, "claude"),
-    `#!${bunInterpreter}
+  sessionCommand(
+    bin,
+    "claude",
+    `
 const fs = require("node:fs");
 fs.writeFileSync(${JSON.stringify(called)}, JSON.stringify({
   argv: process.argv.slice(2), stdin: fs.readFileSync(0, "utf8"), cwd: process.cwd(), pid: process.pid,
 }));
 `,
-    { mode: 0o755 },
   );
   try {
     if (file && settings) writeFileSync(join(dir, settings), file);
@@ -408,6 +401,14 @@ test(
   (context) => checkSessionStop(context, "claude", "endAll"),
 );
 
+function preparePs(dir: string, body: string) {
+  const path = join(dir, "ps");
+  writeFileSync(path, '#!/bin/sh\n[ "$1" = --probe ] && exit 0\n' + body, {
+    mode: 0o755,
+  });
+  assert.equal(spawnSync(path, ["--probe"]).status, 0);
+}
+
 test(
   "runClaudeOnce times out and ends claude when ps exits 1",
   { timeout: 12_000 },
@@ -416,9 +417,7 @@ test(
     let pid: number | undefined;
     let timer: NodeJS.Timeout | undefined;
     try {
-      writeFileSync(join(bin, "ps"), '#!/bin/sh\n: > "$0.called"\nexit 1\n', {
-        mode: 0o755,
-      });
+      preparePs(bin, ': > "$0.called"\nexit 1\n');
       const outcome = await withPath(`${bin}:${process.env.PATH}`, async () => {
         const result = runClaudeOnce({
           prompt: "p",
@@ -636,20 +635,16 @@ test(
     const dir = mkdtempSync(join(tmpdir(), "session-race-"));
     const file = join(dir, "grandchild");
     try {
-      writeFileSync(
-        join(dir, "ps"),
-        '#!/bin/sh\n/bin/ps "$@"\n: > "${0%/*}/snapshot"\nsleep 0.5\n',
-        { mode: 0o755 },
-      );
-      writeFileSync(
-        join(dir, "claude"),
-        `#!${bunInterpreter}
+      preparePs(dir, '/bin/ps "$@"\n: > "${0%/*}/snapshot"\nsleep 0.5\n');
+      sessionCommand(
+        dir,
+        "claude",
+        `
 console.log("ready");
 require("node:fs").writeFileSync("ready", "");
 while (!require("node:fs").existsSync("snapshot")) await Bun.sleep(5);
 ${spawnGrandchild(file)}
 await Bun.sleep(20000);`,
-        { mode: 0o755 },
       );
       const result = await withPath(`${dir}:${process.env.PATH}`, () =>
         runClaudeOnce({

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
+  CLEAN_RUN,
   legacyReview,
   committed,
   writeBody,
@@ -80,7 +81,6 @@ import {
   recordFilesOf,
   readHolder,
   startWaiting,
-  endWaiting,
   useLaunchFixture,
   CLEAN_REVIEWS,
   type RunOut,
@@ -93,6 +93,7 @@ import {
   proofImplemented,
   type Fixture,
   type Stored,
+  storedLaunch,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -212,10 +213,7 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
       ["review", 1, 10, 1, null],
     ],
   );
-  assert.equal(
-    Object.hasOwn(JSON.parse(launchFile(f)), "recorded_runs"),
-    false,
-  );
+  assert.equal(Object.hasOwn(storedLaunch(f), "recorded_runs"), false);
   assert.deepEqual(summary.verdicts, ["accepted"]);
   assert.deepEqual(out.report, { reply: "run implement reply" });
   assert.deepEqual(summary.report, out.report);
@@ -1286,7 +1284,7 @@ test("a new session started for a missing session after an agreed Issue change r
 test("run on an unfinished worktree resumes implement, reviews, and completes, with resumed true in the implement step and its stderr line", () => {
   const f = interrupted();
   const id = interruptedId(f);
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, CLEAN_RUN);
   const result = runLaunch(f);
   assert.equal(result.status, 0, result.stderr);
   const out = runOut(result);
@@ -1377,7 +1375,7 @@ test("run stopped by SIGTERM while implement waits resumes the same session on t
   );
   assertEndedBySignal(result, 1);
   const first = readFileSync(join(f.logs, "hanging-args"), "utf8").split("\n");
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, CLEAN_RUN);
   const again = runLaunch(f);
   assert.equal(again.status, 0, again.stderr);
   assert.equal(runOut(again).steps[0].resumed, true);
@@ -1390,28 +1388,24 @@ test("run stopped by SIGTERM while implement waits resumes the same session on t
 test("while run waits for the implement claude, its record has action run and holds that claude's pid, and agree stops with busy naming run", async () => {
   const f = prepared();
   fakeHangingClaude(f);
-  const waiting = await startWaiting(f, {
+  await using waiting = await startWaiting(f, {
     action: "run",
     worktree: worktreeOf(f),
   });
-  try {
-    assert.equal(
-      (readHolder(f, waiting.pid) as Record<string, unknown>).action,
-      "run",
-    );
-    assert.deepEqual(
-      readHolder(f, waiting.pid, ".children"),
-      pidsIn(f, "hanging-claude-pids"),
-    );
-    assert.deepEqual(
-      recordFilesOf(f),
-      [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
-    );
-    const out = assertStopped(agree(f), "busy");
-    assert.equal((out.holder as Record<string, unknown>).action, "run");
-  } finally {
-    endWaiting(f, waiting);
-  }
+  assert.equal(
+    (readHolder(f, waiting.pid) as Record<string, unknown>).action,
+    "run",
+  );
+  assert.deepEqual(
+    readHolder(f, waiting.pid, ".children"),
+    pidsIn(f, "hanging-claude-pids"),
+  );
+  assert.deepEqual(
+    recordFilesOf(f),
+    [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
+  );
+  const out = assertStopped(agree(f), "busy");
+  assert.equal((out.holder as Record<string, unknown>).action, "run");
 });
 
 test("while run waits for the two review claudes after implement, its children record holds those two pids and not the implement claude's", async () => {
@@ -1434,32 +1428,27 @@ wait
 `,
     { mode: 0o755 },
   );
-  const waiting = await startWaiting(
+  await using waiting = await startWaiting(
     f,
     { action: "run", worktree: worktreeOf(f) },
     2,
   );
-  try {
-    const children = readHolder(f, waiting.pid, ".children") as number[];
-    assert.deepEqual(
-      children.toSorted((a, b) => a - b),
-      pidsIn(f, "hanging-claude-pids").sort((a, b) => a - b),
-    );
-    assert.equal(children.length, 2);
-    assert.ok(!children.includes(pidsIn(f, "implement-pid")[0]));
-    waiting.child.kill("SIGTERM");
-    assert.equal((await waiting.closed).code, 143);
-    const { run_id } = JSON.parse(
-      waiting.output.stderr.trim().split("\n").at(-1)!,
-    );
-    const summary = outputOf(
-      run(f, { action: "inspect", worktree: worktreeOf(f), runId: run_id }),
-    );
-    assert.deepEqual(summary.interrupted, { total_cost_usd: 0.5 });
-    assert.equal(summary.recorded_runs, null);
-  } finally {
-    endWaiting(f, waiting);
-  }
+  const children = readHolder(f, waiting.pid, ".children") as number[];
+  assert.deepEqual(
+    children.toSorted((a, b) => a - b),
+    pidsIn(f, "hanging-claude-pids").sort((a, b) => a - b),
+  );
+  assert.equal(children.length, 2);
+  assert.ok(!children.includes(pidsIn(f, "implement-pid")[0]));
+  assert.equal((await waiting.stop("SIGTERM")).code, 143);
+  const { run_id } = JSON.parse(
+    waiting.output.stderr.trim().split("\n").at(-1)!,
+  );
+  const summary = outputOf(
+    run(f, { action: "inspect", worktree: worktreeOf(f), runId: run_id }),
+  );
+  assert.deepEqual(summary.interrupted, { total_cost_usd: 0.5 });
+  assert.equal(summary.recorded_runs, null);
 });
 
 test("structured implementation reports survive inspection without interpreting headings in the summary", () => {
@@ -1546,7 +1535,7 @@ test("run that continues an unfinished implement and repairs a rejected round ta
 test("unavailable usage history warns without blocking review", () => {
   const f = prepared();
   mkdirSync(join(dirname(launchPathOf(f)), "usage.jsonl"));
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, CLEAN_RUN);
   const result = runLaunch(f);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(runOut(result).verdict, "accepted");

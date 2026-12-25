@@ -5,7 +5,7 @@ import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
-  allEnded,
+  assertAllEnded,
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
@@ -17,6 +17,7 @@ import {
   spawnLaunch,
   waitFor,
   useLaunchFixture,
+  roundWorker,
 } from "./_launch-fixture.ts";
 import {
   comparison,
@@ -61,14 +62,12 @@ for (const first of ["implement", "verify"]) {
               ],
             }),
       });
-      const file = join(f.bin, "claude");
       const hang = [work && "implement", proof && "verify"].filter(Boolean);
       const hook = `
 if (process.env.TEST_CHILD_LIMITS && index === 0 && ["implement","verify"].includes(role)) {
   if (role !== "${first}") {
     const file = fs.readFileSync(${JSON.stringify(join(worktree, ".git"))}, "utf8").trim().slice(8) + "/agent-gate/launch.json";
-    const end = Date.now() + 10000;
-    while (Date.now() < end && !JSON.parse(fs.readFileSync(file, "utf8")).parallel_runs?.[0]?.${first === "implement" ? "implementation" : "verification"}) Bun.sleepSync(20);
+    waitForValue(() => JSON.parse(fs.readFileSync(file, "utf8")).parallel_runs?.[0]?.${first === "implement" ? "implementation" : "verification"}, 10000);
   }
   if (${JSON.stringify(hang)}.includes(role)) {
     fs.writeFileSync(logs + "/timeout-" + role, "");
@@ -76,13 +75,7 @@ if (process.env.TEST_CHILD_LIMITS && index === 0 && ["implement","verify"].inclu
   }
 }
 `;
-      writeFileSync(
-        file,
-        readFileSync(file, "utf8").replace(
-          "if (turn.reply !==",
-          hook + "if (turn.reply !==",
-        ),
-      );
+      roundWorker(f, { beforeReply: hook });
       const result = assertStopped(
         start({ TEST_CHILD_LIMITS: "1" }),
         conflict
@@ -245,28 +238,14 @@ for (const conflict of [false, true])
             }
           : {}),
       });
-      const worker = join(f.bin, "claude");
       const hook = `
 if (role === "verify") {
   const file = fs.readFileSync(${JSON.stringify(join(worktree, ".git"))}, "utf8").trim().slice(8) + "/agent-gate/launch.json";
-  const end = Date.now() + 5000;
-  while (Date.now() < end) {
-    const done = JSON.parse(fs.readFileSync(file, "utf8")).parallel_runs?.[0]?.implementation;
-    if (done) {
-      fs.writeFileSync(done.dir + "/CHANGE.md", "late");
-      break;
-    }
-    Bun.sleepSync(20);
-  }
+  const done = waitForValue(() => JSON.parse(fs.readFileSync(file, "utf8")).parallel_runs?.[0]?.implementation, 5000);
+  if (done) fs.writeFileSync(done.dir + "/CHANGE.md", "late");
 }
 `;
-      writeFileSync(
-        worker,
-        readFileSync(worker, "utf8").replace(
-          "if (turn.reply !==",
-          hook + "if (turn.reply !==",
-        ),
-      );
+      roundWorker(f, { beforeReply: hook });
       assertStopped(
         start(),
         conflict ? "verification-conflict" : "verification-failed",
@@ -310,37 +289,28 @@ test(
     assertStopped(start(), "child-failed");
     const { dir } = launchRecord(worktree).implement as { dir: string };
     const file = join(dir, "CHANGE.md");
-    const worker = join(f.bin, "claude");
     const hook = `
 if (role === "implement" && index === 1) {
   fs.writeFileSync(logs + "/changed", String(process.pid));
-  const end = Date.now() + 20000;
-  while (!fs.existsSync(logs + "/release") && Date.now() < end) Bun.sleepSync(20);
+  waitForValue(() => fs.existsSync(logs + "/release"), 20000);
   process.exit(0);
 }
 `;
-    writeFileSync(
-      worker,
-      readFileSync(worker, "utf8").replace(
-        "if (turn.reply !==",
-        hook + "if (turn.reply !==",
-      ),
-    );
-    const waiting = spawnLaunch(f, { action: "run", worktree });
+    roundWorker(f, { beforeReply: hook });
+    await using waiting = spawnLaunch(f, { action: "run", worktree });
     const marker = join(f.logs, "changed");
     try {
       assert.ok(
         await waitFor(() => existsSync(marker), 10000),
         waiting.output.stderr,
       );
-      waiting.child.kill("SIGKILL");
-      await waiting.closed;
+      await waiting.stop("SIGKILL");
       assertStopped(resume(), "child-left-running");
     } finally {
       writeFileSync(join(f.logs, "release"), "");
     }
     const pid = Number(readFileSync(marker, "utf8"));
-    assert.ok(await allEnded([pid]));
+    await assertAllEnded(() => [pid]);
     const interrupted = readFileSync(file, "utf8");
     assert.equal(interrupted, "implement 0\nimplement 1\n");
     const stopped = assertStopped(resume(), "verification-failed", "ask");

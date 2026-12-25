@@ -20,6 +20,7 @@ import {
   callCount,
   findingsOf,
   implementAt,
+  assertAllEnded,
   killPids,
   pidsIn,
   type ProviderCall,
@@ -43,7 +44,6 @@ import {
   assertGrandchildEnded,
   cleanGrandchild,
   checkImplementationExit,
-  isAlive,
   skipIfPsUnavailable,
   waitForChildExit,
 } from "./_session-fixture.ts";
@@ -89,7 +89,7 @@ const role = phase === "again" ? "again:" + resumed : phase === "independent" ||
 const conv = resumed ?? turn.conv;
 const lost = turn.notFound !== undefined;
 const { own, total } = usageFor(resumed, !lost && conv, lost ? 0 : n);
-fs.appendFileSync(log, role + " " + JSON.stringify({ args, prompt, conv: conv ?? null, n, own, total, env: { ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null } }) + "\\n");
+recordCall({ args, prompt, conv: conv ?? null, n, own, total, env: { ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null } });
 if (turn.grandchild) {
   const grandchild = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { detached: true, stdio: "ignore" });
   fs.writeFileSync(logs + "/grandchild-" + role, String(grandchild.pid));
@@ -534,35 +534,36 @@ test(
       self: [{ hang: true, grandchild: true }],
       independent: [{ conv: "c-ind", hang: true, grandchild: true }],
     });
-    const { child, closed } = spawnLaunch(f, {
-      action: "review",
-      worktree: worktreeOf(f),
-    });
     const grandchildren = ["self", "independent"].map((role) =>
       join(f.logs, `grandchild-${role}`),
     );
-    try {
-      assert.ok(
-        await waitFor(
-          () =>
-            hangingPids(f).length === 2 &&
-            grandchildren.every((file) => existsSync(file)),
-          20_000,
-        ),
-        "both review agy runs started",
-      );
-      child.kill("SIGTERM");
-      assert.equal((await waitForChildExit(closed, "launch.ts")).code, 143);
-      assert.ok(
-        await waitFor(() => !hangingPids(f).some(isAlive), 5_000),
-        "both agy runs end within 5 seconds",
-      );
-      for (const file of grandchildren) await assertGrandchildEnded(file);
-    } finally {
-      if (child.exitCode === null) child.kill("SIGKILL");
-      killPids(hangingPids(f));
-      for (const file of grandchildren) cleanGrandchild(file);
-    }
+    await using launch = spawnLaunch(
+      f,
+      { action: "review", worktree: worktreeOf(f) },
+      {
+        cleanup() {
+          killPids(hangingPids(f));
+          for (const file of grandchildren) cleanGrandchild(file);
+        },
+      },
+    );
+
+    assert.ok(
+      await waitFor(
+        () =>
+          hangingPids(f).length === 2 &&
+          grandchildren.every((file) => existsSync(file)),
+        20_000,
+      ),
+      "both review agy runs started",
+    );
+    const pids = hangingPids(f);
+    assert.equal(
+      (await waitForChildExit(launch.stop("SIGTERM"), "launch.ts")).code,
+      143,
+    );
+    await assertAllEnded(() => pids);
+    for (const file of grandchildren) await assertGrandchildEnded(file);
   },
 );
 

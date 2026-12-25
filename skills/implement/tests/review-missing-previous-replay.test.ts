@@ -62,20 +62,22 @@ test("a panel cannot erase a required previous judgment during replay", () => {
         },
       ],
     };
-    try {
-      const r = { ...src, panel, ...project(panel, [first], src) };
-      return (
-        r.verdict === "accepted" &&
-        recordProblem(".", {
-          reviews: [first, { ...r, panel_seal: sealPanel(".", {}, r) }],
-        }) === null
-      );
-    } catch {
-      return false;
-    }
+    const r = { ...src, panel, ...project(panel, [first], src) };
+    return (
+      r.verdict === "accepted" &&
+      recordProblem(".", {
+        reviews: [first, { ...r, panel_seal: sealPanel(".", {}, r) }],
+      }) === null
+    );
   };
   assert.equal(read(side.previous), true);
-  assert.equal(read([]), false);
-  assert.equal(read([...side.previous, ...side.previous]), false);
-  assert.equal(read([{ ...side.previous[0], key: "other" }]), false);
+  assert.throws(() => read([]), /Incomplete or unexpected previous judgments/);
+  assert.throws(
+    () => read([...side.previous, ...side.previous]),
+    /Incomplete or unexpected previous judgments/,
+  );
+  assert.throws(
+    () => read([{ ...side.previous[0], key: "other" }]),
+    /Incomplete or unexpected previous judgments/,
+  );
 });

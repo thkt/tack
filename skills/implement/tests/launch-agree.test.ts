@@ -36,9 +36,7 @@ import {
   AGREED_DIGEST,
   recordFilesOf,
   groupRunning,
-  endWaiting,
   implementWaiting,
-  killedLaunch,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 
@@ -110,27 +108,20 @@ test("agree rejects a missing record or invalid Issue and leaves launch.json as 
 
 test("after launch.ts is killed and its claude's process group is ended, agree succeeds and leaves no record", async () => {
   const f = prepared();
-  const waiting = await killedLaunch(f);
-  try {
-    const [claude] = pidsIn(f, "hanging-claude-pids");
-    process.kill(-claude, "SIGKILL");
-    assert.ok(await waitFor(() => !groupRunning(claude), 5_000));
-    assert.equal(agree(f).status, 0);
-    assert.deepEqual(recordFilesOf(f), []);
-  } finally {
-    endWaiting(f, waiting);
-  }
+  await using waiting = await implementWaiting(f);
+  await waiting.stop("SIGKILL");
+  const [claude] = pidsIn(f, "hanging-claude-pids");
+  process.kill(-claude, "SIGKILL");
+  assert.ok(await waitFor(() => !groupRunning(claude), 5_000));
+  assert.equal(agree(f).status, 0);
+  assert.deepEqual(recordFilesOf(f), []);
 });
 
 test("agree on another fixture's worktree succeeds while implement waits on one worktree", async () => {
   const f = prepared();
   const other = prepared();
-  const waiting = await implementWaiting(f);
-  try {
-    assert.equal(agree(other).status, 0);
-  } finally {
-    endWaiting(f, waiting);
-  }
+  await using _waiting = await implementWaiting(f);
+  assert.equal(agree(other).status, 0);
 });
 
 test("local-only agreement blocks every publication action until explicitly released", () => {

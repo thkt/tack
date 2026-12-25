@@ -888,10 +888,7 @@ const resume = async ([
     const prepared = currentWorktree(worktree);
     if (!prepared) return mismatch();
     const source = sourceOf(worktree);
-    if (
-      !exactRoot(source) ||
-      workspaceOf(source, prepared.launch.issue) !== worktree
-    )
+    if (workspaceOf(source, prepared.launch.issue, "resume") !== worktree)
       return mismatch();
     const remote = remoteRepository(source);
     if ("reason" in remote || remote.repository !== prepared.launch.repository)

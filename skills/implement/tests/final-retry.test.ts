@@ -22,8 +22,9 @@ import {
   run,
   useLaunchFixture,
   replayFixture,
+  roundWorker,
 } from "./_launch-fixture.ts";
-import { setup } from "./_verification.ts";
+import { setup, stubBun } from "./_verification.ts";
 import { stableRecords } from "../scripts/retry.ts";
 
 useLaunchFixture();
@@ -64,40 +65,24 @@ const buildTimeout = (output = "", seed = false) => {
       }),
     },
   );
-  if (seed) {
-    const script = join(f.bin, "claude");
-    writeFileSync(
-      script,
-      readFileSync(script, "utf8").replace(
-        "const role = roleOf();",
-        `
-const role = roleOf();
+  if (seed || output === "overflow")
+    roundWorker(f, {
+      beforeTurn: seed
+        ? `
 if (role === "implement") {
   for (let i = 0; i < 2; i++) require("node:child_process").execFileSync(${JSON.stringify(rein)}, ["affected", "--base", "HEAD~1"], {
     cwd: ${JSON.stringify(worktree)}, env: { ...process.env, REIN_FULL: "1", REIN_BASE: undefined },
   });
-}`,
-      ),
-    );
-  }
-  if (output === "overflow") {
-    const script = join(f.bin, "claude");
-    writeFileSync(
-      script,
-      readFileSync(script, "utf8").replace(
-        'fs.writeFileSync(logs+"/mapping-input"',
-        `
-  Object.assign(data, JSON.parse(fs.readFileSync(data.omittedInput, "utf8")));
-  fs.writeFileSync(logs+"/mapping-input"`,
-      ),
-    );
-  }
-  const bun = join(f.bin, "bun");
-  writeFileSync(
-    bun,
-    readFileSync(bun, "utf8").replace(
-      "exec ",
-      `if [ "$1" = run ] && [ "$2" = check:feedback ]; then
+}`
+        : undefined,
+      mapping:
+        output === "overflow"
+          ? 'Object.assign(data, JSON.parse(fs.readFileSync(data.omittedInput, "utf8")));'
+          : undefined,
+    });
+  stubBun(
+    f,
+    `if [ "$1" = run ] && [ "$2" = check:feedback ]; then
   case "$PWD" in */tack-verify-*/repo) exec "$NODE" "$@";; esac
   echo final >> "$LOGS/starts"
   result=$(cat "$LOGS/outcome")
@@ -129,9 +114,7 @@ if (role === "implement") {
   case "$result" in wait) echo ready > "$LOGS/final-ready"; exec sleep 10;; fail) exit 1;; esac
   exit 0
 fi
-if [ "$1" = test ]; then echo "$PWD $2" >> "$LOGS/starts"; fi
-exec `,
-    ),
+if [ "$1" = test ]; then echo "$PWD $2" >> "$LOGS/starts"; fi`,
   );
   const outcome = (value: string) =>
     writeFileSync(join(f.logs, "outcome"), value);
@@ -154,11 +137,7 @@ exec `,
   return { ...f, f, worktree, roles, resume, retry, starts, outcome };
 };
 
-const timeouts = new Map<string, () => ReturnType<typeof buildTimeout>>();
-const timeout = (output = "", seed = false) =>
-  timeouts.getOrInsertComputed(JSON.stringify([output, seed]), () =>
-    replayFixture(() => buildTimeout(output, seed)),
-  )();
+const timeout = replayFixture(buildTimeout);
 
 test("only explicit recovery repeats the final check on unchanged integration", () => {
   const { worktree, roles, retry, starts, outcome, resume } = timeout();

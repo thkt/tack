@@ -101,11 +101,7 @@ const runGroup = (
     keepStdout,
   });
 
-const gitIn = (
-  repo: string,
-  args: string[],
-  index: string,
-): { ok: boolean; output: string; stdout: string } => {
+const gitIn = (repo: string, args: string[], index: string): string | null => {
   const result = spawnSync("git", args, {
     cwd: repo,
     env: envWithout([...STRIPPED_CHILD_ENV, ...STRIPPED_GIT_ENV], {
@@ -113,13 +109,11 @@ const gitIn = (
     }),
     encoding: "utf8",
   });
-  return {
-    ok: result.status === 0,
-    output: tailOf(
-      `${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`,
-    ),
-    stdout: (result.stdout ?? "").trim(),
-  };
+  return result.status === 0
+    ? null
+    : tailOf(
+        `${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`,
+      );
 };
 
 const expandTree = (
@@ -128,21 +122,14 @@ const expandTree = (
   work: string,
 ): string | null => {
   const index = join(work, "index");
-  const resolved = gitIn(
-    repo,
-    ["rev-parse", "--verify", "--quiet", "--end-of-options", `${tree}^{tree}`],
-    index,
-  );
-  if (!resolved.ok) return resolved.output;
-  const read = gitIn(repo, ["read-tree", resolved.stdout], index);
-  if (!read.ok) return read.output;
+  const failed = gitIn(repo, ["read-tree", "--", `${tree}^{tree}`], index);
+  if (failed !== null) return failed;
   mkdirSync(join(work, "tree"));
-  const written = gitIn(
+  return gitIn(
     repo,
     ["checkout-index", "-a", `--prefix=${join(work, "tree")}/`],
     index,
   );
-  return written.ok ? null : written.output;
 };
 
 export const isTestName = (name: string): boolean =>

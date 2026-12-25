@@ -31,6 +31,7 @@ import {
   callCount,
   findingsOf,
   implementAt,
+  assertAllEnded,
   killPids,
   pidsIn,
   type ProviderCall,
@@ -52,7 +53,6 @@ import {
 
 import {
   checkImplementationExit,
-  isAlive,
   skipIfPsUnavailable,
   spawnGrandchild,
 } from "./_session-fixture.ts";
@@ -93,7 +93,7 @@ if (schema && !["evaluation", "evaluation-retry"].includes(phase)) fs.copyFileSy
 const parent = args[1] === "fork" || args[1] === "resume" ? args[2] : null;
 const thread = args[1] === "resume" ? args[2] : turn.thread;
 const { own, total } = usageFor(parent, turn.thread && thread);
-fs.appendFileSync(log, role + " " + JSON.stringify({ args, stdin, env: { CODEX_THREAD_ID: process.env.CODEX_THREAD_ID ?? null }, n, own, total }) + "\\n");
+recordCall({ args, stdin, env: { CODEX_THREAD_ID: process.env.CODEX_THREAD_ID ?? null }, n, own, total });
 if (turn.grandchild) { ${spawnGrandchild(join(f.logs, "grandchild"))} }
 startTurn(turn.thread && { type: "thread.started", thread_id: turn.thread });
 say({ type: "turn.started" });
@@ -768,34 +768,26 @@ test("after launch.ts is ended by SIGTERM while both review codex runs wait, its
     self: [{ thread: "t-self", hang: true }],
     independent: [{ thread: "t-ind", hang: true }],
   });
-  const { child, closed } = spawnLaunch(
+  await using launch = spawnLaunch(
     f,
     { action: "review", worktree: worktreeOf(f) },
-    { TMPDIR: temp },
+    { env: { TMPDIR: temp }, cleanup: () => killPids(hangingPids(f)) },
   );
   const schemaDirs = () =>
     readdirSync(temp).filter((name) => name.startsWith("launch-codex-schema-"));
-  try {
-    assert.ok(
-      await waitFor(() => hangingPids(f).length === 2, 20_000),
-      "both review codex runs started",
-    );
-    assert.equal(
-      schemaDirs().length,
-      2,
-      "the schema directory of each review exists before the signal",
-    );
-    child.kill("SIGTERM");
-    assert.equal((await closed).code, 143);
-    assert.deepEqual(schemaDirs(), []);
-    assert.ok(
-      await waitFor(() => !hangingPids(f).some(isAlive), 5_000),
-      "both codex runs end within 5 seconds",
-    );
-  } finally {
-    if (child.exitCode === null) child.kill("SIGKILL");
-    killPids(hangingPids(f));
-  }
+  assert.ok(
+    await waitFor(() => hangingPids(f).length === 2, 20_000),
+    "both review codex runs started",
+  );
+  const pids = hangingPids(f);
+  assert.equal(
+    schemaDirs().length,
+    2,
+    "the schema directory of each review exists before the signal",
+  );
+  assert.equal((await launch.stop("SIGTERM")).code, 143);
+  assert.deepEqual(schemaDirs(), []);
+  await assertAllEnded(() => pids);
 });
 
 for (const grandchild of [false, true]) {
@@ -959,18 +951,14 @@ test("review usage crosses 150000 without stopping, including after SIGTERM duri
     const inspect = () =>
       outputOf(run(f, ["resume", worktree, "--inspect", "local"]));
     if (restart) {
-      const { child, closed } = spawnLaunch(f, {
-        action: "run",
-        worktree,
-        provider: "codex",
-      });
-      try {
+      {
+        await using launch = spawnLaunch(
+          f,
+          { action: "run", worktree, provider: "codex" },
+          { cleanup: () => killPids(hangingPids(f)) },
+        );
         assert.ok(await waitFor(() => hangingPids(f).length === 1, 20_000));
-        child.kill("SIGTERM");
-        assert.equal((await closed).code, 143);
-      } finally {
-        if (child.exitCode === null) child.kill("SIGKILL");
-        killPids(hangingPids(f));
+        assert.equal((await launch.stop("SIGTERM")).code, 143);
       }
       const before = inspect();
       assert.equal(

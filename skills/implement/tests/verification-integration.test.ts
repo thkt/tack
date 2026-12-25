@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { realGit } from "../../_lib/tests/_real-git.ts";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -16,6 +17,7 @@ import {
   allStates,
   type Turn,
   sampleTest,
+  assertNoReview,
   assertStopped,
   assertSucceeded,
   CLEAN_REVIEWS,
@@ -39,6 +41,7 @@ import {
   setup,
   boundary,
   limitSource,
+  stubBun,
 } from "./_verification.ts";
 
 useLaunchFixture();
@@ -113,7 +116,6 @@ for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
       const f = mode === "load" ? limitUnloaded() : limitReady();
       const worktree = worktreeOf(f);
       const roles = () => roundCalls(f).map((c) => c.role);
-      const bun = join(f.bin, "bun");
       if (mode !== "pass" && mode !== "load") {
         const action =
           mode === "skip"
@@ -121,14 +123,11 @@ for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
             : mode === "missing"
               ? 'shift 2; set -- test ./implementation.test.ts "$@"'
               : "export DUPLICATE=1";
-        writeFileSync(
-          bun,
-          readFileSync(bun, "utf8").replace(
-            "exec ",
-            'if [ -f .git/implementation.patch ] && [ "$2" = ./limit.test.ts ]; then ' +
-              action +
-              "; fi\nexec ",
-          ),
+        stubBun(
+          f,
+          'if [ -f .git/implementation.patch ] && [ "$2" = ./limit.test.ts ]; then ' +
+            action +
+            "; fi",
         );
       }
       const result = run(f, ["resume", worktree]);
@@ -169,9 +168,7 @@ for (const mode of ["pass", "skip", "missing", "load", "duplicate"]) {
             'corrected to joined: ["limit.test.ts","","limit"]',
           );
         else assert.equal(issue, "Invalid joined result: limit.test.ts");
-        assert.ok(
-          !roles().includes("self") && !roles().includes("independent"),
-        );
+        assertNoReview(roles());
       }
     },
   );
@@ -238,7 +235,7 @@ test("shared setup can disable implementation checks while the project command s
     spawnSync(process.execPath, ["test"], { cwd: worktree }).status,
     0,
   );
-  assert.ok(!roles().includes("self") && !roles().includes("independent"));
+  assertNoReview(roles());
 });
 
 test("joined execution cannot overwrite an implementation replaced during the run", () => {
@@ -249,20 +246,16 @@ test("joined execution cannot overwrite an implementation replaced during the ru
     },
     true,
   );
-  const bun = join(f.bin, "bun");
-  writeFileSync(
-    bun,
-    readFileSync(bun, "utf8").replace(
-      "exec ",
-      'if [ "$2" = ./limit.test.ts ]; then echo replacement > "' +
-        join(worktree, "value.ts") +
-        '"; fi\nexec ',
-    ),
+  stubBun(
+    f,
+    'if [ "$2" = ./limit.test.ts ]; then echo replacement > "' +
+      join(worktree, "value.ts") +
+      '"; fi',
   );
   assertStopped(start(), "verification-technical");
   assert.equal(read("value.ts"), "replacement\n");
   assert.equal(existsSync(join(worktree, "limit.test.ts")), false);
-  assert.ok(!roles().includes("self") && !roles().includes("independent"));
+  assertNoReview(roles());
 });
 
 test("a joined assertion returns to implementation even without a project check command", () => {
@@ -294,7 +287,7 @@ test("original branch cannot disappear from a resolution accepted by the mapper"
     resolve: [{ files: { "result.test.ts": sampleTest("verify 0") } }],
   });
   assertStopped(start(), "verification-technical");
-  assert.ok(!roles().includes("self"));
+  assertNoReview(roles());
 });
 
 for (const mode of ["skip", "missing", "duplicate", "unchanged"]) {
@@ -323,7 +316,7 @@ for (const mode of ["skip", "missing", "duplicate", "unchanged"]) {
       if (mode === "unchanged") assertSucceeded(start());
       else {
         assertStopped(start(), "verification-technical");
-        assert.ok(!roles().includes("independent"));
+        assertNoReview(roles());
       }
     },
   );
@@ -364,7 +357,7 @@ for (const disabled of [true, false]) {
       );
       if (disabled) {
         assertStopped(start(), "verification-conflict");
-        assert.ok(!roles().includes("self"));
+        assertNoReview(roles());
       } else assertSucceeded(start());
       const data = JSON.parse(
         readFileSync(join(f.logs, "mapping-input"), "utf8"),
@@ -541,7 +534,7 @@ test("removing the required project command during repair cannot turn a join int
   );
   assertStopped(start(), "check-unverified");
   assert.equal(launchRecord(worktree).checks, undefined);
-  assert.ok(!roles().includes("independent"));
+  assertNoReview(roles());
 });
 
 test("a replaced commit gets a standalone integration without rerunning implementation", () => {
@@ -588,12 +581,9 @@ test("interruption just after applying the resolution does not apply it twice", 
     implement: [{ ...IMPLEMENTED, files: { [path]: original } }],
     resolve: [{ files: { [path]: merged } }],
   });
-  const real = spawnSync("sh", ["-c", "command -v git"], {
-    encoding: "utf8",
-  }).stdout.trim();
   interceptGit(
     f,
-    `if [ "$1" = apply ] && [ "$3" = - ] && [ "$PWD" = '${worktree}' ]; then '${real}' "$@" && exit 1; fi`,
+    `if [ "$1" = apply ] && [ "$3" = - ] && [ "$PWD" = '${worktree}' ]; then '${realGit}' "$@" && exit 1; fi`,
   );
   assertStopped(start(), "verification-failed");
   assert.equal(read(path), merged);
@@ -727,7 +717,7 @@ for (const mode of [
             ? /Unexplained outside error: limit.test.ts#1.1/
             : /Missing, duplicate or unexecuted/,
     );
-    assert.ok(!roles().includes("self"));
+    assertNoReview(roles());
   });
 }
 
@@ -773,7 +763,7 @@ test("limit", () => expect(v.limit).toBe(10));`;
     assert.deepEqual(attempt.outsideErrors, []);
   }
   assert.match(String(stop.detail), /recheck is exhausted/);
-  assert.ok(!roles().some((role) => role === "self" || role === "independent"));
+  assertNoReview(roles());
 });
 
 test("two slots overlap the baselines, lend a slot to implementation and keep joined reports separate", () => {

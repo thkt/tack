@@ -134,7 +134,12 @@ import {
   touchesTargets,
   type Trial,
 } from "./improvements.ts";
-import { available, implementationBlock, preflight } from "./preflight.ts";
+import {
+  available,
+  checkPlan,
+  implementationBlock,
+  preflight,
+} from "./preflight.ts";
 import {
   reportSchema,
   legacyReportOf,
@@ -530,8 +535,8 @@ const baselineOf = (stored: Record<string, unknown>, thread: unknown): Usage =>
     ? addUsage(NO_USAGE, objectOf(stored.thread_usage)?.[thread])
     : NO_USAGE;
 
-const latestThreadUsage = (launchPath: string): Record<string, unknown> => {
-  const threads = objectOf(readJson(launchPath))?.thread_usage;
+const threadUsageOf = (record: unknown) => {
+  const threads = objectOf(record)?.thread_usage;
   return threads === undefined ? {} : { thread_usage: threads };
 };
 
@@ -694,8 +699,9 @@ const verificationTurn =
     prior?: Record<string, unknown> | null,
   ): Ask =>
   async (cwd, prompt, role) => {
-    if (role !== "resolve" && role !== "mapping")
-      prompt = preflight(role, prior) + prompt;
+    if (role === "mapping") prompt = checkPlan(role, prepared.launch) + prompt;
+    else if (role !== "resolve")
+      prompt = preflight(role, prepared.launch, prior) + prompt;
     const outcome = await runChild(
       call.provider,
       { ...implementingRun(call), cwd, prompt, role },
@@ -732,21 +738,34 @@ const verifyBeforeWork = async (
   return issueChange(prepared.launch, prepared.gate.root) ?? problem;
 };
 
-const integrate = (
+async function completeTurn(
   prepared: Prepared,
-  session: unknown,
   call: ChildCall,
-  action = "implement",
+  action: "implement" | "integrate" | ResumedRound["action"],
+  title: string,
+  session: unknown,
+  base = prepared.stored,
   early?: ReturnType<typeof earlyComparison>,
-) =>
-  integrateCopy(
+): Promise<Settled | Problem> {
+  const { gate, launch, stored } = prepared;
+  const conflict = await integrateCopy(
     prepared,
     session,
     verificationTurn(prepared, call),
-    () => issueChange(prepared.launch, prepared.gate.root),
+    () => issueChange(launch, gate.root),
     action,
     early,
   );
+  if (conflict) return conflict;
+  if (base !== stored && stored.integration)
+    base.integration = stored.integration;
+  return settleTurn(
+    call.worktree,
+    { ...prepared, stored: base },
+    title,
+    action,
+  );
+}
 
 const restorable = (
   { gate: { root }, launch, stored }: Prepared,
@@ -990,9 +1009,9 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const prompt =
       promptFor(launch.issue, launch.repository, issueText) +
       "\n" +
-      preflight("implement") +
+      preflight("implement", launch) +
       (parallel
-        ? "\nIndependent verification runs concurrently. Run the agreed implementation checks here before submitting. Prefer new test files and explain edits to existing tests."
+        ? "\nIndependent verification runs concurrently. Prefer new test files and explain edits to existing tests."
         : "");
     const outcome = await runChild(
       provider,
@@ -1014,7 +1033,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       resumePrompt(launch.issue, launch.repository, issueText, launch.base) +
       reservedTests(stored) +
       "\n" +
-      preflight("implement", objectOf(prior?.implementation));
+      preflight("implement", launch, objectOf(prior?.implementation));
     const baseline = baselineOf(stored, earlier.session_id);
     const outcome = await resumeImplementing(
       worker,
@@ -1113,7 +1132,11 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     return { ...child, reply };
   };
   using copies = comparisonCopies(gate.root, gate.dir, launch.base);
-  await using early = earlyComparison(prepared, copies.checkout);
+  await using early = earlyComparison(
+    prepared,
+    copies.checkout,
+    parallel && !savedReply,
+  );
   const ask = verificationTurn(prepared, call, objectOf(prior?.verification));
   let partial: string | null = null;
   const [child, verification] = await Promise.all([
@@ -1132,8 +1155,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
           termination === "reused" ? termination : "submitted",
           workerMs,
         );
-      if (parallel && !savedReply)
-        early.finished(typeof result === "string" ? null : "implementation");
+      early.finished(typeof result === "string" ? null : "implementation");
       return result;
     }),
     verify(
@@ -1144,8 +1166,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       copies.checkout,
     ).then((problem) => {
       attempt?.verified(problem);
-      if (parallel && !savedReply)
-        early.finished(problem ? null : "independent");
+      early.finished(problem ? null : "independent");
       return problem;
     }),
   ]);
@@ -1198,27 +1219,17 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     return stop({ reason: "child-failed", detail: child });
   const { reply } = child;
   if (parallel) child.base = stored;
-  const conflict = await integrate(
+  const result = await completeTurn(
     prepared,
-    reply.session_id,
     call,
     "implement",
+    issueText.title,
+    reply.session_id,
+    child.base,
     early,
   );
-  if (conflict) return stop(conflict);
-
-  if (stored.integration)
-    Object.assign(child.base, { integration: stored.integration });
-  const {
-    checks,
-    problem: unsettled,
-    tree,
-  } = await settleTurn(
-    worktree,
-    { ...prepared, stored: child.base },
-    issueText.title,
-    "implement",
-  );
+  if ("reason" in result) return stop(result);
+  const { checks, problem: unsettled, tree } = result;
   const finished = {
     session_id: reply.session_id,
     tree,
@@ -1228,18 +1239,6 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     ...recordedUsageOf(provider, reply),
     at: new Date().toISOString(),
   };
-  if (
-    !unsettled &&
-    Array.isArray(objectOf(stored.verification)?.paths) &&
-    treeHash(gate.root) !== tree
-  ) {
-    writeLaunch(launchPath, { ...child.base, ...checks });
-    return stop({
-      reason: "tree-changed",
-      detail: "The working tree changed during final checks.",
-      next: resumeWith(worktree),
-    });
-  }
   if (parallel && !currentHandoff(prepared))
     return stop({
       reason: "verification-failed",
@@ -1248,7 +1247,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   writeLaunch(launchPath, {
     ...child.base,
     ...checks,
-    ...latestThreadUsage(launchPath),
+    ...threadUsageOf(readJson(launchPath)),
     implement:
       parallel && stored.pending_implementation ? stored.implement : finished,
     pending_implementation: undefined,
@@ -2070,23 +2069,20 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       unlinkSync(draftPath);
       restoring = false;
     }
-    let results = await Promise.allSettled(pending.map(({ ask }) => ask()));
-    while (results.every((result) => result.status === "fulfilled")) {
-      const unsupported = evaluators.flatMap(({ side, ask }) => {
+    let tasks = pending.map(({ ask }) => ask());
+    let failures;
+    do {
+      const results = await Promise.allSettled(tasks);
+      failures = results.filter((result) => result.status === "rejected");
+      if (failures.length) break;
+      tasks = evaluators.flatMap(({ side, ask }) => {
         const error = faultWithoutProof(side, stage, proposals);
-        return error ? [{ side, ask, error }] : [];
+        if (!error) return [];
+        const resume = batch[side]?.resume;
+        delete batch[side];
+        return [resume ? ask({ error, resume }) : Promise.reject(Error(error))];
       });
-      if (!unsupported.length) break;
-      results = await Promise.allSettled(
-        unsupported.map(async ({ side, ask, error }) => {
-          const resume = batch[side]?.resume;
-          delete batch[side];
-          if (!resume) throw Error(error);
-          await ask({ error, resume });
-        }),
-      );
-    }
-    const failures = results.filter((result) => result.status === "rejected");
+    } while (tasks.length);
     for (const evaluator of evaluators) evaluator.verify();
     for (const side of SIDES) {
       const review = reviews[side];
@@ -2208,11 +2204,9 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       issueChange(launch, worktree) ??
       decisionProblem(gate.root, updated);
     if (stale) return stop(stale, { reviews });
-    const threads = latestThreadUsage(launchPath);
-    if (
-      JSON.stringify(readJson(launchPath)) !==
-      JSON.stringify({ ...stored, ...threads })
-    )
+    const current = readJson(launchPath);
+    const threads = threadUsageOf(current);
+    if (JSON.stringify(current) !== JSON.stringify({ ...stored, ...threads }))
       return stop({
         reason: "review-stale",
         detail: "Review history changed during assessment.",
@@ -2354,14 +2348,7 @@ const resumeRound = async (
   trial?: Trial,
 ): Promise<Result> => {
   const { action } = round;
-  const {
-    gate,
-    stored,
-    launch,
-    launchPath,
-    implemented,
-    child: call,
-  } = prepared;
+  const { stored, launch, launchPath, implemented, child: call } = prepared;
   const baseline = baselineOf(stored, implemented);
   const key = `${action}s`;
   const earlier = listOf(stored, key);
@@ -2413,21 +2400,15 @@ const resumeRound = async (
     }
   }
 
-  if (stored.verification) {
-    const conflict = await integrate(
-      prepared,
-      trial ? implemented : reply.session_id,
-      call,
-      action,
-    );
-    if (conflict) return stopped(action, conflict);
-  }
-  const { checks, problem, tree } = await settleTurn(
-    call.worktree,
+  const result = await completeTurn(
     prepared,
-    title,
+    call,
     action,
+    title,
+    trial ? implemented : reply.session_id,
   );
+  if ("reason" in result) return stopped(action, result);
+  const { checks, problem, tree } = result;
   const record = {
     round: earlier.length + 1,
     ...(round.action === "repair" ? { review_round: round.reviewRound } : {}),
@@ -2457,25 +2438,12 @@ const resumeRound = async (
     action !== "reread" ||
     problem === null ||
     problem.reason === "check-failed";
-  if (
-    action === "reread" &&
-    !problem &&
-    Array.isArray(objectOf(stored.verification)?.paths) &&
-    treeHash(gate.root) !== tree
-  ) {
-    writeLaunch(launchPath, { ...stored, ...checks });
-    return stopped(action, {
-      reason: "tree-changed",
-      detail: "The working tree changed during final checks.",
-      next: resumeWith(call.worktree),
-    });
-  }
   writeLaunch(launchPath, {
     ...stored,
     ...(trial && { trial: undefined, trial_seal: undefined }),
     ...(recorded && { pending_turn: undefined, pending_reread: heldReread }),
     ...checks,
-    ...latestThreadUsage(launchPath),
+    ...threadUsageOf(readJson(launchPath)),
     ...(recorded ? { [key]: [...earlier, entry] } : {}),
   });
   const shown = { ...record, ...shownOf(call.provider, reply, entry) };
@@ -2516,18 +2484,30 @@ const improve = async (
     action: "repair" as const,
     round: listOf(stored, "repairs").length + 1,
   };
-  let snapshot = JSON.stringify({ ...stored, thread_usage: undefined });
-  const unchanged = () =>
-    JSON.stringify({
-      ...objectOf(readJson(launchPath)),
-      thread_usage: undefined,
-    }) === snapshot;
+  const historyOf = (record: unknown) =>
+    JSON.stringify({ ...objectOf(record), thread_usage: undefined });
+  let snapshot = historyOf(stored);
+  const unchanged = () => {
+    const current = readJson(launchPath);
+    return historyOf(current) === snapshot ? threadUsageOf(current) : null;
+  };
   const save = () => {
-    if (!unchanged()) return false;
-    Object.assign(stored, sealedTrial(trial), latestThreadUsage(launchPath));
+    const threads = unchanged();
+    if (!threads) return false;
+    Object.assign(stored, sealedTrial(trial), threads);
     writeLaunch(launchPath, stored);
-    snapshot = JSON.stringify({ ...stored, thread_usage: undefined });
+    snapshot = historyOf(stored);
     return true;
+  };
+  const saveReply = () => {
+    if (!save()) return stop("Review history changed during repair.");
+    if (!trial.reply)
+      return stopped("repair", {
+        reason: "child-failed",
+        detail: String(trial.reason),
+        next: resumeWith(gate.root),
+      });
+    return null;
   };
   if (fresh) {
     if (
@@ -2568,13 +2548,8 @@ const improve = async (
     if (typeof reply === "string") trial.reason = reply;
     else trial.reply = reply;
     trial.after = treeHash(dir) ?? undefined;
-    if (!save()) return stop("Review history changed during repair.");
-    if (!trial.reply)
-      return stopped("repair", {
-        reason: "child-failed",
-        detail: String(trial.reason),
-        next: resumeWith(gate.root),
-      });
+    const failure = saveReply();
+    if (failure) return failure;
   }
   if (!trial.decision) {
     const after = trial.after;
@@ -2680,13 +2655,8 @@ const improve = async (
       : trial.separate
         ? "separate"
         : "keep";
-    if (!save()) return stop("Review history changed during repair.");
-    if (!trial.reply)
-      return stopped("repair", {
-        reason: "child-failed",
-        detail: String(trial.reason),
-        next: resumeWith(gate.root),
-      });
+    const failure = saveReply();
+    if (failure) return failure;
   }
   const stale = issueChange(launch, gate.root);
   if (stale) return stopped("repair", stale);
@@ -2987,14 +2957,15 @@ const rejoin = async (call: WorktreeCall): Promise<Result> => {
   const { gate, launch, launchPath, implemented, child } = prepared;
   const issue = agreedTextOf(launch, gate.root);
   if ("reason" in issue) return stopped("integrate", issue);
-  const failure = await integrate(prepared, implemented, child, "integrate");
-  if (failure) return stopped("integrate", failure);
-  const { checks, problem, tree } = await settleTurn(
-    gate.root,
+  const result = await completeTurn(
     prepared,
-    issue.title,
+    child,
     "integrate",
+    issue.title,
+    implemented,
   );
+  if ("reason" in result) return stopped("integrate", result);
+  const { checks, problem, tree } = result;
   const current = currentHandoff(prepared);
   if (!current)
     return stopped("integrate", {

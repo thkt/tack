@@ -21,6 +21,10 @@
     "check:feedback": "bun run check:static --incremental && bun run check:affected",
     "check:local": "bun run check:feedback",
     "check": "bun run check:static && bun run check:classification && bun run test",
+    "check:properties": "TACK_DEEP=1 bun test ./skills/implement/tests/verification-state.test.ts ./skills/implement/tests/launch-invariants.test.ts",
+    "check:faults": "sh -ec 'for spec in proofs/faults/*.json; do ./bin/rein improve faults \"$spec\"; done'",
+    "check:stress": "bun test --parallel=2 --rerun-each=5 ./skills/implement/tests/verification-parallel.test.ts ./skills/implement/tests/verification-rejoin.test.ts -t 'while .* waits the other side|interruption just after applying|an interrupted join resumes'",
+    "check:nightly": "bun run check:properties && bun run check:faults && bun run check:stress",
     "mutation": "./bin/rein mutation"
   },
   "devDependencies": {

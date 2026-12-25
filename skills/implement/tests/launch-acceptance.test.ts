@@ -54,26 +54,42 @@ const stop = (reviews: { required: unknown[] }[], dispatched: number[]) => {
   return result?.kind === "stop" ? result : null;
 };
 
+const openReviews = () =>
+  [1, 2, 3, 4].map((round) => ({
+    round,
+    issue_digest: "A",
+    required: [
+      {
+        ...example("1-self-1", "passes"),
+        reopened:
+          round === 1 ? [] : [{ side: "launch", reason: "still fails" }],
+      },
+    ],
+  }));
 for (const dispatched of [[], [1], [2], [1, 2], [1, 3], [2, 3]]) {
   test(`only completed repair rounds ${JSON.stringify(dispatched)} count during one unresolved period`, () => {
-    const reviews = [1, 2, 3, 4].map((round) => ({
-      round,
-      issue_digest: "A",
-      required: [
-        {
-          ...example("1-self-1", "passes"),
-          reopened:
-            round === 1 ? [] : [{ side: "launch", reason: "still fails" }],
-        },
-      ],
-    }));
-    const result = stop(reviews, dispatched);
-    if (dispatched.length === 2) {
-      assert.equal(result?.reason, "not-converging");
-      assert.ok(result?.detail.includes("1-self-1"));
-    } else assert.equal(result, null);
+    const result = stop(openReviews(), dispatched);
+    if (dispatched.length < 2) return assert.equal(result, null);
+    assert.equal(result?.reason, "not-converging");
+    assert.ok(result?.detail.includes("1-self-1"));
   });
 }
+test("only repairs sent for the same continuously open finding count", () => {
+  const reviews = openReviews();
+  const repairs = [1, 3].map((review_round) => ({
+    review_round,
+    targets: ["1-self-1"],
+    changed: true,
+  }));
+  const reason = () =>
+    convergenceStop(".", { reviews, repairs }, reviews[3])?.reason;
+  assert.equal(reason(), "not-converging");
+  repairs[0].targets = ["other"];
+  assert.equal(reason(), undefined);
+  repairs[0].targets = ["1-self-1"];
+  reviews[1].required = [];
+  assert.equal(reason(), undefined);
+});
 
 for (const base of ["fails", "unrunnable"]) {
   for (const [digests, counted] of [

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { driver, type Drift } from "./_measurement.ts";
+import { join } from "node:path";
 import test from "node:test";
 import {
   assertSucceeded,
@@ -11,14 +12,30 @@ import {
   launchEnv,
   launchRecord,
   prepare,
-  reused,
+  replayFixture,
   useLaunchFixture,
   worktreeOf,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
 
-const measurementFixture = reused("tree-hash-measurement", () => {
+function run(
+  f: ReturnType<typeof fixture>,
+  step: "verify" | "integrate",
+  drift?: Drift,
+) {
+  assertSucceeded(
+    spawnSync(process.execPath, [driver, step], {
+      encoding: "utf8",
+      env: launchEnv(f, {
+        MEASUREMENT_ROOT: worktreeOf(f),
+        MEASUREMENT_DRIFT: JSON.stringify(drift ?? null),
+      }),
+    }),
+  );
+}
+
+const measurementFixture = replayFixture(() => {
   const f = fixture();
   const files = Object.fromEntries(
     Array.from({ length: 100 }, (_, i) => [
@@ -28,176 +45,102 @@ const measurementFixture = reused("tree-hash-measurement", () => {
   );
   commitToBase(f, files);
   assertSucceeded(prepare(f));
+  run(f, "verify");
   return f;
 });
 
-const scenarios: {
-  change: "unchanged" | "small" | "bulk";
-  driftAt?: number;
-  edit?: "addition" | "deletion" | "same mtime";
-}[] = [
-  { change: "unchanged" },
-  { change: "small" },
-  { change: "bulk" },
-  ...[1, 2, 3].flatMap((driftAt) =>
-    (["addition", "deletion", "same mtime"] as const).map((edit) => ({
-      change: "unchanged" as const,
-      driftAt,
-      edit,
-    })),
-  ),
-];
+const changes = { unchanged: 0, small: 1, bulk: 100 } as const;
+const drifts = (["independent", "joined", "apply"] as const).flatMap((at) =>
+  (["addition", "deletion", "same mtime"] as const).map((edit) => ({
+    at,
+    edit,
+  })),
+);
 
-for (const { change, driftAt, edit } of scenarios) {
-  const title = driftAt
-    ? `real integration rejects original drift ${edit} during ${driftAt === 1 ? "independent execution" : driftAt === 2 ? "joined execution" : "original application"}`
-    : `real integration checks each copy with a private index: ${change}`;
-  test(title, () => {
-    const f = measurementFixture();
-    const edits = Object.fromEntries(
-      Array.from(
-        { length: change === "bulk" ? 100 : change === "small" ? 1 : 0 },
-        (_, i) => [`tracked-${i}`, `${i}${"b".repeat(1024)}\n`],
-      ),
-    );
-    const untracked = Object.fromEntries(
-      Array.from({ length: 100 }, (_, i) => [
-        `new-${i}`,
-        `${i}${"u".repeat(1024)}\n`,
-      ]),
-    );
-    const preload = join(f.logs, "observe.ts");
-    const module = resolve(import.meta.dirname, "../../_lib/gate_record.ts");
-    writeFileSync(
-      preload,
-      `import {mock} from "bun:test";
-import {appendFileSync} from "node:fs";
-import * as gate from ${JSON.stringify(module)};
-const original={...gate};
-mock.module(${JSON.stringify(module)},()=>({...original,treeHash(root,paths){
-const tree=original.treeHash(root,paths);
-appendFileSync(process.env.LOGS+"/hashes",JSON.stringify({root,tree})+"\\n"); return tree;
-}}));`,
-    );
-    const applicationEditor = join(f.logs, "application-editor.ts");
-    writeFileSync(
-      applicationEditor,
-      `import {readFileSync,rmSync,statSync,utimesSync,writeFileSync} from "node:fs";
-const path=${JSON.stringify(join(worktreeOf(f), "tracked-0"))};
-${edit === "addition" ? `writeFileSync(${JSON.stringify(join(worktreeOf(f), "late-addition"))},"late\\n");` : edit === "deletion" ? "rmSync(path);" : "const before=statSync(path);const bytes=readFileSync(path);bytes[0]=120;writeFileSync(path,bytes);utimesSync(path,before.atime,before.mtime);"}
-writeFileSync(${JSON.stringify(join(f.logs, "application-edit-observed"))},"yes");`,
-    );
-    interceptGit(
-      f,
-      `${
-        driftAt === 3
-          ? `if [ "$PWD" = "${worktreeOf(f)}" ] && [ "$1" = apply ] && [ "$2" = --whitespace=nowarn ]; then
-'${process.execPath}' '${applicationEditor}' || exit 92
+for (const [name, changed] of Object.entries(changes))
+  test("real integration checks each copy with a private index: " + name, () =>
+    measure(changed),
+  );
+for (const drift of drifts)
+  test(`real integration rejects original drift ${drift.edit} during ${drift.at}`, () =>
+    measure(0, drift));
+
+function measure(changed: number, drift?: Drift) {
+  const f = measurementFixture();
+  const root = worktreeOf(f);
+  const count = drift && drift.edit !== "same mtime" ? 1 : 100;
+  for (let i = 0; i < count; i++) {
+    writeFileSync(join(root, "new-" + i), i + "u".repeat(1024) + "\n");
+    if (i < changed)
+      writeFileSync(join(root, "tracked-" + i), i + "b".repeat(1024) + "\n");
+  }
+  interceptGit(
+    f,
+    `${
+      drift?.at === "apply"
+        ? `if [ "$PWD" = "${worktreeOf(f)}" ] && [ "$1" = apply ] && [ "$2" = --whitespace=nowarn ]; then
+'${process.execPath}' '${driver}' edit >/dev/null || exit 92
 fi`
-          : ""
-      }
-if [ -f "$LOGS/integration-started" ]; then
+        : ""
+    }
   if [ "$1" = fetch ]; then echo "$PWD" >> "$LOGS/fetches"; fi
   if [ "$1" = checkout ]; then
     [ ! -e .git/checkout-marker ] && [ ! -e tracked-0 ] || exit 93
     echo "$PWD" > .git/checkout-marker
     echo "$PWD" >> "$LOGS/checkouts"
   fi
-fi
-if echo " $* " | grep -q " write-tree " && [ -n "$GIT_INDEX_FILE" ]; then
+case " $* " in *" write-tree "*)
+if [ -n "$GIT_INDEX_FILE" ]; then
 [ -s "$GIT_INDEX_FILE" ] || exit 91
-touch "$LOGS/private-index"
-fi`,
+: > "$LOGS/private-index"
+fi;;
+esac`,
+  );
+  run(f, "integrate", drift);
+  const locations = (name: string) =>
+    readFileSync(join(f.logs, name), "utf8").trimEnd().split("\n");
+  const seeds = locations("fetches");
+  assert.equal(seeds.length, 1);
+  assert.equal(existsSync(seeds[0]), false);
+  const copies = locations("checkouts");
+  assert.equal(new Set(copies).size, 3);
+  for (const dir of copies) {
+    assert.equal(
+      readFileSync(join(dir, ".git", "checkout-marker"), "utf8"),
+      dir + "\n",
     );
-    const driver = join(f.logs, "integrate.ts");
-    writeFileSync(
-      driver,
-      `import assert from "node:assert/strict";
-import {existsSync,readFileSync,rmSync,statSync,utimesSync,writeFileSync} from "node:fs";
-import {join} from "node:path";
-import {preparedAt,writeLaunch} from ${JSON.stringify(resolve(import.meta.dirname, "../scripts/launch-state.ts"))};
-import {verify} from ${JSON.stringify(resolve(import.meta.dirname, "../scripts/verification.ts"))};
-import {integrateCopy} from ${JSON.stringify(resolve(import.meta.dirname, "../scripts/integration.ts"))};
-import {git,treeHash} from ${JSON.stringify(module)};
-const p=preparedAt(${JSON.stringify(worktreeOf(f))});
-p.stored.verification={base:p.launch.base,body:"fixture content",issue_digest:p.launch.issue_digest};
-writeLaunch(p.launchPath,p.stored);
-let requests=0;
-const driftAt=${JSON.stringify(driftAt ?? 0)},edit=${JSON.stringify(edit ?? "")};
-const testSource='import {test,expect} from "bun:test"; import {existsSync,readFileSync,writeFileSync,rmSync,statSync,utimesSync} from "node:fs"; test("fixture content",()=>{expect(1+1).toBe(2);'+
-${JSON.stringify(driftAt ? `const marker=${JSON.stringify(join(f.logs, "integration-started"))}; const counter=${JSON.stringify(join(f.logs, "test-counter"))}; if(existsSync(marker)){const n=(existsSync(counter)?Number(readFileSync(counter,"utf8")):0)+1;writeFileSync(counter,String(n));if(n===${driftAt}){const path=${JSON.stringify(join(worktreeOf(f), "tracked-0"))};${edit === "addition" ? `writeFileSync(${JSON.stringify(join(worktreeOf(f), "late-addition"))},"late\\n");` : edit === "deletion" ? "rmSync(path);" : "const before=statSync(path);const bytes=readFileSync(path);bytes[0]=120;writeFileSync(path,bytes);utimesSync(path,before.atime,before.mtime);"} }}` : "")}+'});\\n';
-assert.equal(await verify(p,"fixture content",async dir=>{
-requests++;
-if(requests===1) {
-writeFileSync(join(dir,"independent.test.ts"),testSource);
-return {session_id:"measurement-verifier",result:JSON.stringify({expected:"fixture executes",findings:[]})};
-}
-return {session_id:"measurement-comparator",result:JSON.stringify({reason:"fixture assertion",findings:[]})};
-}),null);
-for(const [name,content] of Object.entries(${JSON.stringify({ ...untracked, ...edits })}))writeFileSync(join(p.gate.root,name),content);
-if(edit==="same mtime"){const stamp=new Date("2026-01-01T00:00:00Z");utimesSync(join(p.gate.root,"tracked-0"),stamp,stamp);}
-const beforeTree=driftAt?treeHash(p.gate.root):null;
-const indexPath=git(["rev-parse","--path-format=absolute","--git-path","index"],p.gate.root);
-const beforeIndex=readFileSync(indexPath);
-writeFileSync(${JSON.stringify(join(f.logs, "integration-started"))},"yes");
-const problem=await integrateCopy(p,"measurement-implementer",async()=>({session_id:"measurement-mapper",result:JSON.stringify({effective:true,evidence:"fixture content assertion executed",targets:[{path:"independent.test.ts",name:"fixture content",clause:"fixture content",input:"1+1",expected:"2"}],findings:[]})}),()=>null);
-if(driftAt){assert.ok(problem);if(driftAt<3)assert.equal(existsSync(join(p.gate.root,"independent.test.ts")),false);assert.equal(p.stored.integration,undefined);if(driftAt===3)assert.equal(existsSync(${JSON.stringify(join(f.logs, "application-edit-observed"))}),true);else assert.ok(Number(readFileSync(${JSON.stringify(join(f.logs, "test-counter"))},"utf8"))>=driftAt);assert.equal(git(["rev-parse","HEAD"],p.gate.root),p.launch.base);assert.deepEqual(readFileSync(indexPath),beforeIndex);assert.notEqual(treeHash(p.gate.root),beforeTree);if(edit==="addition")assert.equal(readFileSync(join(p.gate.root,"late-addition"),"utf8"),"late\\n");if(edit==="deletion")assert.equal(existsSync(join(p.gate.root,"tracked-0")),false);if(edit==="same mtime"){assert.equal(readFileSync(join(p.gate.root,"tracked-0"))[0],120);assert.equal(statSync(join(p.gate.root,"tracked-0")).mtimeMs,new Date("2026-01-01T00:00:00Z").getTime());}}
-else assert.equal(problem,null);
-console.log(JSON.stringify({ok:true}));`,
+    assert.equal(
+      existsSync(join(dir, ".git", "objects", "info", "alternates")),
+      false,
     );
-    const result = spawnSync(process.execPath, ["--preload", preload, driver], {
-      env: launchEnv(f),
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    assertSucceeded(result);
-    const locations = (name: string) =>
-      readFileSync(join(f.logs, name), "utf8").trimEnd().split("\n");
-    const seeds = locations("fetches");
-    assert.equal(seeds.length, 1);
-    assert.equal(existsSync(seeds[0]), false);
-    const copies = locations("checkouts");
-    assert.equal(new Set(copies).size, 3);
-    for (const dir of copies) {
-      assert.equal(
-        readFileSync(join(dir, ".git", "checkout-marker"), "utf8"),
-        dir + "\n",
-      );
-      assert.equal(
-        existsSync(join(dir, ".git", "objects", "info", "alternates")),
-        false,
-      );
-    }
-    if (driftAt) {
-      assert.equal(launchRecord(worktreeOf(f)).integration, undefined);
-      return;
-    }
-    const receipt = launchRecord(worktreeOf(f)).integration as {
-      passed: boolean;
-      dir: string;
-      files: { path: string }[];
-    };
-    assert.equal(receipt.passed, true);
-    assert.ok(
-      receipt.files.some((item) => item.path === "independent.test.ts"),
-    );
-    assert.ok(existsSync(join(f.logs, "private-index")));
-    const roots = locations("hashes").map((line) => {
-      const { root, tree } = JSON.parse(line);
-      assert.match(tree, /^[0-9a-f]{40,64}$/);
-      return root as string;
-    });
-    const { independentDir, branchDir } = JSON.parse(
-      readFileSync(join(receipt.dir, ".git", "original.json"), "utf8"),
-    );
-    assert.equal(roots.filter((root) => root === independentDir).length, 2);
-    assert.equal(roots.filter((root) => root === branchDir).length, 1);
-    assert.ok(roots.includes(worktreeOf(f)));
-    assert.ok(roots.includes(receipt.dir));
+  }
+  if (drift) {
+    assert.equal(launchRecord(worktreeOf(f)).integration, undefined);
+    return;
+  }
+  const receipt = launchRecord(worktreeOf(f)).integration as {
+    passed: boolean;
+    dir: string;
+    files: { path: string }[];
+  };
+  assert.equal(receipt.passed, true);
+  assert.ok(receipt.files.some((item) => item.path === "independent.test.ts"));
+  assert.ok(existsSync(join(f.logs, "private-index")));
+  const roots = locations("hashes").map((line) => {
+    const { root, tree } = JSON.parse(line);
+    assert.match(tree, /^[0-9a-f]{40,64}$/);
+    return root as string;
   });
+  const { independentDir, branchDir } = JSON.parse(
+    readFileSync(join(receipt.dir, ".git", "original.json"), "utf8"),
+  );
+  assert.equal(roots.filter((root) => root === independentDir).length, 2);
+  assert.equal(roots.filter((root) => root === branchDir).length, 1);
+  assert.ok(roots.includes(worktreeOf(f)));
+  assert.ok(roots.includes(receipt.dir));
+  for (let i = 0; i < 100; i++)
+    assert.equal(
+      readFileSync(join(receipt.dir, "tracked-" + i), "utf8"),
+      i + (i < changed ? "b" : "a").repeat(1024) + "\n",
+    );
 }
-
-test("integration covers unchanged, small and bulk changes", () => {
-  const inputs = scenarios.filter((s) => !s.driftAt).map((s) => s.change);
-  assert.deepEqual(inputs.toSorted(), ["bulk", "small", "unchanged"]);
-});

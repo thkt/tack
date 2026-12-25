@@ -1,6 +1,8 @@
+import { draft } from "./_verification-replies.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  assertStopped,
   fixture,
   fakeGh,
   fakeRounds,
@@ -26,16 +28,10 @@ test("structured pre-test doubts reach comparison when no outcome is settled", (
   };
   prepareVerification(f);
   fakeRounds(f, {
-    verify: [
-      {
-        reply: {
-          session_id: "v",
-          result: JSON.stringify({ expected: "", findings: [question] }),
-        },
-      },
-    ],
+    verify: [{ reply: draft("v", "", [question]) }],
     compare: [{ exit: 1 }],
   });
-  implementAt(f);
+  const stop = assertStopped(implementAt(f), "verification-conflict", "ask");
+  assert.match(String(stop.detail), /入力7で受理または拒否/);
   assert.ok(roundCalls(f).some((x) => x.role === "compare"));
 });

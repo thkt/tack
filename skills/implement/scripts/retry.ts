@@ -144,6 +144,45 @@ export function stableRecords(
   );
 }
 
+const recordMode = (path: string) => {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.size > 256 * 1024 * 1024)
+    throw new Error("Unreadable integration record");
+  return stat.mode;
+};
+function retryRecords(archive: string, gateDir: string, overflow: unknown) {
+  const originalPath = join(archive, ".git", "original.json");
+  const required = [originalPath];
+  recordMode(originalPath);
+  const initial = readFileSync(originalPath);
+  const original = parseObject(initial.toString());
+  const isCopy = (dir: unknown): dir is string =>
+    nonEmpty(dir) &&
+    dirname(dir) === gateDir &&
+    basename(dir).startsWith("verification-");
+  for (const dir of [original?.independentDir, original?.branchDir]) {
+    if (!isCopy(dir)) return null;
+    required.push(join(dir, ".git", "runs.json"));
+  }
+  for (const file of [
+    "implementation.patch",
+    "independent.patch",
+    "integration.json",
+    "mapping.json",
+    "runs.json",
+  ])
+    required.push(join(archive, ".git", file));
+  if (overflow) {
+    if (!nonEmpty(overflow)) return null;
+    const dir = dirname(dirname(overflow));
+    if (!isCopy(dir) || overflow !== join(dir, ".git", "mapping-input.json"))
+      return null;
+    required.push(overflow);
+  }
+  for (const path of required.values().drop(1)) recordMode(path);
+  return { required, originalPath, initial };
+}
+
 export function retrySnapshot(
   { gate: { root, dir: gateDir }, stored, launch }: Prepared,
   tree: string,
@@ -187,11 +226,11 @@ export function retrySnapshot(
         } else files.push([path, stat.mode]);
         for (const entry of entries)
           if (entry !== ".git") scan(join(path, entry));
-      } else if (
-        stat.isSymbolicLink() &&
-        realpathSync(path).startsWith(root + sep)
-      ) {
-        files.push([path, realpathSync(path)]);
+      } else if (stat.isSymbolicLink()) {
+        const target = realpathSync(path);
+        if (!target.startsWith(root + sep))
+          throw new Error("External check input");
+        files.push([path, target]);
       } else if (stat.isFile() && stat.size <= 256 * 1024 * 1024) {
         const data = readFileSync(path);
         if (
@@ -218,44 +257,15 @@ export function retrySnapshot(
         } else files.push([path, stat.mode, sha256(data)]);
       } else throw new Error("Unresolved check input");
     };
+    const evidence = retryRecords(receipt.dir, gateDir, receipt.overflow);
+    if (!evidence) return null;
+    const { required, originalPath, initial } = evidence;
     scan(root);
-    const archive = (dir: string, file: string) => {
-      const path = join(dir, ".git", file);
-      const stat = lstatSync(path);
-      if (!stat.isFile() || stat.size > 256 * 1024 * 1024)
-        throw new Error("Unreadable integration record");
+    for (const path of required) {
+      const mode = recordMode(path);
       const data = readFileSync(path);
-      files.push([path, stat.mode, sha256(data)]);
-      return data;
-    };
-    const original = parseObject(
-      archive(receipt.dir, "original.json").toString(),
-    );
-    const isCopy = (dir: unknown): dir is string =>
-      nonEmpty(dir) &&
-      dirname(dir) === gateDir &&
-      basename(dir).startsWith("verification-");
-    for (const dir of [original?.independentDir, original?.branchDir]) {
-      if (!isCopy(dir)) return null;
-      archive(dir, "runs.json");
-    }
-    for (const file of [
-      "implementation.patch",
-      "independent.patch",
-      "integration.json",
-      "mapping.json",
-      "runs.json",
-    ])
-      archive(receipt.dir, file);
-    if (receipt.overflow) {
-      if (!nonEmpty(receipt.overflow)) return null;
-      const dir = dirname(dirname(receipt.overflow));
-      if (
-        !isCopy(dir) ||
-        receipt.overflow !== join(dir, ".git", "mapping-input.json")
-      )
-        return null;
-      archive(dir, "mapping-input.json");
+      if (path === originalPath && !data.equals(initial)) return null;
+      files.push([path, mode, sha256(data)]);
     }
     for (const tool of new Set(["bun", command[0]])) {
       const result = runQuiet(

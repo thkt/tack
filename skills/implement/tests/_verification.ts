@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import {
+  assessments,
   verified,
   draft,
   comparison,
@@ -188,3 +189,22 @@ export const limitEvidence = (path: string) =>
     baseApi: "value.ts exports only allowed",
     site: "limit is unavailable at import or registration",
   }));
+
+export const limitRecheck = (
+  path: string,
+  reason: string,
+  failure?: string,
+  count = 1,
+  evidence = limitEvidence(path),
+) => ({
+  reply: {
+    session_id: "c2",
+    result: JSON.stringify({
+      reason,
+      outsideEvidence: evidence,
+      assessments: assessments(count),
+      ...(failure && { expectedFailures: { [path]: failure } }),
+      findings: [],
+    }),
+  },
+});

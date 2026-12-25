@@ -1034,7 +1034,7 @@ const resume = async ([
     );
     return { ...draft, next };
   };
-  const localInspection = flags["--inspect"] === "local";
+  const local = mode === "--run-id" || flags["--inspect"] === "local";
   const report = async () => {
     if (existingAgreement) {
       const problem = confirm();
@@ -1044,7 +1044,6 @@ const resume = async ([
       mode === "--agree"
         ? { preparation_ms: performance.now() - preparing }
         : {};
-    const local = mode === "--run-id" || localInspection;
     const result: Result = local
       ? { action: "inspect", ok: true }
       : mode === "--inspect"
@@ -1069,7 +1068,7 @@ const resume = async ([
         }
       : result;
   };
-  return localInspection ? report() : withLock("resume", call, dir, report);
+  return local ? report() : withLock("resume", call, dir, report);
 };
 
 export const withLock = async (

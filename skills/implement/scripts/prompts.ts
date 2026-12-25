@@ -37,7 +37,7 @@ export const commitMessageOf = (issue: number, title: string): string =>
   `${title} (#${issue})`;
 
 const LEAVE_COMMIT =
-  "Do not commit. After your turn ends, launch.ts runs the repository's `check:feedback` script if defined with a root `bun.lock` or `package-lock.json`, and commits the change in this worktree when the check passes or does not run.";
+  "Run focused checks only. If this repository uses bun check, run bun check --no-script --no-follow-imports on the TypeScript files you changed, including new tests, before submitting. Fix errors you introduced without suppressing diagnostics. Leave repository checks and their prerequisites to the launcher. Do not commit. After your turn ends, launch.ts runs the repository's `check:feedback` script if defined with a root `bun.lock` or `package-lock.json`, and commits the change in this worktree when the check passes or does not run.";
 
 const IMPLEMENTATION_RULES = `Stay within the agreed scope. Focus implementation tests on branches and state transitions. Preserve independent acceptance and regression tests.
 
@@ -253,7 +253,7 @@ CHECK_OUTPUT_END
 
 1. Find why the check failed. Read the output, the code it names, \`git status --short\`, and \`git diff ${base}\`. Fix the cause in this worktree.
 
-If the cause is outside this worktree, change nothing and say so in your reply.
+Use the current checkout, including newly joined tests. For failing test files fix formatting and remove any worker-only prerequisite probes or machine-specific paths introduced by this run. Keep all test cases, inputs, setup needed by the behavior and assertions intact. Verify the affected files locally. If the cause is outside this worktree, change nothing and say so in your reply.
 
 ${NO_SUPPRESSION}
 
@@ -366,7 +366,7 @@ export const publicationSchema = requiredObject(PUBLISHED_PROPERTIES);
 const REVIEW_POINTS = `Assess four separate things:
 1. Code: correctness at the input boundaries, state written to disk, behavior when something fails, and concrete redundancy (the same file read or the same judgment computed twice).
 2. Requirements and scope: every item the Issue scopes is present and behaves as the Issue's tables say, and nothing the Issue lists as out of scope changed. Check each sentence the Issue says to insert verbatim against the Issue mechanically.
-3. Verification: ${OUTCOME} For each done condition, check every method the Issue specifies. Inspect the local check and targeted tests to assess coverage and whether they would fail if the behavior were removed. Do not request or attempt reruns that require writes. Distinguish your inability to rerun a check from missing evidence of its execution. For capture, compare the media and capture script with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified. Report gaps in the agreed evidence. Do not require a separate test solely because the Issue uses capture or CI.
+3. Verification: ${OUTCOME} For each done condition, check every method the Issue specifies. Inspect the local check and targeted tests to assess coverage and whether they would fail if the behavior were removed. Do not request or attempt reruns that require writes. Distinguish your inability to rerun a check from missing evidence of its execution. For capture, compare the media and capture script with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified in handoff. Report evidence gaps due at review time. Pending post-publication checks alone are not findings. Do not require a separate test solely because the Issue uses capture or CI.
 4. Documentation and repository rules that apply to the changed files. Read the repository's instruction files, such as CLAUDE.md and AGENTS.md and the rules they point to, to find them.
 
 Compare the current tree with the base commit. Distinguish introduced problems from pre-existing ones. Apply the in-scope rule below to changed functions. Leave unrelated code alone. Give the trigger, impact and evidence for each finding. A preference alone proves no violation.

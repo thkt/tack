@@ -238,6 +238,47 @@ const settlingStop = (worktree: string, reviews: unknown[]): Stop | null => {
 
 const clarify = guide("ask", "requirements-clarification");
 
+function repairProgress(
+  stored: Record<string, unknown>,
+  prior: Record<string, unknown>[],
+) {
+  const attempts = new Map<unknown, { count: number; latest: boolean }>();
+  const repairs = listOf(stored, "repairs");
+  if (!prior.length || !repairs.length) return attempts;
+  const repairsByRound = Map.groupBy(
+    repairs.map(objectOf),
+    (repair) => repair?.review_round,
+  );
+  const last = prior.at(-1);
+  for (const record of prior) {
+    const sent = repairsByRound.get(record.round);
+    if (!sent && !attempts.size) continue;
+    const active = effective(record);
+    const unresolved = new Set(
+      [...active.required, ...active.pending].map((item) => item.key),
+    );
+    for (const key of attempts.keys())
+      if (!unresolved.has(key)) attempts.delete(key);
+    if (!sent) continue;
+    for (const { key } of active.repairable) {
+      if (
+        !sent.some(
+          (repair) =>
+            repair &&
+            (repair.targets === undefined ||
+              listOf(repair, "targets").includes(key)),
+        )
+      )
+        continue;
+      attempts.set(key, {
+        count: (attempts.get(key)?.count ?? 0) + 1,
+        latest: record === last,
+      });
+    }
+  }
+  return attempts;
+}
+
 export const convergenceStop = (
   worktree: string,
   stored: Record<string, unknown>,
@@ -249,48 +290,23 @@ export const convergenceStop = (
     objectOf(reviews.at(-1))?.issue_digest,
   );
   const before = period.at(-2);
-  const attempts = new Map<unknown, number>();
-  const repairsByRound = Map.groupBy(
-    listOf(stored, "repairs").map(objectOf),
-    (repair) => repair?.review_round,
-  );
-  const delivered = new Set<unknown>();
-  for (const record of period.slice(0, -1)) {
-    const active = effective(record);
-    const unresolved = new Set(
-      [...active.required, ...active.pending].map((item) => item.key),
-    );
-    for (const key of attempts.keys())
-      if (!unresolved.has(key)) attempts.delete(key);
-    const sent = repairsByRound.get(record.round) ?? [];
-    for (const { key } of active.repairable) {
-      if (
-        !sent.some(
-          (repair) =>
-            repair &&
-            (repair.targets === undefined ||
-              listOf(repair, "targets").includes(key)),
-        )
-      )
-        continue;
-      attempts.set(key, (attempts.get(key) ?? 0) + 1);
-      if (record === before) delivered.add(key);
-    }
-  }
+  const attempts = repairProgress(stored, period.slice(0, -1));
   const candidates = period.length
     ? effective(period.at(-1)!).repairable
     : current.required.map((value) => objectOf(value) ?? {});
   const unchanged =
     before && repairAnswering(stored, before.round)?.changed === false;
   const kept = candidates
-    .filter((item) => delivered.has(item.key) && reopenedAgain(item))
+    .filter((item) => attempts.get(item.key)?.latest && reopenedAgain(item))
     .map((item) => String(item.key));
   if (unchanged && kept.length) {
     const detail = `The repair after review round ${String(before.round)} changed nothing, and the next review kept ${kept.join(", ")} open.`;
     return { kind: "stop", reason: "disagreement", next: clarify, detail };
   }
   if (reviews.length < 3) return null;
-  const stuck = candidates.filter((item) => (attempts.get(item.key) ?? 0) >= 2);
+  const stuck = candidates.filter(
+    (item) => (attempts.get(item.key)?.count ?? 0) >= 2,
+  );
   if (stuck.length > 0) {
     const detail =
       stuck.map((item) => item.key).join(", ") +

@@ -12,7 +12,7 @@ import {
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
-import { candidates } from "../scripts/compare-tests.ts";
+import { candidates, compareObservations } from "../scripts/compare-tests.ts";
 import { correctionScope } from "../scripts/verification.ts";
 
 function fixture(
@@ -469,23 +469,30 @@ test("multiple pairs without a lockfile retain their skip reasons without clonin
   });
 });
 
+const api = join(import.meta.dirname, "../../../rein/src/index.ts");
+const compare = join(import.meta.dirname, "../scripts/compare-tests.ts");
+function installWorkspace(
+  root: string,
+  write: (path: string, source: string) => void,
+) {
+  write("package.json", '{"name":"example","workspaces":["dep"]}');
+  write("dep/package.json", '{"name":"dep","version":"1.0.0"}');
+  execFileSync(
+    process.execPath,
+    ["install", "--lockfile-only", "--ignore-scripts"],
+    { cwd: root },
+  );
+}
+
 test(
   "only confirmed single-test observations are shared within one comparison",
   { timeout: 60000 },
   () => {
     fixture((root, git, write) => {
-      write("package.json", '{"name":"example","workspaces":["dep"]}');
-      write("dep/package.json", '{"name":"dep","version":"1.0.0"}');
-      execFileSync(
-        process.execPath,
-        ["install", "--lockfile-only", "--ignore-scripts"],
-        { cwd: root },
-      );
+      installWorkspace(root, write);
       write("value.ts", "export const value = 1;");
       const tests = ["a.test.ts", "b.test.ts", "c.test.ts"];
       for (const path of tests) write(path, 'import "./value";');
-      const api = join(import.meta.dirname, "../../../rein/src/index.ts");
-      const compare = join(import.meta.dirname, "../scripts/compare-tests.ts");
       const script = `
 import { mock } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -495,16 +502,18 @@ const calls = [];
 mock.module(${JSON.stringify(api)}, () => ({ async verifyMutation({ root, module, key }) {
   if (key) return { verdict: "uncovered", unobserved: "child failed" };
   const { assurance } = JSON.parse(readFileSync(join(root, ".rein.json"), "utf8"));
-  calls.push(${JSON.stringify(tests)}.filter(path => !assurance.includes(path)).join(","));
+  const selected = ${JSON.stringify(tests)}.filter(path => !assurance.includes(path)).join(",");
+  const first = selected === "a.test.ts" && !calls.includes(selected);
+  calls.push(selected);
   const dir = join(root, ".rein-records/mutator/report");
   mkdirSync(dir, { recursive: true });
   const source = readFileSync(join(root, module), "utf8");
-  if (process.argv[2] === "drift" && calls.length === 2) writeFileSync(join(root, "package.json"), "{}");
+  if (process.argv[2] === "drift" && selected === "b.test.ts") writeFileSync(join(root, "package.json"), "{}");
   const state = join(root, "state.tmp");
   const contaminated = existsSync(state);
   writeFileSync(state, "1");
-  const child = calls.length === 1 && process.argv[2] === "child";
-  const status = contaminated || child ? "NoCoverage" : calls.length === 1 && process.argv[2] === "unknown" ? "Error" : "Killed";
+  const child = first && process.argv[2] === "child";
+  const status = contaminated || child ? "NoCoverage" : first && process.argv[2] === "unknown" ? "Error" : "Killed";
   const files = { [module]: { source, mutants: [{ id: "one", status }] } };
   writeFileSync(join(dir, "mutation.json"), JSON.stringify({ files }));
   return { survived: [], uncovered: contaminated || child ? [{ key: "one", childProcess: child }] : [] };
@@ -542,36 +551,25 @@ console.log(JSON.stringify({ calls, result }));`;
             { encoding: "utf8" },
           ),
         );
-        if (mode === "drift") {
+        assert.deepEqual(calls.slice(0, 2).sort(), ["a.test.ts", "b.test.ts"]);
+        const drift = mode === "drift";
+        if (!drift) assert.equal(calls[2], "a.test.ts,b.test.ts");
+        assert.deepEqual(
+          calls.slice(drift ? 2 : 3, -1).sort(),
+          mode === "confirmed" ? ["c.test.ts"] : ["a.test.ts", "c.test.ts"],
+        );
+        assert.equal(calls.at(-1), "a.test.ts,c.test.ts");
+        if (drift) {
           assert.match(
             result.comparisons[0].skipped,
             /Implementation changed during verification/,
           );
-          assert.deepEqual(calls, [
-            "a.test.ts",
-            "b.test.ts",
-            "a.test.ts",
-            "c.test.ts",
-            "a.test.ts,c.test.ts",
-          ]);
           assert.equal(
             result.comparisons[1].mutations[0].combined.verdict,
             "killed",
           );
           continue;
         }
-        assert.deepEqual(
-          calls,
-          [
-            "a.test.ts",
-            "b.test.ts",
-            "a.test.ts,b.test.ts",
-            ...(mode === "confirmed" ? [] : ["a.test.ts"]),
-            "c.test.ts",
-            "a.test.ts,c.test.ts",
-          ],
-          JSON.stringify(result),
-        );
         const [first, second] = result.comparisons;
         for (const pair of [first, second]) {
           assert.equal(pair.mutations[0].implementation.verdict, "killed");
@@ -590,21 +588,41 @@ console.log(JSON.stringify({ calls, result }));`;
   },
 );
 
+test("mutation order follows first observation and missing verdicts stay unconfirmed", () => {
+  const seen = (...ids: string[]) =>
+    new Map(
+      ids.map((id) => [
+        JSON.stringify({ id }),
+        { status: "Killed", verdict: "killed" },
+      ]),
+    );
+  const rows = compareObservations(
+    seen("b", "a"),
+    seen("c", "a", "b"),
+    seen("a", "c", "d"),
+  );
+  assert.deepEqual(
+    rows.map((row) => [row.id, !!row.skipped]),
+    [
+      ["b", true],
+      ["a", false],
+      ["c", true],
+      ["d", true],
+    ],
+  );
+});
+
 test(
   "sharing preserves ordered fault verdicts, interference and missing observations",
   { timeout: 60000 },
   () => {
     fixture((root, git, write) => {
-      write("package.json", '{"name":"example","workspaces":["dep"]}');
-      write("dep/package.json", '{"name":"dep","version":"1.0.0"}');
-      execFileSync(
-        process.execPath,
-        ["install", "--lockfile-only", "--ignore-scripts"],
-        { cwd: root },
-      );
+      installWorkspace(root, write);
       const tests = ["a.test.ts", "b.test.ts", "c.test.ts", "d.test.ts"];
-      for (const path of tests)
-        write(path, 'import "./value"; import "./other";');
+      write("a.test.ts", 'import "./value"; import "./other";');
+      write("b.test.ts", 'import "./value";');
+      write("c.test.ts", 'import "./value"; import "./other";');
+      write("d.test.ts", 'import "./other";');
       write("value.ts", "export const value = 1;");
       write("other.ts", "export const value = 2;");
       const tree = (prepare: boolean) => {
@@ -622,10 +640,9 @@ test(
       const shared = tree(false);
       const control = tree(true);
       write("value.ts", "export const value = 3;");
-      write("a.test.ts", 'import "./value"; import "./other"; // changed');
+      write("a.test.ts", 'import "./value"; // changed');
+      write("b.test.ts", "");
       const changed = tree(false);
-      const api = join(import.meta.dirname, "../../../rein/src/index.ts");
-      const compare = join(import.meta.dirname, "../scripts/compare-tests.ts");
       const script = `
 import assert from "node:assert/strict";
 import { mock } from "bun:test";
@@ -653,17 +670,19 @@ const run = async tree => (await compareTests(${JSON.stringify(root)}, "HEAD", t
 delete process.env.TACK_TEST_FLIP;
 const result = await run(process.argv[1]);
 assert.deepEqual(result, await run(process.argv[2]));
-assert.equal(result.length, 8);
+assert.deepEqual(result.map(p => [p.independent, p.module, p.implementation]), [
+  ["a.test.ts","value.ts","c.test.ts"],
+  ["a.test.ts","other.ts","c.test.ts"],
+  ["a.test.ts","other.ts","d.test.ts"],
+  ["b.test.ts","value.ts","c.test.ts"],
+]);
 const verdicts = row => [row.independent.verdict, row.implementation.verdict, row.combined.verdict];
 for (const [i, pair] of result.entries()) {
-  assert.equal(pair.independent, tests[Math.floor(i / 4)]);
-  assert.equal(pair.module, i % 4 < 2 ? "value.ts" : "other.ts");
-  assert.equal(pair.implementation, tests[2 + i % 2]);
   const [joint, interference, specific, missing] = pair.mutations;
   assert.deepEqual(verdicts(joint), ["survived", "survived", "killed"]);
   assert.deepEqual(verdicts(interference), ["killed", "killed", "survived"]);
-  assert.equal(specific.independent.verdict, i < 2 ? "killed" : "survived");
-  assert.equal(missing.skipped, i % 2 ? "Missing or unconfirmed verdict" : undefined);
+  assert.equal(specific.independent.verdict, i === 0 ? "killed" : "survived");
+  assert.equal(missing.skipped, pair.implementation === "d.test.ts" ? "Missing or unconfirmed verdict" : undefined);
 }
 assert.equal((await run(process.argv[3]))[0].mutations[2].independent.verdict, "survived");
 process.env.TACK_TEST_FLIP = "1";

@@ -11,8 +11,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { invalidateWork } from "../scripts/launch-state.ts";
 import {
-  assertPlan,
-  CLEAN_RUN,
+  type Fixture,
   launchFile,
   launchPathOf,
   CLEAN_REVIEWS,
@@ -27,7 +26,6 @@ import {
   fakeRounds,
   fixture,
   replayFixture,
-  reused,
   IMPLEMENTED,
   ISSUE_REPLY,
   launchRecord,
@@ -37,6 +35,7 @@ import {
   worktreeOf,
   roundWorker,
 } from "./_launch-fixture.ts";
+import { draft, comparison } from "./_verification-replies.ts";
 
 useLaunchFixture();
 
@@ -78,18 +77,10 @@ function interruptedImplementation(edit: boolean, again: boolean) {
   const f = fixture();
   fakeRounds(f, {
     ...CLEAN_REVIEWS,
-    compare: ["first", "second"].map((session_id) => ({
-      reply: {
-        session_id,
-        result: JSON.stringify({ reason: "ok", findings: [] }),
-      },
-    })),
+    compare: ["first", "second"].map((id) => comparison(id)),
     verify: ["old", "new"].map((session_id) => ({
       files: { "ok.test.ts": sampleTest(session_id) },
-      reply: {
-        session_id,
-        result: JSON.stringify({ expected: "ok", findings: [] }),
-      },
+      reply: draft(session_id, "ok"),
     })),
     implement: [
       { exit: 1, change: edit },
@@ -105,43 +96,43 @@ const interruptedAfterEdit = replayFixture(() =>
   interruptedImplementation(true, false),
 );
 
-for (const mode of [
-  "agreement",
-  "base",
-  "unchanged",
-  "no edit",
-  "interrupted again",
-  "peer",
-  "base with peer",
-  "base clean",
-]) {
+for (const [mode, change, edit] of [
+  ["agreement", "agreement"],
+  ["base", "base"],
+  ["unchanged", "none"],
+  ["no edit", "agreement", "none"],
+  ["interrupted again", "agreement", "again"],
+  ["peer", "agreement", "peer"],
+  ["base with peer", "base", "peer"],
+  ["base clean", "base", "clean"],
+] as const) {
   test(
     `resume after interrupted implementation with ${mode}`,
     { timeout: 60000 },
     () => {
-      const again = mode === "interrupted again";
-      const moved = mode.startsWith("base");
-      const changed = mode !== "unchanged";
+      const again = edit === "again";
+      const moved = change === "base";
+      const changed = change !== "none";
       const f =
-        again || mode === "no edit"
-          ? interruptedImplementation(mode !== "no edit", again)
+        again || edit === "none"
+          ? interruptedImplementation(edit !== "none", again)
           : interruptedAfterEdit();
       const root = worktreeOf(f);
       const saved = launchRecord(root);
       const file = join(root, "CHANGE.md");
       const resume = () => run(f, ["resume", root]);
       const roles = () => roundCalls(f).map((call) => call.role);
-      if (mode !== "no edit")
+      if (edit !== "none")
         assert.equal(readFileSync(file, "utf8"), "implement 0\n");
       if (moved) {
         commitToBase(f, { "edition.txt": "updated" });
         const base = git(f.repo, "rev-parse", "HEAD");
         git(root, "merge", "--ff-only", base);
-        if (mode === "base clean") unlinkSync(file);
+        if (edit === "clean") unlinkSync(file);
         rewriteLaunch(f, (record) => ({ ...record, base }));
       } else if (changed)
         fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " new" });
-      if (mode.includes("peer")) writeFileSync(file, "peer edit\n");
+      if (edit === "peer") writeFileSync(file, "peer edit\n");
       const result = changed ? startIssue(f) : resume();
       if (changed) {
         const active = launchRecord(root).parallel_runs as {
@@ -167,10 +158,10 @@ for (const mode of [
           ),
         );
       }
-      if (mode.includes("peer")) {
-        for (const attempt of [() => result, resume])
+      if (edit === "peer") {
+        for (const stop of [result, resume()])
           assert.match(
-            String(assertStopped(attempt(), "verification-failed").detail),
+            String(assertStopped(stop, "verification-failed").detail),
             /Cannot restore implementation/,
           );
         assert.equal(readFileSync(file, "utf8"), "peer edit\n");
@@ -222,13 +213,7 @@ const submittedImplementation = (reviewed: boolean) => {
       ...(reviewed ? [] : [{ exit: 1 }]),
       {
         files: { "result.test.ts": sampleTest("retry") },
-        reply: {
-          session_id: "retry",
-          result: JSON.stringify({
-            expected: "observable outcome",
-            findings: [],
-          }),
-        },
+        reply: draft("retry", "observable outcome"),
       },
     ],
   });
@@ -238,46 +223,44 @@ const submittedImplementation = (reviewed: boolean) => {
   return f;
 };
 
-const beforeVerificationRetry = reused("before-verification-retry", () =>
+const beforeVerificationRetry = replayFixture(() =>
   submittedImplementation(false),
 );
-const afterReview = replayFixture(() => submittedImplementation(true));
 
-for (const mode of [
-  "fresh",
-  "resume",
-  "edit",
-  "delete",
-  "fresh with edit",
-  "worker edited",
-  "fresh after review",
-  "fresh after review with edit",
-  "fresh late edit",
-]) {
+const afterReview = replayFixture(() => submittedImplementation(true));
+for (const [mode, recovery, edit] of [
+  ["fresh", "fresh"],
+  ["resume", "resume"],
+  ["edit", "resume", "peer"],
+  ["delete", "resume", "delete"],
+  ["fresh with edit", "fresh", "peer"],
+  ["worker edited", "resume", "worker"],
+  ["fresh after review", "reviewed"],
+  ["fresh after review with edit", "reviewed", "peer"],
+  ["fresh late edit", "fresh", "late"],
+] as const) {
   test(
     `implementation handoff checks the submitted tree on ${mode}`,
     { timeout: 60000 },
     () => {
-      const reviewed = mode.startsWith("fresh after review");
-      const fresh = mode.startsWith("fresh");
+      const reviewed = recovery === "reviewed";
+      const fresh = recovery !== "resume";
       const f = reviewed ? afterReview() : beforeVerificationRetry();
       const root = worktreeOf(f);
       const file = join(root, "CHANGE.md");
       assert.equal(readFileSync(file, "utf8"), "old");
       const old = launchRecord(root);
-      if (mode === "worker edited")
+      if (edit === "worker")
         writeFileSync(
           join((old.implement as { dir: string }).dir, "CHANGE.md"),
           "changed",
         );
-      if (mode === "edit" || mode.endsWith("with edit"))
-        writeFileSync(file, "peer");
-      if (mode === "delete") unlinkSync(file);
-      if (mode === "fresh late edit") {
+      if (edit === "peer") writeFileSync(file, "peer");
+      if (edit === "delete") unlinkSync(file);
+      if (edit === "late")
         roundWorker(f, {
           beforeChange: `if (role === "implement") fs.writeFileSync(${JSON.stringify(file)}, "late peer");`,
         });
-      }
       const before = () => ({
         calls: roundCalls(f),
         record: launchFile(f),
@@ -289,7 +272,7 @@ for (const mode of [
         root,
         ...(fresh ? ["--recover", "fresh"] : []),
       ]);
-      if (mode === "fresh late edit") {
+      if (edit === "late") {
         assertStopped(result, "verification-failed");
         assert.equal(readFileSync(file, "utf8"), "late peer");
         assert.equal(
@@ -298,24 +281,24 @@ for (const mode of [
         );
         return;
       }
-      if (mode.endsWith("with edit")) {
+      if (fresh && edit === "peer") {
         assertStopped(result, "verification-failed");
         assert.equal(readFileSync(file, "utf8"), "peer");
         assert.deepEqual(before(), snapshot);
         return;
       }
-      if (["edit", "delete", "worker edited"].includes(mode)) {
+      if (edit) {
         assertStopped(result, "verification-failed");
         assert.ok(
           !roundCalls(f).some((call) =>
             ["self", "independent"].includes(call.role),
           ),
         );
-        if (mode === "delete") assert.equal(existsSync(file), false);
+        if (edit === "delete") assert.equal(existsSync(file), false);
         else
           assert.equal(
             readFileSync(file, "utf8"),
-            mode === "worker edited" ? "old" : "peer",
+            edit === "worker" ? "old" : "peer",
           );
         return;
       }
@@ -343,116 +326,98 @@ for (const mode of [
   );
 }
 
-for (const relative of [false, true])
-  test(
-    `verification and comparison receive installed dependencies and the pinned submodule, relative=${relative}`,
-    { timeout: 60000 },
-    () => {
-      const f = fixture();
-      const dependency = fixture();
-      if (relative) git(f.root, "clone", "--bare", dependency.repo, "rel-dep");
+test(
+  "verification and comparison install dependencies and pin absolute and relative submodules",
+  { timeout: 60000 },
+  () => {
+    const f = fixture();
+    const dependency = fixture();
+    const pins = new Map<string, string>();
+    const pin = (name: string, url: string) => {
       git(
         f.repo,
         "-c",
         "protocol.file.allow=always",
         "submodule",
         "add",
-        relative ? "../rel-dep" : dependency.repo,
-        "vendor",
+        url,
+        name,
       );
-      commitToBase(f, {
-        ".gitignore": "node_modules/\n",
-        "package.json": JSON.stringify({
-          name: "preflight",
-          private: true,
-          dependencies: { support: "workspace:*" },
-          workspaces: ["support"],
-        }),
-        "support/package.json": JSON.stringify({
-          name: "support",
-          version: "1.0.0",
-        }),
-        "bun.lock": JSON.stringify({
-          lockfileVersion: 2,
-          configVersion: 1,
-          workspaces: {
-            "": { name: "preflight", dependencies: { support: "workspace:*" } },
-            support: { name: "support", version: "1.0.0" },
-          },
-          packages: { support: ["support@workspace:support"] },
-        }),
-      });
-      fakeGh(f, ISSUE_REPLY);
-      fakeRounds(f, CLEAN_RUN);
-      roundWorker(f, {
-        beforeTurn: `
+      pins.set(name, git(dependency.repo, "rev-parse", "HEAD"));
+    };
+    pin("absolute", dependency.repo);
+    commitToBase(dependency, { "relative.txt": "relative" });
+    git(f.root, "clone", "--bare", dependency.repo, "rel-dep");
+    pin("relative", "../rel-dep");
+    commitToBase(f, {
+      ".gitignore": "node_modules/\n",
+      "package.json": JSON.stringify({
+        name: "preflight",
+        private: true,
+        dependencies: { support: "workspace:*" },
+        workspaces: ["support"],
+      }),
+      "support/package.json": JSON.stringify({
+        name: "support",
+        version: "1.0.0",
+      }),
+      "bun.lock": JSON.stringify({
+        lockfileVersion: 2,
+        configVersion: 1,
+        workspaces: {
+          "": { name: "preflight", dependencies: { support: "workspace:*" } },
+          support: { name: "support", version: "1.0.0" },
+        },
+        packages: { support: ["support@workspace:support"] },
+      }),
+    });
+    fakeGh(f, ISSUE_REPLY);
+    fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+    roundWorker(f, {
+      beforeTurn: `
 if (role === "verify" || role === "compare")
   fs.writeFileSync(logs + "/" + role + "-prepared", JSON.stringify({
-    dir: process.cwd(), installed: fs.existsSync("node_modules/support/package.json"), pinned: fs.existsSync("vendor/.git"),
+    dir: process.cwd(), installed: fs.existsSync("node_modules/support/package.json"), pinned: ["absolute","relative"].every(name => fs.existsSync(name+"/.git")),
   }));
 `,
-      });
-      const cli = (args: string[]) =>
-        run(f, args, { GIT_ALLOW_PROTOCOL: "file" });
-      const plan = assertPlan(
-        cli(["start", "42", "--repo", f.repo, "--no-publish"]),
-      );
-      const result = cli(plan.next.args);
-      assertSucceeded(result);
-      for (const role of ["verify", "compare"]) {
-        const { dir, installed, pinned } = JSON.parse(
-          readFileSync(join(f.logs, role + "-prepared"), "utf8"),
-        );
-        assert.deepEqual(
-          { installed, pinned },
-          { installed: true, pinned: true },
-          role,
-        );
-        assert.equal(git(dir, "remote"), "");
-        assert.equal(
-          git(join(dir, "vendor"), "rev-parse", "HEAD"),
-          git(dependency.repo, "rev-parse", "HEAD"),
-        );
-      }
-      const { dir } = launchRecord(worktreeOf(f)).integration as {
-        dir: string;
-      };
-      assert.equal(
-        git(join(dir, "vendor"), "rev-parse", "HEAD"),
-        git(dependency.repo, "rev-parse", "HEAD"),
-      );
+    });
+    const cli = (args: string[]) =>
+      run(f, args, { GIT_ALLOW_PROTOCOL: "file" });
+    const plan = assertSucceeded(
+      cli(["start", "42", "--repo", f.repo, "--no-publish"]),
+    );
+    const result = cli((plan.next as { args: string[] }).args);
+    assertSucceeded(result);
+    const checkCopy = (dir: string) => {
       assert.equal(git(dir, "remote"), "");
-      assert.ok(!existsSync(join(dir, ".git", "refs", "remotes", "origin")));
-    },
-  );
+      for (const [name, head] of pins)
+        assert.equal(git(join(dir, name), "rev-parse", "HEAD"), head, name);
+    };
+    for (const role of ["verify", "compare"]) {
+      const { dir, installed, pinned } = JSON.parse(
+        readFileSync(join(f.logs, role + "-prepared"), "utf8"),
+      );
+      assert.deepEqual(
+        { installed, pinned },
+        { installed: true, pinned: true },
+        role,
+      );
+      checkCopy(dir);
+    }
+    const { dir } = launchRecord(worktreeOf(f)).integration as { dir: string };
+    checkCopy(dir);
+    assert.ok(!existsSync(join(dir, ".git", "refs", "remotes", "origin")));
+  },
+);
 
-const appliedIntegration = replayFixture(() => {
-  const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, {
-    implement: [IMPLEMENTED],
-    self: CLEAN_REVIEWS.self.concat(CLEAN_REVIEWS.self),
-    independent: CLEAN_REVIEWS.independent.concat(CLEAN_REVIEWS.independent),
-  });
-  writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-  assertStopped(startIssue(f), "verification-failed");
-  const root = worktreeOf(f);
-  const pending = launchRecord(root);
-  const resume = () => run(f, ["resume", root]);
-  assertSucceeded(resume());
-  const { integration } = launchRecord(root);
-  rewriteLaunch(f, () => ({ ...pending, integration }));
-  return f;
-});
-
+const appliedBeforeCompletion = replayFixture(() => appliedIntegration(false));
 for (const edited of [false, true]) {
   test(
     `resume from an applied integration before completion, edited=${edited}`,
     { timeout: 60000 },
     () => {
-      const f = appliedIntegration();
-      const root = worktreeOf(f);
-      const resume = () => run(f, ["resume", root]);
+      const f = appliedBeforeCompletion();
+      const { worktree: root, resume } = f;
       if (edited) writeFileSync(join(root, "CHANGE.md"), "peer");
       const result = resume();
       if (edited) {
@@ -461,8 +426,8 @@ for (const edited of [false, true]) {
       } else {
         assertSucceeded(result);
         assert.equal(
-          readFileSync(join(root, "result.test.ts"), "utf8"),
-          sampleTest("verify 0"),
+          readFileSync(join(root, "ok.test.ts"), "utf8"),
+          sampleTest("v0"),
         );
       }
       for (const role of ["implement", "verify", "compare"])
@@ -471,133 +436,139 @@ for (const edited of [false, true]) {
   );
 }
 
-for (const mode of [
-  "reagree",
-  "manual",
-  "manual edited",
-  "manual stale receipt",
-  "reread fresh",
-]) {
+const branch = sampleTest("branch");
+function startIntegration(mode: "conflict" | "interrupt" | "reread") {
+  const f = fixture();
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, {
+    implement: [
+      mode === "conflict"
+        ? { ...IMPLEMENTED, files: { "ok.test.ts": branch } }
+        : IMPLEMENTED,
+      IMPLEMENTED,
+    ],
+    verify: ["v0", "v1"].map((session_id) => ({
+      files: {
+        "ok.test.ts": sampleTest(mode === "reread" ? "same" : session_id),
+      },
+      reply: draft(session_id, "ok"),
+    })),
+    compare: ["c0", "c1"].map((id) => comparison(id)),
+    reread: [{ ...IMPLEMENTED, change: false }],
+    self: CLEAN_REVIEWS.self.concat(CLEAN_REVIEWS.self),
+    independent: CLEAN_REVIEWS.independent.concat(CLEAN_REVIEWS.independent),
+  });
+  if (mode === "interrupt")
+    writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
+  const first = startIssue(f);
+  const root = worktreeOf(f);
+  const resume = () => run(f, ["resume", root]);
+
+  return { ...f, first, worktree: root, resume };
+}
+
+function rebaseIntegration(f: Fixture, root: string) {
+  commitToBase(f, { "edition.txt": "updated" });
+  const base = git(f.repo, "rev-parse", "HEAD");
+  git(root, "rebase", base);
+  rewriteLaunch(f, (record) => ({ ...record, base, reviews: undefined }));
+  return base;
+}
+
+test(
+  "applied integration retains its restoration source on reread fresh",
+  { timeout: 120000 },
+  () => {
+    const f = startIntegration("reread");
+    const { first, worktree: root } = f;
+    assertSucceeded(first);
+    const base = rebaseIntegration(f, root);
+    fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
+    assertSucceeded(startIssue(f));
+    const record = launchRecord(root);
+    assert.equal((record.integration as { base: string }).base, base);
+    assert.notEqual((record.implement as { base: string }).base, base);
+    assertSucceeded(run(f, ["resume", root, "--recover", "fresh"]));
+    assert.equal(git(root, "show", "HEAD:edition.txt"), "updated");
+    assert.equal(git(root, "show", "HEAD:CHANGE.md"), "implement 1");
+  },
+);
+
+function appliedIntegration(manual: boolean) {
+  const f = startIntegration(manual ? "conflict" : "interrupt");
+  const { first, worktree: root, resume } = f;
+  assertStopped(first, manual ? "test-conflict" : "verification-failed");
+  const pending = launchRecord(root);
+  if (manual) {
+    writeFileSync(join(root, "branch.test.ts"), branch);
+    writeFileSync(join(root, "ok.test.ts"), sampleTest("v0"));
+  }
+  assertSucceeded(resume());
+  const { integration } = launchRecord(root);
+  rewriteLaunch(f, () => ({
+    ...pending,
+    integration,
+    test_conflict: undefined,
+  }));
+
+  return { ...f, pending, integration };
+}
+
+const manualIntegration = replayFixture(() => appliedIntegration(true));
+for (const mode of ["manual", "manual edited", "manual stale receipt"]) {
   test(
-    `applied integration retains its restoration source on ${mode}`,
+    "applied integration retains its restoration source on " + mode,
     { timeout: 120000 },
     () => {
-      const f = fixture();
-      const manual = mode.startsWith("manual");
-      const branch = sampleTest("branch");
-      fakeGh(f, ISSUE_REPLY);
-      fakeRounds(f, {
-        implement: [
-          manual
-            ? { ...IMPLEMENTED, files: { "ok.test.ts": branch } }
-            : IMPLEMENTED,
-          IMPLEMENTED,
-        ],
-        verify: ["v0", "v1"].map((session_id) => ({
-          files: {
-            "ok.test.ts": sampleTest(
-              mode === "reread fresh" ? "same" : session_id,
-            ),
-          },
-          reply: {
-            session_id,
-            result: JSON.stringify({ expected: "ok", findings: [] }),
-          },
-        })),
-        compare: ["c0", "c1"].map((session_id) => ({
-          reply: {
-            session_id,
-            result: JSON.stringify({ reason: "ok", findings: [] }),
-          },
-        })),
-        reread: [{ ...IMPLEMENTED, change: false }],
-        self: CLEAN_REVIEWS.self.concat(CLEAN_REVIEWS.self),
-        independent: CLEAN_REVIEWS.independent.concat(
-          CLEAN_REVIEWS.independent,
-        ),
-      });
-      const reread = mode === "reread fresh";
-      if (!manual && !reread)
-        writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-      const first = startIssue(f);
-      const root = worktreeOf(f);
-      const resume = () => run(f, ["resume", root]);
-      if (reread) {
-        assertSucceeded(first);
-        commitToBase(f, { "edition.txt": "updated" });
-        const base = git(f.repo, "rev-parse", "HEAD");
-        git(root, "rebase", base);
-        rewriteLaunch(f, (record) => ({ ...record, base, reviews: undefined }));
-        fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
-        assertSucceeded(startIssue(f));
-        const record = launchRecord(root);
-        assert.equal((record.integration as { base: string }).base, base);
-        assert.notEqual((record.implement as { base: string }).base, base);
-        assertSucceeded(run(f, ["resume", root, "--recover", "fresh"]));
-        assert.equal(git(root, "show", "HEAD:edition.txt"), "updated");
-        assert.equal(git(root, "show", "HEAD:CHANGE.md"), "implement 1");
-        return;
-      }
-      assertStopped(first, manual ? "test-conflict" : "verification-failed");
-      const pending = launchRecord(root);
-      if (manual) {
-        writeFileSync(join(root, "branch.test.ts"), branch);
-        writeFileSync(join(root, "ok.test.ts"), sampleTest("v0"));
-      }
-      assertSucceeded(resume());
-      const { integration } = launchRecord(root);
-      rewriteLaunch(f, () => ({
-        ...pending,
-        integration,
-        test_conflict: undefined,
-      }));
-      if (manual) {
-        if (mode === "manual stale receipt") {
-          const stale = {
-            ...pending,
-            integration,
-            agreement_generation: Number(pending.agreement_generation ?? 0) + 1,
-          };
-          assert.equal(
-            invalidateWork(stale, "base", {}).previous_implementation,
-            pending.delivered_implementation,
-          );
-          rewriteLaunch(f, () => ({
-            ...pending,
-            integration: { ...(integration as object), generation: -1 },
-            test_conflict: undefined,
-          }));
-          assertStopped(resume(), "verification-failed");
-        } else if (mode === "manual edited") {
-          writeFileSync(join(root, "CHANGE.md"), "peer");
-          assertStopped(resume(), "verification-failed");
-          assert.equal(readFileSync(join(root, "CHANGE.md"), "utf8"), "peer");
-        } else assertSucceeded(resume());
-        assert.equal(
-          readFileSync(join(root, "branch.test.ts"), "utf8"),
-          branch,
-        );
-        assert.equal(
-          roundCalls(f).filter((c) => c.role === "implement").length,
-          1,
-        );
-      } else {
-        fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
-        assertSucceeded(startIssue(f));
-        assert.equal(
-          git(root, "show", "HEAD:ok.test.ts"),
-          sampleTest("v1").trim(),
-        );
-        assert.equal(git(root, "show", "HEAD:CHANGE.md"), "implement 1");
-        assert.deepEqual(
-          (launchRecord(root).invalidated_work as { integration: unknown }[])[0]
-            ?.integration,
+      const f = manualIntegration();
+      const { pending, integration, worktree: root, resume } = f;
+      if (mode === "manual stale receipt") {
+        const stale = {
+          ...pending,
           integration,
+          agreement_generation: Number(pending.agreement_generation ?? 0) + 1,
+        };
+        assert.equal(
+          invalidateWork(stale, "base", {}).previous_implementation,
+          pending.delivered_implementation,
         );
-      }
+        rewriteLaunch(f, () => ({
+          ...pending,
+          integration: { ...(integration as object), generation: -1 },
+          test_conflict: undefined,
+        }));
+        assertStopped(resume(), "verification-failed");
+      } else if (mode === "manual edited") {
+        writeFileSync(join(root, "CHANGE.md"), "peer");
+        assertStopped(resume(), "verification-failed");
+        assert.equal(readFileSync(join(root, "CHANGE.md"), "utf8"), "peer");
+      } else assertSucceeded(resume());
+      assert.equal(readFileSync(join(root, "branch.test.ts"), "utf8"), branch);
+      assert.equal(
+        roundCalls(f).filter((c) => c.role === "implement").length,
+        1,
+      );
     },
   );
 }
+
+test(
+  "applied integration retains its restoration source on reagree",
+  { timeout: 120000 },
+  () => {
+    const f = appliedBeforeCompletion();
+    const { integration, worktree: root } = f;
+    fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
+    assertSucceeded(startIssue(f));
+    assert.equal(git(root, "show", "HEAD:ok.test.ts"), sampleTest("v1").trim());
+    assert.equal(git(root, "show", "HEAD:CHANGE.md"), "implement 1");
+    assert.deepEqual(
+      (launchRecord(root).invalidated_work as { integration: unknown }[])[0]
+        ?.integration,
+      integration,
+    );
+  },
+);
 
 const beforeReread = (failedVerification: boolean) =>
   replayFixture(() => {
@@ -613,56 +584,41 @@ const beforeReread = (failedVerification: boolean) =>
             ? { exit: 1 }
             : {
                 files: { "result.test.ts": sampleTest(session_id) },
-                reply: {
-                  session_id,
-                  result: JSON.stringify({
-                    expected: "observable outcome",
-                    findings: [],
-                  }),
-                },
+                reply: draft(session_id, "observable outcome"),
               },
       ),
-      compare: ["first", "second"].map((session_id) => ({
-        reply: {
-          session_id,
-          result: JSON.stringify({ reason: "ok", findings: [] }),
-        },
-      })),
+      compare: ["first", "second"].map((id) => comparison(id)),
     });
     assertSucceeded(startIssue(f));
-    return f;
+    const root = worktreeOf(f);
+    const old = launchRecord(root);
+    return { ...f, worktree: root, old };
   });
-const failingVerification = beforeReread(true);
-const failingReread = beforeReread(false);
-
-for (const mode of [
-  "reread failure",
-  "verification failure",
-  "rebased verification failure",
-  "external edit",
-]) {
+const rereadReady = beforeReread(false);
+const verificationReady = beforeReread(true);
+for (const [mode, restore, stop, change] of [
+  ["reread failure", rereadReady, "child-failed"],
+  ["verification failure", verificationReady, "verification-failed"],
+  [
+    "rebased verification failure",
+    verificationReady,
+    "verification-failed",
+    "rebase",
+  ],
+  ["external edit", rereadReady, "child-failed", "peer"],
+] as const) {
   test(
     `fresh before reread completes after ${mode}`,
     { timeout: 120000 },
     () => {
-      const moved = mode.startsWith("rebased");
-      const failedVerification = mode.includes("verification");
-      const f = failedVerification ? failingVerification() : failingReread();
-      const root = worktreeOf(f);
-      const old = launchRecord(root);
-      if (moved) {
-        commitToBase(f, { "edition.txt": "updated" });
-        const base = git(f.repo, "rev-parse", "HEAD");
-        git(root, "rebase", base);
-        rewriteLaunch(f, (record) => ({ ...record, base, reviews: undefined }));
-      }
+      const f = restore();
+      const { worktree: root, old } = f;
+      const moved = change === "rebase";
+      if (moved) rebaseIntegration(f, root);
       fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
-      assertStopped(
-        startIssue(f),
-        failedVerification ? "verification-failed" : "child-failed",
-      );
+      assertStopped(startIssue(f), stop);
       const fresh = () => run(f, ["resume", root, "--recover", "fresh"]);
-      if (mode === "external edit") {
+      if (change === "peer") {
         const file = join(root, "CHANGE.md");
         writeFileSync(file, "peer");
         const before = launchFile(f);
@@ -700,7 +656,7 @@ test(
   () => {
     const f = fixture();
     fakeGh(f, ISSUE_REPLY);
-    fakeRounds(f, CLEAN_RUN);
+    fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
     assertSucceeded(startIssue(f));
     const root = worktreeOf(f);
     const original = launchRecord(root);

@@ -10,6 +10,7 @@ import { rangesOf } from "../scripts/correction-sites.ts";
 import { deferredInventory, verify } from "../scripts/verification.ts";
 import {
   editId,
+  git,
   fixture,
   ISSUE_REPLY,
   launchRecord,
@@ -76,27 +77,37 @@ const roles=()=>["verify","compare","verify","compare"];
                 cwd: dir,
                 encoding: "utf8",
               });
-            const list = run("sites", path);
-            assert.equal(list.status, 0, list.stderr);
-            const sites = JSON.parse(list.stdout).filter(
-              (s: { text: string }) => s.text === line,
-            );
-            assert.equal(sites.length, count);
             const report = (id: string) =>
               comparison("c", {
                 ...finding("test", "example", [path]),
                 targets: [{ path, name: "例 1", id }],
               }).reply;
-            for (const id of ["unknown", sites[0].id]) {
-              const bad = run("compare", report(id).result);
-              assert.equal(bad.status, 1);
-              assert.match(
-                bad.stdout,
-                /repeated.test.ts.*例 1.*(unknown|mismatch)/i,
+            const second = editId(
+              path,
+              original,
+              line,
+              header.length + cases[0].length,
+            );
+            const reply = report(second);
+            if (mode === "correct") {
+              const list = run("sites", path);
+              assert.equal(list.status, 0, list.stderr);
+              const sites = JSON.parse(list.stdout).filter(
+                (s: { text: string }) => s.text === line,
               );
+              assert.equal(sites.length, count);
+              assert.equal(sites[1].id, second);
+              assert.equal(sites[0].id, editId(path, original, line));
+              for (const id of ["unknown", sites[0].id]) {
+                const bad = run("compare", report(id).result);
+                assert.equal(bad.status, 1);
+                assert.match(
+                  bad.stdout,
+                  /repeated.test.ts.*例 1.*(unknown|mismatch)/i,
+                );
+              }
+              assert.equal(run("compare", reply.result).status, 0);
             }
-            const reply = report(sites[1].id);
-            assert.equal(run("compare", reply.result).status, 0);
             if (mode === "correct" && count === 3) {
               const changed = original + "void 342343;\n";
               writeFileSync(join(dir, path), changed);
@@ -119,7 +130,7 @@ const roles=()=>["verify","compare","verify","compare"];
             return mode === "stale"
               ? report(editId(path, original + "\n", line))
               : mode === "wrong case"
-                ? report(sites[0].id)
+                ? report(editId(path, original, line))
                 : reply;
           }
           if (turn === 4) return rechecked("again").reply;
@@ -160,9 +171,62 @@ const roles=()=>["verify","compare","verify","compare"];
   }
 }
 
+async function checkCorrection(
+  path: string,
+  original: string,
+  updated: string,
+  objection: object,
+  expected: string,
+  invalid?: string,
+  missing?: RegExp,
+) {
+  const worktree = verificationRetryWorktree();
+  const roles: string[] = [];
+  const result = await verify(
+    preparedAt(worktree)!,
+    ISSUE_REPLY.body,
+    async (dir, prompt, role) => {
+      roles.push(role);
+      const file = join(dir, path);
+      if (role === "draft") {
+        writeFileSync(file, original);
+        return verified;
+      }
+      if (role === "recheck") return rechecked("again").reply;
+      const { check } = JSON.parse(prompt.split("\n").at(-1)!);
+      if (role === "comparison") {
+        const reply = comparison("c", objection).reply;
+        const run = spawnSync("bun", [check, "compare"], {
+          cwd: dir,
+          input: reply.result,
+          encoding: "utf8",
+        });
+        assert.equal(run.status, invalid ? 1 : 0, run.stdout);
+        if (invalid) assert.ok(run.stdout.includes(invalid), run.stdout);
+        return reply;
+      }
+      assert.equal(role, "correction");
+      writeFileSync(file, updated);
+      if (missing) {
+        const run = spawnSync("bun", [check], { cwd: dir, encoding: "utf8" });
+        assert.equal(run.status, 1);
+        assert.match(run.stdout, missing);
+      }
+      return draft("v2", expected);
+    },
+  );
+  assert.deepEqual(
+    roles,
+    ["draft", "comparison", "correction", "recheck"].slice(
+      0,
+      invalid ? 2 : missing ? 3 : 4,
+    ),
+  );
+  return { result, worktree };
+}
+
 for (const mode of ["shared", "disabled", "duplicate", "overlap"]) {
   test("dynamic cases share one correction site: " + mode, async () => {
-    const worktree = verificationRetryWorktree();
     const path = "loop.test.ts";
     const original = `import {test,expect} from "bun:test";
 const threshold = 1;
@@ -185,53 +249,18 @@ for (const n of [1,2]) test("item " + n, () => {
           ? { ...second, id: editId(path, original, "threshold = 1") }
           : second,
     ];
-    let turn = 0;
-    const result = await verify(
-      preparedAt(worktree)!,
-      ISSUE_REPLY.body,
-      async (dir, prompt) => {
-        if (++turn === 1) {
-          writeFileSync(join(dir, path), original);
-          return verified;
-        }
-        const { check } = JSON.parse(prompt.split("\n").at(-1)!);
-        if (turn === 2) {
-          const reply = comparison("c", {
-            ...finding("test", "both", [path]),
-            targets,
-          }).reply;
-          const preflight = spawnSync("bun", [check, "compare"], {
-            cwd: dir,
-            input: reply.result,
-            encoding: "utf8",
-          });
-          if (mode === "duplicate" || mode === "overlap") {
-            assert.equal(preflight.status, 1);
-            assert.ok(preflight.stdout.includes(mode));
-          } else assert.equal(preflight.status, 0, preflight.stdout);
-          return reply;
-        }
-        if (turn === 4) return rechecked("again").reply;
-        writeFileSync(
-          join(dir, path),
-          original.replace("= 1;", mode === "disabled" ? "= 3;" : "= 2;"),
-        );
-        if (mode === "disabled") {
-          const preflight = spawnSync("bun", [check], {
-            cwd: dir,
-            encoding: "utf8",
-          });
-          assert.equal(preflight.status, 1);
-          assert.match(preflight.stdout, /Missing replacement: .*item 2/);
-        }
-        return draft("v2", "updated threshold");
-      },
+    const disabled = mode === "disabled";
+    const { result } = await checkCorrection(
+      path,
+      original,
+      original.replace("= 1;", disabled ? "= 3;" : "= 2;"),
+      { ...finding("test", "both", [path]), targets },
+      "updated threshold",
+      mode === "duplicate" || mode === "overlap" ? mode : undefined,
+      disabled ? /Missing replacement: .*item 2/ : undefined,
     );
-    if (mode === "shared") {
-      assert.equal(result, null);
-      assert.equal(turn, 4);
-    } else {
-      assert.equal(turn, mode === "disabled" ? 3 : 2);
+    if (mode === "shared") assert.equal(result, null);
+    else {
       assert.ok(
         result?.detail.includes(mode === "disabled" ? "item 2" : mode),
         result?.detail,
@@ -255,7 +284,6 @@ const fixOne = {
 
 for (const mode of ["expression first", "title first", "conflict"]) {
   test("combined correction " + mode, async () => {
-    const worktree = verificationRetryWorktree();
     const targets =
       mode === "conflict"
         ? [renameOne, { ...renameOne, replacement: { name: "three" } }]
@@ -266,41 +294,19 @@ for (const mode of ["expression first", "title first", "conflict"]) {
       ...finding("test", "fix and rename", [numbersPath]),
       targets,
     };
-    let turn = 0;
-    const result = await verify(
-      preparedAt(worktree)!,
-      ISSUE_REPLY.body,
-      async (dir, prompt) => {
-        if (++turn === 1) {
-          writeFileSync(join(dir, numbersPath), oneCase);
-          return verified;
-        }
-        if (turn === 2) {
-          const reply = comparison("c", objection).reply;
-          const { check } = JSON.parse(prompt.split("\n").at(-1)!);
-          const checkResult = spawnSync("bun", [check, "compare"], {
-            cwd: dir,
-            input: reply.result,
-            encoding: "utf8",
-          });
-          if (mode === "conflict") {
-            assert.equal(checkResult.status, 1);
-            assert.match(checkResult.stdout, /conflicting destinations/);
-          } else assert.equal(checkResult.status, 0, checkResult.stdout);
-          return reply;
-        }
-        if (turn === 4) return rechecked("again").reply;
-        writeFileSync(join(dir, numbersPath), renamedCase);
-        return draft("v2", "renamed and fixed");
-      },
+    const { result, worktree } = await checkCorrection(
+      numbersPath,
+      oneCase,
+      renamedCase,
+      objection,
+      "renamed and fixed",
+      mode === "conflict" ? "conflicting destinations" : undefined,
     );
     if (mode === "conflict") {
-      assert.equal(turn, 2);
       assert.match(String(result?.detail), /conflicting destinations/);
       return;
     }
     assert.equal(result, null);
-    assert.equal(turn, 4);
     const { history } = launchRecord(worktree).verification as {
       history: unknown;
     };
@@ -391,4 +397,45 @@ test("escaped correction identities match Bun names and reject other cases", () 
       /case or operation mismatch/,
     );
   }
+});
+
+test("comparison checks each literal file against its own correction site", () => {
+  const { repo } = fixture();
+  const paths = ["one.test.ts", "[two].test.ts", "a\n演算: x.test.ts"];
+  const targets = paths.map((path, i) => {
+    const line = "const n = " + i + ";";
+    const source = line + '\ntest("value",()=>expect(n).toBe(1));\n';
+    writeFileSync(join(repo, path), source);
+    return { path, name: "value", id: editId(path, source, line) };
+  });
+  git(repo, "add", "--", ...paths);
+  writeFileSync(
+    join(repo, ".git", "comparison.json"),
+    JSON.stringify({ tree: git(repo, "write-tree").trim() }),
+  );
+  const run = () =>
+    spawnSync(
+      "bun",
+      [
+        join(import.meta.dirname, "../scripts/verification.ts"),
+        "compare",
+        comparison("c", { ...finding("test", "value", paths), targets }).reply
+          .result,
+      ],
+      { cwd: repo, encoding: "utf8" },
+    );
+  const ok = run();
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  const missing = "missing.test.ts";
+  paths.push(missing);
+  targets.push({ ...targets[0], path: missing });
+  const absent = run();
+  assert.equal(absent.status, 1);
+  assert.match(absent.stdout, /Unknown target path: missing\.test\.ts/);
+  paths.pop();
+  targets.pop();
+  targets[1].id = targets[0].id;
+  const bad = run();
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /\[two\]\.test\.ts.*unknown/);
 });

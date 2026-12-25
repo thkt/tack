@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { execFile } from "node:child_process";
 import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readBlobs } from "../../_lib/git-blobs.ts";
@@ -8,6 +9,7 @@ import { git } from "../../_lib/gate_record.ts";
 import { runnerOf } from "../../_lib/repository.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { treeChanges } from "./tree-changes.ts";
+import { testJobs, together } from "./test-pool.ts";
 import { isProofPath } from "./proof.ts";
 
 declare const Bun: {
@@ -121,7 +123,8 @@ export function candidates(
   return pairs;
 }
 
-function prepare(root: string, tree: string, dir: string) {
+const execute = promisify(execFile);
+async function prepare(root: string, tree: string, dir: string) {
   assert(
     git(["clone", "--quiet", "--local", "--no-checkout", root, dir], root) !==
       null,
@@ -133,12 +136,14 @@ function prepare(root: string, tree: string, dir: string) {
   );
   const runner = runnerOf(dir);
   assert(runner, missingLockfile);
-  execFileSync(runner.file, runner.install, { cwd: dir, timeout: 300000 });
+  await execute(runner.file, runner.install, { cwd: dir, timeout: 300000 });
   const { all, quality } = JSON.parse(
-    execFileSync("./bin/rein", ["--repo", dir, "classification", "--json"], {
-      cwd: home,
-      encoding: "utf8",
-    }),
+    (
+      await execute("./bin/rein", ["--repo", dir, "classification", "--json"], {
+        cwd: home,
+        encoding: "utf8",
+      })
+    ).stdout,
   );
   const file = join(dir, ".rein.json");
   assert(lstatSync(file).isFile(), "Expected regular Rein configuration");
@@ -153,11 +158,35 @@ function prepare(root: string, tree: string, dir: string) {
   };
 }
 
+export function compareObservations(
+  a: Observations,
+  b: Observations,
+  both: Observations,
+): MutationResult[] {
+  const keys = new Set(Iterator.concat(a.keys(), b.keys(), both.keys()));
+  return Array.from(keys, (key) => {
+    const observations = {
+      independent: a.get(key),
+      implementation: b.get(key),
+      combined: both.get(key),
+    };
+    const skipped = Object.values(observations).some(
+      (result) => !result?.verdict,
+    );
+    const mutation: Omit<Mutant, "status"> = JSON.parse(key);
+    return {
+      ...mutation,
+      ...observations,
+      ...(skipped ? { skipped: "Missing or unconfirmed verdict" } : {}),
+    };
+  });
+}
+
 async function measure(
   root: string,
   tree: string,
   pair: Pair,
-  first: ReturnType<typeof prepare>,
+  first: Awaited<ReturnType<typeof prepare>>,
   cache?: ComparisonCache,
 ): Promise<Measurement> {
   const { module, independent, implementation } = pair;
@@ -196,6 +225,7 @@ async function measure(
     ): Promise<{ verdict: string; unobserved?: string }>;
   } = await import(api);
   assert(config.mutation !== false, "Mutation testing disabled");
+  const jobs = reusable ? testJobs() : 1;
   const verify = async (dir: string, tests: string[]) => {
     const file = join(dir, ".rein.json");
     const source = readFileSync(join(dir, module), "utf8");
@@ -204,6 +234,9 @@ async function measure(
     assert(unchanged(), "Implementation differs from joined tree");
     const selected = JSON.stringify({
       ...config,
+      ...(jobs > 1 && tests.length === 1
+        ? { bunWorkers: Math.min(config.bunWorkers ?? 4, Math.floor(jobs / 2)) }
+        : {}),
       assurance: all.filter((path) => !tests.includes(path)),
     });
     writeFileSync(file, selected);
@@ -257,7 +290,7 @@ async function measure(
   const single = async (path: string) => {
     const dir = createTempDir("joined-tests-");
     try {
-      const next = prepare(root, tree, dir);
+      const next = await prepare(root, tree, dir);
       assert.equal(
         next.original,
         original,
@@ -280,29 +313,14 @@ async function measure(
   };
   const singles = reusable ? cache?.singles : undefined;
   const keyFor = (path: string) => JSON.stringify([module, path]);
-  const a = singles?.get(keyFor(independent)) ?? (await single(independent));
-  const b =
-    singles?.get(keyFor(implementation)) ?? (await single(implementation));
+  const read = async (path: string) =>
+    singles?.get(keyFor(path)) ?? single(path);
+  const [a, b] =
+    jobs > 1
+      ? await together([read(independent), read(implementation)])
+      : [await read(independent), await read(implementation)];
   const both = await verify(first.dir, [independent, implementation]);
-  const keys = new Set(a.keys());
-  for (const key of b.keys()) keys.add(key);
-  for (const key of both.keys()) keys.add(key);
-  const rows = Array.from(keys, (key) => {
-    const observations = {
-      independent: a.get(key),
-      implementation: b.get(key),
-      combined: both.get(key),
-    };
-    const skipped = Object.values(observations).some(
-      (result) => !result?.verdict,
-    );
-    const mutation: Omit<Mutant, "status"> = JSON.parse(key);
-    return {
-      ...mutation,
-      ...observations,
-      ...(skipped ? { skipped: "Missing or unconfirmed verdict" } : {}),
-    };
-  });
+  const rows = compareObservations(a, b, both);
   if (singles && rows.every((row) => !row.skipped)) {
     singles.set(keyFor(independent), a);
     singles.set(keyFor(implementation), b);
@@ -356,7 +374,8 @@ async function comparePair(
     return { skipped: outsideQuality };
   const scratch = createTempDir("joined-tests-");
   try {
-    return await measure(root, tree, pair, prepare(root, tree, scratch), cache);
+    const first = await prepare(root, tree, scratch);
+    return await measure(root, tree, pair, first, cache);
   } catch (error) {
     return { skipped: String(error) };
   } finally {

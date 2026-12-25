@@ -558,10 +558,16 @@ export function assertStopped(
   reason: string,
   expectedAction?: string,
 ): Record<string, unknown> {
-  assert.equal(result.status, 1, result.stderr);
+  if (result.status !== 1)
+    assert.fail(
+      `Expected stop ${reason}, exit=${result.status} signal=${result.signal}\n${result.stdout}\n${result.stderr}`,
+    );
   const out = outputOf(result);
   assert.equal(out.ok, false);
-  assert.equal(out.reason, reason, String(out.detail));
+  if (out.reason !== reason)
+    assert.fail(
+      `Expected ${reason}, got ${String(out.reason)} in ${String(out.action)}\n${String(out.detail)}\nnext=${JSON.stringify(out.next)}`,
+    );
   assert.equal(typeof out.detail, "string");
   const next = out.next as { action: string; condition: string };
   assert.ok(
@@ -1187,7 +1193,7 @@ export function roundWorker(
     beforeReply?: string;
     afterReply?: string;
     mapping?: string;
-    probe?: { source: string; stale?: boolean };
+    effective?: boolean;
   },
 ) {
   scriptedClaude(
@@ -1195,6 +1201,20 @@ export function roundWorker(
     `
 if (process.env.TACK_LAUNCH_ROLE === "mapping") {
   const data = JSON.parse(stdin.split("\\n").at(-1));
+  if (data.failure) {
+    fs.appendFileSync(logs+"/judgments",JSON.stringify(data.failure)+"\\n");
+    if (!fs.existsSync(logs+"/judgment")) process.exit(1);
+    const result = JSON.parse(fs.readFileSync(logs+"/judgment","utf8"));
+    process.stdout.write(JSON.stringify({type:"result", session_id:"judge", result:JSON.stringify({ticket:data.failure.ticket,...result})}));
+    process.exit(0);
+  }
+  if (data.omittedInput) Object.assign(data,JSON.parse(fs.readFileSync(data.omittedInput,"utf8")));
+  let probes;
+  if (fs.existsSync(logs+"/probe.json")) {
+    const probe = JSON.parse(fs.readFileSync(logs+"/probe.json","utf8"));
+    probes = data.checks.map(({ticket})=>({ticket,...probe}));
+    fs.appendFileSync(logs+"/tickets",data.checks[0].ticket+"\\n");
+  }
   ${hooks.mapping ?? ""}
   fs.writeFileSync(logs+"/mapping-input",JSON.stringify(data));
   while (fs.existsSync(logs+"/pause-mapping")) Bun.sleepSync(20);
@@ -1202,9 +1222,7 @@ if (process.env.TACK_LAUNCH_ROLE === "mapping") {
     fs.writeFileSync(logs+"/interrupted-once","yes");
     process.exit(1);
   }
-  const probe = ${JSON.stringify(hooks.probe)};
-  const probes = probe && data.checks.map(({ticket}) => ({ticket: probe.stale ? "old" : ticket, source: probe.source}));
-  const effective = !data.implementation.includes("export const check = () => {};");
+  const effective = ${hooks.effective ?? true};
   const targets = data.required.flatMap(path => {
     const source = fs.readFileSync(path, "utf8");
     const names = data.correctedCases?.[path] ?? Array.from(source.matchAll(/(?:test|check)\\(["']([^"']+)/g), m => m[1]);
@@ -2405,8 +2423,13 @@ export function legacyReview({
   return review;
 }
 
-export const editId = (path: string, original: string, fragment = original) => {
-  const index = original.indexOf(fragment);
+export const editId = (
+  path: string,
+  original: string,
+  fragment = original,
+  from = 0,
+) => {
+  const index = original.indexOf(fragment, from);
   if (index < 0) throw new Error(fragment);
   const start = Buffer.byteLength(original.slice(0, index));
   return sha256(

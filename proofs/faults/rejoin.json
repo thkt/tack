@@ -1,0 +1,11 @@
+{
+  "module": "skills/implement/scripts/integration.ts",
+  "test": "skills/implement/tests/verification-rejoin.test.ts",
+  "faults": [
+    {
+      "from": "if (delta) writeLaunch(checkpointPath(\"applied\", joined), integration);",
+      "to": "void delta;",
+      "filter": "interruption just after applying"
+    }
+  ]
+}

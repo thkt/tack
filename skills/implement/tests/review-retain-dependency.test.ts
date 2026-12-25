@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answer, emptyProof } from "./_panel.ts";
-import { finding, required } from "./_evidence.ts";
+import { emptyProof } from "./_panel.ts";
+import { initialPanel, finding, required } from "./_evidence.ts";
 import { project, effective, tracked } from "../scripts/decisions.ts";
-import { tokenFor, type Report, type Vote } from "../scripts/evidence.ts";
 test("an unrelated repair does not silently drop an unresolved dependency", () => {
   const check = {
     current: null,
@@ -36,25 +35,8 @@ test("an unrelated repair does not silently drop an unresolved dependency", () =
     finding,
     check,
   }));
-  const panel = (cases: Report[], choices: Partial<Vote>[]) => {
-    const votes = cases.map((c, i) =>
-      answer({ ...c, token: tokenFor("d", "initial", c) }, choices[i]),
-    );
-    return {
-      context: "d",
-      lines: [finding.quote],
-      scope: {},
-      monitored: [],
-      stages: [
-        {
-          phase: "initial" as const,
-          cases,
-          votes: { self: votes, independent: votes },
-        },
-      ],
-    };
-  };
-  const p = panel(cases, [
+
+  const p = initialPanel(cases, [
     {},
     { ...required, depends_on: ["1-self-1"] },
     required,
@@ -76,7 +58,7 @@ test("an unrelated repair does not silently drop an unresolved dependency", () =
     self: { ...empty, previous },
     independent: { ...empty, previous },
   };
-  const q = panel(
+  const q = initialPanel(
     next,
     next.map((c) =>
       c.finding.condition === "order"

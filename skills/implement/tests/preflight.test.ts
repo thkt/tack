@@ -14,6 +14,8 @@ import {
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
+  ISSUE_REPLY,
+  run,
   launchRecord,
   useLaunchFixture,
 } from "./_launch-fixture.ts";
@@ -201,4 +203,39 @@ test("a verification retry counts only new calls and rechecks the blocked role f
     readFileSync(join(f.logs, name + "-stdin"), "utf8");
   assert.match(prompt("verify-1"), /previously blocked feature/);
   assert.doesNotMatch(prompt("compare-0"), /previously blocked/);
+});
+
+test("a required repository check runs after joining, without requiring CI for local work", () => {
+  const body =
+    ISSUE_REPLY.body +
+    "\n## 検証\n- ローカル検査必須\n実装担当は公開前に bun run check:feedback を実行。公開後に CI を確認。";
+  const { f, worktree } = setup({}, true, body);
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
+  );
+  assertSucceeded(run(f, (plan.next as { args: string[] }).args));
+  const assignment = (name: string) => {
+    const prompt = readFileSync(join(f.logs, name + "-0-stdin"), "utf8");
+    assert.ok(prompt.includes("check:feedback"));
+    const line = prompt
+      .split("\n")
+      .find((line) => line.startsWith("CHECK_PLAN "));
+    assert.ok(line, name);
+    const plan = JSON.parse(line.slice(11));
+    assert.equal(plan.repository.owner, "launcher");
+    assert.equal(plan.repository.required, true);
+    assert.equal(plan.repository.after, "integration");
+    assert.equal(plan.ci, "not-requested");
+    return plan.task;
+  };
+  assert.equal(assignment("implement"), "implementation-tests");
+  assert.equal(assignment("verify"), "base-acceptance");
+  assert.equal(assignment("compare"), "assess-base-tests");
+  const record = launchRecord(worktree);
+  assert.equal(record.check_required, true);
+  assert.ok(
+    (record.checks as { isolated: boolean; exit_code: number }[]).some(
+      (check) => check.isolated && check.exit_code === 0,
+    ),
+  );
 });

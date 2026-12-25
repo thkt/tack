@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import {
   CLEAN_RUN,
@@ -1403,6 +1403,18 @@ test("while run waits for the implement claude, its record has action run and ho
   assert.deepEqual(
     recordFilesOf(f),
     [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
+  );
+  const worktree = worktreeOf(f);
+  const live = assertSucceeded(
+    run(f, ["resume", worktree, "--inspect", "local"]),
+  );
+  const latest = (live.summary as { latest_run: string }).latest_run;
+  const snapshot = assertSucceeded(
+    run(f, ["resume", worktree, "--run-id", basename(latest)]),
+  );
+  assert.equal(
+    (snapshot.summary as Record<string, unknown>).latest_run,
+    latest,
   );
   const out = assertStopped(agree(f), "busy");
   assert.equal((out.holder as Record<string, unknown>).action, "run");

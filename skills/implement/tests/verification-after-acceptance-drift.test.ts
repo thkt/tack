@@ -9,38 +9,54 @@ import {
   assertSucceeded,
   assertStopped,
   run,
+  replayFixture,
+  launchRecord,
   roundCalls,
   useLaunchFixture,
   startIssue,
   worktreeOf,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
-for (const [name, suffix, message] of [
-  [
-    "observed drift after acceptance invalidates the earlier verification",
-    " B",
-    "accepted A again without fresh verification",
-  ],
-  [
-    "drift observed after a completed review invalidates the previous verification",
-    " changed",
-    "old verification was accepted after observed issue drift",
-  ],
-]) {
-  test(name, () => {
-    const f = fixture();
-    fakeGh(f, ISSUE_REPLY);
-    fakeRounds(f, CLEAN_RUN);
-    assertSucceeded(startIssue(f));
-    const resume = () => run(f, ["resume", worktreeOf(f)]);
-    fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + suffix });
-    assertStopped(resume(), "requirements-changed");
-    fakeGh(f, ISSUE_REPLY);
-    const back = resume();
-    assert.ok(
-      back.status !== 0 ||
-        roundCalls(f).filter((x) => x.role === "verify").length > 1,
-      message,
-    );
+const accepted = replayFixture(() => {
+  const f = fixture();
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, CLEAN_RUN);
+  assertSucceeded(startIssue(f));
+  return f;
+});
+
+const changed = { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " changed" };
+test("observed drift after acceptance requires fresh verification even after reverting the Issue", () => {
+  const f = accepted();
+  const resume = () => run(f, ["resume", worktreeOf(f)]);
+  const root = worktreeOf(f);
+  const acceptedDigest = launchRecord(root).issue_digest;
+  assert.ok(acceptedDigest);
+  fakeGh(f, changed);
+  assertStopped(resume(), "requirements-changed", "verify");
+  assert.partialDeepStrictEqual(launchRecord(root).verification, {
+    invalidated_digest: acceptedDigest,
   });
-}
+  fakeGh(f, ISSUE_REPLY);
+  assertStopped(resume(), "verification-failed");
+  assert.equal(
+    roundCalls(f).filter((call) => call.role === "verify").length,
+    2,
+  );
+});
+
+test("returning to A after interrupted B cannot accept the earlier A review without verification", () => {
+  const f = accepted();
+  fakeRounds(f, { verify: [{}, { exit: 1 }, { exit: 1 }] });
+  fakeGh(f, changed);
+  assertStopped(startIssue(f), "verification-failed");
+  fakeGh(f, ISSUE_REPLY);
+  assertStopped(startIssue(f), "verification-failed");
+  assert.equal(
+    roundCalls(f).filter((call) => call.role === "verify").length,
+    3,
+  );
+  assert.ok(
+    !(launchRecord(worktreeOf(f)).verification as { patch?: string }).patch,
+  );
+});

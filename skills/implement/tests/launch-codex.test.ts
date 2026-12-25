@@ -84,14 +84,18 @@ function fakeCodex(f: Fixture, plan: CodexPlan): void {
     plan,
     `
 const stdin = fs.readFileSync(0, "utf8");
+if (args[1] === "-C") {
+  if (fs.realpathSync(args[2]) !== process.cwd()) throw Error("unexpected Codex checkout");
+}
+const [action, session] = args.slice(args[1] === "-C" ? 3 : 1);
 const schema = args.includes("--output-schema");
 const phase = process.env.TACK_LAUNCH_ROLE;
-const role = ["self", "independent", "again"].includes(phase) ? phase : args[1] === "resume" ? "resume" : "implement";
+const role = ["self", "independent", "again"].includes(phase) ? phase : action === "resume" ? "resume" : "implement";
 if (schema && !["evaluation", "evaluation-retry"].includes(phase)) fs.copyFileSync(args[args.indexOf("--output-schema") + 1], logs + "/codex-schema-" + role + ".json");
 `,
     `
-const parent = args[1] === "fork" || args[1] === "resume" ? args[2] : null;
-const thread = args[1] === "resume" ? args[2] : turn.thread;
+const parent = action === "fork" || action === "resume" ? session : null;
+const thread = action === "resume" ? session : turn.thread;
 const { own, total } = usageFor(parent, turn.thread && thread);
 recordCall({ args, stdin, env: { CODEX_THREAD_ID: process.env.CODEX_THREAD_ID ?? null }, n, own, total });
 if (turn.grandchild) { ${spawnGrandchild(join(f.logs, "grandchild"))} }
@@ -286,11 +290,7 @@ for (const grandchild of [false, true]) {
       assert.equal(outputOf(result).resumed, true);
       const resumed = codexCalls(f).filter(({ role }) => role === "resume");
       assert.equal(resumed.length, 1);
-      assert.deepEqual(resumed[0].args.slice(0, 3), [
-        "exec",
-        "resume",
-        "t-held",
-      ]);
+      assert.deepEqual(resumed[0].args.slice(3, 5), ["resume", "t-held"]);
       assert.notDeepEqual(resumed[0].total, resumed[0].own);
       assert.deepEqual(outputOf(result).usage, resumed[0].total);
       assert.deepEqual(implementRecordOf(f).usage, resumed[0].total);
@@ -317,7 +317,7 @@ test("after a resume that ends with no rollout found for thread id, implement st
     codexCalls(f).map(({ role }) => role),
     ["implement", "resume", "implement"],
   );
-  assert.equal(codexCalls(f)[1].args[2], "t-gone");
+  assert.equal(codexCalls(f)[1].args[4], "t-gone");
   assert.equal(implementRecordOf(f).session_id, "t-new");
   assert.equal(launchRecord(worktreeOf(f)).provider, "codex");
 });
@@ -353,9 +353,9 @@ test("review reads findings from the last agent_message JSON, and asks a review 
   assert.deepEqual(recorded.independent.usage, independent.own);
   assert.deepEqual(stored.thread_usage["t-ind"], independent.total);
   assert.ok(!("cost_usd" in out.reviews.self));
-  assert.deepEqual(self?.args.slice(0, 3), ["exec", "fork", "t-impl"]);
+  assert.deepEqual(self?.args.slice(3, 5), ["fork", "t-impl"]);
   assert.equal(again.length, 1);
-  assert.deepEqual(again[0].args.slice(0, 3), ["exec", "resume", "t-self"]);
+  assert.deepEqual(again[0].args.slice(3, 5), ["resume", "t-self"]);
   assert.ok(again[0].args.includes("--output-schema"));
 });
 
@@ -444,7 +444,7 @@ test("run on a worktree implemented with codex keeps using codex without a flag 
   }
   const repairCall = calls.find(({ role }) => role === "resume");
   assert.ok(repairCall);
-  assert.deepEqual(repairCall.args.slice(0, 3), ["exec", "resume", "t-impl"]);
+  assert.deepEqual(repairCall.args.slice(3, 5), ["resume", "t-impl"]);
   assert.deepEqual(out.steps[1].usage, repairCall.own);
   const stored = storedOf(f);
   assert.equal(stored.provider, "codex");
@@ -553,7 +553,7 @@ test("a self review that forks the implementing thread counts only its own call,
     ({ role }) => role === "independent",
   ) as CodexCall;
   const again = calls.find(({ role }) => role === "again") as CodexCall;
-  assert.deepEqual(again.args.slice(0, 3), ["exec", "resume", "t-ind"]);
+  assert.deepEqual(again.args.slice(3, 5), ["resume", "t-ind"]);
   assert.deepEqual(self.total, sumOf([USAGE, self.own]));
   assert.deepEqual(out.reviews.self.usage, self.own);
   assert.deepEqual(

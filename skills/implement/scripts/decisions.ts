@@ -50,6 +50,11 @@ import {
 import type { Judgment } from "./proof.ts";
 
 type Item = Record<string, unknown>;
+function firstByKey<T extends { key?: unknown }>(entries: T[]) {
+  const byKey = new Map<unknown, T>();
+  for (const entry of entries) byKey.getOrInsert(entry.key, entry);
+  return byKey;
+}
 const items = (record: Item, name: string) =>
   listOf(record, name).map((item) => objectOf(item) ?? {});
 export const findingKey = (round: number, side: Side, index: number) =>
@@ -508,6 +513,32 @@ function validPeriods(stored: Item, reviews: unknown[]) {
   );
 }
 
+function needsReviews(record: Item, last?: Item) {
+  return (
+    record.evidence !== undefined ||
+    record.panel ||
+    record.at ||
+    last?.panel ||
+    SIDES.some((side) => {
+      const review = objectOf(record[side]);
+      return review?.findings || review?.treatments;
+    })
+  );
+}
+
+function hasReviews(
+  record: Item,
+): record is Item &
+  Record<Side, Item & { findings: unknown[]; treatments: unknown[] }> {
+  return SIDES.every((side) => {
+    const review = objectOf(record[side]);
+    return (
+      Array.isArray(review?.findings) &&
+      Array.isArray(review.treatments) &&
+      review.findings.length === review.treatments.length
+    );
+  });
+}
 export function decisionProblem(
   worktree: string,
   stored: Item,
@@ -587,34 +618,16 @@ export function decisionProblem(
         }))
     )
       return bad;
-    if (
-      last?.panel ||
-      record.panel ||
-      record.at ||
-      SIDES.some(
-        (side) =>
-          objectOf(record[side])?.findings ||
-          objectOf(record[side])?.treatments,
-      )
-    ) {
+    const reviewed = hasReviews(record);
+    if (!reviewed && needsReviews(record, last)) return bad;
+    if (reviewed && !record.panel) {
+      const mustBeEmpty = last?.panel && record.evidence === undefined;
+      const canCarry = prior?.required.length;
       for (const side of SIDES) {
-        const review = objectOf(record[side]);
+        const review = record[side];
+        if (mustBeEmpty && review.findings.length) return bad;
         if (
-          !Array.isArray(review?.findings) ||
-          !Array.isArray(review.treatments) ||
-          review.findings.length !== review.treatments.length
-        )
-          return bad;
-        if (
-          !record.panel &&
-          record.evidence === undefined &&
-          last?.panel &&
-          review.findings.length
-        )
-          return bad;
-        if (
-          !record.panel &&
-          !prior?.required.length &&
+          !canCarry &&
           items(review, "previous").some((v) => v.state === "open")
         )
           return bad;
@@ -720,7 +733,11 @@ export function decisionProblem(
       if (record.pending !== undefined && !Array.isArray(record.pending))
         return bad;
       if (record.evidence !== undefined) {
-        if (!Array.isArray(record.evidence) || !Array.isArray(record.required))
+        if (
+          !reviewed ||
+          !Array.isArray(record.evidence) ||
+          !Array.isArray(record.required)
+        )
           return bad;
         const expected = new Map(
           refreshed.map((entry) => [
@@ -729,20 +746,13 @@ export function decisionProblem(
           ]),
         );
         for (const side of SIDES) {
-          const review = objectOf(record[side]);
-          if (
-            !Array.isArray(review?.findings) ||
-            !Array.isArray(review.treatments) ||
-            review.findings.length !== review.treatments.length
-          )
-            return bad;
-          for (const [index, finding] of review.findings.entries()) {
-            if (!objectOf(finding) || !objectOf(review.treatments[index]))
-              return bad;
+          const { findings, treatments } = record[side];
+          for (const [index, finding] of findings.entries()) {
+            if (!objectOf(finding) || !objectOf(treatments[index])) return bad;
             expected.set(findingKey(Number(record.round), side, index), {
               side,
               finding,
-              check: review.treatments[index],
+              check: treatments[index],
             });
           }
         }
@@ -1117,26 +1127,30 @@ export function confirmationsOf(
 
 export function waiversOf(history: unknown[], issue: string) {
   return agreementPeriod(history, issue).flatMap((record) => {
-    return items(record, "decisions").flatMap(({ judgment, key, reason }) => {
-      if (judgment !== "waive") return [];
-      const target = [
-        ...items(record, "required"),
-        ...items(record, "pending"),
-      ].find((item) => item.key === key);
+    const waivers = items(record, "decisions").filter(
+      (d) => d.judgment === "waive",
+    );
+    if (!waivers.length) return [];
+    const targets = firstByKey([
+      ...items(record, "required"),
+      ...items(record, "pending"),
+    ]);
+    const evidence = firstByKey(assessmentsOf(record));
+    const rechecks = firstByKey(items(record, "rechecks"));
+    return waivers.map(({ key, reason }) => {
+      const target = targets.get(key);
       if (!target || !nonEmpty(key) || !nonEmpty(reason))
         throw Error("Invalid human waiver");
-      return [
-        {
-          round: Number(record.round),
-          key,
-          reason,
-          tree: record.tree,
-          target,
-          verified: SIDES.map((side) => objectOf(record[side])?.verified),
-          evidence: assessmentsOf(record).find((item) => item.key === key),
-          recheck: items(record, "rechecks").find((item) => item.key === key),
-        },
-      ];
+      return {
+        round: Number(record.round),
+        key,
+        reason,
+        tree: record.tree,
+        target,
+        verified: SIDES.map((side) => objectOf(record[side])?.verified),
+        evidence: evidence.get(key),
+        recheck: rechecks.get(key),
+      };
     });
   });
 }
@@ -1170,11 +1184,8 @@ export function tracked(
   const same = last.issue_digest === issue;
   const panel = last.panel as Panel | undefined;
   const stage = panel?.stages.at(-1);
-  const reports = Map.groupBy<unknown, Report>(
-    stage?.cases ?? [],
-    (report) => report.key,
-  );
-  const assessments = Map.groupBy(assessmentsOf(last), (entry) => entry.key);
+  const reports = firstByKey(stage?.cases ?? []);
+  const assessments = firstByKey(assessmentsOf(last));
   const entries = [...previous.required, ...(same ? previous.pending : [])];
   const { links, group } = relationsOf(last);
   const dependenciesOf = (key: unknown) =>
@@ -1183,7 +1194,7 @@ export function tracked(
           (target) => target !== key && !previous.waived.has(target),
         )
       : [];
-  const votes = stage?.votes.self ?? [];
+  const votes = Map.groupBy(stage?.votes.self ?? [], (vote) => vote.key);
   const leaders = new Map<unknown, string>();
   const duplicateOf = (key: string) => {
     if (!same) return undefined;
@@ -1194,20 +1205,20 @@ export function tracked(
       : {
           key: leader,
           prior: [leader, key].flatMap((id) =>
-            votes.filter((vote) => vote.key === id).map(duplicateDecision),
+            (votes.get(id) ?? []).map(duplicateDecision),
           ),
         };
   };
   const targets = entries.map((item, index) => {
     const prior_duplicate = duplicateOf(String(item.key));
     const prior_dependencies = dependenciesOf(item.key);
-    const prior = reports.get(item.key)?.[0];
+    const prior = reports.get(item.key);
     const finding = prior?.finding ?? (item as unknown as Finding);
     const origin =
       index < previous.required.length
         ? ("required" as const)
         : ("pending" as const);
-    const evidence = assessments.get(item.key)?.[0];
+    const evidence = assessments.get(item.key);
     const duplicates =
       same && evidence ? listOf(evidence, "possible_duplicates") : [];
     const groups = new Set(duplicates.map(group));
@@ -1419,10 +1430,11 @@ export function project(
     issue,
     panel.monitored ? history : [],
   );
+  const present = firstByKey(trackedCases);
   const silent = new Set<string>();
   for (const report of panel.monitored ?? []) {
     checkMeasurements(report);
-    const source = trackedCases.find((item) => item.key === report.key);
+    const source = present.get(report.key);
     if (
       !source ||
       source.origin !== "watch" ||
@@ -1478,12 +1490,12 @@ export function project(
       )
     : [];
   const previous = objectOf(history.at(-1));
-  const present = new Set(trackedCases.map((item) => item.key));
   const links: DependencyLink[] = [];
   if (previous?.issue_digest === issue) {
     const prior = relationsOf(previous);
     const leaders = new Map<unknown, unknown>();
-    for (const key of present) leaders.getOrInsert(prior.group(key), key);
+    for (const key of present.keys())
+      leaders.getOrInsert(prior.group(key), key);
     for (const [key, { depends_on }] of prior.links) {
       if (present.has(String(key))) continue;
       const identity = leaders.get(prior.group(key)) ?? prior.group(key);

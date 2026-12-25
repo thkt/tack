@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -25,7 +26,8 @@ import {
   roundWorker,
 } from "./_launch-fixture.ts";
 import { setup, stubBun } from "./_verification.ts";
-import { stableRecords } from "../scripts/retry.ts";
+import { preparedAt } from "../scripts/launch-state.ts";
+import { retrySnapshot, stableRecords } from "../scripts/retry.ts";
 
 useLaunchFixture();
 
@@ -65,20 +67,14 @@ const buildTimeout = (output = "", seed = false) => {
       }),
     },
   );
-  if (seed || output === "overflow")
+  if (seed)
     roundWorker(f, {
-      beforeTurn: seed
-        ? `
+      beforeTurn: `
 if (role === "implement") {
   for (let i = 0; i < 2; i++) require("node:child_process").execFileSync(${JSON.stringify(rein)}, ["affected", "--base", "HEAD~1"], {
     cwd: ${JSON.stringify(worktree)}, env: { ...process.env, REIN_FULL: "1", REIN_BASE: undefined },
   });
-}`
-        : undefined,
-      mapping:
-        output === "overflow"
-          ? 'Object.assign(data, JSON.parse(fs.readFileSync(data.omittedInput, "utf8")));'
-          : undefined,
+}`,
     });
   stubBun(
     f,
@@ -86,11 +82,11 @@ if (role === "implement") {
   case "$PWD" in */tack-verify-*/repo) exec "$NODE" "$@";; esac
   echo final >> "$LOGS/starts"
   result=$(cat "$LOGS/outcome")
-  if [ "${output}" = rein-writer ] && [ "$result" = pass ]; then
+  if [ "$result" = rein-writer ]; then
     "$NODE" "$@" || exit 1
     exec "$NODE" -e 'new (require("node:sqlite").DatabaseSync)(".rein-records/writers.sqlite").exec("INSERT INTO verification VALUES (2, 1, 1)")'
   fi
-  if [ "${output}" = rein-extra ] && [ "$result" = pass ]; then
+  if [ "$result" = rein-extra ]; then
     mkdir -p .rein-records
     echo mine > .rein-records/unrelated
     exec "$NODE" "$@"
@@ -102,13 +98,15 @@ if (role === "implement") {
   if [ "$result" = "${output}" ]; then
     "$NODE" check --no-script --incremental || exit 2
   fi
-  if [ "${output}" = "records-$result" ]; then
+  if [ "${output}" = "records-$result" ] || [ "$result" = records-pass ] || [ "$result" = unlogged ]; then
     mkdir -p .rein-records
     echo '*' > .rein-records/.gitignore
-    echo '{}' > .rein-records/records.json
+    records='{}'
+    if [ "$result" = unlogged ]; then records='${JSON.stringify({ version: 4, tests: {} }, null, 2)}'; fi
+    echo "$records" > .rein-records/records.json
   fi
   if [ "${output}" = leftover ] && [ "$result" = wait ]; then echo mine > leftover.tmp; fi
-  if [ "${output}" = invalid ] && [ "$result" = pass ]; then
+  if [ "$result" = invalid ]; then
     printf 'bun check\\000truncated' > tsconfig.bun-check.tsbuildinfo
   fi
   case "$result" in wait) echo ready > "$LOGS/final-ready"; exec sleep 10;; fail) exit 1;; esac
@@ -208,48 +206,91 @@ for (const state of ["unchanged", "changed", "missing"]) {
   });
 }
 
-const originals = ["mapping.json", "independentDir", "branchDir"];
-for (const operation of ["changed", "missing"]) {
-  const changes =
-    operation === "missing"
-      ? originals
-      : [
-          ...originals,
-          "original.json",
-          "integration.json",
-          "dependency",
-          "environment",
-        ];
-  for (const change of changes) {
-    test("repeat integration after " + operation + " " + change, () => {
-      const { worktree, retry, outcome, roles, starts } = timeout();
-      const before = starts().length;
-      const dir = (launchRecord(worktree).integration as { dir: string }).dir;
-      if (change === "dependency") {
-        mkdirSync(join(worktree, "node_modules"), { recursive: true });
-        writeFileSync(join(worktree, "node_modules/extra.js"), "changed");
-      } else if (change !== "environment") {
-        const original = JSON.parse(
-          readFileSync(join(dir, ".git", "original.json"), "utf8"),
-        );
-        const path = change.endsWith("Dir")
-          ? join(original[change], ".git", "runs.json")
-          : join(dir, ".git", change);
-        if (operation === "missing") unlinkSync(path);
-        else writeFileSync(path, "{broken");
-      }
-      outcome("pass");
-      assertSucceeded(
-        retry(change === "environment" ? { NODE_ENV: "changed" } : {}),
-      );
-      assert.ok(roles().includes("continue"));
-      assert.ok(starts().length > before + 1);
-      assert.notEqual(
-        (launchRecord(worktree).integration as { dir: string }).dir,
-        dir,
-      );
-    });
+function retryEvidence() {
+  const { worktree, logs } = timeout();
+  const prepared = preparedAt(worktree)!;
+  const { tree, dir } = prepared.stored.integration as {
+    tree: string;
+    dir: string;
+  };
+  return { worktree, logs, dir, read: () => retrySnapshot(prepared, tree) };
+}
+
+test("retry binds local link targets and rejects links outside the worktree", () => {
+  const { worktree, logs, read } = retryEvidence();
+  const link = join(worktree, "link");
+  const snapshot = (target: string) => {
+    symlinkSync(target, link);
+    const value = read();
+    unlinkSync(link);
+    return value;
+  };
+  const first = snapshot("value.ts");
+  const second = snapshot("package.json");
+  assert.ok(first && second);
+  assert.notEqual(first.digest, second.digest);
+  assert.equal(snapshot(logs), null);
+});
+
+test("final retry binds both baselines and the integration records", () => {
+  const { dir, read: snapshot } = retryEvidence();
+  const original = join(dir, ".git", "original.json");
+  const { independentDir, branchDir } = JSON.parse(
+    readFileSync(original, "utf8"),
+  );
+  const before = snapshot();
+  assert.ok(before);
+  assert.equal(snapshot()?.digest, before.digest);
+  for (const path of [
+    join(independentDir, ".git", "runs.json"),
+    join(branchDir, ".git", "runs.json"),
+    join(dir, ".git", "integration.json"),
+    original,
+  ]) {
+    const data = readFileSync(path, "utf8");
+    writeFileSync(path, data + " ");
+    const changed = snapshot();
+    assert.ok(changed, path);
+    assert.notEqual(changed.digest, before.digest, path);
+    unlinkSync(path);
+    assert.equal(snapshot(), null, path);
+    writeFileSync(path, data);
   }
+  writeFileSync(original, "{broken");
+  assert.equal(snapshot(), null);
+});
+
+for (const [change, name] of [
+  ["changed", "mapping.json"],
+  ["missing", "mapping.json"],
+  ["changed", "original.json"],
+  ["changed", "integration.json"],
+  ["dependency"],
+  ["environment"],
+] as const) {
+  test("repeat integration after " + [change, name].join(" ").trim(), () => {
+    const { worktree, retry, outcome, roles, starts } = timeout();
+    const before = starts().length;
+    const dir = (launchRecord(worktree).integration as { dir: string }).dir;
+    if (change === "dependency") {
+      mkdirSync(join(worktree, "node_modules"), { recursive: true });
+      writeFileSync(join(worktree, "node_modules/extra.js"), "changed");
+    } else if (name) {
+      const path = join(dir, ".git", name);
+      if (change === "missing") unlinkSync(path);
+      else writeFileSync(path, "{broken");
+    }
+    outcome("pass");
+    assertSucceeded(
+      retry(change === "environment" ? { NODE_ENV: "changed" } : {}),
+    );
+    assert.ok(roles().includes("continue"));
+    assert.ok(starts().length > before + 1);
+    assert.notEqual(
+      (launchRecord(worktree).integration as { dir: string }).dir,
+      dir,
+    );
+  });
 }
 
 test("returning to the same agreement after drift cannot resume the timed out check", () => {
@@ -316,14 +357,6 @@ test("removing incremental output between attempts requires fresh integration", 
   assert.ok(roles().includes("continue"));
 });
 
-test("an unrecognized ignored file at the build info path cannot authorize a commit", () => {
-  const { worktree, retry, outcome } = timeout("invalid");
-  const head = git(worktree, "rev-parse", "HEAD");
-  outcome("pass");
-  assertStopped(retry(), "tree-changed");
-  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
-});
-
 for (const stage of ["wait", "pass"]) {
   test(
     "malformed ignored test selection records during " +
@@ -331,11 +364,11 @@ for (const stage of ["wait", "pass"]) {
       " require fresh integration",
     () => {
       const { worktree, retry, outcome, roles, starts } = timeout(
-        "records-" + stage,
+        stage === "wait" ? "records-wait" : "",
       );
       const head = git(worktree, "rev-parse", "HEAD");
       const before = starts();
-      outcome("pass");
+      outcome(stage === "pass" ? "records-pass" : "pass");
       if (stage === "pass") {
         assertStopped(retry(), "tree-changed");
         assert.equal(git(worktree, "rev-parse", "HEAD"), head);
@@ -411,25 +444,25 @@ for (const mode of ["rein", "rein-pass", "stopped"]) {
   });
 }
 
-test("pinned rein affected cannot hide an unrelated file beside its successful records", () => {
-  const { worktree, retry, outcome } = timeout("rein-extra");
-  const head = git(worktree, "rev-parse", "HEAD");
-  outcome("pass");
-  assertStopped(retry(), "tree-changed");
-  assert.equal(
-    readFileSync(join(worktree, ".rein-records/unrelated"), "utf8"),
-    "mine\n",
-  );
-  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
-});
-
-test("pinned rein cannot hide another row in its writer database during a retry", () => {
-  const { worktree, retry, outcome } = timeout("rein-writer");
-  const head = git(worktree, "rev-parse", "HEAD");
-  outcome("pass");
-  assertStopped(retry(), "tree-changed");
-  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
-});
+for (const [name, initial, result] of [
+  ["invalid build info", "", "invalid"],
+  ["valid records without a Rein success log", "", "unlogged"],
+  ["an unrelated file beside Rein records", "rein-pass", "rein-extra"],
+  ["an extra Rein writer row", "rein-pass", "rein-writer"],
+]) {
+  test("final retry cannot commit with " + name, () => {
+    const { worktree, retry, outcome } = timeout(initial);
+    const head = git(worktree, "rev-parse", "HEAD");
+    outcome(result);
+    assertStopped(retry(), "tree-changed");
+    if (result === "rein-extra")
+      assert.equal(
+        readFileSync(join(worktree, ".rein-records/unrelated"), "utf8"),
+        "mine\n",
+      );
+    assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+  });
+}
 
 for (const seed of [false, true]) {
   test(

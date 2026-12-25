@@ -1,0 +1,16 @@
+{
+  "module": "skills/implement/scripts/integration.ts",
+  "test": "skills/implement/tests/verification-state.test.ts",
+  "faults": [
+    {
+      "from": "match.count === 1 && match.executed",
+      "to": "match.count >= 1 && match.executed",
+      "filter": "mapping invariant"
+    },
+    {
+      "from": "!item.skipped && !item.error;",
+      "to": "!item.skipped;",
+      "filter": "mapping invariant"
+    }
+  ]
+}

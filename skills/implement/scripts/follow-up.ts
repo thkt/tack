@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { git, treeHash } from "../../_lib/gate_record.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { decisionProblem } from "./decisions.ts";
+import { treeChanges } from "./tree-changes.ts";
 import { nextOf } from "./turns.ts";
 import { quoteReferences } from "./quote.ts";
 import { approved, touchesTargets, type Trial } from "./improvements.ts";
@@ -209,7 +210,11 @@ function detection(root: string, item: Evidence): string {
   );
 }
 
-function improvement(root: string, plan: ImprovementPlan): string {
+function improvement(
+  root: string,
+  plan: ImprovementPlan,
+  defaultBranch?: string,
+): string {
   assert(oid.test(plan.base) && oid.test(plan.tree));
   const before = git(["rev-parse", plan.base + "^{tree}"], root);
   assert(
@@ -217,7 +222,7 @@ function improvement(root: string, plan: ImprovementPlan): string {
       before !== plan.tree &&
       git(["cat-file", "-t", plan.base], root) === "commit",
   );
-  if (plan.kind === "rule") return ruleEvidence(root, plan);
+  if (plan.kind === "rule") return ruleEvidence(root, plan, defaultBranch);
   if (plan.kind === "design") {
     const prepared = preparedAt(root);
     assert(
@@ -272,29 +277,20 @@ function improvement(root: string, plan: ImprovementPlan): string {
       plan.retained === true,
   );
   assert.equal(git(["cat-file", "-t", plan.tree], root), "tree");
-  const files = git(
-    ["diff", "--no-renames", "--name-only", "-z", before, plan.tree],
-    root,
-  )
-    ?.split("\0")
-    .filter(Boolean);
-  assert(files?.length);
-  const records = plan.verified.filter(
-    (e) =>
-      e.before === before && e.after === plan.tree && files.includes(e.test),
+  const changes = treeChanges(root, before, plan.tree);
+  assert(changes.length);
+  const files = new Set(
+    changes.map(({ path, newMode }) => {
+      assert(
+        newMode === "100644" && /[._](test|spec)\.[cm]?[jt]sx?$/.test(path),
+      );
+      return path;
+    }),
   );
-  for (const file of files) {
-    assert(
-      /[._](test|spec)\.[cm]?[jt]sx?$/.test(file) &&
-        records.some((e) => e.test === file),
-    );
-    assert(
-      git(
-        ["--literal-pathspecs", "ls-tree", plan.tree, "--", file],
-        root,
-      )?.startsWith("100644 blob "),
-    );
-  }
+  const records = plan.verified.filter(
+    (e) => e.before === before && e.after === plan.tree && files.has(e.test),
+  );
+  assert.equal(new Set(records.map((e) => e.test)).size, files.size);
   return records.map((e) => detection(root, e)).join("\n");
 }
 
@@ -312,6 +308,7 @@ interface PreparedFollowUp {
 export function prepareFollowUp(
   root: string,
   plan: FollowUpPlan,
+  defaultBranch?: string,
 ): PreparedFollowUp {
   const { repository, source, trigger, impact, scope, evidence } = plan;
   assert(
@@ -329,7 +326,7 @@ export function prepareFollowUp(
     );
   const details = investigation
     ? plan.category + " — " + plan.options + "\nAwaiting human decision."
-    : improvement(root, plan);
+    : improvement(root, plan, defaultBranch);
   const facts = [
     "Trigger: " + trigger,
     "Impact: " + impact,
@@ -481,8 +478,7 @@ export function deliverFollowUp(
   const base = target.defaultBranch;
   const verifyTarget = (sent = false) => {
     if (plan.kind === "rule") {
-      ruleEvidence(root, plan, base);
-      assert.equal(prepareFollowUp(root, plan).digest, digest);
+      assert.equal(prepareFollowUp(root, plan, base).digest, digest);
     } else publicationOrigin(root, plan);
     if (plan.kind === "design") {
       const prepared = preparedAt(root);

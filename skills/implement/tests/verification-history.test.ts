@@ -169,6 +169,31 @@ const reviewed = completedVerification({
   independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
 });
 
+test("return after completed review requires a new comparison and review", () => {
+  const f = reviewed();
+  const worktree = worktreeOf(f);
+  const resume = () => run(f, ["resume", worktree]);
+  rewriteLaunch(f, (stored) => ({ ...stored, no_publish: false }));
+  const accepted = launchRecord(worktree);
+  fakeGh(f, { ...ISSUE_REPLY, title: ISSUE_REPLY.title + " changed" });
+  assertStopped(
+    run(f, { action: "publishable", worktree }),
+    "requirements-changed",
+  );
+  assert.deepEqual(launchRecord(worktree), accepted);
+  rewriteLaunch(f, (stored) => ({ ...stored, no_publish: true }));
+  assertStopped(resume(), "requirements-changed");
+  fakeGh(f, ISSUE_REPLY);
+  assertSucceeded(resume());
+  const record = launchRecord(worktree);
+  assert.equal((record.reviews as unknown[]).length, 2);
+  assert.equal(
+    (record.verification as { history: { comparison: { session_id: string } } })
+      .history.comparison.session_id,
+    "new",
+  );
+});
+
 for (const action of ["publish", "ready", "published"] as const) {
   test(
     "read-only checks preserve bytes and only " +

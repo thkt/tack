@@ -500,6 +500,9 @@ test("the first publication stops with pr-edit-failed when the attaching edit fa
   assert.equal(out.detail, "gh pr edit exited 1: gh edit failed on purpose");
   assert.equal(publicationCount(f), 0);
   assertStopped(publish(f), "branch-pr-exists");
+  assert.equal(ghCallsOf(f, "create").length, 1);
+  assert.equal(ghCallsOf(f, "edit").length, 1);
+  assert.equal(publicationCount(f), 0);
 });
 
 test("publish attaches the reviewed bytes when the image changes during repository lookup", () => {

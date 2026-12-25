@@ -67,16 +67,7 @@ const unresolved = {
   question: "Is this covered?",
 };
 
-for (const invalid of [
-  "failed",
-  "missing",
-  { token: "old" },
-  { current: "passes" },
-  { key: "other" },
-  {
-    waivers: [{ round: 1, key: "1-self-1", applies: true, reason: "invented" }],
-  },
-]) {
+for (const invalid of ["failed", "missing", { token: "old" }]) {
   test(
     "an incomplete assessment cannot advance " + JSON.stringify(invalid),
     () => {

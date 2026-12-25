@@ -22,7 +22,6 @@ import {
   finding,
   draft,
   comparison,
-  resolved,
 } from "./_verification-replies.ts";
 import {
   setup,
@@ -180,73 +179,56 @@ test("mixed notice retains both assessments and resumes once", () => {
   assert.equal(roles().filter((role) => role === "verify").length, 2);
 });
 
-for (const result of ["failure", "error", "pass"]) {
-  test("zero exit preserves JUnit " + result, () => {
-    const { f } = freshVerification({
-      verify: [
-        { files: { "check.test.ts": "wrong" }, reply: verified },
-        { files: { "check.test.ts": passing }, reply: draft("v2", "correct") },
-      ],
-      compare: [
-        comparison("c", finding("test", "boundary", ["check.test.ts"])),
-        rechecked("c2"),
-      ],
-      implement: [{ exit: 1 }],
-    });
-    const body = result === "pass" ? "" : "<" + result + "/>";
-    writeFileSync(
-      join(f.bin, "npm"),
-      '#!/bin/sh\n[ "$1" = test ] || exit 0\nfor arg; do :; done\necho \'<testcase file="check.test.ts" name="check">' +
-        body +
-        '</testcase>\' > "${arg#--reporter-outfile=}"\n',
-      { mode: 0o755 },
-    );
-    commitToBase(f, {
-      "package-lock.json": "{}",
-      "package.json": JSON.stringify({ scripts: { test: "true" } }),
-    });
-    const outcome = startIssue(f);
-    if (result === "pass") assertStopped(outcome, "child-failed");
-    else
-      assert.match(
-        String(assertStopped(outcome, "verification-technical").detail),
-        new RegExp("JUnit " + result),
-      );
+function zeroExit(paths: string[]) {
+  const files = (body: string) =>
+    Object.fromEntries(paths.map((path) => [path, body]));
+  const { f } = freshVerification({
+    verify: [
+      { files: files("wrong"), reply: verified },
+      { files: files(passing), reply: draft("v2", "correct") },
+    ],
+    compare: [
+      comparison("c", finding("test", "boundary", paths)),
+      rechecked("c2"),
+    ],
+    implement: [{ exit: 1 }],
   });
+  writeFileSync(
+    join(f.bin, "npm"),
+    `#!/bin/sh
+[ "$1" = test ] || exit 0
+file=\${3#./}
+case "$file" in
+  failure.test.ts) body='<failure/>' ;;
+  error.test.ts) body='<error/>' ;;
+  pass.test.ts) body='' ;;
+  *) exit 2 ;;
+esac
+for arg; do :; done
+printf '<testcase file="%s" name="check">%s</testcase>' "$file" "$body" > "\${arg#--reporter-outfile=}"
+`,
+    { mode: 0o755 },
+  );
+  commitToBase(f, {
+    "package-lock.json": "{}",
+    "package.json": JSON.stringify({ scripts: { test: "true" } }),
+  });
+  return startIssue(f);
 }
 
-for (const replace of [true, false]) {
-  test(
-    "resolved doubt can only add to an existing independent test, replace=" +
-      replace,
-    () => {
-      const original = passing + "\n";
-      const changed = (replace ? "" : original) + 'test("resolved",()=>{});\n';
-      const { start, read } = setup({
-        verify: [
-          {
-            files: { "known.test.ts": original },
-            reply: draft("v", "known", [finding("question", "ten")]),
-          },
-          {
-            files: { "known.test.ts": changed },
-            reply: draft("v2", "resolved"),
-          },
-        ],
-        compare: [comparison("c"), resolved("c2", "ten", "ten is included")],
-      });
-      if (replace)
-        assert.match(
-          String(assertStopped(start(), "verification-conflict").detail),
-          /Invalid correction scope/,
-        );
-      else {
-        assertSucceeded(start());
-        assert.equal(read("known.test.ts"), changed);
-      }
-    },
+test("zero exit with passing JUnit reaches implementation", () => {
+  assertStopped(zeroExit(["pass.test.ts"]), "child-failed");
+});
+
+test("zero exit cannot hide either JUnit failure or error", () => {
+  const outcome = zeroExit(["failure.test.ts", "error.test.ts"]);
+  const { detail } = assertStopped(outcome, "verification-technical");
+  assert.match(
+    String(detail),
+    /JUnit failure status disagrees with runner exit 0/,
   );
-}
+  assert.match(String(detail), /JUnit error during testcase execution/);
+});
 
 for (const mode of ["empty", "product", "still missing"]) {
   test("one chance to supply missing tests: " + mode, () => {

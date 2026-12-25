@@ -7,9 +7,14 @@ import {
   sealPanel,
 } from "../scripts/decisions.ts";
 import { recordProblem } from "../scripts/review-history.ts";
-import { type Report, type Vote, tokenFor } from "../scripts/evidence.ts";
-import { answer } from "./_panel.ts";
-import { finding, missing, optional, required } from "./_evidence.ts";
+import { type Report, type Vote } from "../scripts/evidence.ts";
+import {
+  initialPanel,
+  finding,
+  missing,
+  optional,
+  required,
+} from "./_evidence.ts";
 test("a passing watch cannot forget its dependency on an unresolved question", () => {
   const bad = missing.self.treatments[0],
     good = {
@@ -30,22 +35,7 @@ test("a passing watch cannot forget its dependency on an unresolved question", (
         treatments: fresh.map((c) => c.check),
       },
     };
-    const votes = cases.map((c, i) =>
-      answer({ ...c, token: tokenFor("d", "initial", c) }, choices[i]),
-    );
-    const panel = {
-      context: "d",
-      lines: [finding.quote],
-      scope: {},
-      monitored: [],
-      stages: [
-        {
-          phase: "initial" as const,
-          cases,
-          votes: { self: votes, independent: votes },
-        },
-      ],
-    };
+    const panel = initialPanel(cases, choices);
     const r = { ...source, panel, ...project(panel, history, source) };
     history.push({ ...r, panel_seal: sealPanel(".", {}, r) });
     assert.equal(recordProblem(".", { reviews: history }), null);

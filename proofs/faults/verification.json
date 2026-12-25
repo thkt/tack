@@ -1,0 +1,11 @@
+{
+  "module": "skills/implement/scripts/verification.ts",
+  "test": "skills/implement/tests/verification-changed-base-after-acceptance.test.ts",
+  "faults": [
+    {
+      "from": "reviewedDraft(record, stored.base, stored.issue_digest)",
+      "to": "reviewedDraft(record, record.base, stored.issue_digest)",
+      "filter": "an accepted verification cannot be reused"
+    }
+  ]
+}

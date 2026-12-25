@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readLog } from "./_verification-workers.ts";
 import test from "node:test";
 import { failedCheckOf } from "../scripts/check.ts";
 import { mappingRuns } from "../scripts/integration.ts";
@@ -9,6 +9,7 @@ import {
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
+  launchRecord,
   useLaunchFixture,
   roundWorker,
 } from "./_launch-fixture.ts";
@@ -189,10 +190,8 @@ for (const corrupt of [false, true]) {
       roundWorker(f, {
         mapping: `
   if (stdin.length > 52000 || !data.omittedInput) process.exit(1);
-  const full = JSON.parse(fs.readFileSync(data.omittedInput, "utf8"));
-  if (full.implementation.length < 50000 || !full.required.includes("result.test.ts")) process.exit(1);
+  if (data.implementation.length < 50000 || !data.required.includes("result.test.ts")) process.exit(1);
   if (${corrupt}) fs.writeFileSync(data.omittedInput, "{}");
-  Object.assign(data, full);
 `,
       });
       if (corrupt)
@@ -205,14 +204,29 @@ for (const corrupt of [false, true]) {
   );
 }
 
-test("quiet identical passes share one prompt entry and keep independent evidence for each run", () => {
-  const { start, f } = setup({}, false, undefined, {
+test("compact quiet passes while retaining file, suite and escaped case names in evidence", () => {
+  const { start, f, worktree } = setup({}, false, undefined, {
+    "existing & other_test.ts":
+      'import {describe,test} from "bun:test";for(const suite of ["left","right"])describe(suite,()=>test("a & b\\nline",()=>{}));',
     "same.test.ts":
       'import {test,expect} from "bun:test"; test("same",()=>expect(1).toBe(1));',
   });
   assertSucceeded(start());
+  const record = launchRecord(worktree).integration as {
+    files: { path: string; cases: { suite: string; name: string }[] }[];
+  };
+  const cases = record.files.find(
+    (f) => f.path === "existing & other_test.ts",
+  )!.cases;
+  assert.deepEqual(
+    cases.map((c) => [c.suite, c.name]),
+    [
+      ["left", "a & b\nline"],
+      ["right", "a & b\nline"],
+    ],
+  );
   const { runs, references, patch, resolution, resolutionFrom } = JSON.parse(
-    readFileSync(join(f.logs, "mapping-input"), "utf8"),
+    readLog(f, "mapping-input"),
   );
   assert.match(patch, /verify 0/);
   assert.equal(resolutionFrom, "patch");

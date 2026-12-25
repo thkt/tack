@@ -13,19 +13,27 @@ test("a blocked worker stops admission and waits for the outstanding report", as
   const held = Promise.withResolvers<void>();
   const started: string[] = [];
   let closed = false;
-  const result = runFiles(["a", "b", "c"], 2, async (path) => {
+  const completed = [{ path: "saved" }];
+  const run = async (path: string) => {
     started.push(path);
     if (path === "a") return "cannot run";
     await held.promise;
-    return { code: 0 };
-  }).finally(() => {
-    closed = true;
-  });
+    return { path };
+  };
+  const result = runFiles(["saved", "a", "b", "c"], 2, run, completed).finally(
+    () => {
+      closed = true;
+    },
+  );
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(closed, false);
   held.resolve();
   assert.equal(await result, "cannot run");
   assert.deepEqual(started, ["a", "b"]);
+  assert.deepEqual(
+    [...completed],
+    [{ path: "saved" }, undefined, { path: "b" }],
+  );
 });
 
 test("test failures keep their slot and do not suppress other files", async () => {

@@ -1,6 +1,8 @@
+import { draft } from "./_verification-replies.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  assertStopped,
   fixture,
   fakeRounds,
   implementAt,
@@ -10,35 +12,50 @@ import {
   useLaunchFixture,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
-test("a malformed sibling finding does not erase an initial pre-test question", () => {
-  const f = fixture();
-  const q = {
-    kind: "question",
-    clause: "V1",
-    example: "save or reject require",
-    reason: "two readings remain",
-    remaining: "ask the user",
-  };
-  prepareVerification(f);
-  fakeRounds(f, {
-    verify: [
+const question = (example: string, reason: string) => ({
+  kind: "question",
+  clause: "V1",
+  example,
+  reason,
+  remaining: "ask the user",
+});
+for (const { name, findings, malformed } of [
+  {
+    name: "a malformed sibling finding does not erase an initial pre-test question",
+    findings: [question("save or reject require", "two readings remain")],
+    malformed: { kind: "technical" },
+  },
+  {
+    name: "invalid initial draft retains independently readable outstanding items",
+    findings: [
+      question("save versus reject require", "both readings remain"),
       {
-        files: { "known.test.ts": "known" },
-        reply: {
-          session_id: "v",
-          result: JSON.stringify({
-            expected: "known",
-            findings: [q, { kind: "technical" }],
-          }),
-        },
+        kind: "technical",
+        clause: "V7",
+        example: "mapping unavailable",
+        reason: "missing table",
+        remaining: "recover the table",
       },
     ],
+    malformed: { kind: "invalid" },
+  },
+]) {
+  test(name, () => {
+    const f = fixture();
+    prepareVerification(f);
+    fakeRounds(f, {
+      verify: [
+        {
+          files: { "known.test.ts": "known" },
+          reply: draft("v", "known", [...findings, malformed]),
+        },
+      ],
+    });
+    const stop = assertStopped(implementAt(f), "verification-conflict", "ask");
+    assert.partialDeepStrictEqual(launchRecord(worktreeOf(f)).verification, {
+      rejectedDrafts: [{ findings }],
+    });
+    for (const item of findings)
+      assert.ok(String(stop.detail).includes(item.example), item.example);
   });
-  const result = implementAt(f);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /save or reject require/);
-  assert.match(
-    JSON.stringify(launchRecord(worktreeOf(f)).verification),
-    /save or reject require/,
-  );
-});
+}

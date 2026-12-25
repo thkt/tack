@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   editId,
+  assertNoReview,
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
@@ -167,7 +168,7 @@ test("ordinary",()=>${equal("value.allowed(9)", "true")});\n`;
           String(assertStopped(result, "verification-technical").detail),
           /Missing, duplicate or unexecuted/,
         );
-        assert.ok(!roles().includes("self"));
+        assertNoReview(roles());
       } else {
         assertSucceeded(result);
         assert.ok(roles().includes("self"));

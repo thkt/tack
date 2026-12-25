@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { failedCheckOf } from "../scripts/check.ts";
@@ -10,6 +10,7 @@ import {
   assertSucceeded,
   IMPLEMENTED,
   useLaunchFixture,
+  roundWorker,
 } from "./_launch-fixture.ts";
 import { setup } from "./_verification.ts";
 
@@ -148,12 +149,8 @@ for (const mode of ["intact", "missing", "swapped"]) {
         "other.test.ts":
           'import {test,expect} from "bun:test"; console.warn("warning: inspect me"); for(let i=0;i<800;i++) test("same "+i,()=>expect(1).toBe(1));',
       });
-      const script = join(f.bin, "claude");
-      writeFileSync(
-        script,
-        readFileSync(script, "utf8").replace(
-          'fs.writeFileSync(logs+"/mapping-input"',
-          `
+      roundWorker(f, {
+        mapping: `
   const { independent, implementation, joined } = data.references;
   for (const [key, ref] of Object.entries(data.references)) {
     const raw = JSON.parse(fs.readFileSync(ref.file, "utf8"));
@@ -163,9 +160,8 @@ for (const mode of ["intact", "missing", "swapped"]) {
   }
   if ("${mode}" === "missing") fs.unlinkSync(joined.file);
   if ("${mode}" === "swapped") fs.copyFileSync(implementation.file, independent.file);
-  fs.writeFileSync(logs+"/mapping-input"`,
-        ),
-      );
+`,
+      });
       if (mode === "intact") assertSucceeded(start());
       else {
         const stopped = assertStopped(start(), "verification-technical");
@@ -190,20 +186,15 @@ for (const corrupt of [false, true]) {
           },
         ],
       });
-      const script = join(f.bin, "claude");
-      writeFileSync(
-        script,
-        readFileSync(script, "utf8").replace(
-          'fs.writeFileSync(logs+"/mapping-input"',
-          `
+      roundWorker(f, {
+        mapping: `
   if (stdin.length > 52000 || !data.omittedInput) process.exit(1);
   const full = JSON.parse(fs.readFileSync(data.omittedInput, "utf8"));
   if (full.implementation.length < 50000 || !full.required.includes("result.test.ts")) process.exit(1);
   if (${corrupt}) fs.writeFileSync(data.omittedInput, "{}");
   Object.assign(data, full);
-  fs.writeFileSync(logs+"/mapping-input"`,
-        ),
-      );
+`,
+      });
       if (corrupt)
         assert.match(
           String(assertStopped(start(), "verification-technical").detail),

@@ -1,7 +1,10 @@
+import { draft, comparisonWithReason } from "./_verification-replies.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fixture,
+  worktreeOf,
+  launchRecord,
   fakeRounds,
   IMPLEMENTED,
   CLEAN_REVIEWS,
@@ -13,20 +16,11 @@ import {
 useLaunchFixture();
 test("coverage-only correction cannot discard the existing independent case", () => {
   const f = fixture();
-  const draft = (id: string, name: string) => ({
+  const boundary = (id: string, name: string) => ({
     files: {
       "boundary.test.ts": `import test from 'node:test'; import assert from 'node:assert/strict'; test('${name}',()=>assert.equal(${name},${name}));`,
     },
-    reply: {
-      session_id: id,
-      result: JSON.stringify({ expected: "both boundaries", findings: [] }),
-    },
-  });
-  const compare = (id: string, findings: unknown[]) => ({
-    reply: {
-      session_id: id,
-      result: JSON.stringify({ reason: "boundary checks", findings }),
-    },
+    reply: draft(id, "both boundaries"),
   });
   const coverage = {
     kind: "coverage",
@@ -40,14 +34,14 @@ test("coverage-only correction cannot discard the existing independent case", ()
   fakeRounds(f, {
     ...CLEAN_REVIEWS,
     implement: [IMPLEMENTED],
-    verify: [draft("v", "0"), draft("v2", "10")],
-    compare: [compare("c", [coverage]), compare("c2", [])],
+    verify: [boundary("v", "0"), boundary("v2", "10")],
+    compare: [
+      comparisonWithReason("c", "boundary checks", [coverage]),
+      comparisonWithReason("c2", "boundary checks"),
+    ],
   });
   implementAt(f);
-  const state =
-    require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
-  const root = state.worktreeOf(f);
-  const verification = state.launchRecord(root).verification as {
+  const verification = launchRecord(worktreeOf(f)).verification as {
     stop: { reason: string; detail: string };
     patch?: string;
   };

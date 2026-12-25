@@ -58,9 +58,8 @@ import {
   recordFilesOf,
   holderFile,
   groupRunning,
-  endWaiting,
   HELD_CALLS,
-  killedLaunch,
+  implementWaiting,
   type Fixture,
   implemented,
   agreedAfterChange,
@@ -68,6 +67,7 @@ import {
   signalWhileClaudeWaits,
   assertEndedBySignal,
   useLaunchFixture,
+  storedLaunch,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -98,7 +98,7 @@ test("inspect reads all rounds and both replies without changing the record", ()
   assert.equal(empty.last_check, null);
   assert.equal(empty.last_capture, null);
   const record = {
-    ...JSON.parse(launchFile(f)),
+    ...storedLaunch(f),
     implement: { reply: "first", at: "2026-01-01" },
     repairs: [
       { reply: "fix", at: "2026-01-02" },
@@ -166,7 +166,7 @@ test("inspect only accepts a check on the reviewed tree", () => {
   assert.equal(prepare(f).status, 0);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
   assert.equal(implementAt(f).status, 0);
-  const initial = JSON.parse(launchFile(f));
+  const initial = storedLaunch(f);
   const tree = git(worktreeOf(f), "rev-parse", "HEAD^{tree}");
   const installed = "b".repeat(40);
   const [check] = initial.checks;
@@ -240,7 +240,7 @@ test("inspect retains each unproven finding and only the required key still open
 
 test("inspect joins later observations to a still required finding by key", () => {
   const f = rejected();
-  const stored = JSON.parse(launchFile(f));
+  const stored = storedLaunch(f);
   const first = stored.reviews[0];
   delete first.panel;
   delete first.panel_seal;
@@ -271,7 +271,7 @@ test("inspect joins later observations to a still required finding by key", () =
 
 test("inspect keeps missing judgments and incomplete treatments visible even after acceptance", () => {
   const f = rejected();
-  const stored = JSON.parse(launchFile(f));
+  const stored = storedLaunch(f);
   const first = stored.reviews[0];
   delete first.panel;
   delete first.panel_seal;
@@ -315,7 +315,7 @@ test("inspect keeps missing judgments and incomplete treatments visible even aft
 
 test("inspect never clears a finding on conflicting rechecks or loses remaining matches from an older record", () => {
   const f = rejected();
-  const stored = JSON.parse(launchFile(f));
+  const stored = storedLaunch(f);
   const first = stored.reviews[0];
   delete first.panel;
   delete first.panel_seal;
@@ -412,7 +412,7 @@ const keepsLaunchFile = (f: Fixture, before: string): void =>
 
 const keepsImplementStart = (f: Fixture, before: string): void => {
   const earlier = JSON.parse(before);
-  const after = JSON.parse(launchFile(f));
+  const after = storedLaunch(f);
   const args = readFileSync(join(f.logs, "hanging-args"), "utf8").split("\n");
   assert.equal(typeof after.implement.started_at, "string");
   assert.deepEqual(after, {
@@ -679,16 +679,13 @@ const unreadableDetail = (file: string, worktree: string): string =>
 
 test("after launch.ts is killed and then its claude process alone ends while the child in its group runs, an action stops with child-left-running", async () => {
   const f = prepared();
-  const waiting = await killedLaunch(f);
-  try {
-    const [claude] = pidsIn(f, "hanging-claude-pids");
-    process.kill(claude, "SIGKILL");
-    assert.ok(await waitFor(() => !isRunning(claude), 5_000));
-    assert.ok(groupRunning(claude));
-    assertStopped(agree(f), "child-left-running");
-  } finally {
-    endWaiting(f, waiting);
-  }
+  await using waiting = await implementWaiting(f);
+  await waiting.stop("SIGKILL");
+  const [claude] = pidsIn(f, "hanging-claude-pids");
+  process.kill(claude, "SIGKILL");
+  assert.ok(await waitFor(() => !isRunning(claude), 5_000));
+  assert.ok(groupRunning(claude));
+  assertStopped(agree(f), "child-left-running");
 });
 
 test("a record of an ended process, with no children record or an empty one, lets the action return its result and is removed", () => {
@@ -715,7 +712,8 @@ test("a record of an ended process, with no children record or an empty one, let
 
 test("with a killed launch.ts's record and a record of a running process, the action stops with busy naming the running one", async () => {
   const f = prepared();
-  const waiting = await killedLaunch(f);
+  await using waiting = await implementWaiting(f);
+  await waiting.stop("SIGKILL");
   try {
     writeFileSync(
       holderFile(f, process.pid),
@@ -729,7 +727,6 @@ test("with a killed launch.ts's record and a record of a running process, the ac
     assert.equal((out.holder as Record<string, unknown>).pid, process.pid);
   } finally {
     rmSync(holderFile(f, process.pid), { force: true });
-    endWaiting(f, waiting);
   }
 });
 
@@ -833,13 +830,17 @@ test("an interrupted launch write keeps the previous record and an open reader s
     code,
     path,
   ]);
-  assert.notEqual(failed.status, 0);
+  if (failed.signal) assert.equal(failed.signal, "SIGXFSZ");
+  else {
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr.toString(), /EFBIG/);
+  }
   assert.equal(launchFile(f), before);
   const reader = openSync(path, "r");
   try {
     writeLaunch(path, { ...JSON.parse(before), no_publish: true });
     assert.equal(readFileSync(reader, "utf8"), before);
-    assert.equal(JSON.parse(launchFile(f)).no_publish, true);
+    assert.equal(storedLaunch(f).no_publish, true);
   } finally {
     closeSync(reader);
   }

@@ -29,6 +29,7 @@ import {
   captureAt,
   capturing,
   continueWork,
+  executable,
   fakeCapture,
   fakeContinuer,
   fakeRounds,
@@ -116,10 +117,10 @@ function recordingRounds(f: Fixture, script: Script): void {
   fakeRounds(f, script);
   const rounds = join(f.bin, "claude-rounds");
   renameSync(join(f.bin, "claude"), rounds);
-  writeFileSync(
-    join(f.bin, "claude"),
+  executable(
+    f,
+    "claude",
     `#!/bin/sh\ncat > "$LOGS/prompt-$TACK_LAUNCH_ROLE-$$"\nexec '${rounds}' "$@" < "$LOGS/prompt-$TACK_LAUNCH_ROLE-$$"\n`,
-    { mode: 0o755 },
   );
 }
 
@@ -378,11 +379,6 @@ test("run ended by SIGTERM during a capture exits 143 with nothing on stdout and
   assert.equal(result.code, 143);
   assert.equal(result.stdout, "");
   assert.equal(result.pids.length, 2);
-  assert.deepEqual(
-    result.survivors,
-    [],
-    `still running: ${result.survivors.join(" ")}`,
-  );
 });
 
 test("prepare --capture requires a harness script before review, even without screen extensions", () => {

@@ -36,32 +36,27 @@ export const destinationsOf = (path: string, targets: Target[]) => {
   return destinations;
 };
 
-const escapes = new Map(
-  Object.entries({
-    n: "\n",
-    r: "\r",
-    t: "\t",
-    b: "\b",
-    f: "\f",
-    v: "\v",
-    "0": "\0",
-  }),
-);
-const literalValue = (text: string) =>
-  text
-    .slice(1, -1)
+declare const Bun: { JSON5: { parse(input: string): unknown } };
+
+const scanLiteral = (text: string) => {
+  const head = text.startsWith("`") && text.match(/^(?:\\[\s\S]|[^\\])*?\$\{/);
+  const body = head ? head[0].slice(1, -2) : text.slice(1, -1);
+  const value = body
+    .replace(/\r\n?/g, "\n")
     .replace(
-      /\\(u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|\r\n|[\s\S])/g,
-      (raw, escape: string) => {
-        if (/^[\r\n\u2028\u2029]/.test(escape)) return "";
-        if (escape.length === 1) return escapes.get(escape) ?? escape;
-        const point = Number.parseInt(
-          escape.slice(escape[1] === "{" ? 2 : 1),
-          16,
-        );
-        return point <= 0x10ffff ? String.fromCodePoint(point) : raw;
+      /\\(?:u\{([\da-fA-F]+)\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|([0-3][0-7]{0,2}|[4-7][0-7]?|[89])|[^ux])/gu,
+      (escape, hex, digits) => {
+        if (digits)
+          return digits === "8" || digits === "9"
+            ? digits
+            : String.fromCharCode(Number.parseInt(digits, 8));
+        if (!hex) return Bun.JSON5.parse('"' + escape + '"') as string;
+        const point = Number.parseInt(hex, 16);
+        return point <= 0x10ffff ? String.fromCodePoint(point) : escape;
       },
     );
+  return { value, interpolated: !!head };
+};
 
 const scan = (
   path: string,
@@ -124,7 +119,7 @@ export const assertionImports = (path: string, original: string) => {
   return nodes
     .map((node) => ({
       ...node.range.byteOffset,
-      name: literalValue(node.text),
+      name: scanLiteral(node.text).value,
     }))
     .filter(({ name }) => /^(node:)?assert(\/strict)?$/.test(name))
     .sort((a, b) => b.start - a.start);
@@ -184,41 +179,35 @@ export const sitesOf = (path: string, original: string): Site[] | string => {
   ]);
   if (typeof nodes === "string") return nodes;
   const bytes = Buffer.from(original);
-  const calls = nodes
-    .filter((n) => n.ruleId === "call_expression")
-    .sort((a, b) => b.range.byteOffset.start - a.range.byteOffset.start);
-  const tests = calls.filter((n) => /^(test|it)(?:\.\w+)*\s*\(/.test(n.text));
-  const suites = calls.filter((n) => /^describe(?:\.\w+)*\s*\(/.test(n.text));
+  const trivia = /^(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)*/;
+  const skipTrivia = (text: string, offset: number) =>
+    offset + trivia.exec(text.slice(offset))![0].length;
   const strings = new Map(
     nodes
       .filter((n) => n.ruleId === "string" || n.ruleId === "template_string")
       .map((n) => [n.range.byteOffset.start, n.text]),
   );
-  const parseTitle = (call: Node) => {
-    const head = call.text.match(/^[^(]+\(\s*/)?.[0];
-    if (!head) return;
-    const start = call.range.byteOffset.start + Buffer.byteLength(head);
+  const parseTitle = ({ text, range }: Node) => {
+    const offset = skipTrivia(text, text.indexOf("(") + 1);
+    const start =
+      range.byteOffset.start + Buffer.byteLength(text.slice(0, offset));
     const literal = strings.get(start);
     if (!literal) return;
-    if (literal.startsWith("`")) {
-      const interpolation = literal.match(/^(?:\\[\s\S]|[^\\])*?\$\{/);
-      if (interpolation)
-        return {
-          start,
-          value: literalValue(interpolation[0].slice(0, -1)),
-          separator: "+",
-        };
-    }
-    const separator = call.text
-      .slice(head.length + literal.length)
-      .trimStart()[0];
-    if (separator === "," || separator === "+")
-      return { start, value: literalValue(literal), separator };
+    const { value, interpolated } = scanLiteral(literal);
+    const next = text[skipTrivia(text, offset + literal.length)];
+    if (interpolated || next === "+") return { start, prefix: value };
+    if (next === ",") return { start, name: value };
   };
-  const titles = new Map<Node, ReturnType<typeof parseTitle>>();
-  const titleOf = (call?: Node) =>
-    call && titles.getOrInsertComputed(call, parseTitle);
-  const declarations = new Map<number, Node>();
+  const calls = nodes
+    .filter((n) => n.ruleId === "call_expression")
+    .sort((a, b) => b.range.byteOffset.start - a.range.byteOffset.start);
+  const named = (pattern: RegExp) =>
+    calls
+      .filter((n) => pattern.test(n.text))
+      .map((n) => ({ range: n.range, title: parseTitle(n) }));
+  const tests = named(/^(test|it)(?:\.\w+)*\s*\(/);
+  const suites = named(/^describe(?:\.\w+)*\s*\(/);
+  const declarations = new Map<number, (typeof tests)[number]>();
   for (const test of tests)
     declarations.getOrInsert(test.range.byteOffset.start, test);
   const seen = new Set<string>();
@@ -236,11 +225,8 @@ export const sitesOf = (path: string, original: string): Site[] | string => {
       const enclosing = suites.filter(
         (t) => t.range.byteOffset.start < start && t.range.byteOffset.end > end,
       );
-      const group = enclosing.length === 1 ? titleOf(enclosing[0]) : undefined;
-      const suite = group?.separator === "," ? group.value : undefined;
-      const title = titleOf(owner);
-      const name = title?.separator === "," ? title.value : undefined;
-      const prefix = title?.separator === "+" ? title.value : undefined;
+      const group = enclosing.length === 1 ? enclosing[0].title : undefined;
+      const title = owner?.title;
       const string = ruleId === "string" || ruleId === "template_string";
       const rename = ruleId === "string" && start === title?.start;
       if (
@@ -267,10 +253,10 @@ export const sitesOf = (path: string, original: string): Site[] | string => {
           end,
           kind: ruleId,
           line: range.start.line + 1,
-          suite,
-          suitePrefix: group?.separator === "+" ? group.value : undefined,
-          name,
-          prefix,
+          suite: group?.name,
+          suitePrefix: group?.prefix,
+          name: title?.name,
+          prefix: title?.prefix,
           operation,
           text,
           before: bytes.subarray(Math.max(0, start - 100), start).toString(),

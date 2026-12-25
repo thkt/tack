@@ -1,7 +1,12 @@
 import test from "node:test";
-import { rechecked } from "./_verification-replies.ts";
+import {
+  rechecked,
+  draft,
+  comparisonWithReason,
+} from "./_verification-replies.ts";
 import assert from "node:assert/strict";
 import {
+  startIssue,
   fixture,
   sampleTest,
   fakeGh,
@@ -27,45 +32,27 @@ test("a mixed patch cannot reset the reconsideration allowance", () => {
     reason: "omitted boundary",
     remaining: "clarify",
   };
-  const draft = (id: string, expected: string) => ({
-    reply: {
-      session_id: id,
-      result: JSON.stringify({ expected, findings: [] }),
-    },
-  });
-  const compare = (id: string, findings: unknown[]) => ({
-    reply: {
-      session_id: id,
-      result: JSON.stringify({ reason: "boundary", findings }),
-    },
-  });
   const files = {
     "boundary.test.ts": sampleTest("valid"),
     "product.ts": "unexpected",
   };
   fakeRounds(f, {
     verify: [
-      { files, ...draft("v", "incomplete") },
-      draft("v2", "complete"),
-      { files, ...draft("v3", "incomplete") },
-      draft("v4", "complete"),
+      { files, reply: draft("v", "incomplete") },
+      { reply: draft("v2", "complete") },
+      { files, reply: draft("v3", "incomplete") },
+      { reply: draft("v4", "complete") },
     ],
     compare: [
-      compare("c", [summary]),
+      comparisonWithReason("c", "boundary", [summary]),
       rechecked("c2"),
-      compare("c3", [summary]),
+      comparisonWithReason("c3", "boundary", [summary]),
       rechecked("c4"),
     ],
     implement: [IMPLEMENTED],
     ...CLEAN_REVIEWS,
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertStopped(
-    run(f, (plan.next as { args: string[] }).args),
-    "verification-non-test",
-  );
+  assertStopped(startIssue(f), "verification-non-test");
   assertSucceeded(run(f, ["resume", worktreeOf(f)]));
   assert.ok(
     roundCalls(f).filter((x) => x.role === "verify").length === 2,

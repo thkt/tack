@@ -16,7 +16,7 @@ import {
   SESSION_CHANGE,
   SESSION_REPLY,
   WRITE_PNG,
-  allEnded,
+  assertAllEnded,
   assertChildEnded,
   BACKGROUND_CHILD,
   assertStopped,
@@ -29,7 +29,6 @@ import {
   fakeReviewer,
   fixture,
   git,
-  isRunning,
   killPids,
   spawnLaunch,
   waitFor,
@@ -260,10 +259,7 @@ test(
         index === 2 ? 4 : 2,
         `capture ${index + 1} started its processes`,
       );
-      assert.ok(
-        await allEnded(pids),
-        `still running: ${pids.filter(isRunning).join(" ")}`,
-      );
+      await assertAllEnded(() => pids);
     }
   },
 );
@@ -293,11 +289,6 @@ test("launch.ts ended by SIGTERM during a capture exits 143 with nothing on stdo
   );
   assert.equal(result.code, 143);
   assert.equal(result.stdout, "");
-  assert.deepEqual(
-    result.survivors,
-    [],
-    `still running: ${result.survivors.join(" ")}`,
-  );
   assert.equal(launchFile(f), text);
 });
 
@@ -394,24 +385,24 @@ test("a successful capture ends background children even when they closed both o
 
 test("after SIGKILL of launch alone a surviving capture blocks another writer until its group exits", async () => {
   const f = capturing('echo $$ > "$LOGS/background"\nexec sleep 30\n');
-  const waiting = spawnLaunch(f, {
-    action: "capture",
-    worktree: worktreeOf(f),
-  });
-  const before = launchFile(f);
-  try {
+  {
+    await using waiting = spawnLaunch(
+      f,
+      {
+        action: "capture",
+        worktree: worktreeOf(f),
+      },
+      { cleanup: () => killPids(pidsIn(f, "background")) },
+    );
+    const before = launchFile(f);
     assert.ok(await waitFor(() => pidsIn(f, "background").length === 1, 10000));
-    waiting.child.kill("SIGKILL");
-    await waiting.closed;
+    await waiting.stop("SIGKILL");
     assert.match(
       String(assertStopped(agree(f), "child-left-running").detail),
       /capture, check or proof/,
     );
     assert.equal(launchFile(f), before);
-  } finally {
-    waiting.child.kill("SIGKILL");
-    killPids(pidsIn(f, "background"));
   }
-  assert.ok(await allEnded(pidsIn(f, "background")));
+  await assertAllEnded(() => pidsIn(f, "background"));
   assert.equal(agree(f).status, 0);
 });

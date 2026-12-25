@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { realGit } from "./_real-git.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,9 +26,6 @@ for (const stage of ["add", "update-index", "write-tree"]) {
           const index = readFileSync(join(root, ".git", "index"));
           const shim = join(root, ".git", "fault259");
           mkdirSync(shim);
-          const realGit = spawnSync("/bin/sh", ["-c", "command -v git"], {
-            encoding: "utf8",
-          }).stdout.trim();
           const worker = join(shim, "worker.ts");
           writeFileSync(
             worker,

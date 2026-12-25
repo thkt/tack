@@ -15,6 +15,7 @@ import { prepareFollowUp, type FollowUpPlan } from "../scripts/follow-up.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import {
   fixture,
+  replayFixture,
   git,
   launchEnv,
   REPO_REPLY,
@@ -46,7 +47,21 @@ function setup() {
   save([{ number: 40, title: "Original", body: "", state: "open" }]);
   writeFileSync(
     join(f.bin, "gh"),
-    `#!${process.execPath}
+    `#!/bin/sh
+case "$1 $2" in
+  "pr list") echo '[]'; exit 0 ;;
+  "pr view")
+    case "$3" in
+      ""|*[!0-9]*) ;;
+      *) exec cat "$LOGS/history-$3" ;;
+    esac ;;
+esac
+exec "$NODE" "$LOGS/gh.ts" "$@"
+`,
+  );
+  writeFileSync(
+    join(f.logs, "gh.ts"),
+    `
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 const file = process.env.LOGS + "/state";
@@ -57,10 +72,6 @@ const mode = process.env.MODE;
 const show = value => console.log(JSON.stringify(value));
 const [kind, action] = args;
 if (kind === "repo") show({... ${JSON.stringify(REPO_REPLY)}, ...(mode === "read" && {viewerPermission:"READ"})});
-else if (kind === "pr" && action === "view" && /^\\d+$/.test(args[2])) {
-  const data = JSON.parse(readFileSync(process.env.LOGS + "/history"));
-  show(data[args[2]]);
-} else if (kind === "pr" && action === "list") show([]);
 else if (kind === "api") {
   if (mode === "offline") process.exit(1);
   show([entries.slice(0,1),entries.slice(1)]);
@@ -303,23 +314,8 @@ test("a linked checkout of a bare repository can prepare an investigation", () =
   assert.equal(prepareFollowUp(path, investigation).permission, "issue");
 });
 
-function recurrence(
-  existing = false,
-  reverted = false,
-  violation = "throw failure",
-  settings: {
-    rules: Record<string, string>;
-    categories?: Record<string, string>;
-    ignorePatterns?: string[];
-    overrides?: {
-      files: string[];
-      plugins?: readonly string[];
-      rules: Record<string, string>;
-    }[];
-  } = { rules: { "no-debugger": "error" } },
-) {
-  const setupResult = setup();
-  const { f } = setupResult;
+function buildHistory(violation: string) {
+  const { f, run, entries } = setup();
   const commit = (path: string, value: string) => {
     writeFileSync(join(f.repo, path), value);
     git(f.repo, "add", path);
@@ -350,6 +346,37 @@ function recurrence(
       correction: "removed throw",
     };
   });
+  commit(
+    "package.json",
+    JSON.stringify({
+      scripts: { lint: "exit 1", "check:feedback": 'test -z "$FAIL_FEEDBACK"' },
+    }),
+  );
+  commit("AGENTS.md", "Allow cleanup by default.");
+  commit("sgconfig.yml", "ruleDirs: [rules]\n");
+  return { ...f, run, entries, commit, cause, incidents };
+}
+
+const restoreHistory = replayFixture(buildHistory);
+
+function recurrence(
+  existing = false,
+  reverted = false,
+  violation = "throw failure",
+  settings: {
+    rules: Record<string, string>;
+    categories?: Record<string, string>;
+    ignorePatterns?: string[];
+    overrides?: {
+      files: string[];
+      plugins?: readonly string[];
+      rules: Record<string, string>;
+    }[];
+  } = { rules: { "no-debugger": "error" } },
+) {
+  const f = restoreHistory(violation);
+  const { commit, cause, run, entries } = f;
+  const incidents = structuredClone(f.incidents);
   const history = Object.fromEntries(
     incidents.map((i) => [
       i.pr,
@@ -367,17 +394,11 @@ function recurrence(
       },
     ]),
   );
-  const saveHistory = () =>
-    writeFileSync(join(f.logs, "history"), JSON.stringify(history));
+  const saveHistory = () => {
+    for (const [pr, data] of Object.entries(history))
+      writeFileSync(join(f.logs, "history-" + pr), JSON.stringify(data));
+  };
   saveHistory();
-  commit(
-    "package.json",
-    JSON.stringify({
-      scripts: { lint: "exit 1", "check:feedback": 'test -z "$FAIL_FEEDBACK"' },
-    }),
-  );
-  commit("AGENTS.md", "Allow cleanup by default.");
-  commit("sgconfig.yml", "ruleDirs: [rules]\n");
   if (existing)
     commit("old.ts", "try { run() } finally { " + violation + " }\n");
   const file = ".oxlintrc.json";
@@ -473,7 +494,9 @@ function recurrence(
   const restore = () =>
     git(f.repo, "restore", "--source=HEAD", "--staged", "--worktree", file);
   return {
-    ...setupResult,
+    f,
+    run,
+    entries,
     plan,
     lint,
     verify,

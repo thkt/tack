@@ -25,7 +25,7 @@ const git = (root: string, args: string[]) =>
     encoding: "utf8",
   }).replace(/\n$/, "");
 
-function state(root: string): unknown {
+function stateReader(root: string) {
   const index = git(root, [
     "rev-parse",
     "--path-format=absolute",
@@ -49,7 +49,7 @@ function state(root: string): unknown {
               : readFileSync(path).toString("hex"),
         ];
       });
-  return [readFileSync(index).toString("hex"), walk(root)];
+  return () => [readFileSync(index).toString("hex"), walk(root)];
 }
 
 test("legacy comparison at every mixed, ignored, partial, deleted, mode and symlink state preserves each call", () => {
@@ -60,13 +60,14 @@ test("legacy comparison at every mixed, ignored, partial, deleted, mode and syml
     symlinkSync("file-0", join(root, "link"));
     git(root, ["add", "."]);
     git(root, ["commit", "-qm", "fixture"]);
+    const state = stateReader(root);
     const verify = (stage: string) => {
-      const before = state(root),
+      const before = state(),
         expected = referenceTree(root);
-      assert.deepEqual(state(root), before, stage + " oracle preservation");
+      assert.deepEqual(state(), before, stage + " oracle preservation");
       for (let i = 0; i < 3; i++) {
         assert.equal(treeHash(root), expected, stage);
-        assert.deepEqual(state(root), before, `${stage} call ${i}`);
+        assert.deepEqual(state(), before, `${stage} call ${i}`);
       }
     };
     writeFileSync(join(root, "untracked"), "new\n");
@@ -109,6 +110,8 @@ test("legacy submodule comparison preserves both indexes and dirty child content
       '[submodule "module"]\npath = module\nurl = ./module\n',
     );
     git(root, ["add", "."]);
+    const state = stateReader(root);
+    const childState = stateReader(child);
     for (let stage = 0; stage < 2; stage++) {
       if (stage) {
         writeFileSync(join(child, "value"), "second\n");
@@ -118,12 +121,12 @@ test("legacy submodule comparison preserves both indexes and dirty child content
         git(child, ["add", "value"]);
         writeFileSync(join(child, "value"), "unstaged child\n");
       }
-      const before = [state(root), state(child)],
+      const before = [state(), childState()],
         expected = referenceTree(root);
       for (let i = 0; i < 3; i++) {
         assert.equal(treeHash(root), expected);
         assert.deepEqual(
-          [state(root), state(child)],
+          [state(), childState()],
           before,
           `submodule ${stage} call ${i}`,
         );

@@ -421,7 +421,6 @@ test("SIGTERM to launch.ts during review ends the process group of the running p
   );
   assert.equal(ended.code, 143);
   assert.equal(ended.stdout, "");
-  assert.deepEqual(ended.survivors, []);
   assert.deepEqual(
     readdirSync(proofDir).filter((name) => name.startsWith("launch-proof-")),
     [],

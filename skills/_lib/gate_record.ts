@@ -2,7 +2,7 @@
 import { createTempDir, removeTempDir } from "./sweep-temp-dirs.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { indexEntries, sameIndexEntries } from "./git-index.ts";
 
@@ -39,11 +39,18 @@ export interface GateLocation {
 }
 
 export function gateLocation(cwd: string): GateLocation | null {
-  const path = ["--path-format=absolute", "--git-path", GATE_DIR_NAME];
+  return gitLocation(cwd, "--git-path", GATE_DIR_NAME);
+}
+
+export function gitLocation(
+  cwd: string,
+  ...args: ["--git-common-dir"] | ["--git-path", string]
+): GateLocation | null {
+  const path = ["--path-format=absolute", ...args];
   const lines = git(["rev-parse", "--show-toplevel", ...path], cwd)?.split(
     "\n",
   );
-  if (!lines) return null;
+  if (!lines || lines.length < 2) return null;
   const [root, dir] =
     lines.length === 2
       ? lines
@@ -54,13 +61,38 @@ export function gateLocation(cwd: string): GateLocation | null {
   return root && dir ? { root, dir } : null;
 }
 
+function coversTrackedPaths(root: string, entries: Map<string, string>) {
+  if (
+    ["GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"].some(
+      (name) => process.env[name] !== undefined,
+    )
+  )
+    return false;
+  let index: string;
+  try {
+    let dir = join(root, ".git");
+    const dot = lstatSync(dir);
+    if (dot.isFile() && dot.size <= 4096) {
+      const link = readFileSync(dir, "utf8");
+      const target = /^gitdir: (\/.+\/worktrees\/[^/\r\n]+)\n$/.exec(link)?.[1];
+      if (!target || target.includes("\ufffd")) return false;
+      dir = target;
+    } else if (!dot.isDirectory()) return false;
+    index = `${dir}/index`;
+    const stat = lstatSync(index);
+    if (!stat.isFile() || stat.size > 1024 * 1024) return false;
+  } catch {
+    return false;
+  }
+  const tracked = indexEntries(index);
+  if (!tracked || tracked.size > entries.size) return false;
+  for (const name of tracked.keys()) if (!entries.has(name)) return false;
+  return true;
+}
+
 export function treeHash(root: string, paths?: string[]): string | null {
   const scratch = createTempDir("done-gate-index-");
   try {
-    const trackedButIgnored = git(
-      ["ls-files", "-z", "-ci", "--exclude-standard"],
-      root,
-    );
     const index = join(scratch, "index");
     const env = {
       ...process.env,
@@ -82,8 +114,7 @@ export function treeHash(root: string, paths?: string[]): string | null {
         env,
         input,
       );
-    if (trackedButIgnored === null || privateGit(["add", "-A"]) === null)
-      return null;
+    if (privateGit(["add", "-A"]) === null) return null;
     let entries = indexEntries(index);
     if (!entries) {
       if (
@@ -96,6 +127,10 @@ export function treeHash(root: string, paths?: string[]): string | null {
       entries = indexEntries(index);
       if (entries?.size !== 0) return null;
     }
+    const trackedButIgnored = coversTrackedPaths(root, entries)
+      ? ""
+      : git(["ls-files", "-z", "-ci", "--exclude-standard"], root);
+    if (trackedButIgnored === null) return null;
     if (trackedButIgnored) {
       if (
         privateGit(

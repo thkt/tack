@@ -1,13 +1,15 @@
+import { comparisonWithReason } from "./_verification-replies.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  startIssue,
   fixture,
+  launchRecord,
   fakeGh,
   fakeRounds,
   ISSUE_REPLY,
   IMPLEMENTED,
   CLEAN_REVIEWS,
-  assertSucceeded,
   assertStopped,
   run,
   worktreeOf,
@@ -25,33 +27,17 @@ test("a question from a rejected comparison must be assessed before integration"
     reason: "both readings remain",
     remaining: "ask the user",
   };
-  const compare = (
-    session_id: string,
-    reason: string,
-    findings: unknown[],
-  ) => ({
-    reply: { session_id, result: JSON.stringify({ reason, findings }) },
-  });
   fakeRounds(f, {
     compare: [
-      compare("c1", "", [question]),
-      compare("c2", "known case matches", []),
+      comparisonWithReason("c1", "", [question]),
+      comparisonWithReason("c2", "known case matches", []),
     ],
     implement: [IMPLEMENTED],
     ...CLEAN_REVIEWS,
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
-  assertStopped(
-    run(f, (plan.next as { args: string[] }).args),
-    "verification-conflict",
-  );
-  run(f, ["resume", worktreeOf(f)]);
-  const state =
-    require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
-  const root = state.worktreeOf(f);
-  const verification = state.launchRecord(root).verification as {
+  assertStopped(startIssue(f), "verification-conflict");
+  assertStopped(run(f, ["resume", worktreeOf(f)]), "verification-technical");
+  const verification = launchRecord(worktreeOf(f)).verification as {
     stop: { reason: string; detail: string };
     patch?: string;
   };

@@ -1,6 +1,9 @@
+import { comparisonWithReason } from "./_verification-replies.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  assertStopped,
+  launchRecord,
   fixture,
   fakeGh,
   fakeRounds,
@@ -24,20 +27,18 @@ test("a successful retry cannot silently discard unresolved evidence from the fi
     reason: "two readings remain",
     remaining: "ask the user",
   };
-  const cmp = (session_id: string, reason: string, findings: unknown[]) => ({
-    reply: { session_id, result: JSON.stringify({ reason, findings }) },
-  });
   fakeRounds(f, {
     ...CLEAN_REVIEWS,
     implement: [IMPLEMENTED],
-    compare: [cmp("bad", "", [q]), cmp("retry", "checked the known case", [])],
+    compare: [
+      comparisonWithReason("bad", "", [q]),
+      comparisonWithReason("retry", "checked the known case", []),
+    ],
   });
-  assert.notEqual(startIssue(f).status, 0);
-  run(f, ["resume", worktreeOf(f)]);
-  const state =
-    require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
-  const root = state.worktreeOf(f);
-  const verification = state.launchRecord(root).verification as {
+  assertStopped(startIssue(f), "verification-conflict", "ask");
+  const root = worktreeOf(f);
+  assertStopped(run(f, ["resume", root]), "verification-technical");
+  const verification = launchRecord(root).verification as {
     stop: { reason: string; detail: string };
     patch?: string;
   };

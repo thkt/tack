@@ -69,8 +69,8 @@ for (const kind of ["question", "technical", "coverage"]) {
       ],
       compare: [comparison("c", finding(kind, "ten", ["known.test.ts"]))],
     });
-    for (const result of [start(), resume()]) {
-      const stop = assertStopped(result, "verification-conflict", "ask");
+    for (const attempt of [start, resume]) {
+      const stop = assertStopped(attempt(), "verification-conflict", "ask");
       for (const value of [
         question.example,
         missing.example,
@@ -78,10 +78,9 @@ for (const kind of ["question", "technical", "coverage"]) {
       ])
         assert.ok(String(stop.detail).includes(value));
     }
-    assert.match(
-      JSON.stringify(launchRecord(worktree).verification),
-      /new evidence/,
-    );
+    assert.partialDeepStrictEqual(launchRecord(worktree).verification, {
+      history: { rejected: { expected: "new evidence" } },
+    });
     assert.equal(existsSync(join(worktree, "known.test.ts")), false);
   });
 }
@@ -188,8 +187,8 @@ for (const phase of [
         ? [invalid("c"), invalid("other")]
         : [comparison("c", summary), invalid("c2")],
     });
-    for (const result of [start(), resume()]) {
-      const stop = assertStopped(result, "verification-conflict", "ask");
+    for (const attempt of [start, resume]) {
+      const stop = assertStopped(attempt(), "verification-conflict", "ask");
       for (const issue of issues)
         assert.ok(String(stop.detail).includes(issue.example));
       if (edited)
@@ -200,7 +199,14 @@ for (const phase of [
       );
     }
     const record = launchRecord(worktree).verification;
-    assert.match(JSON.stringify(record), /V7 mapping absent/);
+    const rejected = {
+      findings: issues.map(({ kind, example }) => ({ kind, example })),
+    };
+    assert.partialDeepStrictEqual(record, {
+      history: first
+        ? { original: { rejectedComparisons: [rejected, rejected] } }
+        : { failure: { rejected } },
+    });
     assert.equal(existsSync(join(worktree, "known.test.ts")), false);
   });
 }

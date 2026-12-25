@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { before, after, type TestContext } from "node:test";
@@ -21,7 +22,6 @@ import { runCodexOnce } from "../scripts/codex-child.ts";
 import { runAgyOnce } from "../scripts/agy-child.ts";
 import {
   type Fixture,
-  bunInterpreter,
   implementRecordOf,
   isRunning as isAlive,
   killPids,
@@ -74,6 +74,17 @@ export { isAlive };
 type Command = "agy" | "codex";
 const providers = { agy: runAgyOnce, codex: runCodexOnce };
 
+export function sessionCommand(
+  dir: string,
+  command: Command | "claude",
+  script: string,
+) {
+  const path = join(dir, command);
+  writeFileSync(path + ".js", script);
+  symlinkSync(process.execPath, path + ".bun");
+  symlinkSync(join(import.meta.dirname, "_session-command.sh"), path);
+}
+
 export const withProvider = async <T>(
   command: Command,
   script: string,
@@ -82,11 +93,7 @@ export const withProvider = async <T>(
   const dir = realpathSync(mkdtempSync(join(tmpdir(), `${command}-`)));
   const before = process.env.PATH;
   try {
-    writeFileSync(
-      join(dir, command),
-      `#!${bunInterpreter}\nconst fs = require("node:fs");\n${script}`,
-      { mode: 0o755 },
-    );
+    sessionCommand(dir, command, `const fs = require("node:fs");\n${script}`);
     process.env.PATH = `${dir}:${before}`;
     return await body(dir);
   } finally {
@@ -221,44 +228,45 @@ export async function checkImplementationExit(
   expected: { interruptAfter: string } | { writeFailure: RegExp[] },
 ) {
   const pids = () => pidsIn(f, provider + "-hanging");
-  const { child, closed, output } = spawnLaunch(f, {
-    action: "implement",
-    worktree: worktreeOf(f),
-    provider,
-  });
-  try {
-    if ("interruptAfter" in expected) {
-      const recorded = () =>
-        pids().length === 1 &&
-        implementRecordOf(f).session_id === expected.interruptAfter;
-      assert.ok(
-        await waitFor(recorded, 20_000),
-        `launch.json holds the session id while ${provider} still runs`,
-      );
-      child.kill("SIGTERM");
-      assert.equal((await waitForChildExit(closed, "launch.ts")).code, 143);
-    } else {
-      assert.ok(
-        await waitFor(() => pids().length === 1, 20_000),
-        `${provider} started and printed its pid`,
-      );
-    }
+  await using launch = spawnLaunch(
+    f,
+    { action: "implement", worktree: worktreeOf(f), provider },
+    {
+      cleanup() {
+        killPids(pids());
+        if (grandchild) cleanGrandchild(grandchild);
+      },
+    },
+  );
+  if ("interruptAfter" in expected) {
+    const recorded = () =>
+      pids().length === 1 &&
+      implementRecordOf(f).session_id === expected.interruptAfter;
     assert.ok(
-      await waitFor(() => !pids().some(isAlive), 5_000),
-      `${provider} ends within 5 seconds`,
+      await waitFor(recorded, 20_000),
+      `launch.json holds the session id while ${provider} still runs`,
     );
-    if (grandchild) await assertGrandchildEnded(grandchild);
-    if ("writeFailure" in expected) {
-      assert.equal((await waitForChildExit(closed, "launch.ts")).code, 1);
-      const out = JSON.parse(output.stdout);
-      assert.equal(out.reason, "child-failed");
-      for (const pattern of expected.writeFailure)
-        assert.match(out.detail, pattern);
-    }
-  } finally {
-    if (child.exitCode === null) child.kill("SIGKILL");
-    killPids(pids());
-    if (grandchild) cleanGrandchild(grandchild);
+    assert.equal(
+      (await waitForChildExit(launch.stop("SIGTERM"), "launch.ts")).code,
+      143,
+    );
+  } else {
+    assert.ok(
+      await waitFor(() => pids().length === 1, 20_000),
+      `${provider} started and printed its pid`,
+    );
+  }
+  assert.ok(
+    await waitFor(() => !pids().some(isAlive), 5_000),
+    `${provider} ends within 5 seconds`,
+  );
+  if (grandchild) await assertGrandchildEnded(grandchild);
+  if ("writeFailure" in expected) {
+    assert.equal((await waitForChildExit(launch.closed, "launch.ts")).code, 1);
+    const out = JSON.parse(launch.output.stdout);
+    assert.equal(out.reason, "child-failed");
+    for (const pattern of expected.writeFailure)
+      assert.match(out.detail, pattern);
   }
 }
 
@@ -273,12 +281,10 @@ export const checkSessionStop = async (
   let pid: number | undefined;
   const before = process.env.PATH;
   try {
-    writeFileSync(
-      join(dir, command),
-      `#!${bunInterpreter}\n` +
-        spawnGrandchild(file) +
-        "setTimeout(() => {}, 30000);",
-      { mode: 0o755 },
+    sessionCommand(
+      dir,
+      command,
+      spawnGrandchild(file) + "setTimeout(() => {}, 30000);",
     );
     process.env.PATH = `${dir}:${before}`;
     const run = { claude: runClaudeOnce, ...providers }[command];

@@ -69,10 +69,5 @@ test("replay rejects a missing exchange for a new watch conflict", () => {
   const next = tracked(one, "d", history).map((t) => ({ ...t, check }));
   const second = make(next, [required, { ...required, expected: "3" }]);
   assert.equal(exchangeNeeded(second.panel.stages), true);
-  let accepted = false;
-  try {
-    save(second);
-    accepted = recordProblem(".", { reviews: history }) === null;
-  } catch {}
-  assert.equal(accepted, false);
+  assert.throws(() => save(second), /Invalid reconsideration/);
 });

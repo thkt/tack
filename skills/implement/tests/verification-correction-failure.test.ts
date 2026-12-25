@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  startIssue,
   fixture,
   fakeGh,
   fakeRounds,
   ISSUE_REPLY,
-  assertSucceeded,
   assertStopped,
   run,
   worktreeOf,
@@ -45,11 +45,8 @@ test("a failed correction retains the unresolved pre-test decision", () => {
       },
     ],
   });
-  const plan = assertSucceeded(
-    run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-  );
   for (const [index, result] of [
-    run(f, (plan.next as { args: string[] }).args),
+    startIssue(f),
     run(f, ["resume", worktreeOf(f)]),
   ].entries()) {
     const stop = assertStopped(result, "verification-technical", "resume");

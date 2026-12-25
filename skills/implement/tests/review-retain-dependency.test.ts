@@ -102,9 +102,11 @@ test("an unrelated repair does not silently drop an unresolved dependency", () =
     effective(cleared).repairable.map((item) => item.condition),
     ["dependent"],
   );
-  assert.ok(
-    tracked(first, "changed", [first]).every(
-      (item) => !("prior_dependencies" in item),
-    ),
-  );
+  const changed = tracked(first, "changed", [first]);
+  assert.deepEqual(changed.map((item) => item.key).sort(), [
+    "1-self-2",
+    "1-self-3",
+  ]);
+  for (const item of changed)
+    assert.ok(!("prior_dependencies" in item), item.key);
 });

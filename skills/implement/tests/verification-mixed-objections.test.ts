@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fixture,
+  worktreeOf,
+  launchRecord,
   fakeRounds,
   IMPLEMENTED,
   CLEAN_REVIEWS,
@@ -31,10 +33,7 @@ test("an explicit unresolved comparison conflict cannot certify a patch", () => 
     implement: [IMPLEMENTED],
   });
   implementAt(f);
-  const state =
-    require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
-  const root = state.worktreeOf(f);
-  const verification = state.launchRecord(root).verification as {
+  const verification = launchRecord(worktreeOf(f)).verification as {
     stop: { reason: string; detail: string };
     patch?: string;
   };

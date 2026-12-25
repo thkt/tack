@@ -67,10 +67,8 @@ import {
   recordFilesOf,
   holderFile,
   readHolder,
-  endWaiting,
   implementWaiting,
   HELD_CALLS,
-  killedLaunch,
   publishedReady,
   published,
   TWO_TURNS,
@@ -570,98 +568,86 @@ const leftDetail = (
 
 test("while implement waits for claude, launch-holders holds its pid record of pid, action, and at only, and a children record of that claude's pid only", async () => {
   const f = prepared();
-  const waiting = await implementWaiting(f);
-  try {
-    assert.deepEqual(
-      recordFilesOf(f),
-      [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
-    );
-    const record = readHolder(f, waiting.pid) as Record<string, unknown>;
-    assert.deepEqual(Object.keys(record).sort(), ["action", "at", "pid"]);
-    assert.equal(record.pid, waiting.pid);
-    assert.equal(record.action, "implement");
-    assert.ok(!Number.isNaN(Date.parse(String(record.at))));
-    assert.deepEqual(
-      readHolder(f, waiting.pid, ".children"),
-      pidsIn(f, "hanging-claude-pids"),
-    );
-  } finally {
-    endWaiting(f, waiting);
-  }
+  await using waiting = await implementWaiting(f);
+  assert.deepEqual(
+    recordFilesOf(f),
+    [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
+  );
+  const record = readHolder(f, waiting.pid) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(record).sort(), ["action", "at", "pid"]);
+  assert.equal(record.pid, waiting.pid);
+  assert.equal(record.action, "implement");
+  assert.ok(!Number.isNaN(Date.parse(String(record.at))));
+  assert.deepEqual(
+    readHolder(f, waiting.pid, ".children"),
+    pidsIn(f, "hanging-claude-pids"),
+  );
 });
 
 test("each action called while implement waits stops with busy naming that record, starts no claude, and keeps launch.json and the records", async () => {
   const f = prepared();
-  const waiting = await implementWaiting(f);
-  try {
-    const record = readHolder(f, waiting.pid) as Record<string, unknown>;
-    const text = launchFile(f);
-    const file = holderFile(f, waiting.pid);
-    for (const action of HELD_CALLS) {
-      const out = assertStopped(
-        run(f, { action, worktree: worktreeOf(f) }),
-        "busy",
-      );
-      assert.equal(out.action, action);
-      assert.equal(
-        out.detail,
-        busyDetail(waiting.pid, "implement", record.at, worktreeOf(f), file),
-        action,
-      );
-      assert.deepEqual(
-        out.holder,
-        { file, pid: waiting.pid, action: "implement", at: record.at },
-        action,
-      );
-      if (action === "run") {
-        assert.deepEqual(out.steps, []);
-        assert.equal(out.cost_usd, 0);
-        for (const key of ["verdict", "required", "rounds"])
-          assert.ok(key in out, key);
-        assert.deepEqual(Object.keys(out).slice(-6), [
-          "cost_usd",
-          "launch_file",
-          "holder",
-          "reason",
-          "detail",
-          "next",
-        ]);
-        assert.equal(out.launch_file, launchPathOf(f));
-      }
-      assert.equal(pidsIn(f, "hanging-claude-pids").length, 1, action);
-      assert.equal(launchFile(f), text, action);
-      assert.deepEqual(
-        readdirSync(holdersOf(f)).sort(),
-        [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
-        action,
-      );
+  await using waiting = await implementWaiting(f);
+  const record = readHolder(f, waiting.pid) as Record<string, unknown>;
+  const text = launchFile(f);
+  const file = holderFile(f, waiting.pid);
+  for (const action of HELD_CALLS) {
+    const out = assertStopped(
+      run(f, { action, worktree: worktreeOf(f) }),
+      "busy",
+    );
+    assert.equal(out.action, action);
+    assert.equal(
+      out.detail,
+      busyDetail(waiting.pid, "implement", record.at, worktreeOf(f), file),
+      action,
+    );
+    assert.deepEqual(
+      out.holder,
+      { file, pid: waiting.pid, action: "implement", at: record.at },
+      action,
+    );
+    if (action === "run") {
+      assert.deepEqual(out.steps, []);
+      assert.equal(out.cost_usd, 0);
+      for (const key of ["verdict", "required", "rounds"])
+        assert.ok(key in out, key);
+      assert.deepEqual(Object.keys(out).slice(-6), [
+        "cost_usd",
+        "launch_file",
+        "holder",
+        "reason",
+        "detail",
+        "next",
+      ]);
+      assert.equal(out.launch_file, launchPathOf(f));
     }
-  } finally {
-    endWaiting(f, waiting);
+    assert.equal(pidsIn(f, "hanging-claude-pids").length, 1, action);
+    assert.equal(launchFile(f), text, action);
+    assert.deepEqual(
+      readdirSync(holdersOf(f)).sort(),
+      [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
+      action,
+    );
   }
 });
 
 test("an action called with a usage error while implement waits exits 2 and prints nothing on stdout", async () => {
   const f = prepared();
-  const waiting = await implementWaiting(f);
-  try {
-    for (const action of ["start", "resume"]) {
-      const result = run(f, [
-        action,
-        action === "start" ? "42" : worktreeOf(f),
-        "--unknown",
-        "x",
-      ]);
-      assert.equal(result.status, 2, action);
-      assert.equal(result.stdout, "", action);
-    }
-    assert.deepEqual(
-      recordFilesOf(f),
-      [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
-    );
-  } finally {
-    endWaiting(f, waiting);
+  await using waiting = await implementWaiting(f);
+  for (const action of ["start", "resume"]) {
+    const result = run(f, [
+      action,
+      action === "start" ? "42" : worktreeOf(f),
+      "--unknown",
+      "x",
+    ]);
+    assert.equal(result.status, 2, action);
+    assert.equal(result.stdout, "", action);
   }
+  assert.deepEqual(
+    recordFilesOf(f),
+    [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
+  );
 });
 
 test("implement ended by SIGTERM leaves its two records, and agree after claude and its child end succeeds and leaves no record", async () => {
@@ -680,40 +666,37 @@ test("implement ended by SIGTERM leaves its two records, and agree after claude 
 
 test("after launch.ts alone is killed by SIGKILL, implement stops with child-left-running naming the claude still running, starts no claude, and keeps launch.json and both records", async () => {
   const f = prepared();
-  const waiting = await killedLaunch(f);
-  try {
-    const record = readHolder(f, waiting.pid) as Record<string, unknown>;
-    const claude = pidsIn(f, "hanging-claude-pids");
-    const text = launchFile(f);
-    const file = holderFile(f, waiting.pid);
-    const out = assertStopped(implementAt(f), "child-left-running");
-    assert.equal(
-      out.detail,
-      leftDetail(
-        waiting.pid,
-        "implement",
-        record.at,
-        worktreeOf(f),
-        claude.join(", "),
-        file,
-      ),
-    );
-    assert.deepEqual(out.holder, {
+  await using waiting = await implementWaiting(f);
+  await waiting.stop("SIGKILL");
+  const record = readHolder(f, waiting.pid) as Record<string, unknown>;
+  const claude = pidsIn(f, "hanging-claude-pids");
+  const text = launchFile(f);
+  const file = holderFile(f, waiting.pid);
+  const out = assertStopped(implementAt(f), "child-left-running");
+  assert.equal(
+    out.detail,
+    leftDetail(
+      waiting.pid,
+      "implement",
+      record.at,
+      worktreeOf(f),
+      claude.join(", "),
       file,
-      pid: waiting.pid,
-      action: "implement",
-      at: record.at,
-      children: claude,
-    });
-    assert.equal(pidsIn(f, "hanging-claude-pids").length, 1);
-    assert.equal(launchFile(f), text);
-    assert.deepEqual(
-      recordFilesOf(f),
-      [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
-    );
-  } finally {
-    endWaiting(f, waiting);
-  }
+    ),
+  );
+  assert.deepEqual(out.holder, {
+    file,
+    pid: waiting.pid,
+    action: "implement",
+    at: record.at,
+    children: claude,
+  });
+  assert.equal(pidsIn(f, "hanging-claude-pids").length, 1);
+  assert.equal(launchFile(f), text);
+  assert.deepEqual(
+    recordFilesOf(f),
+    [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
+  );
 });
 
 const SESSION_KEYS = [

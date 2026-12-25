@@ -19,6 +19,16 @@ test("helper repositories disable automatic GC and maintenance", () => {
   withTempRepo((repo) => {
     assert.equal(git(["config", "gc.auto"], repo), "0");
     assert.equal(git(["config", "maintenance.auto"], repo), "false");
+    writeFileSync(join(repo, "first"), "staged");
+    assert.equal(git(["add", "first"], repo), "");
+    assert.equal(git(["config", "gc.auto", "1"], repo), "");
+    withTempRepo((other) => {
+      assert.notEqual(repo, other);
+      assert.equal(git(["config", "gc.auto"], other), "0");
+      assert.equal(git(["ls-files"], other), "");
+      assert.equal(existsSync(join(other, "first")), false);
+    });
+    assert.equal(git(["ls-files"], repo), "first");
   });
 });
 

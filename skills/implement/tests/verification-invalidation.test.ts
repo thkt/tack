@@ -2,19 +2,19 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { digestOf, preparedAt } from "../scripts/launch-state.ts";
+import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
-  assertSucceeded,
+  startIssue,
   commitToBase,
   fakeGh,
   fakeRounds,
+  assertStopped,
   fixture,
   git,
   ISSUE_REPLY,
   launchRecord,
   rewriteLaunch,
-  run,
   sampleTest,
   useLaunchFixture,
   worktreeOf,
@@ -34,13 +34,7 @@ for (const change of ["agreement", "base"]) {
       });
       const start = (issue: typeof ISSUE_REPLY) => {
         fakeGh(f, issue);
-        const plan = assertSucceeded(
-          run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
-        );
-        assert.notEqual(
-          run(f, (plan.next as { args: string[] }).args).status,
-          0,
-        );
+        assertStopped(startIssue(f), "verification-failed", "ask");
       };
       start(ISSUE_REPLY);
       const root = worktreeOf(f);
@@ -73,25 +67,19 @@ for (const change of ["agreement", "base"]) {
         testSource,
       }: ReturnType<typeof snapshot>) => {
         assert.deepEqual(state.verification, current);
-        assert.ok(
-          JSON.stringify(state).includes(original),
-          "missing link to the original draft",
-        );
+        assert.partialDeepStrictEqual(state, {
+          invalidated_verification_dirs: [original],
+          invalidated_work: [
+            {
+              reason: change,
+              verification: { history: { original: { dir: original } } },
+            },
+          ],
+        });
         assert.equal(testSource, sampleTest("first"));
         assert.equal(record.base, old.launch.base);
         assert.equal(record.body, ISSUE_REPLY.body);
-        const { verification: _, ...rest } = state;
-        const history = JSON.stringify([rest, record]).replaceAll(original, "");
-        if (change === "agreement") {
-          assert.ok(
-            history.includes(digestOf(changed)) ||
-              history.includes(JSON.stringify(changed.body)) ||
-              /:"(?:agreement|requirements|issue)"|(?:requirements|agreement|issue).chang|chang[a-z]*.(?:requirements|agreement|issue)|合意.{0,6}変/i.test(
-                history,
-              ),
-            "missing agreement change",
-          );
-        } else {
+        if (change === "base") {
           assert.notEqual(state.base, record.base);
           assert.equal(state.issue_digest, record.issue_digest);
         }
@@ -120,7 +108,10 @@ for (const change of ["agreement", "base"]) {
           null,
         );
         current = launchRecord(root).verification;
-        assert.match(JSON.stringify(current), /latest/);
+        assert.partialDeepStrictEqual(current, {
+          session_id: "latest",
+          expected: "latest",
+        });
         before = snapshot();
         return approval("late");
       });

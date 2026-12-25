@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import {
   readFileSync,
@@ -10,6 +11,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { treeHash } from "../../_lib/gate_record.ts";
 import {
+  assertSucceeded,
+  launchEnv,
   committed,
   commitToBase,
   continueWork,
@@ -23,6 +26,7 @@ import {
   outputOf,
   prepare,
   publishable,
+  reused,
   SESSION_CHANGE,
   SESSION_REPLY,
   useLaunchFixture,
@@ -158,18 +162,23 @@ for (const edit of [
   });
 }
 
+const copyEditFixture = reused("copy-edit", () => {
+  const f = fixture();
+  commitToBase(f, {
+    "package.json": JSON.stringify({ name: "copy-edit", private: true }),
+    "package-lock.json": "{}\n",
+    "watched.txt": "safe0000\n",
+    "branch.test.ts":
+      'import {test,expect} from "bun:test";test("branch content",()=>expect(2+2).toBe(4));\n',
+  });
+  assert.equal(prepare(f).status, 0);
+  return f;
+});
+
 for (const phase of ["installation", "tests"] as const) {
   for (const boundary of ["independent", "implementation", "joined"] as const) {
     test(`real integration stops successful ${phase} edits inside the ${boundary} copy`, () => {
-      const f = fixture();
-      commitToBase(f, {
-        "package.json": JSON.stringify({ name: "copy-edit", private: true }),
-        "package-lock.json": "{}\n",
-        "watched.txt": "safe0000\n",
-        "branch.test.ts":
-          'import {test,expect} from "bun:test";test("branch content",()=>expect(2+2).toBe(4));\n',
-      });
-      assert.equal(prepare(f).status, 0);
+      const f = copyEditFixture();
       const root = worktreeOf(f);
       const runPath = join(f.logs, "copy-edit-driver.ts");
       const editorPath = join(f.logs, "copy-editor.ts");
@@ -245,10 +254,6 @@ assert.equal(readFileSync(join(p.gate.root,"watched.txt"),"utf8"),"safe0000\\n")
 console.log(JSON.stringify({phase:${JSON.stringify(phase)},boundary:${JSON.stringify(boundary)},edit:event,stopped:true}));
 `,
       );
-      const { spawnSync } =
-        require("node:child_process") as typeof import("node:child_process");
-      const { launchEnv, assertSucceeded } =
-        require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
       const ran = spawnSync(process.execPath, [runPath], {
         env: launchEnv(f),
         encoding: "utf8",

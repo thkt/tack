@@ -72,3 +72,6 @@ export function exercise(input: LaunchStep) {
     );
   }, input.action === "run");
 }
+
+if (import.meta.main)
+  process.exitCode = await exercise(JSON.parse(process.argv[2]));

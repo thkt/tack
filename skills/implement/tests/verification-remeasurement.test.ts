@@ -30,6 +30,7 @@ import {
   twoCorrections,
   passing,
   legacyMatch,
+  stubBun,
 } from "./_verification.ts";
 
 useLaunchFixture();
@@ -54,8 +55,8 @@ for (const stage of ["comparison", "correction"]) {
         comparison("c", missing),
       ],
     });
-    for (const result of [start(), resume()]) {
-      const stop = assertStopped(result, "verification-conflict", "ask");
+    for (const attempt of [start, resume]) {
+      const stop = assertStopped(attempt(), "verification-conflict", "ask");
       assert.match(String(stop.detail), /V1 save or reject/);
       assert.match(String(stop.detail), /V9 mapping unavailable/);
       assert.match(String(stop.detail), /exited 1|Invalid correction/);
@@ -69,18 +70,10 @@ for (const fault of ["no cases", "edited test", "edited base"]) {
       passing,
       passing,
     );
-    const bun = join(f.bin, "bun");
-    const script = readFileSync(bun, "utf8");
     const path = fault === "edited base" ? "value.ts" : "b.test.ts";
     const action =
       fault === "no cases" ? "echo offline; exit 1" : "echo >> " + path;
-    writeFileSync(
-      bun,
-      script.replace(
-        "exec ",
-        'if [ "$2" = ./b.test.ts ]; then ' + action + "; fi\nexec ",
-      ),
-    );
+    stubBun(f, 'if [ "$2" = ./b.test.ts ]; then ' + action + "; fi");
     const stopped = start();
     const record = () =>
       (
@@ -97,7 +90,7 @@ for (const fault of ["no cases", "edited test", "edited base"]) {
       roles().filter((role) => role !== "implement"),
       ["verify", "compare", "verify"],
     );
-    writeFileSync(bun, script);
+    stubBun(f);
     if (fault !== "no cases") {
       const file = join(correction.dir, path);
       writeFileSync(file, readFileSync(file, "utf8").slice(0, -1));
@@ -150,8 +143,8 @@ for (const conflict of [true, false]) {
       });
       assertSucceeded(start());
       legacyMatch(f);
-      for (const result of [resume(), resume()])
-        assertStopped(result, conflict ? "test-conflict" : "child-failed");
+      for (const attempt of [resume, resume])
+        assertStopped(attempt(), conflict ? "test-conflict" : "child-failed");
       assert.equal(read(path), sampleTest("old"));
       assert.equal(
         roundCalls(f).filter((call) => call.role === "reread").length,
@@ -273,8 +266,8 @@ for (const mode of ["empty", "product", "still missing"]) {
     if (mode === "product")
       assertStopped(start(), "verification-non-test", "resume");
     if (mode === "still missing") {
-      for (const reply of [start(), resume()])
-        assertStopped(reply, "verification-failed");
+      for (const attempt of [start, resume])
+        assertStopped(attempt(), "verification-failed");
     } else {
       assertSucceeded(mode === "product" ? resume() : start());
       assert.equal(read("new.test.ts"), passing);

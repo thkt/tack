@@ -1,5 +1,4 @@
-import { once } from "node:events";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -16,6 +15,7 @@ import { limitEvidence } from "./_verification.ts";
 import { gateLocation } from "../../_lib/gate_record.ts";
 import { stageTimingOf } from "../scripts/stage-timing.ts";
 import {
+  CLEAN_RUN,
   replayFixture,
   checkedPackage,
   assertStopped,
@@ -37,7 +37,8 @@ import {
   roundCalls,
   run,
   sampleTest,
-  SCRIPT,
+  spawnLaunch,
+  assertAllEnded,
   useLaunchFixture,
   startIssue,
   planFor,
@@ -65,7 +66,7 @@ exec '${process.execPath}' "$@"
     { mode: 0o755 },
   );
   fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, CLEAN_RUN);
   writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
   const first = assertStopped(startIssue(f), "verification-failed");
   assert.match(String(first.detail), /Independent mapping required/);
@@ -463,7 +464,7 @@ test("deferred tests after conflict resolution record the additional measurement
 test("normal completion distinguishes absent runner, empty implementation inventory and no final command", () => {
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, CLEAN_RUN);
   assertSucceeded(startIssue(f));
   const timing = stageTimingOf(gateLocation(worktreeOf(f))!.dir).stage_timing;
   assert.equal(
@@ -583,17 +584,13 @@ test("a mapped case absent from the actual run fails mapping", () => {
 test("live local inspection leaves the running launch and its exclusive lock intact", async () => {
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, CLEAN_RUN);
   const args = planFor(f);
   const pause = join(f.logs, "pause-mapping");
   writeFileSync(pause, "");
   const root = worktreeOf(f);
   const inspect = () => run(f, ["resume", root, "--inspect", "local"]);
-  const child = spawn(SCRIPT, args, {
-    env: launchEnv(f),
-    stdio: "ignore",
-  });
-  const closed = once(child, "close");
+  await using launch = spawnLaunch(f, args);
   let live;
   try {
     assert.ok(
@@ -609,7 +606,7 @@ test("live local inspection leaves the running launch and its exclusive lock int
       ]),
     });
     const before = snapshot();
-    const children = readHolder(f, child.pid!, ".children") as number[];
+    const children = readHolder(f, launch.pid, ".children") as number[];
     assert.ok(children.length > 0);
     live = inspect();
     assert.deepEqual(snapshot(), before);
@@ -619,9 +616,8 @@ test("live local inspection leaves the running launch and its exclusive lock int
     for (const pid of children) process.kill(pid, 0);
   } finally {
     rmSync(pause, { force: true });
-    await closed;
   }
-  assert.equal(child.exitCode, 0);
+  assert.equal((await launch.closed).code, 0);
   assert.deepEqual(recordFilesOf(f), []);
   const timing = (result: ReturnType<typeof run>) =>
     (assertSucceeded(result).summary as ReturnType<typeof stageTimingOf>)
@@ -664,45 +660,24 @@ test("interrupting joined files stops every active group and resumes without res
     "c.test.ts": waiting("c"),
   });
   fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, CLEAN_RUN);
   const args = planFor(f);
   writeFileSync(pause, "");
-  const child = spawn(SCRIPT, args, {
-    env: launchEnv(f, { LAUNCH_TEST_JOBS: "2" }),
-    stdio: "ignore",
-  });
-  const closed = once(child, "close");
+  await using launch = spawnLaunch(f, args, { env: { LAUNCH_TEST_JOBS: "2" } });
   const marks = ["a", "b"].map((id) => join(f.logs, "waiting-" + id));
   try {
     assert.ok(
       await waitFor(() => marks.every((path) => existsSync(path)), 20000),
     );
     const pids = marks.map((path) => Number(readFileSync(path, "utf8")));
-    const groups = readHolder(f, child.pid!, ".children") as number[];
+    const groups = readHolder(f, launch.pid, ".children") as number[];
     assert.equal(groups.length, 2);
-    child.kill("SIGTERM");
-    await closed;
-    assert.equal(child.exitCode, 143);
-    assert.ok(
-      await waitFor(
-        () =>
-          pids.every((pid) => {
-            try {
-              process.kill(pid, 0);
-              return false;
-            } catch (error) {
-              return (error as NodeJS.ErrnoException).code === "ESRCH";
-            }
-          }),
-        5000,
-      ),
-    );
+    assert.equal((await launch.stop("SIGTERM")).code, 143);
+    await assertAllEnded(() => pids);
     assert.ok(!existsSync(join(f.logs, "waiting-c")));
   } finally {
     rmSync(pause, { force: true });
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGTERM");
-    await closed;
+    await launch.stop("SIGTERM");
   }
   const worktree = worktreeOf(f);
   const runId = String(

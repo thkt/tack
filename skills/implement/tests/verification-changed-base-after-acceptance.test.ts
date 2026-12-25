@@ -1,12 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  CLEAN_RUN,
   fixture,
   fakeGh,
   fakeRounds,
   ISSUE_REPLY,
-  IMPLEMENTED,
-  CLEAN_REVIEWS,
   assertSucceeded,
   run,
   moveBaseToParent,
@@ -20,7 +19,7 @@ test("an accepted verification cannot be reused against another comparison commi
   const f = fixture();
   commitToBase(f, { "base-version.txt": "second version" });
   fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, CLEAN_RUN);
   assertSucceeded(startIssue(f));
   moveBaseToParent(f);
   const result = run(f, ["resume", worktreeOf(f)]);

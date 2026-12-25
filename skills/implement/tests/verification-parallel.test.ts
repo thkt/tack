@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { stubBun, verificationRun } from "./_verification.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +10,7 @@ import { verify } from "../scripts/verification.ts";
 import {
   checkedPackage,
   editId,
+  assertNoReview,
   assertStopped,
   assertSucceeded,
   commitToBase,
@@ -15,10 +18,14 @@ import {
   CLEAN_REVIEWS,
   fakeGh,
   fakeRounds,
+  roundWorker,
   fixture,
   git,
   IMPLEMENTED,
   ISSUE_REPLY,
+  launchEnv,
+  waitFor,
+  rewriteLaunch,
   launchRecord,
   roundCalls,
   run,
@@ -26,9 +33,9 @@ import {
   useLaunchFixture,
   startIssue,
   planFor,
-  replayVerification,
+  prepareVerification,
   replayFixture,
-  replayStart,
+  plannedFixture,
   outputOf,
   worktreeOf,
   type Script,
@@ -36,49 +43,29 @@ import {
 
 useLaunchFixture();
 
+const readyFixture = replayFixture(() => prepareVerification(fixture()));
+
 function launch(script: Script = {}) {
-  const f = replayVerification(["parallel"], fixture);
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS, ...script });
-  const root = worktreeOf(f);
-  const roles = () => roundCalls(f).map((call) => call.role);
-  const start = () => run(f, ["resume", root]);
+  const f = readyFixture();
+  const { worktree: root, roles, start } = verificationRun(f, script);
   return { f, root, roles, start };
 }
 
-function blockWorker(
-  f: ReturnType<typeof fixture>,
-  waiting: string,
-  ready?: string,
-) {
-  const child = join(f.bin, "claude");
+function blocking(waiting: string, ready?: string) {
   const signal = ready ?? (waiting === "implement" ? "compare" : "implement");
-  const marker = join(f.logs, "released");
   const hook = `
 if (role === "verify" || role === "implement") {
   fs.writeFileSync(logs + "/" + role + "-cwd", process.cwd());
   fs.writeFileSync(logs + "/" + role + "-head", require("node:child_process").execFileSync("git", ["rev-parse","HEAD"]));
 }
 if (role === "${waiting}") {
-  const end = Date.now() + 5000;
-  while (!fs.existsSync(logs + "/${signal}-done") && Date.now() < end) Bun.sleepSync(25);
-  if (fs.existsSync(logs + "/${signal}-done")) fs.writeFileSync(logs + "/released", role);
+  if (waitForValue(() => fs.existsSync(logs + "/${signal}-done"), 5000, 25)) fs.writeFileSync(logs + "/released", role);
 }
 `;
-  const stub = readFileSync(child, "utf8");
-  assert.ok(
-    stub.includes("const role = roleOf();") &&
-      stub.includes("process.exit(turn.exit || 0);"),
-  );
-  writeFileSync(
-    child,
-    stub
-      .replace("const role = roleOf();", (prefix) => prefix + hook)
-      .replace(
-        "process.exit(turn.exit || 0);",
-        (end) => 'fs.writeFileSync(logs + "/" + role + "-done", role);\n' + end,
-      ),
-  );
-  return marker;
+  return {
+    beforeTurn: hook,
+    afterReply: 'fs.writeFileSync(logs + "/" + role + "-done", role);',
+  };
 }
 
 for (const waiting of ["implement", "verify"]) {
@@ -95,23 +82,20 @@ for (const waiting of ["implement", "verify"]) {
           },
         ],
       });
-      writeFileSync(
-        join(f.bin, "bun"),
-        `#!/bin/sh
-case "$PWD" in
+      stubBun(
+        f,
+        `case "$PWD" in
  */verification-*)
   if [ "$1" = install ] && [ -f CHANGE.md ] && [ ! -f .git/implementation.patch ]; then echo install >> "$LOGS/branch-done"; fi
   if [ "$1" = test ] && [ -f result.test.ts ] && [ ! -f CHANGE.md ]; then echo test >> "$LOGS/independent-run-done"; fi;;
-esac
-[ "$1" = install ] && exit 0
-exec '${process.execPath}' "$@"
-`,
-        { mode: 0o755 },
+esac`,
       );
-      const marker = blockWorker(
+      roundWorker(
         f,
-        waiting,
-        waiting === "implement" ? "independent-run" : "branch",
+        blocking(
+          waiting,
+          waiting === "implement" ? "independent-run" : "branch",
+        ),
       );
       const outcome = run(f, ["resume", root], { LAUNCH_TEST_JOBS: "2" });
       assertSucceeded(outcome);
@@ -143,7 +127,7 @@ exec '${process.execPath}' "$@"
         "verify",
       ]);
       assert.ok(
-        existsSync(marker),
+        existsSync(join(f.logs, "released")),
         `the other worker did not finish while ${waiting} was waiting`,
       );
     },
@@ -152,23 +136,16 @@ exec '${process.execPath}' "$@"
 
 test("an independent comparison edited after its run cannot authorize integration", () => {
   const { f, root } = launch();
-  const child = join(f.bin, "claude");
-  writeFileSync(
-    child,
-    readFileSync(child, "utf8").replace(
-      "const role = roleOf();",
-      `const role = roleOf();
+  roundWorker(f, {
+    beforeTurn: `
  if(role==="implement"){
- const deadline=Date.now()+5000;
- const parent=require("node:path").dirname(process.cwd());
- while(Date.now()<deadline){
- const copy=fs.readdirSync(parent).find(name=>name.startsWith("verification-") && fs.existsSync(parent+"/"+name+"/.git/runs.json"));
- if(copy){fs.writeFileSync(parent+"/"+copy+"/result.test.ts","edited");break;}
- Bun.sleepSync(10);
- }
+  const parent = require("node:path").dirname(process.cwd());
+  const copy = waitForValue(() => fs.readdirSync(parent).find(name =>
+    name.startsWith("verification-") && fs.existsSync(parent+"/"+name+"/.git/runs.json")
+  ), 5000, 10);
+  if (copy) fs.writeFileSync(parent+"/"+copy+"/result.test.ts","edited");
  }`,
-    ),
-  );
+  });
   const stopped = assertStopped(
     run(f, ["resume", root], { LAUNCH_TEST_JOBS: "2" }),
     "verification-technical",
@@ -190,8 +167,8 @@ test(
     const { f, root, roles, start } = launch({
       verify: [{ exit: 1 }, { files, reply }],
     });
-    blockWorker(f, "verify");
-    assert.notEqual(start().status, 0);
+    roundWorker(f, blocking("verify"));
+    assertStopped(start(), "verification-failed", "ask");
     assert.deepEqual(roles().sort(), ["implement", "verify"]);
     const change = () => readFileSync(join(root, "CHANGE.md"), "utf8");
     assert.equal(change(), "implement 0\n");
@@ -228,7 +205,7 @@ for (const drift of ["A to B to A", "base only"]) {
         implement: [IMPLEMENTED],
       });
       const body = ISSUE_REPLY.body;
-      assert.notEqual(interrupt(body).status, 0);
+      assertStopped(interrupt(body), "verification-failed", "ask");
       const root = worktreeOf(f);
       const old = preparedAt(root)!;
       let snapshot: Record<string, unknown> | undefined;
@@ -241,8 +218,12 @@ for (const drift of ["A to B to A", "base only"]) {
           moveBaseToParent(f);
           assert.notEqual(preparedAt(root)!.launch.base, old.launch.base);
         } else {
-          assert.notEqual(interrupt(body + " changed").status, 0);
-          assert.notEqual(interrupt(body).status, 0);
+          assertStopped(
+            interrupt(body + " changed"),
+            "verification-failed",
+            "ask",
+          );
+          assertStopped(interrupt(body), "verification-failed", "ask");
           assert.equal(
             roundCalls(f).filter((call) => call.role === "verify").length,
             3,
@@ -265,10 +246,9 @@ for (const drift of ["A to B to A", "base only"]) {
         }
         snapshot = launchRecord(root);
         if (drift !== "base only")
-          assert.match(
-            JSON.stringify(snapshot.verification),
-            /current\.test\.ts/,
-          );
+          assert.partialDeepStrictEqual(snapshot.verification, {
+            history: { original: { paths: ["current.test.ts"] } },
+          });
         return {
           session_id: "obsolete",
           result: JSON.stringify({ expected: "obsolete", findings: [] }),
@@ -328,14 +308,7 @@ for (const correct of [true, false]) {
           'export const stops = (rounds: string[]) => rounds.filter(r => r === "fails").length >= 3;\n',
         ...checkedPackage("bun test"),
       });
-      writeFileSync(
-        join(f.bin, "bun"),
-        `#!/bin/sh
-[ "$1" = install ] && exit 0
-exec '${process.execPath}' "$@"
-`,
-        { mode: 0o755 },
-      );
+      stubBun(f);
       const path = "gap.test.ts";
       const source = (
         stop: boolean,
@@ -430,16 +403,6 @@ const clarification = {
 };
 const readLog = (f: ReturnType<typeof fixture>, name: string) =>
   readFileSync(join(f.logs, name), "utf8");
-const observe = (f: ReturnType<typeof fixture>, code: string) => {
-  const path = join(f.bin, "claude");
-  const before = "if (turn.reply !== undefined)";
-  const stub = readFileSync(path, "utf8");
-  assert.ok(stub.includes(before));
-  writeFileSync(
-    path,
-    stub.replace(before, () => code + "\n" + before),
-  );
-};
 
 test("verification retry and summary reconsideration remain isolated from completed implementation", () => {
   const files = {
@@ -460,17 +423,16 @@ test("verification retry and summary reconsideration remain isolated from comple
     ],
     compare: [assessment("first", [clarification]), rechecked("second")],
   });
-  blockWorker(f, "verify");
-  observe(
-    f,
-    `
+  roundWorker(f, {
+    ...blocking("verify"),
+    beforeReply: `
 if (role === "verify" || role === "compare") {
   const tree = require("node:child_process").execFileSync("git", ["status", "--porcelain"]).toString();
   fs.writeFileSync(logs + "/" + role + index, JSON.stringify([args, stdin, tree, fs.existsSync("private.ts")]));
 }
 `,
-  );
-  assert.notEqual(start().status, 0);
+  });
+  assertStopped(start(), "verification-failed", "ask");
   assertSucceeded(run(f, ["resume", root]));
   for (const name of ["verify0", "verify1", "verify2", "compare0"]) {
     const record = readLog(f, name);
@@ -516,7 +478,7 @@ test("equal rules remain a question after exchange without a patch and on resume
   const root = worktreeOf(f);
   for (const request of [args, ["resume", root]]) {
     const result = run(f, request);
-    assert.notEqual(result.status, 0);
+    assertStopped(result, "verification-conflict", "ask");
     const stop = (
       launchRecord(root).verification as {
         stop: { reason: string; detail: string; next: { action: string } };
@@ -579,7 +541,7 @@ test("unread agreement, interrupted verification and blocked integration resume 
   const blocked = launch({ implement: [{ ...IMPLEMENTED, files }] });
   assertStopped(blocked.start(), "test-conflict");
   const conflict = launchRecord(blocked.root);
-  assert.match(JSON.stringify(conflict.verification), /verify 0/);
+  assert.match((conflict.verification as { patch: string }).patch, /verify 0/);
   assert.notDeepEqual(conflict.verification, pending.verification);
   assertStopped(run(blocked.f, ["resume", blocked.root]), "test-conflict");
   assert.deepEqual(blocked.roles().sort(), ["compare", "implement", "verify"]);
@@ -594,23 +556,16 @@ const gap = (stop: boolean) =>
   'test("gap", () => expect(stops([true,true,false,true])).toBe(' +
   stop +
   "));\n";
-const roundsFixture = () =>
-  replayStart(["rounds"], () => {
-    const f = fixture();
-    fakeGh(f, { ...ISSUE_REPLY, body: roundsBody });
-    commitToBase(f, {
-      "settling.ts": stopCode,
-      ...checkedPackage("bun test"),
-    });
-    writeFileSync(
-      join(f.bin, "bun"),
-      '#!/bin/sh\n[ "$1" = install ] && exit 0\nexec "' +
-        process.execPath +
-        '" "$@"\n',
-      { mode: 0o755 },
-    );
-    return f;
+const roundsFixture = replayFixture(() => {
+  const f = fixture();
+  fakeGh(f, { ...ISSUE_REPLY, body: roundsBody });
+  commitToBase(f, {
+    "settling.ts": stopCode,
+    ...checkedPackage("bun test"),
   });
+  stubBun(f);
+  return plannedFixture(f);
+});
 
 for (const bothWrong of [false, true]) {
   test(
@@ -666,11 +621,11 @@ for (const bothWrong of [false, true]) {
         compare: [assessment("first", [issue]), rechecked("second")],
         continue: [{ exit: 1 }],
       });
-      observe(
-        f,
-        'if (role === "compare" && fs.existsSync("gap.test.ts")) fs.writeFileSync(logs + "/seen-" + index, fs.readFileSync("gap.test.ts"));',
-      );
-      const result = run(f, (f.plan.next as { args: string[] }).args);
+      roundWorker(f, {
+        beforeReply:
+          'if (role === "compare" && fs.existsSync("gap.test.ts")) fs.writeFileSync(logs + "/seen-" + index, fs.readFileSync("gap.test.ts"));',
+      });
+      const result = run(f, f.plan.next.args);
       const input = JSON.parse(
         readLog(f, "compare-0-stdin").trim().split("\n").at(-1)!,
       );
@@ -681,7 +636,7 @@ for (const bothWrong of [false, true]) {
       const root = worktreeOf(f);
       const roles = roundCalls(f).map((call) => call.role);
       if (bothWrong) {
-        assert.notEqual(result.status, 0);
+        assertStopped(result, "child-failed", "ask");
         assert.ok(roles.includes("continue"));
         assert.ok(!roles.includes("self") && !roles.includes("independent"));
         assert.match(readFileSync(join(root, "settling.ts"), "utf8"), /false/);
@@ -732,12 +687,11 @@ for (const waiting of ["implement", "verify"]) {
           },
         ],
       });
-      const args = (f.plan.next as { args: string[] }).args;
+      const args = f.plan.next.args;
       const root = worktreeOf(f);
-      const marker = blockWorker(f, waiting);
-      observe(
-        f,
-        `
+      roundWorker(f, {
+        ...blocking(waiting),
+        beforeReply: `
 const exec = require("node:child_process");
 if (role === "verify" || role === "implement") {
   const gitDir = fs.readFileSync(${JSON.stringify(join(root, ".git"))}, "utf8").trim().replace(/^gitdir: /, "");
@@ -746,15 +700,11 @@ if (role === "verify" || role === "implement") {
   if (role === "${waiting}") {
     const first = role === "verify" ? "implement" : "verification";
     const session = first === "implement" ? "s-1" : "author";
-    const until = Date.now() + 10000;
-    while (Date.now() < until) {
-      const saved = readState()[first];
-      if (saved?.session_id === session) {
-        fs.writeFileSync(logs + "/first", JSON.stringify(saved));
-        break;
-      }
-      Bun.sleepSync(30);
-    }
+    const saved = waitForValue(() => {
+      const entry = readState()[first];
+      return entry?.session_id === session && entry;
+    }, 10000, 30);
+    if (saved) fs.writeFileSync(logs + "/first", JSON.stringify(saved));
   }
   fs.writeFileSync(logs + "/" + role + "-generation", JSON.stringify([state.base, state.agreement_generation]));
   const check = role === "verify" ? ["test", "./gap.test.ts"] : ["-e", 'process.exit(require("node:fs").readFileSync("CHANGE.md","utf8").trim() === "implement 0" ? 0 : 1)'];
@@ -769,7 +719,7 @@ if (role === "verify" || role === "implement") {
 }
 if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + role + "-result", fs.readFileSync(logs + "/joined"));
 `,
-      );
+      });
       assertSucceeded(run(f, args));
       const calls = roundCalls(f);
       const ids = new Set<string>();
@@ -843,10 +793,19 @@ if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + rol
           .sort(),
         ["compare", "implement", "independent", "self", "verify"],
       );
-      assert.ok(existsSync(marker));
+      assert.ok(existsSync(join(f.logs, "released")));
     },
   );
 }
+
+const beforeLateCompletion = replayFixture(() => {
+  const f = fixture();
+  commitToBase(f, { "edition.txt": "old base" });
+  fakeGh(f, ISSUE_REPLY);
+  fakeRounds(f, { verify: [{ exit: 1 }], implement: [{ exit: 1 }] });
+  assertStopped(startIssue(f), "verification-failed", "ask");
+  return f;
+});
 
 for (const late of ["implement", "verify"]) {
   for (const drift of ["agreement", "base"]) {
@@ -857,13 +816,7 @@ for (const late of ["implement", "verify"]) {
         drift +
         " change",
       async () => {
-        const { launchEnv, waitFor, rewriteLaunch } =
-          await import("./_launch-fixture.ts");
-        const f = fixture();
-        commitToBase(f, { "edition.txt": "old base" });
-        fakeGh(f, ISSUE_REPLY);
-        fakeRounds(f, { verify: [{ exit: 1 }], implement: [{ exit: 1 }] });
-        assert.notEqual(startIssue(f).status, 0);
+        const f = beforeLateCompletion();
         const previousCalls = (role: string) =>
           roundCalls(f).filter((call) => call.role === role).length;
         const lateIndex = previousCalls(late);
@@ -893,17 +846,14 @@ for (const late of ["implement", "verify"]) {
           compare: [assessment("one"), assessment("two")],
           reread: [work("new-work")],
         });
-        observe(
-          f,
-          `
+        roundWorker(f, {
+          beforeReply: `
 if (role === "${late}" && index === ${lateIndex}) {
   fs.writeFileSync(logs + "/hold", role);
-  const end = Date.now() + 150000;
-  while (!fs.existsSync(logs + "/release") && Date.now() < end) Bun.sleepSync(40);
+  waitForValue(() => fs.existsSync(logs + "/release"), 150000, 40);
 }
 `,
-        );
-        const { spawn } = await import("node:child_process");
+        });
         const rounds = new URL("../scripts/rounds.ts", import.meta.url)
           .pathname;
         const command = `import { runRounds } from ${JSON.stringify(rounds)}; await runRounds({worktree: process.argv[1]});`;
@@ -944,7 +894,7 @@ if (role === "${late}" && index === ${lateIndex}) {
           if (drift === "agreement") {
             fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " changed" });
             const changed = run(f, ["resume", root]);
-            assert.notEqual(changed.status, 0);
+            assertStopped(changed, "requirements-changed", "verify");
             assert.match(changed.stdout, /requirements-changed/);
             fakeGh(f, ISSUE_REPLY);
           } else {
@@ -1006,7 +956,9 @@ if (role === "${late}" && index === ${lateIndex}) {
           } else {
             priorTree = (old.implement as { tree: string }).tree;
             assert.ok(priorTree);
-            assert.ok(JSON.stringify(approved).includes(priorTree));
+            assert.partialDeepStrictEqual(approved.invalidated_work, [
+              { implement: { tree: priorTree } },
+            ]);
           }
         } finally {
           writeFileSync(release, "finish");
@@ -1020,6 +972,7 @@ if (role === "${late}" && index === ${lateIndex}) {
           "verification",
           "reviews",
           "invalidated_verification_dirs",
+          "invalidated_work",
         ]) {
           assert.deepEqual(after[field], approved[field], field);
         }
@@ -1055,7 +1008,6 @@ if (role === "${late}" && index === ${lateIndex}) {
           );
         }
         if (priorTree) {
-          assert.ok(JSON.stringify(after).includes(priorTree));
           assert.equal(
             git(root, "show", priorTree + ":answer.txt"),
             "old-work",
@@ -1144,33 +1096,30 @@ for (const waiting of ["implement", "verify"]) {
     "joined measurement survives interruption with delayed " + waiting,
     () => {
       const { start, root, roles, f } = launch(handoff([disposition]));
-      blockWorker(f, waiting);
-      const path = join(f.bin, "claude");
-      const script = readFileSync(path, "utf8");
+      const hooks = blocking(waiting);
+      roundWorker(f, hooks);
       const supply = (mode: string) =>
-        writeFileSync(
-          path,
-          script.replace(
-            "JSON.stringify({targets, reductionReviews",
-            () =>
-              "JSON.stringify({probes:data.checks.map(({ticket})=>({ticket:" +
-              (mode === "stale" ? '"old"' : "ticket") +
-              ",source:" +
-              JSON.stringify(
-                mode === "empty"
-                  ? sampleTest("no assertions")
-                  : 'import {test,expect} from "bun:test"; import {existsSync} from "node:fs"; test' +
-                      (mode === "skip" ? ".skip" : "") +
-                      '("measurement",()=>expect(existsSync("CHANGE.md") && existsSync("verification.test.ts")).toBe(true));',
-              ) +
-              "})),targets, reductionReviews",
-          ),
-        );
-      assert.notEqual(start().status, 0);
+        roundWorker(f, {
+          ...hooks,
+          probe: {
+            stale: mode === "stale",
+            source:
+              mode === "empty"
+                ? sampleTest("no assertions")
+                : 'import {test,expect} from "bun:test"; import {existsSync} from "node:fs"; test' +
+                  (mode === "skip" ? ".skip" : "") +
+                  '("measurement",()=>expect(existsSync("CHANGE.md") && existsSync("verification.test.ts")).toBe(true));',
+          },
+        });
+      assertStopped(start(), "verification-technical", "resume");
       assert.ok(existsSync(join(f.logs, "mapping-input")));
       for (const mode of ["stale", "skip", "empty"]) {
         supply(mode);
-        assert.notEqual(run(f, ["resume", root]).status, 0);
+        assertStopped(
+          run(f, ["resume", root]),
+          "verification-technical",
+          "resume",
+        );
         assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
       }
       supply("pass");
@@ -1182,10 +1131,9 @@ for (const waiting of ["implement", "verify"]) {
         "self",
         "verify",
       ]);
-      assert.match(
-        JSON.stringify(launchRecord(root).integration),
-        /detect dropped reason/,
-      );
+      assert.partialDeepStrictEqual(launchRecord(root).integration, {
+        checks: [{ observation: "detect dropped reason" }],
+      });
     },
   );
 }
@@ -1194,7 +1142,7 @@ test("mixed measurement and missing reason require only the designated addition"
   const { start, root, roles, f } = launch(
     handoff([{ ...disposition, resolution: undefined, findings: [0] }], true),
   );
-  assert.notEqual(start().status, 0);
+  assertStopped(start(), "verification-technical", "resume");
   assert.match(readLog(f, "mapping-input"), /detect dropped reason/);
   assert.deepEqual(roles().sort(), [
     "compare",
@@ -1203,10 +1151,9 @@ test("mixed measurement and missing reason require only the designated addition"
     "verify",
     "verify",
   ]);
-  assert.match(
-    JSON.stringify(launchRecord(root).verification),
-    /"phase":"rechecked"/,
-  );
+  assert.partialDeepStrictEqual(launchRecord(root).verification, {
+    history: { phase: "rechecked" },
+  });
 });
 
 test("a joined check cannot substitute for an omitted correction", () => {
@@ -1216,10 +1163,13 @@ test("a joined check cannot substitute for an omitted correction", () => {
   );
   script.verify![1] = { reply: accepted("v2") };
   const { start, roles, root } = launch(script);
-  assert.notEqual(start().status, 0);
+  assertStopped(start(), "verification-failed", "ask");
+  const { history } = launchRecord(root).verification as {
+    history: { failure: { detail: string } };
+  };
   assert.match(
-    JSON.stringify(launchRecord(root).verification),
-    /No new independent case: verification-parallel.test.ts/,
+    history.failure.detail,
+    /No new independent case: verification-parallel\.test\.ts/,
   );
   assert.deepEqual(roles().sort(), [
     "compare",
@@ -1230,14 +1180,9 @@ test("a joined check cannot substitute for an omitted correction", () => {
 });
 
 function supplyMeasurement(f: ReturnType<typeof fixture>, source: string) {
-  const path = join(f.bin, "claude");
-  const script = readFileSync(path, "utf8");
-  writeFileSync(
-    path,
-    script
-      .replace(
-        'fs.writeFileSync(logs+"/mapping-input"',
-        () => `
+  roundWorker(f, {
+    probe: { source },
+    mapping: `
   if (data.failure) {
     fs.appendFileSync(logs+"/judgments",JSON.stringify(data.failure)+"\\n");
     if (!fs.existsSync(logs+"/judgment")) process.exit(1);
@@ -1247,16 +1192,8 @@ function supplyMeasurement(f: ReturnType<typeof fixture>, source: string) {
   }
   if(data.omittedInput) Object.assign(data,JSON.parse(fs.readFileSync(data.omittedInput,"utf8")));
   fs.appendFileSync(logs+"/tickets",data.checks[0].ticket+"\\n");
-  fs.writeFileSync(logs+"/mapping-input"`,
-      )
-      .replace(
-        "JSON.stringify({targets, reductionReviews",
-        () =>
-          "JSON.stringify({probes:data.checks.map(({ticket})=>({ticket,source:" +
-          JSON.stringify(source) +
-          "})),targets, reductionReviews",
-      ),
-  );
+`,
+  });
 }
 
 for (const routes of [
@@ -1277,10 +1214,11 @@ for (const routes of [
       assert.match(String(stop.detail), /Account for every concern/);
       assert.equal(existsSync(join(f.logs, "mapping-input")), false);
       assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
-      assert.match(
-        JSON.stringify(launchRecord(root).verification),
-        /late completion hides reason/,
-      );
+      assert.partialDeepStrictEqual(launchRecord(root).verification, {
+        history: {
+          original: { findings: [{ example: "late completion hides reason" }] },
+        },
+      });
     },
   );
 }
@@ -1728,10 +1666,13 @@ for (const mode of [
       const result = start();
       if (mode === "resolved") assertSucceeded(result);
       else {
-        assert.notEqual(result.status, 0);
-        assert.ok(
-          !roles().includes("self") && !roles().includes("independent"),
+        assertStopped(
+          result,
+          mode === "unmapped" || mode === "remaining"
+            ? "verification-technical"
+            : "verification-failed",
         );
+        assertNoReview(roles());
         const stored = launchRecord(root).verification as {
           history: { phase: string };
         };
@@ -1794,11 +1735,14 @@ for (const mode of ["omitted", "explicit", "unmapped", "partial", "resolved"]) {
       const result = start();
       if (mode === "resolved") assertSucceeded(result);
       else {
-        assert.notEqual(result.status, 0);
-        assert.match(String(result.stdout), /Account for every concern/);
-        assert.ok(
-          !roles().includes("self") && !roles().includes("independent"),
+        assertStopped(
+          result,
+          mode === "unmapped"
+            ? "verification-technical"
+            : "verification-failed",
         );
+        assert.match(String(result.stdout), /Account for every concern/);
+        assertNoReview(roles());
       }
       assert.deepEqual(
         JSON.parse(readLog(f, "compare-1-stdin").trim().split("\n").at(-1)!)

@@ -1,5 +1,9 @@
 import test from "node:test";
-import { rechecked } from "./_verification-replies.ts";
+import {
+  rechecked,
+  draft,
+  comparisonWithReason,
+} from "./_verification-replies.ts";
 import {
   fixture,
   fakeGh,
@@ -15,16 +19,6 @@ useLaunchFixture();
 test("a doubt raised by the comparator can be resolved with an additional independent test", () => {
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
-  const draft = (id: string) => ({
-    session_id: id,
-    result: JSON.stringify({ expected: "known and resolved", findings: [] }),
-  });
-  const compare = (id: string, findings: unknown[]) => ({
-    reply: {
-      session_id: id,
-      result: JSON.stringify({ reason: "checked the agreement", findings }),
-    },
-  });
   const question = {
     kind: "question",
     clause: "V1",
@@ -41,17 +35,20 @@ test("a doubt raised by the comparator can be resolved with an additional indepe
           "known.test.ts":
             'import test from "node:test"; test("known",()=>{});',
         },
-        reply: draft("v"),
+        reply: draft("v", "known and resolved"),
       },
       {
         files: {
           "resolved.test.ts":
             'import test from "node:test"; test("resolved",()=>{});',
         },
-        reply: draft("v2"),
+        reply: draft("v2", "known and resolved"),
       },
     ],
-    compare: [compare("c", [question]), rechecked("c2")],
+    compare: [
+      comparisonWithReason("c", "checked the agreement", [question]),
+      rechecked("c2"),
+    ],
   });
   assertSucceeded(startIssue(f));
 });

@@ -1,27 +1,33 @@
 /// <reference types="node" />
+import { realGit } from "../../_lib/tests/_real-git.ts";
 import type {
   LaunchStep,
   PrepareOptions,
   WorktreeStep,
 } from "./_launch-step.ts";
+import { snapshotFixture } from "../../_lib/tests/_snapshot-fixture.ts";
 import { reportSchema } from "../scripts/prompts.ts";
 import { panelContext, sealPanel } from "../scripts/decisions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type SpawnSyncReturns, spawn, spawnSync } from "node:child_process";
+import {
+  type SpawnSyncReturns,
+  execFileSync,
+  spawn,
+  spawnSync,
+} from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   statSync,
+  symlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -56,10 +62,6 @@ export const REPO_REPLY = {
   viewerPermission: "WRITE",
   defaultBranchRef: { name: "main" },
 };
-
-const REAL_GIT = spawnSync("/bin/sh", ["-c", "command -v git"], {
-  encoding: "utf8",
-}).stdout.trim();
 
 export const remotesOf = (
   name: string,
@@ -137,15 +139,20 @@ export interface Fixture {
   repo: string;
   bin: string;
   logs: string;
+  builtBodies?: ReadonlyMap<string, string>;
 }
 
 const createdRoots: string[] = [];
 
 const templates = new Map<string, () => Fixture>();
 export interface PlannedFixture extends Fixture {
-  plan: Record<string, unknown>;
+  plan: Record<string, unknown> & { next: { args: string[] } };
 }
-const planned = new Map<string, () => PlannedFixture>();
+type Snapshot<T extends Fixture> = {
+  fixture: T;
+  restore: ReturnType<typeof snapshotFixture>;
+};
+const activeSnapshots = new Set<Map<string, Snapshot<Fixture>>>();
 
 export function useLaunchFixture(): void {
   setDefaultTimeout(300_000);
@@ -153,7 +160,8 @@ export function useLaunchFixture(): void {
     for (const root of createdRoots.splice(0))
       rmSync(root, { recursive: true, force: true });
     templates.clear();
-    planned.clear();
+    for (const snapshots of activeSnapshots) snapshots.clear();
+    activeSnapshots.clear();
   });
 }
 
@@ -171,59 +179,54 @@ const layoutOf = (root: string): Fixture => ({
   logs: join(root, "logs"),
 });
 
-export function replayFixture<T extends Fixture>(build: () => T): () => T {
-  let saved: { fixture: T; backup: string } | undefined;
-  return () => {
-    if (!saved) {
-      const fixture = build();
-      const backup = newRoot();
-      cpSync(fixture.root, backup, { recursive: true, verbatimSymlinks: true });
-      saved = { fixture, backup };
+export function replayFixture<
+  A extends (string | boolean | Record<string, string> | undefined)[],
+  T extends Fixture,
+>(build: (...args: A) => T) {
+  const snapshots = new Map<string, Snapshot<T>>();
+  return (...args: A): T => {
+    const key = JSON.stringify([tmpdir(), ...args]);
+    let saved = snapshots.get(key);
+    if (saved) {
+      const { root } = saved.fixture;
+      rmSync(root, { recursive: true, force: true });
+      mkdirSync(root, { mode: 0o700 });
+      saved.restore(root);
     } else {
-      rmSync(saved.fixture.root, { recursive: true, force: true });
-      cpSync(saved.backup, saved.fixture.root, {
-        recursive: true,
-        verbatimSymlinks: true,
-      });
+      const fixture = build(...args);
+      saved = { fixture, restore: snapshotFixture(fixture.root) };
+      snapshots.set(key, saved);
+      activeSnapshots.add(snapshots);
     }
-    return { ...saved.fixture };
+    const copy = { ...saved.fixture };
+    if ("plan" in copy) copy.plan = structuredClone(copy.plan);
+    return copy;
   };
 }
 
+export function assertPlan(result: SpawnSyncReturns<string>) {
+  const plan = assertSucceeded(result) as PlannedFixture["plan"];
+  assert.ok(
+    Array.isArray(plan.next?.args) &&
+      plan.next.args.length > 0 &&
+      plan.next.args.every((arg) => typeof arg === "string"),
+    result.stdout,
+  );
+  return plan;
+}
+
 export function plannedFixture(f: Fixture): PlannedFixture {
-  const plan = assertSucceeded(
+  const plan = assertPlan(
     run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
   );
   return { ...f, plan };
 }
 
 export function planFor(f: Fixture) {
-  return (plannedFixture(f).plan.next as { args: string[] }).args;
+  return plannedFixture(f).plan.next.args;
 }
 
 export const startIssue = (f: Fixture) => run(f, planFor(f));
-
-export function replayStart(
-  inputs: unknown[],
-  build: () => Fixture,
-  arrange = plannedFixture,
-): PlannedFixture {
-  const key = JSON.stringify([tmpdir(), ...inputs]);
-  const restore = planned.getOrInsertComputed(key, () =>
-    replayFixture(() => arrange(build())),
-  );
-  const f = restore();
-  f.plan = structuredClone(f.plan);
-  return f;
-}
-
-export function replayVerification(inputs: unknown[], build: () => Fixture) {
-  return replayStart(
-    ["verification-ready", ...inputs],
-    build,
-    prepareVerification,
-  );
-}
 
 export function prepareVerification(fixture: Fixture) {
   const started = plannedFixture(fixture);
@@ -243,41 +246,14 @@ export function prepareVerification(fixture: Fixture) {
 }
 
 function copierOf(template: Fixture): () => Fixture {
-  const from = Buffer.from(template.root);
-  const files = new Map<string, Buffer>();
-  for (const entry of readdirSync(template.root, {
-    recursive: true,
-    withFileTypes: true,
-  })) {
-    const path = join(entry.parentPath, entry.name);
-    if (entry.isSymbolicLink() && readlinkSync(path).includes(template.root))
-      throw new Error(`symlink into template: ${path}`);
-    if (!entry.isFile()) continue;
-    const bytes = readFileSync(path);
-    if (bytes.includes(from) || path.endsWith("/agent-gate/launch.json"))
-      files.set(path.slice(template.root.length), bytes);
-  }
+  const launches: string[] = [];
+  const restore = snapshotFixture(template.root, (suffix) => {
+    if (suffix.endsWith("/agent-gate/launch.json")) launches.push(suffix);
+  });
   return () => {
     const copy = layoutOf(newRoot());
-    const to = Buffer.from(copy.root);
-    if (from.length !== to.length)
-      throw new Error("fixture root byte length changed");
-    cpSync(template.root, copy.root, {
-      recursive: true,
-      verbatimSymlinks: true,
-    });
-    for (const [suffix, bytes] of files) {
-      const result = Buffer.from(bytes);
-      for (
-        let i = bytes.indexOf(from);
-        i >= 0;
-        i = bytes.indexOf(from, i + from.length)
-      )
-        to.copy(result, i);
-      writeFileSync(copy.root + suffix, result);
-    }
-    for (const suffix of files.keys()) {
-      if (!suffix.endsWith("/agent-gate/launch.json")) continue;
+    restore(copy.root);
+    for (const suffix of launches) {
       const path = copy.root + suffix;
       const stored = JSON.parse(readFileSync(path, "utf8"));
       for (const review of stored.reviews ?? []) {
@@ -290,9 +266,7 @@ function copierOf(template: Fixture): () => Fixture {
       if (stored.reviews?.some((r: Stored) => r.panel_seal || r.empty_seal))
         writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
     }
-    const bodies = builtBodies.get(template);
-    if (bodies) builtBodies.set(copy, new Map(bodies));
-    return copy;
+    return { ...copy, builtBodies: template.builtBodies };
   };
 }
 
@@ -422,11 +396,12 @@ export function interceptGit(f: Fixture, before: string, name = "git"): void {
   executable(
     f,
     name,
-    `#!/bin/sh\n${before}\n${onAdjacent("remote", "-v", answer)}exec '${REAL_GIT}' "$@"\n`,
+    `#!/bin/sh\n${before}\n${onAdjacent("remote", "-v", answer)}exec '${realGit}' "$@"\n`,
   );
 }
 
-function executable(f: Fixture, name: string, source: string): void {
+export function executable(f: Fixture, name: string, source: string): void {
+  rmSync(join(f.bin, "commands", name), { force: true });
   writeFileSync(join(f.bin, name), source, { mode: 0o755 });
 }
 
@@ -464,9 +439,10 @@ export const launchEnv = (
   remote = true,
 ): NodeJS.ProcessEnv =>
   isolatedEnv({
-    PATH: `${f.bin}:${remote ? f.bin + "/remote:" : ""}${process.env.PATH}`,
+    PATH: `${f.bin}/commands:${f.bin}:${remote ? f.bin + "/remote:" : ""}${process.env.PATH}`,
     LOGS: f.logs,
     NODE: process.execPath,
+    BUN_JSC_useJIT: process.env.BUN_JSC_useJIT ?? "false",
     LAUNCH_CAPTURE_ADAPTER: join(f.bin, FAKE_ADAPTER),
     ...extra,
   });
@@ -474,8 +450,7 @@ export const launchEnv = (
 type Options = Omit<WorktreeStep, "action" | "worktree">;
 
 export const stepArgs = (args: LaunchStep) => [
-  "-e",
-  `import { exercise } from ${JSON.stringify(join(HERE, "_launch-step.ts"))}; process.exitCode = await exercise(JSON.parse(process.argv[1]));`,
+  join(HERE, "_launch-step.ts"),
   JSON.stringify(args),
 ];
 
@@ -486,6 +461,10 @@ export function run(
 ): SpawnSyncReturns<string> {
   const options = { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 } as const;
   const custom = existsSync(join(f.bin, "git"));
+  const cli = Array.isArray(args);
+  if (cli && (custom || !["start", "resume"].includes(args[0])))
+    return spawnSync(SCRIPT, args, { ...options, env: launchEnv(f, env) });
+
   const preloads = ["--preload", join(HERE, "_remote-preload.ts")];
   if (
     !custom &&
@@ -493,33 +472,26 @@ export function run(
     !existsSync(join(f.logs, "publish-gh-plan.json"))
   )
     preloads.push("--preload", join(HERE, "_tree-preload.ts"));
-  if (!Array.isArray(args)) {
-    const remote =
-      "repo" in args ||
-      ["body", "publish", "publishable", "published", "ready"].includes(
-        args.action,
-      );
-    return spawnSync(process.execPath, [...preloads, ...stepArgs(args)], {
-      ...options,
-      env: launchEnv(
-        f,
-        {
-          ...env,
-          LAUNCH_TEST_REMOTE_GIT:
-            remote && !custom ? join(f.bin, "remote", "git") : "",
-        },
-        false,
-      ),
-    });
-  }
-  if ((args[0] === "start" || args[0] === "resume") && !custom) {
-    const remote = join(f.bin, "remote", "git");
-    return spawnSync("bun", [...preloads, SCRIPT, ...args], {
-      ...options,
-      env: launchEnv(f, { ...env, LAUNCH_TEST_REMOTE_GIT: remote }, false),
-    });
-  }
-  return spawnSync(SCRIPT, args, { ...options, env: launchEnv(f, env) });
+
+  const remote =
+    cli ||
+    "repo" in args ||
+    ["body", "publish", "publishable", "published", "ready"].includes(
+      args.action,
+    );
+  const command = cli ? [SCRIPT, ...args] : stepArgs(args);
+  return spawnSync(cli ? "bun" : process.execPath, [...preloads, ...command], {
+    ...options,
+    env: launchEnv(
+      f,
+      {
+        ...env,
+        LAUNCH_TEST_REMOTE_GIT:
+          remote && !custom ? join(f.bin, "remote", "git") : "",
+      },
+      false,
+    ),
+  });
 }
 
 export function replaceAfterPreparation(
@@ -751,9 +723,20 @@ const logs = process.env.LOGS;
 const args = process.argv.slice(2);
 ${script}`,
   );
+  const dir = join(f.bin, "commands");
+  mkdirSync(dir, { recursive: true });
+  symlinkSync(join(HERE, "_launch-command.sh"), join(dir, name));
 }
 
-const assessmentScript = (prompt: string, provider: string) => `
+const providerPrelude = (prompt: string, provider: string) => `
+function waitForValue(read, limitMs, intervalMs = 20) {
+  const until = Date.now() + limitMs;
+  for (;;) {
+    const value = read();
+    if (value || Date.now() >= until) return value;
+    Bun.sleepSync(intervalMs);
+  }
+}
 if (["evaluation", "evaluation-retry"].includes(process.env.TACK_LAUNCH_ROLE)) {
   const { readEvaluation } = require(${JSON.stringify(join(HERE, "_evaluation.ts"))});
   const descriptor = JSON.parse(${prompt}.split("EVALUATION_INPUT\\n").at(-1).split("\\n")[0]);
@@ -772,11 +755,7 @@ if (["evaluation", "evaluation-retry"].includes(process.env.TACK_LAUNCH_ROLE)) {
   if (fs.existsSync(answers)) {
     if (input.phase === "initial" && side === "self" && fs.existsSync(logs + "/independent-first")) {
       const usage = fs.readFileSync(logs + "/independent-first", "utf8");
-      const until = Date.now() + 10000;
-      while (!fs.readFileSync(usage, "utf8").includes('"session_id":"assessment"')) {
-        if (Date.now() > until) process.exit(9);
-        Bun.sleepSync(10);
-      }
+      if (!waitForValue(() => fs.readFileSync(usage, "utf8").includes('"session_id":"assessment"'), 10000, 10)) process.exit(9);
     }
     if (fs.existsSync(logs + "/check-private")) {
       const checkpoint = fs.readFileSync(logs + "/check-private", "utf8");
@@ -823,7 +802,7 @@ const scriptedClaude = (f: Fixture, script: string) =>
   process.stdout.write(JSON.stringify({ type: "result", session_id: "publication", structured_output }));
   process.exit(0);
 }
-${assessmentScript("stdin", "claude")}${script}`,
+${providerPrelude("stdin", "claude")}${script}`,
   );
 
 export function fakeReviewer(f: Fixture, plan: Record<string, Step>): void {
@@ -838,11 +817,7 @@ fs.writeFileSync(logs + "/" + name + ".json", JSON.stringify({ cwd: process.cwd(
 if (name === "self" || name === "independent") {
   fs.writeFileSync(logs + "/started-" + name, "");
   const other = logs + "/started-" + (name === "self" ? "independent" : "self");
-  const until = Date.now() + 10000;
-  while (!fs.existsSync(other)) {
-    if (Date.now() > until) process.exit(9);
-    Bun.sleepSync(20);
-  }
+  if (!waitForValue(() => fs.existsSync(other), 10000)) process.exit(9);
 }
 const step = JSON.parse(fs.readFileSync(logs + "/plan.json", "utf8"))[name] || {};
 if (step.edit) fs.writeFileSync(step.edit, "changed by the reviewer\\n");
@@ -859,7 +834,7 @@ export const implemented = reused(
   (beforeCheck: string = "", config?: Record<string, unknown>): Fixture => {
     const f = config ? prepared(config) : prepared();
     fakeClaude(f, beforeCheck + SESSION_CHANGE + SESSION_REPLY);
-    assert.equal(implementAt(f).status, 0);
+    assertSucceeded(implementAt(f));
     return f;
   },
 );
@@ -880,13 +855,12 @@ export const proofImplemented = reused("proofImplemented", (): Fixture => {
     "calc.test.ts": CALC_TEST,
     "a.ts": "console.log(1);\n",
   });
-  assert.equal(prepare(f).status, 0);
+  assertSucceeded(prepare(f));
   fakeClaude(
     f,
     `printf '%s\\n' '${CHANGED_CALC}' > calc.ts\nprintf 'console.log(2);\\n' > b.ts\n${SESSION_REPLY}`,
   );
-  const result = implementAt(f);
-  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assertSucceeded(implementAt(f));
   return f;
 });
 
@@ -985,9 +959,7 @@ export const EDIT_FILE = "echo fixed >> README.md\n";
 export const rejected = reused("rejected", (): Fixture => {
   const f = implemented();
   fakeReviewer(f, REJECTED);
-  const result = review(f);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(outputOf(result).verdict, "rejected");
+  assert.equal(reviewOut(f).verdict, "rejected");
   return f;
 });
 
@@ -1072,9 +1044,8 @@ type ReviewOut = {
   reviews: Record<string, { verdict: string; previous: unknown[] }>;
 };
 
-export const reviewOut = (f: Fixture): ReviewOut => {
-  return assertSucceeded(review(f)) as unknown as ReviewOut;
-};
+export const reviewOut = (f: Fixture): ReviewOut =>
+  assertSucceeded(review(f)) as ReviewOut;
 
 interface ReviewRecord extends Record<string, unknown> {
   required: Record<string, unknown>[];
@@ -1156,11 +1127,8 @@ export interface RunOut extends StepOutput {
 export const runOut = (result: SpawnSyncReturns<string>): RunOut =>
   outputOf(result) as RunOut;
 
-export const ranOk = (f: Fixture): RunOut => {
-  const result = runLaunch(f);
-  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  return runOut(result);
-};
+export const ranOk = (f: Fixture): RunOut =>
+  assertSucceeded(runLaunch(f)) as RunOut;
 
 export const actionsOf = (out: RunOut): unknown[] =>
   out.steps.map((step) => step.action);
@@ -1168,47 +1136,74 @@ export const actionsOf = (out: RunOut): unknown[] =>
 export const sampleTest = (name: string) =>
   `import test from "node:test"; test("${name}", () => {});\n`;
 
+function scriptedTurn(name: "run" | "agy" | "codex") {
+  const file = name === "run" ? "script.json" : `${name}-plan.json`;
+  return `
+const log = logs + "/${name}-calls";
+const prefix = role + " ";
+const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : [];
+const index = calls.filter(line => line.startsWith(prefix)).length;
+const readTurn = () => JSON.parse(fs.readFileSync(logs + "/${file}", "utf8"))[role]?.[index] || {};
+const recordCall = data => fs.appendFileSync(log, prefix + JSON.stringify(data) + "\\n");
+`;
+}
+
 export function fakeRounds(f: Fixture, script: Script): void {
-  writeFileSync(
-    join(f.logs, "script.json"),
-    JSON.stringify({
-      verify: [
-        {
-          files: { "result.test.ts": sampleTest("verify 0") },
-          reply: {
-            session_id: "verifier",
-            result: JSON.stringify({
-              expected: "observable outcome",
-              findings: [],
-            }),
-          },
+  const plan = {
+    verify: [
+      {
+        files: { "result.test.ts": sampleTest("verify 0") },
+        reply: {
+          session_id: "verifier",
+          result: JSON.stringify({
+            expected: "observable outcome",
+            findings: [],
+          }),
         },
-      ],
-      compare: [
-        {
-          reply: {
-            session_id: "comparison",
-            result: JSON.stringify({
-              reason: "Assertion covers the agreed outcome",
-              findings: [],
-            }),
-          },
+      },
+    ],
+    compare: [
+      {
+        reply: {
+          session_id: "comparison",
+          result: JSON.stringify({
+            reason: "Assertion covers the agreed outcome",
+            findings: [],
+          }),
         },
-      ],
-      ...script,
-    }),
-  );
+      },
+    ],
+    ...script,
+  };
+  writeFileSync(join(f.logs, "script.json"), JSON.stringify(plan));
+  roundWorker(f, {});
+}
+
+export function roundWorker(
+  f: Fixture,
+  hooks: {
+    beforeTurn?: string;
+    beforeChange?: string;
+    beforeReply?: string;
+    afterReply?: string;
+    mapping?: string;
+    probe?: { source: string; stale?: boolean };
+  },
+) {
   scriptedClaude(
     f,
     `
 if (process.env.TACK_LAUNCH_ROLE === "mapping") {
   const data = JSON.parse(stdin.split("\\n").at(-1));
+  ${hooks.mapping ?? ""}
   fs.writeFileSync(logs+"/mapping-input",JSON.stringify(data));
   while (fs.existsSync(logs+"/pause-mapping")) Bun.sleepSync(20);
   if (fs.existsSync(logs+"/interrupt-mapping") && fs.existsSync(logs+"/"+fs.readFileSync(logs+"/interrupt-mapping","utf8")+"-0-stdin") && !fs.existsSync(logs+"/interrupted-once")) {
     fs.writeFileSync(logs+"/interrupted-once","yes");
     process.exit(1);
   }
+  const probe = ${JSON.stringify(hooks.probe)};
+  const probes = probe && data.checks.map(({ticket}) => ({ticket: probe.stale ? "old" : ticket, source: probe.source}));
   const effective = !data.implementation.includes("export const check = () => {};");
   const targets = data.required.flatMap(path => {
     const source = fs.readFileSync(path, "utf8");
@@ -1220,7 +1215,7 @@ if (process.env.TACK_LAUNCH_ROLE === "mapping") {
     id, verdict: verdict === "missing evidence" ? "preserved" : verdict, beforeInput:"[1,2,2]", afterInput:"[1,2]",
     evidence: verdict === "missing evidence" ? "" : "Each element remains checked and length is still asserted"
   }));
-  process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({targets, reductionReviews, effective, evidence:"fixture", findings:[]})}));
+  process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({probes, targets, reductionReviews, effective, evidence:"fixture", findings:[]})}));
   process.exit(0);
 }
 if (process.env.TACK_LAUNCH_ROLE === "resolve") {
@@ -1235,20 +1230,30 @@ function roleOf() {
   return { draft: "verify", correction: "verify", comparison: "compare", recheck: "compare" }[phase] ?? phase;
 }
 const role = roleOf();
-const log = logs + "/run-calls";
-const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : []).filter((line) => line.startsWith(role + " ")).length;
-fs.appendFileSync(log, role + " " + JSON.stringify(args) + "\\n");
+${hooks.beforeTurn ?? ""}
+${scriptedTurn("run")}
+recordCall(args);
 fs.writeFileSync(logs + "/" + role + "-" + index + "-stdin", stdin);
-const turn = (JSON.parse(fs.readFileSync(logs + "/script.json", "utf8"))[role] || [])[index] || {};
+const turn = readTurn();
 for (const [name, content] of Object.entries(turn.files || {})) fs.writeFileSync(name, content);
 if (turn.acceptance) fs.writeFileSync("acceptance.test.ts", 'import {test,expect} from "bun:test"; import {allowed} from "./value"; test("boundary",()=>expect(allowed(10)).toBe(true));');
 if (turn.edit) fs.appendFileSync("README.md", role + " " + index + "\\n");
 if (turn.screen) fs.appendFileSync("app.tsx", role + " " + index + "\\n");
+${hooks.beforeChange ?? ""}
 if (turn.change) fs.appendFileSync("CHANGE.md", role + " " + index + "\\n");
 if (turn.issue) fs.writeFileSync(logs + "/gh-reply.json", JSON.stringify(turn.issue));
+${hooks.beforeReply ?? ""}
 if (turn.reply !== undefined) process.stdout.write(typeof turn.reply === "string" ? turn.reply : JSON.stringify({ type: "result", ...turn.reply }));
+${hooks.afterReply ?? ""}
 process.exit(turn.exit || 0);
 `,
+  );
+}
+
+export function assertNoReview(roles: string[]) {
+  assert.deepEqual(
+    roles.filter((role) => role === "self" || role === "independent"),
+    [],
   );
 }
 
@@ -1268,6 +1273,8 @@ export const IMPLEMENTED: Turn = {
   },
 };
 
+export const CLEAN_RUN = { implement: [IMPLEMENTED], ...CLEAN_REVIEWS };
+
 export const REPAIRED: Turn = {
   edit: true,
   change: true,
@@ -1283,7 +1290,7 @@ export const prepared = reused(
   "prepared",
   (config?: Record<string, unknown>): Fixture => {
     const f = config ? fixture(config) : fixture();
-    assert.equal(prepare(f).status, 0);
+    assertSucceeded(prepare(f));
     return f;
   },
 );
@@ -1335,20 +1342,37 @@ export async function assertChildEnded(f: Fixture) {
   const children = pidsIn(f, "background");
   try {
     assert.equal(children.length, 1);
-    assert.ok(await allEnded(children));
+    await assertAllEnded(() => children);
   } finally {
     killPids(children.filter(isRunning));
   }
 }
 
-export const isRunning = (pid: number): boolean => {
+function signalPid(pid: number, signal: 0 | "SIGKILL"): boolean {
   try {
-    process.kill(pid, 0);
+    process.kill(pid, signal);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error)) throw error;
+    if (error.code === "ESRCH") return false;
+    if (error.code === "EPERM" && pid < -1) {
+      const groups = execFileSync("/bin/ps", ["-A", "-o", "pgid=,stat="], {
+        encoding: "utf8",
+      });
+      const live = groups
+        .trim()
+        .split("\n")
+        .some((line) => {
+          const [group, state] = line.trim().split(/\s+/);
+          return Number(group) === -pid && !state.startsWith("Z");
+        });
+      if (!live || signal === 0) return live;
+    }
+    throw error;
   }
-};
+}
+
+export const isRunning = (pid: number) => signalPid(pid, 0);
 
 export async function waitFor(
   condition: () => boolean,
@@ -1364,13 +1388,21 @@ export async function waitFor(
 
 export function spawnLaunch(
   f: Fixture,
-  args: WorktreeStep,
-  env: Record<string, string> = {},
+  args: WorktreeStep | string[],
+  {
+    env = {},
+    cleanup,
+  }: { env?: Record<string, string>; cleanup?: () => void } = {},
 ) {
-  const child = spawn(process.execPath, stepArgs(args), {
-    stdio: ["ignore", "pipe", "pipe"],
-    env: launchEnv(f, env),
-  });
+  const cli = Array.isArray(args);
+  const child = spawn(
+    cli ? SCRIPT : process.execPath,
+    cli ? args : stepArgs(args),
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: launchEnv(f, env),
+    },
+  );
   const output = { stdout: "", stderr: "" };
   for (const stream of ["stdout", "stderr"] as const) {
     child[stream].setEncoding("utf8").on("data", (chunk: string) => {
@@ -1381,54 +1413,65 @@ export function spawnLaunch(
     code: number | null;
     signal: NodeJS.Signals | null;
   }> = once(child, "close").then(([code, signal]) => ({ code, signal }));
-  return { pid: child.pid as number, child, closed, output };
+  const stop = (signal: NodeJS.Signals) => {
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill(signal);
+    return closed;
+  };
+  return {
+    pid: child.pid!,
+    closed,
+    output,
+    stop,
+    async [Symbol.asyncDispose]() {
+      const done = stop("SIGKILL");
+      try {
+        cleanup?.();
+      } finally {
+        await done;
+      }
+    },
+  };
 }
 
 type Waiting = ReturnType<typeof spawnLaunch>;
 
-function terminate({ child }: Waiting, pids: number[]): void {
-  if (child.exitCode === null && child.signalCode === null)
-    child.kill("SIGKILL");
-  killPids(pids);
-}
-
 export function killPids(pids: number[]): void {
-  for (const pid of pids) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {}
-  }
+  for (const pid of pids) signalPid(pid, "SIGKILL");
 }
 
 async function signalWhileWaiting(
-  waiting: Waiting,
-  signal: NodeJS.Signals,
   f: Fixture,
+  args: WorktreeStep,
+  signal: NodeJS.Signals,
   pidFile: string,
   count: number,
+  env: Record<string, string>,
   parentFile?: string,
 ) {
   const children = () => pidsIn(f, pidFile);
   const pids = () =>
     parentFile ? [...pidsIn(f, parentFile), ...children()] : children();
-  try {
-    const started = await waitFor(() => children().length >= count, 20_000);
-    assert.ok(
-      started,
-      `Timed out waiting for ${count} pids in ${pidFile}: ${waiting.output.stderr}`,
-    );
-    waiting.child.kill(signal);
-    const ended = await waiting.closed;
-    await waitFor(() => pids().every((pid) => !isRunning(pid)), 5_000);
-    return {
-      ...ended,
-      ...waiting.output,
-      pids: pids(),
-      survivors: pids().filter(isRunning),
-    };
-  } finally {
-    terminate(waiting, pids());
-  }
+  await using waiting = spawnLaunch(f, args, {
+    env,
+    cleanup: () => killPids(pids()),
+  });
+  const started = await waitFor(() => children().length >= count, 20_000);
+  assert.ok(
+    started,
+    `Timed out waiting for ${count} pids in ${pidFile}: ${waiting.output.stderr}`,
+  );
+  const recorded = new Set(pids());
+  const ended = await waiting.stop(signal);
+  await assertAllEnded(() => {
+    for (const pid of pids()) recorded.add(pid);
+    return [...recorded];
+  });
+  return {
+    ...ended,
+    ...waiting.output,
+    pids: [...recorded],
+  };
 }
 
 export function signalWhileClaudeWaits(
@@ -1439,11 +1482,12 @@ export function signalWhileClaudeWaits(
 ) {
   fakeHangingClaude(f);
   return signalWhileWaiting(
-    spawnLaunch(f, args),
-    signal,
     f,
+    args,
+    signal,
     "hanging-sleep-pids",
     claudes,
+    {},
     "hanging-claude-pids",
   );
 }
@@ -1455,13 +1499,7 @@ export function signalWhileCommandWaits(
   count: number,
   env: Record<string, string> = {},
 ) {
-  return signalWhileWaiting(
-    spawnLaunch(f, args, env),
-    "SIGTERM",
-    f,
-    pidFile,
-    count,
-  );
+  return signalWhileWaiting(f, args, "SIGTERM", pidFile, count, env);
 }
 
 export function assertEndedBySignal(
@@ -1475,11 +1513,12 @@ export function assertEndedBySignal(
   );
   assert.equal(result.stdout, "");
   assert.equal(result.pids.length, claudes * 2);
-  assert.deepEqual(result.survivors, []);
 }
 
 export const launchFile = (f: Fixture): string =>
   readFileSync(launchPathOf(f), "utf8");
+
+export const storedLaunch = (f: Fixture) => JSON.parse(launchFile(f));
 
 export const AGREED_DIGEST = digestOf(CHANGED_BODY);
 
@@ -1492,15 +1531,14 @@ export function agreedAfterChange(
   const last = publicationsOf(f)?.at(-1);
   const pulls = last ? [pullWithHead(f, String(last.commit))] : [];
   fakeGh(f, CHANGED_BODY, REPO_REPLY, { pulls: JSON.stringify(pulls) });
-  const result = agree(f);
-  assert.equal(result.status, 0, result.stderr);
+  assertSucceeded(agree(f));
   return f;
 }
 
 export const accepted = reused("accepted", (): Fixture => {
   const f = implemented();
   fakeReviewer(f, CLEAN);
-  assert.equal(review(f).status, 0);
+  assertSucceeded(review(f));
   return f;
 });
 
@@ -1622,32 +1660,32 @@ export async function startWaiting(
   args: WorktreeStep,
   claudes = 1,
 ): Promise<Waiting> {
-  const waiting = spawnLaunch(f, args);
-  const recorded = (): boolean => {
-    try {
+  const waiting = spawnLaunch(f, args, {
+    cleanup() {
+      const groups = pidsIn(f, "hanging-claude-pids").map((pid) => -pid);
+      killPids([...groups, ...pidsIn(f, "hanging-sleep-pids")]);
+    },
+  });
+  try {
+    const started = await waitFor(() => {
+      if (pidsIn(f, "hanging-sleep-pids").length < claudes) return false;
       const children = readHolder(f, waiting.pid, ".children");
+      const agents = pidsIn(f, "hanging-claude-pids");
       return (
         Array.isArray(children) &&
-        pidsIn(f, "hanging-claude-pids").every((pid) => children.includes(pid))
+        agents.length >= claudes &&
+        agents.every((pid) => children.includes(pid))
       );
-    } catch {
-      return false;
-    }
-  };
-  const started = await waitFor(
-    () => pidsIn(f, "hanging-sleep-pids").length >= claudes && recorded(),
-    20_000,
-  );
-  assert.ok(
-    started,
-    `${claudes} claude started and recorded: ${waiting.output.stderr}`,
-  );
-  return waiting;
-}
-
-export function endWaiting(f: Fixture, waiting: Waiting): void {
-  const groups = pidsIn(f, "hanging-claude-pids").map((pid) => -pid);
-  terminate(waiting, [...groups, ...pidsIn(f, "hanging-sleep-pids")]);
+    }, 20_000);
+    assert.ok(
+      started,
+      `${claudes} claude started and recorded: ${waiting.output.stderr}`,
+    );
+    return waiting;
+  } catch (error) {
+    await waiting[Symbol.asyncDispose]();
+    throw error;
+  }
 }
 
 export async function implementWaiting(f: Fixture): Promise<Waiting> {
@@ -1670,13 +1708,6 @@ export const HELD_CALLS = [
   "capture",
 ] as const;
 
-export async function killedLaunch(f: Fixture): Promise<Waiting> {
-  const waiting = await implementWaiting(f);
-  waiting.child.kill("SIGKILL");
-  await waiting.closed;
-  return waiting;
-}
-
 export const BRANCH = `feat/${ISSUE}-publish-gate-ts`;
 
 export const publishable = (f: Fixture, env: Record<string, string> = {}) =>
@@ -1691,7 +1722,7 @@ export const acceptedWithChanges = reused(
     const edit = "echo changed >> README.md\necho new > NEW.md\n";
     const f = config === null ? implemented(edit) : implemented(edit, config);
     fakeReviewer(f, plan);
-    assert.equal(review(f).status, 0);
+    assertSucceeded(review(f));
     assert.equal(lastReview(f).verdict, "accepted");
     return f;
   },
@@ -1758,16 +1789,14 @@ export function assertPublication(
   assert.deepEqual(Object.entries(out), Object.entries(expected));
 }
 
-const builtBodies = new WeakMap<Fixture, Map<string, string>>();
-
 function builtBody(f: Fixture): string {
   const text = bodyText(f);
-  builtBodies.getOrInsertComputed(f, () => new Map()).set(headOf(f), text);
+  f.builtBodies = new Map(f.builtBodies).set(headOf(f), text);
   return text;
 }
 
 export const builtBodyAt = (f: Fixture, sha: string): string | undefined =>
-  builtBodies.get(f)?.get(sha);
+  f.builtBodies?.get(sha);
 
 export const matchingPull = (
   f: Fixture,
@@ -1808,8 +1837,7 @@ export const PULL_UNREADABLE_DETAIL = `gh listed an open pull request for the br
 
 export const publishedOnce = reused("publishedOnce", (): Fixture => {
   const f = publishedReady();
-  const result = published(f);
-  assert.equal(result.status, 0, result.stdout);
+  assertSucceeded(published(f));
   return f;
 });
 
@@ -1820,8 +1848,7 @@ export function reviewedEdit(f: Fixture, text: string): void {
   writeFileSync(join(worktreeOf(f), "README.md"), text);
   commitChange(f);
   fakeReviewer(f, CLEAN);
-  const result = review(f);
-  assert.equal(result.status, 0, result.stdout);
+  assertSucceeded(review(f));
   assert.equal(lastReview(f).verdict, "accepted");
 }
 
@@ -1939,9 +1966,9 @@ export const headOf = (f: Fixture, rev = "HEAD"): string =>
   git(worktreeOf(f), "rev-parse", rev);
 
 export function bodyText(f: Fixture, env: Record<string, string> = {}): string {
-  const result = writeBody(f, worktreeOf(f), env);
-  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  const { commit, body, body_digest } = outputOf(result);
+  const { commit, body, body_digest } = assertSucceeded(
+    writeBody(f, worktreeOf(f), env),
+  );
   assert.equal(commit, headOf(f));
   assert.ok(typeof body === "string");
   assert.equal(body_digest, sha256(body));
@@ -2037,7 +2064,7 @@ const captureReady = reused("captureReady", (session: string): Fixture => {
   writeFileSync(join(f.logs, "shot.png"), PNG);
   planCapture(f);
   fakeClaude(f, session + SESSION_CHANGE + SESSION_REPLY);
-  assert.equal(implementAt(f).status, 0);
+  assertSucceeded(implementAt(f));
   return f;
 });
 
@@ -2065,8 +2092,16 @@ export function commitChange(f: Fixture): void {
   git(worktree, "commit", "-q", "--allow-empty", ...shape);
 }
 
-export const allEnded = (pids: number[]) =>
-  waitFor(() => pids.every((pid) => !isRunning(pid)), 5_000);
+export async function assertAllEnded(readPids: () => number[]) {
+  let alive: number[] = [];
+  const ended = await waitFor(() => {
+    const pids = readPids();
+    assert.ok(pids.length > 0, "expected at least one recorded PID");
+    alive = pids.filter(isRunning);
+    return alive.length === 0;
+  }, 5_000);
+  assert.ok(ended, `still running after 5 seconds: ${alive.join(" ")}`);
+}
 
 export const recordedBase = (f: Fixture): string =>
   String(launchRecord(worktreeOf(f)).base);
@@ -2099,19 +2134,9 @@ export const videoAttached = (
 ): string => text.replaceAll(`![${path}](${path})`, asset);
 
 export function capturedAndReviewed(f: Fixture): void {
-  const captured = captureAt(f);
-  assert.equal(
-    outputOf(captured).ok,
-    true,
-    `${captured.stdout}${captured.stderr}`,
-  );
+  assert.equal(assertSucceeded(captureAt(f)).ok, true);
   fakeReviewer(f, CLEAN);
-  const reviewed = review(f);
-  assert.equal(
-    outputOf(reviewed).verdict,
-    "accepted",
-    `${reviewed.stdout}${reviewed.stderr}`,
-  );
+  assert.equal(reviewOut(f).verdict, "accepted");
 }
 
 export function commitAll(f: Fixture, message: string): void {
@@ -2221,10 +2246,9 @@ export function fakeProvider(
     f,
     provider,
     `${identify}
-${assessmentScript(provider === "agy" ? "prompt" : "stdin", provider)}
-const log = logs + "/${provider}-calls";
-const index = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n") : []).filter((line) => line.startsWith(role + " ")).length;
-const turn = (JSON.parse(fs.readFileSync(logs + "/${provider}-plan.json", "utf8"))[role] || [])[index] || {};
+${providerPrelude(provider === "agy" ? "prompt" : "stdin", provider)}
+${scriptedTurn(provider)}
+const turn = readTurn();
 let n = 1;
 for (;;) {
   try {
@@ -2344,7 +2368,7 @@ export function failedLockCheck(change = "") {
     "package.json": JSON.stringify({ scripts: { "check:feedback": "exit 3" } }),
   });
   writeFileSync(join(f.bin, "npm"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
-  assert.equal(prepare(f).status, 0);
+  assertSucceeded(prepare(f));
   fakeClaude(f, "echo '{}' > package-lock.json\n" + change + SESSION_REPLY);
   return { f, failure: assertStopped(implementAt(f), "check-failed") };
 }

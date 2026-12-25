@@ -4,6 +4,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fakePublishGh, ghCallsOf } from "./_publish-fixture.ts";
 import {
+  assertPlan,
+  CLEAN_RUN,
   assertStopped,
   assertSucceeded,
   checkedPackage,
@@ -12,7 +14,6 @@ import {
   fakeClaude,
   fakeRounds,
   fixture,
-  IMPLEMENTED,
   git,
   implementAt,
   launchRecord,
@@ -78,12 +79,10 @@ test("legacy accepted and published checks are replaced on the same tree without
     ...checkedPackage("echo passed"),
     ".gitignore": "node_modules\n",
   });
-  fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
+  fakeRounds(f, CLEAN_RUN);
   const worktree = worktreeOf(f);
-  const plan = assertSucceeded(run(f, ["start", "42", "--repo", f.repo]));
-  const first = assertSucceeded(
-    run(f, [...(plan.next as { args: string[] }).args, "--require-check"]),
-  );
+  const plan = assertPlan(run(f, ["start", "42", "--repo", f.repo]));
+  const first = assertSucceeded(run(f, [...plan.next.args, "--require-check"]));
   const resume = () => run(f, ["resume", worktree]);
   assert.ok(first.body_digest);
   const saved = launchRecord(worktree);

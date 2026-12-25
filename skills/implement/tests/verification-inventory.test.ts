@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   editId,
   useLaunchFixture,
+  assertNoReview,
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
@@ -68,7 +69,7 @@ describe("new API", () => {
           ? /Missing, duplicate or unexecuted original cases/
           : /Unhandled error outside a testcase in limit.test.ts/,
       );
-      assert.ok(!roles().includes("self"));
+      assertNoReview(roles());
       return;
     }
     assertSucceeded(result);
@@ -136,7 +137,7 @@ test("joined execution preserves original cases when a new import blocked the en
     String(problem.detail),
     /Missing, duplicate or unexecuted original cases/,
   );
-  assert.ok(!roles().includes("self"));
+  assertNoReview(roles());
 });
 
 for (const mode of [
@@ -280,7 +281,7 @@ for (const mode of [
         String(stop.detail),
         suite ? /other.*unsupported/s : /limit/,
       );
-      assert.ok(!roles().includes("self"));
+      assertNoReview(roles());
     }
   });
 }

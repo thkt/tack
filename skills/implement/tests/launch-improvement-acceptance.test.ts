@@ -4,6 +4,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  baseOf,
+  launchFile,
+  review,
   checkedPackage,
   commitToBase,
   assertStopped,
@@ -37,12 +40,11 @@ import {
   reused,
   roundCalls,
   signalWhileCommandWaits,
-  launchFile,
-  outputOf,
   shaped,
   testProof,
   useLaunchFixture,
   worktreeOf,
+  storedLaunch,
 } from "./_launch-fixture.ts";
 
 useLaunchFixture();
@@ -300,7 +302,7 @@ function dispatch(
     fakeRepairer(f, edit(source) + REPAIR_REPLY);
   else trialAgent(f, source, self, independent, during);
   assertSucceeded(repair(f));
-  const trial = JSON.parse(launchFile(f)).repairs.at(-1).trial;
+  const trial = storedLaunch(f).repairs.at(-1).trial;
   if (trial)
     assert.equal(
       readFileSync(join(trial.dir, "calc.ts"), "utf8"),
@@ -595,8 +597,7 @@ test("interrupted improvement with an overlapping peer edit stops without overwr
 for (const mixed of [false, true]) {
   test(
     "run completes improvement through ordinary repair, mandatory = " + mixed,
-    async () => {
-      const { fakeRounds, roundCalls } = await import("./_launch-fixture.ts");
+    () => {
       const f = mixed ? reviewedRegression() : reviewedImprovement();
       const turn = (source: string) => ({
         files: { "calc.ts": source + "\n" },
@@ -708,8 +709,7 @@ test("rejection preserves a separate edit made after the improvement started", (
   );
 });
 
-test("failed independent review blocks publication until both reviews succeed", async () => {
-  const { review } = await import("./_launch-fixture.ts");
+test("failed independent review blocks publication until both reviews succeed", () => {
   const f = reviewedImprovement();
   dispatch(f, simpler);
   fakeReviewer(f, {
@@ -923,7 +923,7 @@ ${original}`,
   );
   assertStopped(repair(f), "check-failed");
   assert.ok(logLines(f, "restored").length > 0);
-  assert.notEqual(publishable(f).status, 0);
+  assertStopped(publishable(f), "not-accepted");
   writeFileSync(file, original);
   fakeRounds(f, {
     continue: [{ reply: { session_id: "s-1", result: "checked" } }],
@@ -1079,7 +1079,7 @@ for (const comparable of [true, false]) {
         git(worktreeOf(f), "show", "HEAD:calc.ts"),
         comparable ? fast : slow,
       );
-      assert.notEqual(publishable(f).status, 0);
+      assertStopped(publishable(f), "not-accepted");
       fakeReviewer(f, CLEAN);
       reviewOut(f);
       settled(f);
@@ -1097,8 +1097,7 @@ for (const comparable of [true, false]) {
   );
 }
 
-test("both reviewers receive the functional base and the post-repair comparison", async () => {
-  const { baseOf } = await import("./_launch-fixture.ts");
+test("both reviewers receive the functional base and the post-repair comparison", () => {
   const f = reviewedAfterRepair();
   const baseline = [
     headOf(f),
@@ -1111,7 +1110,7 @@ test("both reviewers receive the functional base and the post-repair comparison"
   compare(f, confirmed, confirmed);
   for (const side of ["self", "independent"]) {
     const stdin = readFileSync(join(f.logs, "trial-" + side), "utf8");
-    const cwd = JSON.parse(launchFile(f)).repairs.at(-1).trial.dir;
+    const cwd = storedLaunch(f).repairs.at(-1).trial.dir;
     assert.ok(stdin.includes(quote));
     assert.ok(stdin.includes(baseOf(f)));
     assert.ok(
@@ -1139,11 +1138,10 @@ async function interruptReview(f: Fixture, source: string) {
     2,
   );
   assert.equal(ended.code, 143);
-  assert.deepEqual(ended.survivors, []);
-  const trial = JSON.parse(launchFile(f)).trial;
+  const trial = storedLaunch(f).trial;
   assert.equal(readFileSync(join(trial.dir, "calc.ts"), "utf8"), source + "\n");
   assert.equal(trial.before, headOf(f, "HEAD^{tree}"));
-  assert.notEqual(publishable(f).status, 0);
+  assertStopped(publishable(f), "not-accepted");
   return trial;
 }
 
@@ -1151,8 +1149,6 @@ for (const conflict of [false, true]) {
   test(
     "resume an interrupted edit through run, overlapping change = " + conflict,
     async () => {
-      const { fakeRounds, roundCalls, launchFile } =
-        await import("./_launch-fixture.ts");
       const f = reviewedImprovement();
       const file = join(worktreeOf(f), "calc.ts");
       const baseline = headOf(f, "HEAD^{tree}");
@@ -1179,9 +1175,7 @@ for (const conflict of [false, true]) {
       });
       const resumed = runLaunch(f);
       if (conflict) {
-        assert.notEqual(resumed.status, 0);
-        const stop = outputOf(resumed);
-        assert.equal(stop.ok, false);
+        const stop = assertStopped(resumed, "review-stale", "verify");
         const explanation = stop.reason + " " + stop.detail;
         assert.match(
           explanation,
@@ -1189,8 +1183,8 @@ for (const conflict of [false, true]) {
         );
         assert.match(explanation, /calc\.ts|improvement|optional edit|改善/i);
         assert.equal(readFileSync(file, "utf8"), peer);
-        assert.ok(JSON.parse(launchFile(f)).trial);
-        assert.notEqual(publishable(f).status, 0);
+        assert.ok(storedLaunch(f).trial);
+        assertStopped(publishable(f), "not-accepted");
       } else {
         assertSucceeded(resumed);
         assert.equal(headOf(f, "HEAD^{tree}"), baseline);
@@ -1206,7 +1200,7 @@ for (const conflict of [false, true]) {
 }
 
 function trace(f: Fixture, condition: string, baseline: string) {
-  const trials = JSON.parse(launchFile(f)).repairs.map(
+  const trials = storedLaunch(f).repairs.map(
     (entry: { trial?: unknown }) => entry.trial,
   );
   const trial = trials.findLast(
@@ -1291,8 +1285,6 @@ for (const interrupted of [false, true]) {
     "post-mandatory comparison survives amend and restart, interrupted = " +
       interrupted,
     async () => {
-      const { fakeRounds, roundCalls, baseOf } =
-        await import("./_launch-fixture.ts");
       const f = reviewedAfterRepair();
       const baseline = headOf(f, "HEAD^{tree}");
       assert.equal(lastReview(f).tree, baseline);
@@ -1400,7 +1392,7 @@ for (const includeProposal of [false, true]) {
       const f = reviewedImprovement();
       const baseline = headOf(f, "HEAD^{tree}");
       dispatch(f, simpler, vote(), vote("Negative path unverified", false));
-      const previous = JSON.parse(launchFile(f)).repairs.at(-1).trial;
+      const previous = storedLaunch(f).repairs.at(-1).trial;
       const proposal = previous.after;
       assert.equal(headOf(f, "HEAD^{tree}"), baseline);
       assert.equal(git(worktreeOf(f), "show", "HEAD:calc.ts"), fixed);
@@ -1430,8 +1422,6 @@ for (const includeProposal of [false, true]) {
         assert.match(decision.missing.join(" "), /negative/i);
         return;
       }
-      const { fakeRounds, roundCalls } =
-        require("./_launch-fixture.ts") as typeof import("./_launch-fixture.ts");
       const reviewed = (session: string) => ({
         reply: {
           ...shaped(session),
@@ -1531,7 +1521,7 @@ test("pending dependency blocks one mandatory repair alongside a separate fix an
   reviewOut(f);
   assert.notEqual(lastReview(f).verdict, "accepted");
   assertStopped(runLaunch(f), "review-pending");
-  assert.notEqual(publishable(f).status, 0);
+  assertStopped(publishable(f), "review-pending");
   assert.equal(callCount(f, "repair"), 1);
   assertSucceeded(
     decideFinding(f, "2-self-2", "waive", "only finite integers are covered"),
@@ -1561,7 +1551,7 @@ for (const split of [false, true]) {
     "opposed compatibility judgments on guard removal remain split = " + split,
     () => {
       const { f, baseline } = reconsiderGuardRemoval(split);
-      assert.notEqual(publishable(f).status, 0);
+      assertStopped(publishable(f), split ? "review-pending" : "not-accepted");
       if (split) assertStopped(runLaunch(f), "review-pending");
       else {
         assert.equal(headOf(f, "HEAD^{tree}"), baseline);
@@ -1594,12 +1584,12 @@ ${original}`,
     vote("Reduction checked, behavior unverified", false),
     peerAmend(f),
   );
-  assert.notEqual(publishable(f).status, 0);
+  assertStopped(publishable(f), "not-accepted");
 
   assert.equal(git(dir, "show", "HEAD:calc.ts"), fixed);
   assert.equal(git(dir, "show", "HEAD:peer.txt"), "later edit");
   const final = headOf(f, "HEAD^{tree}");
-  assert.notEqual(publishable(f).status, 0);
+  assertStopped(publishable(f), "not-accepted");
   const counts = ["self", "independent"].map(
     (role) => logLines(f, "calls").filter((line) => line === role).length,
   );
@@ -1663,14 +1653,14 @@ function reconsiderGuardRemoval(split: boolean, withProof = false) {
     roundCalls(f).filter((call) => call.role === "repair").length,
     1,
   );
-  assert.notEqual(publishable(f).status, 0);
+  assertStopped(publishable(f), split ? "review-pending" : "not-accepted");
   return { f, baseline, objection };
 }
 
 test("resolved incompatibility permits publication after rollback checks and both reviews without a human answer", () => {
   const { f, baseline } = reconsiderGuardRemoval(false);
   assert.equal(headOf(f, "HEAD^{tree}"), baseline);
-  assert.notEqual(publishable(f).status, 0);
+  assertStopped(publishable(f), "not-accepted");
   writeFileSync(join(f.logs, "assessment.json"), "{}");
   fakeReviewer(f, CLEAN);
   reviewOut(f);

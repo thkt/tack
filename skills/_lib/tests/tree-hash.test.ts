@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { realGit } from "./_real-git.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
@@ -68,6 +69,41 @@ test("tree paths match recursive Git inventory including ignored tracked and unt
     assert.deepEqual(paths, listed.split("\0").filter(Boolean));
     assert.ok(paths.includes("tracked.test.ts"));
     assert.ok(!paths.includes("ignored.test.ts"));
+
+    const alternate = join(root, ".git", "alternate-index");
+    const env = { ...GIT_ENV, GIT_INDEX_FILE: alternate };
+    assert.equal(git(["add", "-f", "ignored.test.ts"], root, env), "");
+    checkedGit(root, "rm", "--cached", "tracked.test.ts");
+    const script = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))};
+      const paths = []; const tree = treeHash(process.argv[1], paths);
+      console.log(JSON.stringify({tree, paths}));`;
+    const result = spawnSync(process.execPath, ["-e", script, root], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const inventory = JSON.parse(result.stdout);
+    assert.ok(inventory.tree);
+    assert.ok(inventory.paths.includes("ignored.test.ts"));
+    assert.ok(!inventory.paths.includes("tracked.test.ts"));
+  });
+});
+
+test("treeHash uses the linked worktree index for ignored paths", () => {
+  withTempRepo((root) => {
+    writeFileSync(join(root, ".gitignore"), "ignored\n");
+    checkedGit(root, "add", ".gitignore");
+    checkedGit(root, "commit", "-qm", "base");
+    const linked = join(root, "linked copy");
+    checkedGit(root, "worktree", "add", "--detach", "-q", linked);
+    writeFileSync(join(linked, "ignored"), "local");
+    const clean = referenceTree(linked);
+    assert.equal(treeHash(linked), clean);
+    checkedGit(linked, "add", "-f", "ignored");
+    const tracked = referenceTree(linked);
+    assert.notEqual(tracked, clean);
+    assert.equal(treeHash(linked), tracked);
+    assert.equal(checkedGit(root, "ls-files"), ".gitignore");
   });
 });
 
@@ -253,9 +289,6 @@ test(
       const index = userIndex(root);
       const bin = join(root, ".git", "shim");
       mkdirSync(bin);
-      const realGit = spawnSync("/bin/sh", ["-c", "command -v git"], {
-        encoding: "utf8",
-      }).stdout.trim();
       const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
       const shim = join(bin, "git");
       writeFileSync(

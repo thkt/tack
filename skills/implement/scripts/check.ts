@@ -73,6 +73,7 @@ export const legacyPass = (stored: Record<string, unknown>) => {
 };
 
 function repairEvidence(integration: Record<string, unknown>) {
+  if (nonEmpty(integration.staticFailure)) return integration.staticFailure;
   const { measurements, dir } = integration;
   const archive = join(String(dir), ".git");
   const failed = listOf(integration, "files").filter(

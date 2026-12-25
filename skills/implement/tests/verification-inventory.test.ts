@@ -5,15 +5,18 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   editId,
+  replayFixture,
+  fakeRounds,
+  CLEAN_REVIEWS,
+  type Script,
   useLaunchFixture,
-  assertNoReview,
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
   launchRecord,
+  assertNoReview,
 } from "./_launch-fixture.ts";
 import {
-  assessments,
   verified,
   finding,
   draft,
@@ -22,7 +25,7 @@ import {
   fixedTwo,
 } from "./_verification-replies.ts";
 import {
-  limitEvidence,
+  limitRecheck,
   setup,
   boundary,
   limitSource,
@@ -31,14 +34,29 @@ import {
 
 useLaunchFixture();
 
-for (const mode of ["ordinary", "alone", "lost", "unhandled"]) {
-  test("independent baseline calls the new API in describe: " + mode, () => {
+const ordinary = 'test("ordinary", () => expect(value.allowed(9)).toBe(true));';
+const limit = "export const limit = () => 10;";
+for (const [name, original, api, expected] of [
+  ["ordinary", ordinary, limit, ["limit", "ordinary"]],
+  ["alone", "", limit, ["limit"]],
+  [
+    "lost",
+    "if (!value.limit) " + ordinary,
+    limit,
+    /Missing, duplicate or unexecuted original cases/,
+  ],
+  [
+    "unhandled",
+    ordinary,
+    "",
+    /Unhandled error outside a testcase in limit\.test\.ts/,
+  ],
+] as const) {
+  test("independent baseline calls the new API in describe: " + name, () => {
     const path = "limit.test.ts";
-    const ordinary =
-      'test("ordinary", () => expect(value.allowed(9)).toBe(true));';
     const source = `import {describe, test, expect} from "bun:test";
 import * as value from "./value";
-${mode === "alone" ? "" : mode === "lost" ? "if (!value.limit) " + ordinary : ordinary}
+${original}
 describe("new API", () => {
   const limit = value.limit();
   test("limit", () => expect(limit).toBe(10));
@@ -50,9 +68,7 @@ describe("new API", () => {
           {
             ...IMPLEMENTED,
             files: {
-              "value.ts":
-                "export const allowed = (n:number) => n <= 10;" +
-                (mode === "unhandled" ? "" : "export const limit = () => 10;"),
+              "value.ts": "export const allowed = (n:number) => n <= 10;" + api,
             },
           },
         ],
@@ -61,14 +77,9 @@ describe("new API", () => {
       "Add a limit function returning 10 to value.ts.",
     );
     const result = start();
-    if (mode === "lost" || mode === "unhandled") {
+    if (expected instanceof RegExp) {
       const stopped = assertStopped(result, "verification-technical");
-      assert.match(
-        String(stopped.detail),
-        mode === "lost"
-          ? /Missing, duplicate or unexecuted original cases/
-          : /Unhandled error outside a testcase in limit.test.ts/,
-      );
+      assert.match(String(stopped.detail), expected);
       assertNoReview(roles());
       return;
     }
@@ -79,10 +90,7 @@ describe("new API", () => {
     const names = integration.files
       .find((file) => file.path === path)
       ?.cases.map((item) => item.name);
-    assert.deepEqual(
-      names?.sort(),
-      mode === "alone" ? ["limit"] : ["limit", "ordinary"],
-    );
+    assert.deepEqual(names?.sort(), expected);
     assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
   });
 }
@@ -106,20 +114,7 @@ test("joined execution preserves original cases when a new import blocked the en
       ],
       compare: [
         comparison("c", finding("coverage", "limit", [path])),
-        {
-          reply: {
-            session_id: "c2",
-            result: JSON.stringify({
-              reason: "new API",
-              outsideEvidence: limitEvidence(path),
-              assessments: assessments(),
-              expectedFailures: {
-                [path]: "value.ts lacks the agreed limit export",
-              },
-              findings: [],
-            }),
-          },
-        },
+        limitRecheck(path, "new API", "value.ts lacks the agreed limit export"),
       ],
       implement: [
         {
@@ -140,149 +135,136 @@ test("joined execution preserves original cases when a new import blocked the en
   assertNoReview(roles());
 });
 
-for (const mode of [
-  "delete",
-  "rename",
-  "skip",
-  "drop",
-  "swap",
-  "noop",
-  "failing noop",
-  "merge",
-  "alias",
-  "lost suite",
-  "keep",
-]) {
-  test("deferred correction inventory " + mode, () => {
-    const path = "combined.test.ts";
-    const keep =
-      'import {test,describe,expect} from "bun:test"; test("keep",()=>expect(1).toBe(1));\n';
-    const old = 'test("unsupported",()=>expect(0).toBe(0));';
-    const extra =
-      'import {limit} from "./value"; test("limit",()=>expect(limit).toBe(10));';
-    const remove = ["delete", "rename", "alias", "lost suite"].includes(mode);
-    const suite =
-      mode === "lost suite"
-        ? 'import {existsSync} from "node:fs"; describe("other",()=>{if(!existsSync(".git/implementation.patch")) test("unsupported",()=>expect(2).toBe(2));});\n'
-        : "";
-    const before = keep + suite + (remove ? old : "");
-    const rename =
-      mode === "rename"
-        ? old.replace("unsupported", "supported")
-        : mode === "alias"
-          ? old.replace("unsupported", "keep")
-          : "";
-    const after =
-      keep +
-      suite +
-      rename +
-      "\n" +
-      (mode === "skip"
-        ? extra.replace('test("limit"', 'test.skip("limit"')
-        : extra);
-    const target = {
-      path,
-      name: "unsupported",
-      suite: "",
-      id: remove
-        ? editId(path, before, rename ? '"unsupported"' : old)
-        : undefined,
-      replacement:
-        mode === "alias"
-          ? { name: "keep", suite: "" }
-          : rename
-            ? { name: "supported", suite: "" }
-            : null,
-    };
-    const noop = mode === "noop" || mode === "failing noop";
-    const conflict = noop || ["drop", "swap", "merge"].includes(mode);
-    const branch = 'test("branch",()=>expect(3).toBe(3));';
-    const { start, resume, roles } = setup(
+const path = "combined.test.ts";
+const keep =
+  'import {test,describe,expect} from "bun:test"; test("keep",()=>expect(1).toBe(1));\n';
+const extra =
+  'import {limit} from "./value"; test("limit",()=>expect(limit).toBe(10));';
+const branch = 'test("branch",()=>expect(3).toBe(3));';
+const otherSuite =
+  'import {existsSync} from "node:fs"; describe("other",()=>{if(!existsSync(".git/implementation.patch")) test("unsupported",()=>expect(2).toBe(2));});\n';
+function interruptedInventory({
+  conflict = false,
+  source = limitSource,
+  rename,
+  suite = "",
+  addition = extra,
+}: {
+  conflict?: boolean;
+  source?: string;
+  rename?: string | null;
+  suite?: string;
+  addition?: string;
+}) {
+  const old = 'test("unsupported",()=>expect(0).toBe(0));';
+  const remove = rename !== undefined;
+  const before = keep + suite + (remove ? old : "");
+  const replacement = rename ? old.replace("unsupported", rename) : "";
+  const after = keep + suite + replacement + "\n" + addition;
+  const findings: unknown[] = [finding("coverage", "limit", [path])];
+  if (remove) {
+    const correction = finding("test", "unsupported", [path]);
+    findings.push({
+      ...correction,
+      targets: [
+        {
+          path,
+          name: "unsupported",
+          id: editId(path, before, rename ? '"unsupported"' : old),
+          suite: "",
+          replacement: rename ? { name: rename, suite: "" } : null,
+        },
+      ],
+    });
+  }
+  const script: Script = {
+    verify: [
+      { files: { [path]: before }, reply: verified },
+      { files: { [path]: after }, reply: draft("v2", "limit") },
+    ],
+    compare: [
+      comparison("c", ...findings),
+      limitRecheck(path, "new API", "limit missing", findings.length),
+    ],
+    implement: [
       {
-        verify: [
-          { files: { [path]: before }, reply: verified },
-          { files: { [path]: after }, reply: draft("v2", "limit") },
-        ],
-        compare: [
-          comparison(
-            "c",
-            finding("coverage", "limit", [path]),
-            ...(remove
-              ? [
-                  {
-                    ...finding("test", "unsupported", [path]),
-                    targets: [target],
-                  },
-                ]
-              : []),
-          ),
-          {
-            reply: {
-              session_id: "c2",
-              result: JSON.stringify({
-                reason: "new API",
-                outsideEvidence: limitEvidence(path),
-                assessments: assessments(remove ? 2 : 1),
-                expectedFailures: { [path]: "limit missing" },
-                findings: [],
-              }),
-            },
-          },
-        ],
-        implement: [
-          {
-            ...IMPLEMENTED,
-            files: {
-              "value.ts":
-                mode === "failing noop"
-                  ? limitSource.replace("10", "9")
-                  : limitSource,
-              ...(conflict ? { [path]: keep + branch } : {}),
-            },
-          },
-        ],
-        resolve: [
-          {
-            files: {
-              [path]:
-                keep +
-                branch +
-                (mode === "merge"
-                  ? extra
-                  : mode === "swap"
-                    ? 'test("unrelated",()=>{});'
-                    : noop
-                      ? 'test("limit",()=>{});'
-                      : ""),
-            },
-          },
-        ],
+        ...IMPLEMENTED,
+        files: {
+          "value.ts": source,
+          ...(conflict ? { [path]: keep + branch } : {}),
+        },
       },
-      true,
-      "Add a named export limit to value.ts with numeric value 10.",
-    );
-    assertStopped(start(), "verification-technical");
+    ],
+  };
+  const { f, start, resume, roles } = setup(
+    script,
+    true,
+    "Add a named export limit to value.ts with numeric value 10.",
+  );
+  assertStopped(start(), "verification-technical");
+  return { ...f, script, resume, roles };
+}
+const beforeResolution = replayFixture(() =>
+  interruptedInventory({ conflict: true }),
+);
+const noop = 'test("limit",()=>{});';
+for (const [label, resolution, prepare, accepted] of [
+  ["drop", "", beforeResolution],
+  ["swap", 'test("unrelated",()=>{});', beforeResolution],
+  ["noop", noop, beforeResolution],
+  [
+    "failing noop",
+    noop,
+    () =>
+      interruptedInventory({
+        conflict: true,
+        source: limitSource.replace("10", "9"),
+      }),
+  ],
+  ["merge", extra, beforeResolution, true],
+] as const) {
+  test("deferred correction inventory " + label, () => {
+    const f = prepare();
+    fakeRounds(f, {
+      ...CLEAN_REVIEWS,
+      ...f.script,
+      resolve: [{ files: { [path]: keep + branch + resolution } }],
+    });
+    const result = f.resume();
+    if (accepted) return void assertSucceeded(result);
+    const stop = assertStopped(result, "verification-technical");
+    assert.match(String(stop.detail), /limit/);
+    assertNoReview(f.roles());
+  });
+}
+
+for (const [label, input, error, reason = "verification-technical"] of [
+  ["delete", { rename: null }],
+  ["rename", { rename: "supported" }],
+  ["keep", {}],
+  [
+    "alias",
+    { rename: "keep" },
+    /Duplicate correction destination.*keep/s,
+    "verification-failed",
+  ],
+  [
+    "skip",
+    { addition: extra.replace('test("limit"', 'test.skip("limit"') },
+    /limit/,
+  ],
+  ["lost suite", { rename: null, suite: otherSuite }, /other.*unsupported/s],
+] as const) {
+  test("deferred correction inventory " + label, () => {
+    const { resume, roles } = interruptedInventory(input);
     const result = resume();
-    if (mode === "alias") {
-      assert.match(
-        String(assertStopped(result, "verification-failed").detail),
-        /Duplicate correction destination.*keep/s,
-      );
-      assert.ok(
-        !roles().some((role) =>
-          ["self", "independent", "continue"].includes(role),
-        ),
-      );
-    } else if (["delete", "rename", "keep", "merge"].includes(mode))
-      assertSucceeded(result);
-    else {
-      const stop = assertStopped(result, "verification-technical");
-      assert.match(
-        String(stop.detail),
-        suite ? /other.*unsupported/s : /limit/,
-      );
-      assertNoReview(roles());
-    }
+    if (!error) return void assertSucceeded(result);
+    assert.match(String(assertStopped(result, reason).detail), error);
+    assert.ok(
+      !roles().some((role) =>
+        ["self", "independent", "continue"].includes(role),
+      ),
+    );
   });
 }
 

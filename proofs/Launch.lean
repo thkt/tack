@@ -653,17 +653,17 @@ theorem bounded (d o t : Bool) : resolve d o true t ≠ "reconsider" := by
   cases d <;> cases o <;> cases t <;> decide
 
 def joinTests (current testsOnly present applicable : Bool) : String :=
-  if !current then "stale" else if !testsOnly then "reject" else if present then "joined" else if applicable then "apply" else "conflict"
+  if !testsOnly then "reject" else if !current then "stale" else if present then "joined" else if applicable then "apply" else "conflict"
 
 theorem apply_iff (current testsOnly present applicable : Bool) :
     joinTests current testsOnly present applicable = "apply" ↔ current ∧ testsOnly ∧ ¬present ∧ applicable := by
   cases current <;> cases testsOnly <;> cases present <;> cases applicable <;> decide
 
-theorem reject_mixed (present applicable : Bool) :
-    joinTests true false present applicable = "reject" := rfl
+theorem reject_mixed (current present applicable : Bool) :
+    joinTests current false present applicable = "reject" := rfl
 
-theorem stale (testsOnly present applicable : Bool) :
-    joinTests false testsOnly present applicable = "stale" := rfl
+theorem stale (present applicable : Bool) :
+    joinTests false true present applicable = "stale" := rfl
 
 def matchingWork (base agreement generation verification : Bool) : Bool :=
   base && agreement && generation && verification

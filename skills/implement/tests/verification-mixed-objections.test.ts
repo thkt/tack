@@ -1,48 +1,81 @@
+import { draft, comparisonWithReason } from "./_verification-replies.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fixture,
-  worktreeOf,
-  launchRecord,
   fakeRounds,
-  IMPLEMENTED,
-  CLEAN_REVIEWS,
+  CLEAN_RUN,
   implementAt,
   prepareVerification,
   roundCalls,
   useLaunchFixture,
+  assertStopped,
+  launchRecord,
+  worktreeOf,
+  replayFixture,
+  type Script,
 } from "./_launch-fixture.ts";
 useLaunchFixture();
-test("an explicit unresolved comparison conflict cannot certify a patch", () => {
-  const f = fixture();
-  prepareVerification(f);
-  fakeRounds(f, {
-    ...CLEAN_REVIEWS,
-    compare: [
-      {
-        reply: {
-          session_id: "c",
-          result: JSON.stringify({
-            reason: "checked the known case",
-            conflict: "saving or rejecting require remains undecided",
-            findings: [],
-          }),
-        },
-      },
-    ],
-    implement: [IMPLEMENTED],
-  });
-  implementAt(f);
+const prepared = replayFixture(() => prepareVerification(fixture()));
+function assertRejected(script: Script, detail: RegExp) {
+  const f = prepared();
+  fakeRounds(f, { ...CLEAN_RUN, ...script });
+  assertStopped(implementAt(f), "verification-failed");
   const verification = launchRecord(worktreeOf(f)).verification as {
     stop: { reason: string; detail: string };
     patch?: string;
   };
   assert.equal(verification.stop.reason, "verification-failed");
-  assert.match(verification.stop.detail, /saving or rejecting require/);
+  assert.match(verification.stop.detail, detail);
   assert.ok(!verification.patch);
   assert.ok(
-    !roundCalls(f).some((call) =>
-      ["self", "independent", "continue"].includes(call.role),
+    !roundCalls(f).some(({ role }) =>
+      ["self", "independent", "continue"].includes(role),
     ),
+  );
+}
+test("an explicit unresolved comparison conflict cannot certify a patch", () => {
+  assertRejected(
+    {
+      compare: [
+        {
+          reply: {
+            session_id: "c",
+            result: JSON.stringify({
+              reason: "checked the known case",
+              conflict: "saving or rejecting require remains undecided",
+              findings: [],
+            }),
+          },
+        },
+      ],
+    },
+    /saving or rejecting require/,
+  );
+});
+test("coverage-only correction cannot discard the existing independent case", () => {
+  const boundary = (id: string, name: string) => ({
+    files: {
+      "boundary.test.ts": `import test from 'node:test'; import assert from 'node:assert/strict'; test('${name}',()=>assert.equal(Math.abs(-${name}),${name}));`,
+    },
+    reply: draft(id, "both boundaries"),
+  });
+  const coverage = {
+    kind: "coverage",
+    clause: "both boundaries",
+    example: "zero checked but ten missing",
+    reason: "zero is valid",
+    remaining: "add ten",
+    paths: ["boundary.test.ts"],
+  };
+  assertRejected(
+    {
+      verify: [boundary("v", "0"), boundary("v2", "10")],
+      compare: [
+        comparisonWithReason("c", "boundary checks", [coverage]),
+        comparisonWithReason("c2", "boundary checks"),
+      ],
+    },
+    /append independent cases/,
   );
 });

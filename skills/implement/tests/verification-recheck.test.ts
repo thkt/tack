@@ -336,6 +336,24 @@ test("recheck cannot discard missing coverage reported outside findings", () => 
   );
 });
 
+test("two slots start the original tests while corrected tests are running", () => {
+  const { f, start } = twoCorrections(passing, passing);
+  stubBun(
+    f,
+    `
+if [ "$2" = ./a.test.ts ]; then
+  if grep -q wrong a.test.ts; then
+    touch "$LOGS/original"
+  else
+    while [ ! -f "$LOGS/original" ]; do sleep 0.02; done
+  fi
+fi`,
+  );
+  assertSucceeded(
+    start({ LAUNCH_TEST_JOBS: "2", LAUNCH_PROOF_TIMEOUT_MS: "2000" }),
+  );
+});
+
 test("comparison baseline timeout records the check separately from the correction worker", () => {
   const { f, start } = twoCorrections(passing, passing);
   stubBun(f, '[ "$2" = ./a.test.ts ] && grep -q wrong a.test.ts && sleep 6');

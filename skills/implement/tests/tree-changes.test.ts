@@ -40,16 +40,17 @@ test("combined diff preserves literal paths and the complete binary patch", () =
         encoding: "utf8",
       });
     const paths = diff("--name-only", "-z").split("\0").filter(Boolean);
+    const changes = treeChanges(root, before, after);
     assert.deepEqual(
-      treeChanges(root, before, after).map((change) => change.path),
+      changes.map((change) => change.path),
       paths,
     );
     assert.deepEqual(patchBetween(root, before, after), {
-      paths,
+      changes,
       patch: diff("--binary", "--no-ext-diff"),
     });
     assert.deepEqual(patchBetween(root, before, before), {
-      paths: [],
+      changes: [],
       patch: "",
     });
     assert.equal(patchBetween(root, before, "unknown-tree"), null);

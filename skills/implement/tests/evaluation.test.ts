@@ -350,13 +350,14 @@ test("required assessments explain the missing evidence and retain supported jud
   const validate = (
     choice: Partial<ReturnType<typeof answer>>,
     confirmed = false,
+    side: "self" | "independent" = "self",
   ) => {
     const vote = answer(
       { ...report, token: tokenFor("ctx", "initial", report) },
       { ...required, ...choice },
     );
     return checkAssessment(
-      "self",
+      side,
       [vote],
       { cases: [report], phase: "initial" },
       "ctx",
@@ -365,6 +366,26 @@ test("required assessments explain the missing evidence and retain supported jud
       confirmed ? [{ key: report.key, round: 1 }] : [],
     );
   };
+  const independent = (choice: Partial<ReturnType<typeof answer>>) =>
+    validate(choice, false, "independent");
+  assert.deepEqual(independent({}), []);
+  assert.throws(
+    () => independent({ key: "other" }),
+    /independent 1-self-1: stale evidence/,
+  );
+  assert.throws(
+    () => independent({ current: "passes" }),
+    /independent 1-self-1: current verdict mismatch/,
+  );
+  assert.throws(
+    () =>
+      independent({
+        waivers: [
+          { round: 1, key: "1-self-1", applies: true, reason: "invented" },
+        ],
+      }),
+    /independent 1-self-1: missing or invalid waiver reference/,
+  );
   assert.throws(
     () => validate({ quote: "" }),
     /1-self-1.*missing agreement quote/,

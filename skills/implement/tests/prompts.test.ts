@@ -176,7 +176,8 @@ for (const [name, prompt] of changingPrompts) {
     assert.ok(!prompt.includes("git add"), prompt);
   });
 
-  test(`the ${name} prompt forbids the commit, push, and pull requests, and says launch.ts runs check:feedback and commits after the turn`, () => {
+  test(`the ${name} prompt assigns focused type checking to the worker and leaves check:feedback and commits to launch.ts`, () => {
+    assert.match(prompt, /bun check --no-script --no-follow-imports/);
     assert.ok(prompt.includes("Do not commit."), prompt);
     assert.ok(
       prompt.includes(

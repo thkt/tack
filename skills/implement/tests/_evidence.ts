@@ -16,6 +16,42 @@ export const failed = {
   verdict: "fails" as const,
   output: "Expected: 2\nReceived: 1",
 };
+export function failedExpectation(content: string) {
+  const column = content.indexOf("toBe") + 1;
+  assert.ok(column);
+  return {
+    ...failed,
+    failures: [
+      {
+        line: 1,
+        column,
+        message: "expect(received).toBe(expected)\n\n" + failed.output,
+      },
+    ],
+  };
+}
+export function initialPanel(
+  cases: Report[],
+  choices: Partial<Vote>[],
+  monitored: Report[] = [],
+) {
+  const votes = cases.map((c, i) =>
+    answer({ ...c, token: tokenFor("d", "initial", c) }, choices[i]),
+  );
+  return {
+    context: "d",
+    lines: [finding.quote],
+    scope: {},
+    monitored,
+    stages: [
+      {
+        phase: "initial" as const,
+        cases,
+        votes: { self: votes, independent: votes },
+      },
+    ],
+  };
+}
 export const finding = {
   quote: "Keep locks intact.",
   location: "queue.ts:1",

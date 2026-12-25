@@ -53,17 +53,18 @@ export async function runFiles<T extends object>(
   paths: string[],
   slots: number | Slots,
   run: (path: string, index: number) => Promise<T | string>,
+  results: T[] = [],
 ): Promise<T[] | string> {
   let limit = typeof slots === "number" ? slots : slots.initial;
   if (!Number.isSafeInteger(limit) || limit < 1)
     throw new RangeError("Invalid test job limit");
-  const results: T[] = [];
   let next = 0,
     active = 0,
     stopped = false;
   const worker = async () => {
     while (canStart(stopped, next, paths.length, active, limit)) {
       const index = next++;
+      if (results[index] !== undefined) continue;
       active++;
       try {
         const result = await run(paths[index], index);

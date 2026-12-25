@@ -1,0 +1,12 @@
+name: Install tack dependencies
+description: Install the pinned Linux Bun binary and locked dependencies
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        version=$(node -p "require('./package.json').packageManager.slice(4)")
+        npm install --prefix "$RUNNER_TEMP/bun" --ignore-scripts "@oven/bun-linux-x64@$version"
+        echo "$RUNNER_TEMP/bun/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
+    - shell: bash
+      run: bun install --frozen-lockfile

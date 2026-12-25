@@ -1,32 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
-export function treeChanges(
-  root: string,
-  base: string,
-  tree: string,
-  filter?: "AM",
-) {
-  const diff = spawnSync(
-    "git",
-    [
-      "diff",
-      "--no-renames",
-      ...(filter ? ["--diff-filter=" + filter] : []),
-      "--raw",
-      "--no-abbrev",
-      "-z",
-      base,
-      tree,
-    ],
-    { cwd: root, maxBuffer: Infinity },
-  );
-  assert(diff.status === 0 && !diff.error, "Cannot list tree changes");
-  return parseChanges(diff.stdout, filter);
-}
-
-export function patchBetween(root: string, base: string, tree: string) {
-  const diff = spawnSync(
+function rawDiff(root: string, base: string, tree: string, ...flags: string[]) {
+  return spawnSync(
     "git",
     [
       "diff",
@@ -35,21 +11,41 @@ export function patchBetween(root: string, base: string, tree: string) {
       "--raw",
       "--no-abbrev",
       "-z",
-      "--binary",
+      ...flags,
       base,
       tree,
     ],
     { cwd: root, maxBuffer: Infinity },
   );
+}
+
+export function treeChanges(
+  root: string,
+  base: string,
+  tree: string,
+  filter?: "AM",
+) {
+  const diff = rawDiff(
+    root,
+    base,
+    tree,
+    ...(filter ? ["--diff-filter=" + filter] : []),
+  );
+  assert(diff.status === 0 && !diff.error, "Cannot list tree changes");
+  return parseChanges(diff.stdout, filter);
+}
+
+export function patchBetween(root: string, base: string, tree: string) {
+  const diff = rawDiff(root, base, tree, "--binary");
   if (diff.status !== 0 || diff.error) return null;
   const output = diff.stdout;
-  if (!output.length) return { paths: [], patch: "" };
+  if (!output.length) return { changes: [], patch: "" };
   const split = output.indexOf("\0\0");
   if (split < 0 || split + 2 === output.length) return null;
   try {
     const changes = parseChanges(output.subarray(0, split + 1));
     return {
-      paths: changes.map((change) => change.path),
+      changes,
       patch: output.toString("utf8", split + 2),
     };
   } catch {
@@ -82,6 +78,7 @@ function parseChanges(raw: Buffer, filter?: "AM") {
     changes.push({
       path,
       regular,
+      newMode,
       before: status === "A" ? null : oldId,
       after: status === "D" ? null : newId,
     });

@@ -19,6 +19,7 @@ import {
   readJson,
   treeHash,
 } from "../../_lib/gate_record.ts";
+import { readBlobs } from "../../_lib/git-blobs.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { codexReplyOf, runCodexOnce } from "./codex-child.ts";
 import { remoteHeadOf } from "./publish.ts";
@@ -158,18 +159,30 @@ export function publicationOrigin(
   return sha256(JSON.stringify(parents));
 }
 
-function blob(root: string, rev: string, file: string) {
-  assert(oid.test(rev) && pathOK(file));
-  assert(
-    git(["--literal-pathspecs", "ls-tree", rev, "--", file], root)?.startsWith(
-      "100644 blob ",
-    ),
+function blobs(root: string, rev: string, files: Set<string>) {
+  assert(oid.test(rev) && [...files].every(pathOK));
+  if (!files.size) return new Map<string, string>();
+  const list = git(
+    ["--literal-pathspecs", "ls-tree", "-lz", rev, "--", ...files],
+    root,
   );
-  return execFileSync("git", ["show", rev + ":" + file], {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-  });
+  assert(list);
+  const result = new Map<string, string>();
+  for (const row of list.split("\0").filter(Boolean)) {
+    const match = /^100644 blob ([0-9a-f]+) +(\d+)\t(.+)$/.exec(row);
+    assert(
+      match && files.has(match[3]) && Number(match[2]) <= 16 * 1024 * 1024,
+    );
+    result.set(match[3], match[1]);
+  }
+  assert.equal(result.size, files.size);
+  const contents = readBlobs(root, new Set(result.values()));
+  for (const [file, id] of result) result.set(file, contents.get(id)!);
+  return result;
+}
+
+function blob(root: string, rev: string, file: string) {
+  return blobs(root, rev, new Set([file])).get(file)!;
 }
 
 function pull(root: string, repository: string, number: number) {
@@ -246,6 +259,11 @@ function origins(
     incidents.length >= 2 &&
       incidents.length === new Set(incidents.map((i) => i.pr)).size,
   );
+  const current = blobs(
+    root,
+    base,
+    new Set(incidents.map((i) => i.after.path)),
+  );
   const reverts = reversals(root, base);
   const seen = new Set<string>();
   return incidents.map(
@@ -258,12 +276,12 @@ function origins(
       );
       const data = pull(root, repository, pr);
       const merge = data.mergeCommit.oid;
+      assert.equal(data.baseRefName, branch, "Unexpected PR base");
       assert(
-        data.baseRefName === branch &&
-          data.closingIssuesReferences.some(
-            (v: { url: string }) =>
-              v.url === "https://github.com/" + repository + "/issues/" + issue,
-          ),
+        data.closingIssuesReferences.some(
+          (v: { url: string }) =>
+            v.url === "https://github.com/" + repository + "/issues/" + issue,
+        ),
       );
       assert(
         oid.test(before.revision) &&
@@ -292,10 +310,11 @@ function origins(
         "",
       );
       assert.equal(git(["merge-base", "--is-ancestor", merge, base], root), "");
-      assert.equal(
-        git(["merge-base", "--is-ancestor", after.revision, merge], root),
-        "",
-      );
+      if (after.revision !== merge)
+        assert.equal(
+          git(["merge-base", "--is-ancestor", after.revision, merge], root),
+          "",
+        );
       assert(
         !seen.has(merge) && !seen.has(after.revision),
         "Duplicate correction",
@@ -309,7 +328,7 @@ function origins(
       assert(
         old !== fixed &&
           fixed === read(merge, after.path) &&
-          old !== read(base, after.path),
+          old !== current.get(after.path),
       );
       for (const r of reverts) {
         if (git(["merge-base", "--is-ancestor", merge, r.commit], root) !== "")
@@ -448,16 +467,17 @@ interface EffectiveLint {
   id: string;
 }
 
-function effectiveLint(
+export function effectiveLint(
   dir: string,
   root: string,
-  plan: StaticPlan,
+  rule: string,
+  severity: StaticPlan["severity"],
   baseline: string,
   content: string,
 ): EffectiveLint {
   const old = JSON.parse(readFileSync(baseline, "utf8"));
   const next = JSON.parse(content);
-  const level = plan.severity === "warning" ? "warn" : "error";
+  const level = severity === "warning" ? "warn" : "error";
   const keys = Object.keys(next.rules).filter(
     (key) => next.rules[key] === level && old.rules?.[key] !== level,
   );
@@ -482,7 +502,7 @@ function effectiveLint(
     return config;
   };
   const before = print(baseline);
-  const after = print(join(root, plan.file));
+  const after = print(join(root, ".oxlintrc.json"));
   const probe = join(dir, "rule.json");
   const resolvedRules = (names: string[], plugins = after.plugins) => {
     const rules = Object.fromEntries(names.map((name) => [name, "error"]));
@@ -492,7 +512,7 @@ function effectiveLint(
     );
     return print(probe).rules;
   };
-  const rules = resolvedRules([plan.items.rule]);
+  const rules = resolvedRules([rule]);
   const [id] = Object.keys(rules);
   assert(nonEmpty(id));
   assert.deepEqual(rules, { [id]: "deny" });
@@ -538,7 +558,7 @@ function configuration(
   if (plan.method === "lint") {
     assert.equal(file, ".oxlintrc.json");
     const baseline = saveBaseline(existing ? blob(root, base, file) : "{}");
-    return effectiveLint(dir, root, plan, baseline, content);
+    return effectiveLint(dir, root, rule, severity, baseline, content);
   }
   assert(plan.method === "ast-grep" && !existing && /\.ya?ml$/.test(file));
   const config = Bun.YAML.parse(blob(root, base, "sgconfig.yml")) as {
@@ -552,9 +572,11 @@ function configuration(
     root,
   );
   assert(previous !== null);
-  for (const path of previous.split("\0").filter((p) => /\.ya?ml$/.test(p))) {
-    const prior = Bun.YAML.parse(blob(root, base, path)) as { id: string };
-    assert(nonEmpty(prior.id) && prior.id !== rule);
+  const paths = new Set(previous.split("\0").filter((p) => /\.ya?ml$/.test(p)));
+  for (const text of blobs(root, base, paths).values()) {
+    const prior = Bun.YAML.parse(text) as { id: string };
+    assert(nonEmpty(prior.id));
+    assert.notEqual(prior.id, rule, "Duplicate rule ID");
   }
   const next = Bun.YAML.parse(content) as {
     id: string;
@@ -618,11 +640,7 @@ interface Diagnosis {
   report: string;
 }
 
-function diagnose(
-  root: string,
-  plan: StaticPlan,
-  read: IncidentReader,
-): Diagnosis {
+function diagnose(root: string, plan: StaticPlan, branch: string) {
   const { count, items, severity, incidents, method, file } = plan;
   const { rule } = items;
   assert.equal(items.issue, plan.cause);
@@ -670,6 +688,8 @@ function diagnose(
       }
       return path;
     });
+    const read = incidentReader(root);
+    const history = origins(root, plan, branch, read);
     const scan = (cwd: string, path: string, code?: string) => {
       const targets = (config: string) =>
         diagnosticsFor(cwd, path, config).filter((d) => {
@@ -798,7 +818,7 @@ function diagnose(
     const result = JSON.parse(run.stdout);
     assert.equal(result.severity, severity, result.report);
     assert(result.report.split("\n").every(publicationLine));
-    return { measured, report: result.report };
+    return { history, result: { measured, report: result.report } };
   } finally {
     if (baseline) unlinkSync(baseline);
     removeTempDir(dir);
@@ -849,12 +869,13 @@ async function verify(
     "sha" in upstream && upstream.sha === base,
     "Reverify against the remote base",
   );
-  const read = incidentReader(root);
-  const history = origins(root, plan, target.defaultBranch, read);
-  const result =
+  const { history, result } =
     plan.method === "codex"
-      ? await compare(root, plan)
-      : diagnose(root, plan, read);
+      ? {
+          history: origins(root, plan, target.defaultBranch),
+          result: await compare(root, plan),
+        }
+      : diagnose(root, plan, target.defaultBranch);
   execFileSync("bun", ["run", "check:feedback"], {
     cwd: root,
     stdio: ["ignore", "inherit", "inherit"],
@@ -881,6 +902,7 @@ export function ruleEvidence(
       publicationLine,
     ),
   );
+  const history = branch ? origins(root, plan, branch) : undefined;
   const path = receipt(root, plan);
   const record = JSON.parse(readFileSync(path, "utf8"));
   assert.equal(record.key, sha256(path));
@@ -889,7 +911,7 @@ export function ruleEvidence(
       record.base === base &&
       nonEmpty(record.result.report),
   );
-  if (branch) assert.deepEqual(record.history, origins(root, plan, branch));
+  if (history) assert.deepEqual(record.history, history);
   return [
     "Cause: " + cause,
     ...record.history,

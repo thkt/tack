@@ -7,7 +7,8 @@ import {
   removeTempDir,
 } from "../skills/_lib/sweep-temp-dirs.ts";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { execFile, execFileSync } from "node:child_process";
 // @ts-expect-error
 // oxlint-disable-next-line no-restricted-imports
 import { mock } from "bun:test";
@@ -40,7 +41,8 @@ const models = [
   "review",
   "relations",
 ];
-const args = process.argv.slice(2);
+const leanOnly = process.argv.length === 3 && process.argv[2] === "--lean";
+const args = leanOnly ? [] : process.argv.slice(2);
 if (args.length === 1 && args[0] === "--list") {
   console.log(models.join("\n"));
   process.exit(0);
@@ -51,7 +53,27 @@ for (const name of args)
     `Unknown model ${name}. Choose from ${models.join(", ")}`,
   );
 const enabled = (name: string) => !args.length || args.includes(name);
-if (enabled("relations")) await import("./relations.ts");
+if (!leanOnly && enabled("relations")) {
+  const workers = 4;
+  const execute = promisify(execFile);
+  const counts = await Promise.all(
+    Array.from({ length: workers }, async (_, shard) => {
+      const result = await execute(process.execPath, [
+        "proofs/relations.ts",
+        String(shard),
+        String(workers),
+      ]);
+      return Number(result.stdout);
+    }),
+  );
+  const total = counts.reduce((a, b) => a + b, 0);
+  assert.equal(total, 345600);
+  console.log(
+    "relations:",
+    total,
+    "transitions agree with independent dependency traversal, live and replayed",
+  );
+}
 const lean = "+leanprover/lean4:v4.36.0";
 if (enabled("boundaries") || enabled("holders")) {
   execFileSync("lean", [lean, "proofs/Boundaries.lean"], { stdio: "inherit" });
@@ -121,6 +143,7 @@ if (enabled("verification")) {
     matchingWork,
     correctionDecision,
     joinDecision,
+    rejectedTestPaths,
     unexecutedDecision,
     verificationDecision,
   } = await import("../skills/implement/scripts/verification.ts");
@@ -146,7 +169,9 @@ if (enabled("verification")) {
     table("matchingWork", 16),
   );
   const decisions = Array.from({ length: 16 }, (_, mask) =>
-    joinDecision(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)),
+    rejectedTestPaths(mask & 2 ? ["case.test.ts"] : ["case.test.ts", "code.ts"])
+      ? "reject"
+      : joinDecision(!!(mask & 1), !!(mask & 4), !!(mask & 8)),
   );
   assert.deepEqual(decisions, table("verification", 16));
   const resolution = Array.from({ length: 16 }, (_, mask) =>

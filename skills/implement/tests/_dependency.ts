@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { project, tracked, sealPanel } from "../scripts/decisions.ts";
 import { recordProblem } from "../scripts/review-history.ts";
-import { type Report, type Vote, tokenFor } from "../scripts/evidence.ts";
-import { answer } from "./_panel.ts";
-import { finding, missing } from "./_evidence.ts";
+import { type Report, type Vote } from "../scripts/evidence.ts";
+import { initialPanel, finding, missing } from "./_evidence.ts";
 export function dependencyHistory(watchResults = false) {
-  const history: Record<string, unknown>[] = [],
+  const history: (Record<string, unknown> & { required: unknown[] })[] = [],
     bad = missing.self.treatments[0],
     good = {
       ...bad,
@@ -34,22 +33,9 @@ export function dependencyHistory(watchResults = false) {
         treatments: news.map((c) => c.check),
       },
     };
-    const votes = cases.map((c, i) =>
-      answer({ ...c, token: tokenFor("d", "initial", c) }, choices[i]),
-    );
     const panel = {
-      context: "d",
-      lines: [finding.quote],
-      scope: {},
-      monitored,
+      ...initialPanel(cases, choices, monitored),
       ...(watchResults ? { watch_results: true as const } : {}),
-      stages: [
-        {
-          phase: "initial" as const,
-          cases,
-          votes: { self: votes, independent: votes },
-        },
-      ],
     };
     const r = { ...src, panel, ...project(panel, history, src) };
     history.push({ ...r, panel_seal: sealPanel(".", {}, r) });

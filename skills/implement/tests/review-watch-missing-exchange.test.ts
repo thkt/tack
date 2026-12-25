@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answer } from "./_panel.ts";
-import { finding, missing, optional, required } from "./_evidence.ts";
+import {
+  initialPanel,
+  finding,
+  missing,
+  optional,
+  required,
+} from "./_evidence.ts";
 import { project, tracked, sealPanel } from "../scripts/decisions.ts";
 import { recordProblem } from "../scripts/review-history.ts";
-import {
-  type Report,
-  type Vote,
-  tokenFor,
-  exchangeNeeded,
-} from "../scripts/evidence.ts";
+import { type Report, type Vote, exchangeNeeded } from "../scripts/evidence.ts";
 test("replay rejects a missing exchange for a new watch conflict", () => {
   const check = missing.self.treatments[0],
     good = {
@@ -29,22 +29,7 @@ test("replay rejects a missing exchange for a new watch conflict", () => {
         treatments: fresh.map((c) => c.check),
       },
     };
-    const votes = cases.map((c, i) =>
-      answer({ ...c, token: tokenFor("d", "initial", c) }, choices[i]),
-    );
-    const panel = {
-      context: "d",
-      lines: [finding.quote],
-      scope: {},
-      monitored: [],
-      stages: [
-        {
-          phase: "initial" as const,
-          cases,
-          votes: { self: votes, independent: votes },
-        },
-      ],
-    };
+    const panel = initialPanel(cases, choices);
     return { src, panel };
   }
   function save({ src, panel }: ReturnType<typeof make>) {

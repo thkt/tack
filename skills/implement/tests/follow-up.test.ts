@@ -10,11 +10,13 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { diagnosticLocator } from "../scripts/recurrence.ts";
+import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
+import { diagnosticLocator, effectiveLint } from "../scripts/recurrence.ts";
 import { prepareFollowUp, type FollowUpPlan } from "../scripts/follow-up.ts";
 import { sha256 } from "../scripts/launch-state.ts";
 import {
   fixture,
+  commitToBase,
   replayFixture,
   git,
   launchEnv,
@@ -38,7 +40,7 @@ const investigation = {
   options: "cache or remove",
 } as const;
 
-function setup() {
+function publication() {
   const f = fixture();
   const state = join(f.logs, "state");
   const save = (entries: unknown[]) =>
@@ -108,15 +110,10 @@ else { writeFileSync(file,"unexpected action"); process.exit(1); }
       return JSON.parse(result.stdout);
     }
   };
-  const base = git(f.repo, "rev-parse", "HEAD");
-  const before = git(f.repo, "rev-parse", "HEAD^{tree}");
-  const path = "parse.test.ts";
-  writeFileSync(
-    join(f.repo, path),
-    "test('empty', () => expect(parse([])).toEqual([]));",
-  );
-  git(f.repo, "add", path);
-  const tree = git(f.repo, "write-tree");
+  return { f, run, entries, save };
+}
+
+function evidence(before: string, tree: string, path: string) {
   const report = (failed: string[]) => [
     {
       tree: failed.length ? tree : before,
@@ -129,7 +126,7 @@ else { writeFileSync(file,"unexpected action"); process.exit(1); }
       results: [{ tests: ["empty"], failed }],
     },
   ];
-  const fault = {
+  return {
     kind: "fault" as const,
     module: "base.txt",
     test: path,
@@ -138,6 +135,21 @@ else { writeFileSync(file,"unexpected action"); process.exit(1); }
     initial: report([]),
     final: report(["empty"]),
   };
+}
+
+function setup() {
+  const context = publication();
+  const { f } = context;
+  const base = git(f.repo, "rev-parse", "HEAD");
+  const before = git(f.repo, "rev-parse", "HEAD^{tree}");
+  const path = "parse.test.ts";
+  writeFileSync(
+    join(f.repo, path),
+    "test('empty', () => expect(parse([])).toEqual([]));",
+  );
+  git(f.repo, "add", path);
+  const tree = git(f.repo, "write-tree");
+  const fault = evidence(before, tree, path);
   const plan = {
     ...common,
     kind: "tests" as const,
@@ -147,7 +159,7 @@ else { writeFileSync(file,"unexpected action"); process.exit(1); }
     retained: true,
     verified: [fault],
   };
-  return { f, run, entries, save, plan, fault };
+  return { ...context, plan, fault };
 }
 
 test("recover issue and draft after lost replies, with only final additional detection and a single clean commit", () => {
@@ -217,7 +229,7 @@ test("compare trigger, impact and scope across all pages, regardless of title", 
 });
 
 test("investigations need explicit issue scope and wait for a decision", () => {
-  const { entries, run } = setup();
+  const { entries, run } = publication();
   for (const category of [
     "uncertain",
     "large",
@@ -274,6 +286,24 @@ test("require final test coverage, the same injected fault, no prior detection a
   );
 });
 
+test("every published test must be a non-executable file with its own evidence", () => {
+  const { f, plan, fault } = setup();
+  const path = "[extra].test.ts";
+  const blob = git(f.repo, "rev-parse", plan.tree + ":" + fault.test);
+  const preview = (mode: string, cover: boolean) => {
+    git(f.repo, "update-index", "--add", "--cacheinfo", mode, blob, path);
+    const tree = git(f.repo, "write-tree");
+    const verified = (cover ? [fault.test, path] : [fault.test]).map((test) =>
+      evidence(fault.before, tree, test),
+    );
+    return prepareFollowUp(f.repo, { ...plan, tree, feedback: tree, verified });
+  };
+  assert.ok(preview("100644", true).body.includes(path));
+  assert.throws(() => preview("100644", false));
+  for (const mode of ["100755", "120000"])
+    assert.throws(() => preview(mode, true));
+});
+
 test("normal mutation evidence identifies a missed key and the exact final test bytes", () => {
   const { f, plan, fault } = setup();
   const bytes = readFileSync(join(f.repo, fault.test));
@@ -308,14 +338,14 @@ test("a stale unrelated worktree leaves standalone publication available", () =>
 });
 
 test("a linked checkout of a bare repository can prepare an investigation", () => {
-  const { f } = setup();
+  const { f } = publication();
   const path = join(f.root, "linked");
   git(f.origin, "worktree", "add", "--detach", path);
   assert.equal(prepareFollowUp(path, investigation).permission, "issue");
 });
 
 function buildHistory(violation: string) {
-  const { f, run, entries } = setup();
+  const { f, run, entries } = publication();
   const commit = (path: string, value: string) => {
     writeFileSync(join(f.repo, path), value);
     git(f.repo, "add", path);
@@ -346,36 +376,72 @@ function buildHistory(violation: string) {
       correction: "removed throw",
     };
   });
-  commit(
-    "package.json",
-    JSON.stringify({
+  commitToBase(f, {
+    "package.json": JSON.stringify({
       scripts: { lint: "exit 1", "check:feedback": 'test -z "$FAIL_FEEDBACK"' },
     }),
-  );
-  commit("AGENTS.md", "Allow cleanup by default.");
-  commit("sgconfig.yml", "ruleDirs: [rules]\n");
+    "AGENTS.md": "Allow cleanup by default.",
+    "sgconfig.yml": "ruleDirs: [rules]\n",
+    "rules/a.yml": "id: first\n",
+    "rules/b.yaml": "id: second\n",
+  });
   return { ...f, run, entries, commit, cause, incidents };
 }
 
 const restoreHistory = replayFixture(buildHistory);
 
+interface LintSettings {
+  rules: Record<string, string>;
+  categories?: Record<string, string>;
+  ignorePatterns?: string[];
+  overrides?: {
+    files: string[];
+    plugins?: readonly string[];
+    rules: Record<string, string>;
+  }[];
+}
+
+const file = ".oxlintrc.json";
+const parentHistory = replayFixture(
+  (existing: boolean, reverted: boolean, violation: string, config: string) => {
+    const f = restoreHistory(violation);
+    if (existing)
+      f.commit("old.ts", "try { run() } finally { " + violation + " }\n");
+
+    if (reverted)
+      git(
+        f.repo,
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "Revert cleanup\n\nThis reverts commit " +
+          f.incidents[0].after.revision +
+          ".",
+      );
+    const base = f.commit(file, config);
+    git(f.repo, "push", "origin", "HEAD:main");
+    const parent = join(f.root, "parent");
+    git(f.repo, "worktree", "add", "-qb", "parent", parent);
+    const gate = git(parent, "rev-parse", "--git-path", "agent-gate");
+    mkdirSync(gate);
+    return { ...f, base, gate };
+  },
+);
+
 function recurrence(
   existing = false,
   reverted = false,
   violation = "throw failure",
-  settings: {
-    rules: Record<string, string>;
-    categories?: Record<string, string>;
-    ignorePatterns?: string[];
-    overrides?: {
-      files: string[];
-      plugins?: readonly string[];
-      rules: Record<string, string>;
-    }[];
-  } = { rules: { "no-debugger": "error" } },
+  settings: LintSettings = { rules: { "no-debugger": "error" } },
 ) {
-  const f = restoreHistory(violation);
-  const { commit, cause, run, entries } = f;
+  const f = parentHistory(
+    existing,
+    reverted,
+    violation,
+    JSON.stringify(settings),
+  );
+  const { base, gate, cause, run, entries } = f;
+
   const incidents = structuredClone(f.incidents);
   const history = Object.fromEntries(
     incidents.map((i) => [
@@ -399,25 +465,6 @@ function recurrence(
       writeFileSync(join(f.logs, "history-" + pr), JSON.stringify(data));
   };
   saveHistory();
-  if (existing)
-    commit("old.ts", "try { run() } finally { " + violation + " }\n");
-  const file = ".oxlintrc.json";
-  if (reverted)
-    git(
-      f.repo,
-      "commit",
-      "--allow-empty",
-      "-qm",
-      "Revert cleanup\n\nThis reverts commit " +
-        incidents[0].after.revision +
-        ".",
-    );
-  const base = commit(file, JSON.stringify(settings));
-  git(f.repo, "push", "origin", "HEAD:main");
-  const parent = join(f.root, "parent");
-  git(f.repo, "worktree", "add", "-qb", "parent", parent);
-  const gate = git(parent, "rev-parse", "--git-path", "agent-gate");
-  mkdirSync(gate);
   const grant = (no_publish: boolean) =>
     writeFileSync(
       join(gate, "launch.json"),
@@ -467,15 +514,20 @@ function recurrence(
   const code = "try { run() } finally { clearTimeout(timer) }\n";
   const valid = [{ path: "ok.ts", code, revision: sha256(code), ...range }];
   const count = { rules: [{ issue: cause, prs: [11, 12] }], candidates: [] };
-  const lint = {
+  const proposal = (
+    rule: string,
+    severity: "error" | "warning" = "error",
+    configured = rule,
+  ) => ({
     ...plan,
     file,
-    tree: config("error"),
+    tree: config(severity === "warning" ? "warn" : "error", configured),
     method: "lint" as const,
-    severity: "error" as const,
+    severity,
     count,
     items: { issue: cause, rule, prs, valid },
-  };
+  });
+  const lint = proposal(rule);
   const invoke = (args: string[], extra = {}) =>
     spawnSync(
       process.execPath,
@@ -499,6 +551,7 @@ function recurrence(
     entries,
     plan,
     lint,
+    proposal,
     verify,
     invoke,
     gate,
@@ -514,6 +567,38 @@ function recurrence(
 const downgrade = /^AssertionError: Expected an effective increase$/m;
 const overriddenRule = /^AssertionError: Overridden rule$/m;
 
+function rejectSetting(
+  rule: string,
+  settings: LintSettings,
+  level: "warn" | "error",
+  reason: RegExp,
+) {
+  const root = createTempDir("lint-setting-");
+  try {
+    const baseline = join(root, "before.json");
+    const content = JSON.stringify({
+      ...settings,
+      rules: { ...settings.rules, [rule]: level },
+    });
+    writeFileSync(baseline, JSON.stringify(settings));
+    writeFileSync(join(root, ".oxlintrc.json"), content);
+    assert.throws(
+      () =>
+        effectiveLint(
+          root,
+          root,
+          rule,
+          level === "warn" ? "warning" : "error",
+          baseline,
+          content,
+        ),
+      reason,
+    );
+  } finally {
+    removeTempDir(root);
+  }
+}
+
 const aliasedRules = [
   ["no-unused-vars", "typescript/no-unused-vars", "const unused = 1"],
   [
@@ -526,86 +611,45 @@ const aliasedRules = [
 
 for (const [rule, alias, violation] of aliasedRules) {
   test("reject an effective downgrade of " + alias, () => {
-    const { lint, verify, config } = recurrence(true, false, violation, {
-      rules: { [alias]: "error" },
-    });
-    assert.match(
-      verify(
-        {
-          ...lint,
-          tree: config("warn", rule),
-          severity: "warning",
-          items: { ...lint.items, rule },
-        },
-        false,
-      ),
-      downgrade,
+    rejectSetting(
+      rule,
+      { rules: { [alias]: "error" } },
+      "warn",
+      /Expected an effective increase/,
     );
   });
 
   test("measure " + alias + " under its effective diagnostic ID", () => {
-    const { lint, verify, config } = recurrence(false, false, violation);
-    assert.match(
-      verify(
-        {
-          ...lint,
-          tree: config("error", alias),
-          items: { ...lint.items, rule: alias },
-        },
-        true,
-      ),
-      /提案/,
-    );
+    const { proposal, verify } = recurrence(false, false, violation);
+    assert.match(verify(proposal(alias), true), /提案/);
   });
 }
 
-for (const [rule, overridden, violation, plugins] of [
-  ...aliasedRules,
+for (const [rule, overridden, plugins] of [
+  ...aliasedRules.map(([rule, alias]) => [rule, alias] as const),
   [
     "typescript/no-explicit-any",
     "@typescript-eslint/no-explicit-any",
-    "use(value as any)",
     ["react"],
   ],
-  [
-    "typescript/no-explicit-any",
-    "typescript/no-explicit-any",
-    "use(value as any)",
-    ["react"],
-  ],
-  ["unicorn/no-null", "unicorn/no-null", "use(null)", []],
+  ["typescript/no-explicit-any", "typescript/no-explicit-any", ["react"]],
+  ["unicorn/no-null", "unicorn/no-null", []],
 ] as const) {
   test(`reject an override hiding ${overridden} with plugins ${JSON.stringify(plugins)}`, () => {
     const overrides = [
       { files: ["old.ts"], plugins, rules: { [overridden]: "off" } },
     ];
-    const { lint, verify, config } = recurrence(true, false, violation, {
-      rules: {},
-      overrides,
-    });
-    assert.match(
-      verify(
-        {
-          ...lint,
-          tree: config("error", rule),
-          items: { ...lint.items, rule },
-        },
-        false,
-      ),
-      overriddenRule,
-    );
+    rejectSetting(rule, { rules: {}, overrides }, "error", /Overridden rule/);
   });
 }
 
 test("category error and default warning cannot be proposed as new warnings", () => {
   for (const categories of [{ correctness: "error" }, undefined]) {
-    const { lint, verify, config } = recurrence(true, false, undefined, {
-      rules: {},
-      categories,
-    });
-    assert.match(
-      verify({ ...lint, severity: "warning", tree: config("warn") }, false),
-      downgrade,
+    rejectSetting(
+      "no-unsafe-finally",
+      { rules: {}, categories },
+      "warn",
+      /Expected an effective increase/,
     );
   }
 });
@@ -663,60 +707,34 @@ for (const [original, alias] of [
   ["no-unsafe-finally", "eslint/no-unsafe-finally"],
   ["eslint/no-unsafe-finally", "no-unsafe-finally"],
 ]) {
-  test("reject weakening " + original + " through its alias", () => {
-    const { lint, verify, config } = recurrence(true, false, undefined, {
-      rules: { [original]: "error" },
-    });
-    assert.match(
-      verify(
-        {
-          ...lint,
-          items: { ...lint.items, rule: alias },
-          tree: config("warn", alias),
-          severity: "warning",
-        },
-        false,
-      ),
-      downgrade,
-    );
-  });
+  test(
+    "reject weakening " +
+      original +
+      " through its alias before checking reverts",
+    () => {
+      const { proposal, verify } = recurrence(true, true, undefined, {
+        rules: { [original]: "error" },
+      });
+      assert.match(verify(proposal(alias, "warning"), false), downgrade);
+    },
+  );
 
   test("respect overrides for " + original + " through its alias", () => {
     const overrides = [{ files: ["other.ts"], rules: { [original]: "off" } }];
-    const { lint, verify, config } = recurrence(false, false, undefined, {
+    const { proposal, verify } = recurrence(false, false, undefined, {
       rules: {},
       overrides,
     });
-    assert.match(
-      verify(
-        {
-          ...lint,
-          items: { ...lint.items, rule: alias },
-          tree: config("error", alias),
-        },
-        false,
-      ),
-      overriddenRule,
-    );
+    assert.match(verify(proposal(alias), false), overriddenRule);
   });
 
   test(
     "strengthen " + original + " in place with the equivalent plan ID",
     () => {
-      const { lint, verify, config } = recurrence(false, false, undefined, {
+      const { proposal, verify } = recurrence(false, false, undefined, {
         rules: { [original]: "warn" },
       });
-      assert.match(
-        verify(
-          {
-            ...lint,
-            items: { ...lint.items, rule: alias },
-            tree: config("error", original),
-          },
-          true,
-        ),
-        /提案/,
-      );
+      assert.match(verify(proposal(alias, "error", original), true), /提案/);
     },
   );
 }
@@ -725,20 +743,14 @@ test("same rule name in a different plugin override is independent", () => {
   const overrides = [
     { files: ["11.ts"], rules: { "unicorn/no-lonely-if": "off" } },
   ];
-  const { lint, verify, config } = recurrence(
+  const { proposal, verify } = recurrence(
     false,
     false,
     "if (a) run(); else { if (b) stop(); }",
     { rules: {}, overrides },
   );
-  const rule = "no-lonely-if";
-  assert.match(
-    verify(
-      { ...lint, items: { ...lint.items, rule }, tree: config("error", rule) },
-      true,
-    ),
-    /提案/,
-  );
+
+  assert.match(verify(proposal("no-lonely-if"), true), /提案/);
 });
 
 for (const ignored of ["old.ts", "other.ts"]) {
@@ -797,12 +809,10 @@ test("measure proposed Oxlint settings against both fixes, independent control a
 });
 
 test("only a verified warning can publish after checking the original launch in another worktree", () => {
-  const { f, lint, verify, grant, config, run, entries } = recurrence(
-    true,
-    false,
-    undefined,
-    { rules: { "no-unsafe-finally": "off" } },
-  );
+  const { f, lint, verify, grant, config, run, entries, history, saveHistory } =
+    recurrence(true, false, undefined, {
+      rules: { "no-unsafe-finally": "off" },
+    });
   const warning = {
     ...lint,
     severity: "warning" as const,
@@ -812,21 +822,29 @@ test("only a verified warning can publish after checking the original launch in 
   assert.match(verify(warning, true), /既存 1件/);
   const { permission, digest } = prepareFollowUp(f.repo, warning);
   grant(true);
-  const blocked = spawnSync(
-    process.execPath,
-    [
-      join(import.meta.dirname, "../scripts/follow-up.ts"),
-      join(f.logs, "candidate"),
-      permission,
-      digest,
-    ],
-    { cwd: f.repo, encoding: "utf8", env: launchEnv(f) },
-  );
-  assert.notEqual(blocked.status, 0);
-  assert.match(blocked.stderr, /forbids/);
+  const blocked = (reason: RegExp) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        join(import.meta.dirname, "../scripts/follow-up.ts"),
+        join(f.logs, "candidate"),
+        permission,
+        digest,
+      ],
+      { cwd: f.repo, encoding: "utf8", env: launchEnv(f) },
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, reason);
+    assert.equal(entries().length, 1);
+  };
+  blocked(/forbids/);
   assert.throws(() => prepareFollowUp(f.repo, warning), /forbids/);
-  assert.equal(entries().length, 1);
   grant(false);
+  history[11].baseRefName = "other";
+  saveHistory();
+  blocked(/Unexpected PR base/);
+  history[11].baseRefName = "main";
+  saveHistory();
   assert.deepEqual(run(warning), { status: "draft", issue: 51, pull: 52 });
   assert.deepEqual(run(warning), { status: "draft", issue: 51, pull: 52 });
 });
@@ -947,7 +965,11 @@ function astGrepCandidate(existing: boolean) {
   };
   return {
     verify,
-    withRule: (rule: string) => ({ ...candidate, tree: change(file, rule) }),
+    withRule: (rule: string, id = "cleanup") => ({
+      ...candidate,
+      items: { ...candidate.items, rule: id },
+      tree: change(file, rule),
+    }),
     content,
   };
 }
@@ -969,6 +991,10 @@ test("ast-grep cannot exclude controls or existing violations", () => {
 test("registered ast-grep rule executes on real TypeScript examples", () => {
   const { verify, withRule, content } = astGrepCandidate(false);
   assert.match(verify(withRule(content), true), /提案/);
+  assert.match(
+    verify(withRule(content.replace("cleanup", "second"), "second"), false),
+    /Duplicate rule ID/,
+  );
   verify(
     withRule(content.replace("throw_statement", "call_expression")),
     false,

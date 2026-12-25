@@ -8,7 +8,6 @@ import {
   sampleTest,
   assertStopped,
   assertSucceeded,
-  CLEAN_REVIEWS,
   fakeGh,
   IMPLEMENTED,
   ISSUE_REPLY,
@@ -116,32 +115,45 @@ for (const during of ["comparison", "implementation"]) {
   );
 }
 
-for (const replace of [false, true]) {
-  test(
-    "initial question preserves an unterminated assertion, replace=" + replace,
-    () => {
-      const original =
-        'import test from "node:test"; import assert from "node:assert/strict"; test("one",()=>assert.equal(1,1));';
-      const changed =
-        (replace ? original.replace("1,1", "2,2") : original) +
-        '\ntest("two",()=>assert.equal(2,2));';
-      const { start, read } = setup({
-        verify: [
-          {
-            files: { "known.test.ts": original },
-            reply: draft("v", "known", [finding("question", "two")]),
-          },
-          { files: { "known.test.ts": changed }, reply: draft("v2", "both") },
-        ],
-        compare: [comparison("c"), resolved("c2", "two", "both checked")],
-      });
-      if (replace) assertStopped(start(), "verification-conflict");
-      else {
-        assertSucceeded(start());
-        assert.equal(read("known.test.ts"), changed);
-      }
-    },
-  );
+const assertion =
+  'import test from "node:test"; import assert from "node:assert/strict"; test("one",()=>assert.equal(Math.abs(-1),1));';
+for (const [input, original, modified, addition] of [
+  [
+    "two",
+    assertion,
+    assertion.replace("-1),1", "-2),2"),
+    '\ntest("two",()=>assert.equal(Math.abs(-2),2));',
+  ],
+  ["ten", passing + "\n", "", 'test("resolved",()=>{});\n'],
+] as const) {
+  for (const replace of [false, true]) {
+    test(
+      "resolving an initial question must preserve the original case: " +
+        input +
+        ", replace=" +
+        replace,
+      () => {
+        const changed = (replace ? modified : original) + addition;
+        const { start, read } = setup({
+          verify: [
+            {
+              files: { "known.test.ts": original },
+              reply: draft("v", "known", [finding("question", input)]),
+            },
+            { files: { "known.test.ts": changed }, reply: draft("v2", "both") },
+          ],
+          compare: [comparison("c"), resolved("c2", input, "both checked")],
+        });
+        if (replace) {
+          const stop = assertStopped(start(), "verification-conflict");
+          assert.match(String(stop.detail), /Invalid correction scope/);
+        } else {
+          assertSucceeded(start());
+          assert.equal(read("known.test.ts"), changed);
+        }
+      },
+    );
+  }
 }
 
 for (const phase of [
@@ -224,39 +236,6 @@ for (const field of ["seal", "issue_digest"]) {
     assertStopped(run(f, ["resume", worktreeOf(f)]), "verification-failed");
   });
 }
-
-test("return after completed review requires a new comparison and review", () => {
-  const { start, resume, f, worktree } = setup({
-    verify: [0, 1].map((n) => ({
-      files: { "known.test.ts": passing },
-      reply: draft("v" + n, "known"),
-    })),
-    compare: [comparison("c"), comparison("new")],
-    reread: [{ ...IMPLEMENTED, change: false }],
-    self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
-    independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
-  });
-  assertSucceeded(start());
-  rewriteLaunch(f, (stored) => ({ ...stored, no_publish: false }));
-  const accepted = launchRecord(worktree);
-  fakeGh(f, { ...ISSUE_REPLY, title: ISSUE_REPLY.title + " changed" });
-  assertStopped(
-    run(f, { action: "publishable", worktree }),
-    "requirements-changed",
-  );
-  assert.deepEqual(launchRecord(worktree), accepted);
-  rewriteLaunch(f, (stored) => ({ ...stored, no_publish: true }));
-  assertStopped(resume(), "requirements-changed");
-  fakeGh(f, ISSUE_REPLY);
-  assertSucceeded(resume());
-  const record = launchRecord(worktree);
-  assert.equal((record.reviews as unknown[]).length, 2);
-  assert.equal(
-    (record.verification as { history: { comparison: { session_id: string } } })
-      .history.comparison.session_id,
-    "new",
-  );
-});
 
 test("a later clean comparison must address the rejected comparison's unresolved evidence", () => {
   const issue = finding("question", "unresolved input seven");

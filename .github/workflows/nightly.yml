@@ -1,0 +1,42 @@
+name: Nightly verification
+
+on:
+  schedule:
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [properties, faults, stress, random]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          submodules: ${{ matrix.suite == 'faults' || matrix.suite == 'random' }}
+
+      - uses: ./.github/actions/setup
+      - if: matrix.suite == 'random'
+        run: bun run test --randomize --seed="$GITHUB_RUN_NUMBER"
+      - if: matrix.suite != 'random'
+        run: bun run check:${{ matrix.suite }}
+
+  performance:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: bun bin/ci-performance.ts >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}

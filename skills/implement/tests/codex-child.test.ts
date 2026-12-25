@@ -94,10 +94,12 @@ test("a new implementing session runs codex exec --json -s workspace-write -C <c
   assert.equal(call.cwd, call.dir);
 });
 
-test("a resumed implementing session runs codex exec resume <id> --json with sandbox_mode workspace-write, the common settings, and -", async () => {
+test("a resumed implementing session runs codex exec -C <cwd> resume <id> --json with sandbox_mode workspace-write, the common settings, and -", async () => {
   const call = await callOf({ resume: "t-impl" });
   assert.deepEqual(call.argv, [
     "exec",
+    "-C",
+    call.dir,
     "resume",
     "t-impl",
     "--json",
@@ -110,10 +112,12 @@ test("a resumed implementing session runs codex exec resume <id> --json with san
   assert.equal(call.cwd, call.dir);
 });
 
-test("the self review runs codex exec fork <id> --json --output-schema <file> with sandbox_mode read-only, and the file holds the schema", async () => {
+test("the self review runs codex exec -C <cwd> fork <id> --json --output-schema <file> with sandbox_mode read-only, and the file holds the schema", async () => {
   const call = await callOf({ resume: "t-impl", fork: true, schema: SCHEMA });
   assert.deepEqual(call.argv, [
     "exec",
+    "-C",
+    call.dir,
     "fork",
     "t-impl",
     "--json",
@@ -152,10 +156,12 @@ test("the independent review runs codex exec --json -s read-only -C <cwd> --outp
   assert.deepEqual(call.schema, SCHEMA);
 });
 
-test("asking a review again runs codex exec resume <review id> --json --output-schema <file> with sandbox_mode read-only", async () => {
+test("asking a review again runs codex exec -C <cwd> resume <review id> --json --output-schema <file> with sandbox_mode read-only", async () => {
   const call = await callOf({ resume: "t-review", schema: SCHEMA });
   assert.deepEqual(call.argv, [
     "exec",
+    "-C",
+    call.dir,
     "resume",
     "t-review",
     "--json",

@@ -167,27 +167,28 @@ export const runInGroup = (
     if (development) {
       const started = performance.now();
       let allowed = false;
-      let remaining: number | undefined;
-      const release = () => {
-        if (stopping || !runningGroups.has(pid)) return;
-        if (remaining !== undefined) timer = setTimeout(timeout, remaining);
-        development.released();
-        child.stdin.end("go\n");
-      };
-      child.stdout.once("data", (chunk: string) => {
+      void development.passed.then((passed) => {
+        allowed = passed;
+        if (!passed && runningGroups.has(pid)) terminate();
+      });
+      child.stdout.once("data", async (chunk: string) => {
         if (stopping) return;
         if (chunk !== ISOLATION_READY) return terminate();
         child.stdout.on("data", collect);
         development.prepared();
-        if (allowed) return release();
-        clearTimeout(timer);
-        remaining = Math.max(0, timeoutMs - (performance.now() - started));
-      });
-      void development.passed.then((passed) => {
-        if (stopping || !runningGroups.has(pid)) return;
-        if (!passed) return terminate();
-        allowed = true;
-        if (remaining !== undefined) release();
+        if (!allowed) {
+          clearTimeout(timer);
+          const remaining = timeoutMs - (performance.now() - started);
+          if (
+            !(await development.passed) ||
+            stopping ||
+            !runningGroups.has(pid)
+          )
+            return;
+          timer = setTimeout(timeout, Math.max(0, remaining));
+        }
+        development.released();
+        child.stdin.end("go\n");
       });
     }
     runningGroups.set(pid, () => {

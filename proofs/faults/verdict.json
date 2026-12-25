@@ -1,0 +1,11 @@
+{
+  "module": "skills/implement/scripts/integration.ts",
+  "test": "skills/implement/tests/verification-integration.test.ts",
+  "faults": [
+    {
+      "from": "result?.effective !== true ||",
+      "to": "false ||",
+      "filter": "joined review receives helper evidence.*disabled=true"
+    }
+  ]
+}

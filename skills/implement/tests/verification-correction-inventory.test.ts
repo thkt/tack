@@ -65,19 +65,23 @@ for (const mode of ["retry", "after", "omit", "expectation", "return"]) {
         }
         const valid = fixedTwo + (coverage ? addedCase : "");
         const invalid = valid.replace("  expect(1)", "  return;\n  expect(1)");
-        const check = () =>
-          spawnSync("bun", [JSON.parse(prompt.split("\n").at(-1)!).check], {
+        const { check: script } = JSON.parse(prompt.split("\n").at(-1)!);
+        const check = (...args: string[]) =>
+          spawnSync("bun", [script, ...args], {
             cwd: dir,
             encoding: "utf8",
           });
         if (mode === "retry") {
           write(valid.replace("expect(1)", "expect(0)"));
-          const bad = check();
+          const bad = check("scope");
           assert.equal(bad.status, 1);
           assert.match(bad.stdout, /numbers.test.ts.*append.*expect\(0\)/s);
         }
         if (mode === "retry" || mode === "after") {
           write(valid);
+          const scope = check("scope");
+          assert.equal(scope.status, 0, scope.stdout + scope.stderr);
+          assert.equal(scope.stdout, "");
           const good = check();
           assert.equal(good.status, 0, good.stdout + good.stderr);
           assert.match(good.stdout, /"assertions":"1"/);

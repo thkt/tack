@@ -1,3 +1,4 @@
+import { draft, comparisonWithReason } from "./_verification-replies.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -23,27 +24,8 @@ test("a failed correction retains the unresolved pre-test decision", () => {
     remaining: "ask the user",
   };
   fakeRounds(f, {
-    verify: [
-      {
-        reply: {
-          session_id: "v",
-          result: JSON.stringify({ expected: "", findings: [question] }),
-        },
-      },
-      { exit: 1 },
-      { exit: 2 },
-    ],
-    compare: [
-      {
-        reply: {
-          session_id: "c",
-          result: JSON.stringify({
-            reason: "V1 is undecided",
-            findings: [question],
-          }),
-        },
-      },
-    ],
+    verify: [{ reply: draft("v", "", [question]) }, { exit: 1 }, { exit: 2 }],
+    compare: [comparisonWithReason("c", "V1 is undecided", [question])],
   });
   for (const [index, result] of [
     startIssue(f),

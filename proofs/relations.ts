@@ -151,9 +151,13 @@ function start(
   };
 }
 
+const [shard = 0, workers = 1] = process.argv.slice(2).map(Number);
+assert(Number.isInteger(workers) && workers > 0 && 64 % workers === 0);
+assert(Number.isInteger(shard) && shard >= 0 && shard < workers);
+
 function verify(before: string, after: string): number {
   let checked = 0;
-  for (let mask = 0; mask < 64; mask++) {
+  for (let mask = shard; mask < 64; mask += workers) {
     let bit = 0;
     const edges = nodes.map((i) =>
       nodes.filter((j) => i !== j && mask & (1 << bit++)),
@@ -298,9 +302,5 @@ function verify(before: string, after: string): number {
 let checked = 0;
 for (const before of partitions)
   for (const after of partitions) checked += verify(before, after);
-assert.equal(checked, 345600);
-console.log(
-  "relations:",
-  checked,
-  "transitions agree with independent dependency traversal, live and replayed",
-);
+assert.equal(checked, 345600 / workers);
+console.log(checked);

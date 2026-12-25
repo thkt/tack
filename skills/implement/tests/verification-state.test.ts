@@ -1,9 +1,11 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkMapping } from "../scripts/integration.ts";
+import * as fc from "fast-check";
+import { approvedReductions, checkMapping } from "../scripts/integration.ts";
 import {
   incompleteRun,
+  rerunDecision,
   outsideProblem,
   deferredInventory,
   verificationDecision,
@@ -95,20 +97,52 @@ test("case inventory keeps targets scoped to each finding and preserves conflict
   assert.match(String(inventory().issue), /conflicting destinations/);
 });
 
-test("joined mapping requires one executed match per target and resolves suites within each file", () => {
-  const path = "one.test.ts";
-  const target = {
-    path,
-    name: "same",
-    clause: "rule",
-    input: "in",
-    expected: "out",
+test("every reduction needs a preserved verdict with nonempty inputs, evidence and ordered IDs", () => {
+  const first = {
+    id: 0,
+    verdict: "preserved",
+    beforeInput: "[1,2,2]",
+    afterInput: "[1,2]",
+    evidence: "Both distinct values remain checked",
   };
-  const a = { name: target.name, suite: "a", skipped: false, failed: false };
-  const b = { ...a, suite: "b" };
-  const first = { ...target, suite: a.suite };
+  const second = { ...first, id: 1 };
+  assert.ok(approvedReductions([first, second], 2));
+  assert.ok(!approvedReductions([first], 2));
+  assert.ok(!approvedReductions([second, first], 2));
+  for (const change of [
+    { verdict: "uncertain" },
+    { verdict: "weakened" },
+    { beforeInput: "" },
+    { afterInput: "" },
+    { evidence: "" },
+  ])
+    assert.ok(
+      !approvedReductions([first, { ...second, ...change }], 2),
+      JSON.stringify(change),
+    );
+});
+
+const target = {
+  path: "one.test.ts",
+  name: "same",
+  clause: "rule",
+  input: "in",
+  expected: "out",
+} as const;
+const mappedCase = {
+  name: target.name,
+  suite: "a",
+  skipped: false,
+  error: false,
+  failed: false,
+} as const;
+const first = { ...target, suite: mappedCase.suite };
+const { path } = target;
+
+test("joined mapping requires one executed match per target and resolves suites within each file", () => {
+  const b = { ...mappedCase, suite: "b" };
   const second = { ...target, suite: b.suite };
-  const both = [{ path, cases: [a, b] }];
+  const both = [{ path, cases: [mappedCase, b] }];
   assert.equal(
     checkMapping([first, second], [path], { [path]: ["same"] }, both, both),
     "executed",
@@ -116,7 +150,13 @@ test("joined mapping requires one executed match per target and resolves suites 
   assert.equal(checkMapping([target], [path], {}, both, both), "unexecuted");
   assert.equal(checkMapping([first], [], {}, both, both), "incomplete");
   assert.equal(
-    checkMapping([first, target], [path], {}, [], [{ path, cases: [a] }]),
+    checkMapping(
+      [first, target],
+      [path],
+      {},
+      [],
+      [{ path, cases: [mappedCase] }],
+    ),
     "incomplete",
   );
   assert.equal(checkMapping([first, first], [], {}, [], both), "incomplete");
@@ -128,27 +168,64 @@ test("joined mapping requires one executed match per target and resolves suites 
     checkMapping([first], [], { [path]: ["other"] }, [], both),
     "incomplete",
   );
-  assert.equal(
-    checkMapping([first], [], {}, [], [{ path: "other.test.ts", cases: [a] }]),
-    "unexecuted",
-  );
-  assert.equal(
-    checkMapping([first], [], {}, [], [{ path, cases: [a, a] }]),
-    "unexecuted",
-  );
-  for (const item of [
-    { ...a, skipped: true },
-    { ...a, error: true },
-  ]) {
-    assert.equal(
-      checkMapping([first], [], {}, [], [{ path, cases: [item] }]),
-      "unexecuted",
-    );
-  }
   const unnamed = [
     { path, cases: [{ name: "same", skipped: false, failed: true }] },
   ];
   assert.equal(checkMapping([target], [], {}, unnamed, unnamed), "executed");
+});
+
+test("mapping invariant: each target needs exactly one executed case in its own file and suite", async () => {
+  const deep = process.env.TACK_DEEP === "1";
+  const item = fc.record({
+    name: fc.constantFrom(mappedCase.name, "other"),
+    suite: fc.constantFrom(mappedCase.suite, "b", ""),
+    skipped: fc.boolean(),
+    error: fc.boolean(),
+    failed: fc.boolean(),
+  });
+  await fc.assert(
+    fc.property(
+      fc.array(item, { maxLength: 12 }),
+      fc.boolean(),
+      (cases, wildcard) => {
+        const wanted = wildcard ? target : first;
+        const matches = cases.filter(
+          (c) =>
+            c.name === mappedCase.name &&
+            (wildcard || c.suite === mappedCase.suite),
+        );
+        const executed =
+          matches.length === 1 && !matches[0].skipped && !matches[0].error;
+        const evaluate = (items: typeof cases) =>
+          checkMapping(
+            [wanted],
+            [path],
+            {},
+            [],
+            [
+              { path: "b.test.ts", cases: [mappedCase] },
+              { path, cases: items },
+            ],
+          );
+        assert.equal(evaluate(cases), executed ? "executed" : "unexecuted");
+        for (const failed of [false, true])
+          assert.equal(
+            evaluate([{ ...mappedCase, failed }, ...cases]),
+            matches.length ? "unexecuted" : "executed",
+          );
+      },
+    ),
+    {
+      examples: [
+        [[], false],
+        [[mappedCase, mappedCase], false],
+        [[{ ...mappedCase, skipped: true }], false],
+        [[{ ...mappedCase, error: true }], false],
+      ],
+      seed: deep ? Number(process.env.GITHUB_RUN_NUMBER ?? 731) : 731,
+      numRuns: deep ? 20000 : 300,
+    },
+  );
 });
 
 test("partial runs with errors or skips cannot defer to joined execution", () => {
@@ -184,4 +261,26 @@ test("every occurrence requires its own complete evidence across files and attem
       ),
       /Incomplete.*a#1.1/,
     );
+});
+
+test("only fresh incomplete failures retry once before recheck", () => {
+  const empty = { cases: [], unhandled: false };
+  assert.equal(rerunDecision(empty, 1, false, false).unexecuted, "retry");
+  assert.equal(rerunDecision(empty, 1, false, true).unexecuted, "recheck");
+  assert.equal(rerunDecision(empty, 0, false, false).unexecuted, undefined);
+  const stale = rerunDecision(empty, 1, true, true);
+  assert.equal(stale.unexecuted, undefined);
+  assert.match(String(stale.issue), /checkout changed/);
+});
+
+test("a corrected case must execute exactly once and agree with the runner", () => {
+  const item = { name: "fixed", failed: false, skipped: false };
+  const judge = (cases: (typeof item)[], code = 0) =>
+    rerunDecision({ cases, unhandled: false }, code, false, false, ["fixed"]);
+  const skipped = { ...item, skipped: true };
+  assert.equal(judge([item, { ...skipped, name: "other" }]).verified, true);
+  for (const cases of [[item, item], [skipped], [{ ...item, name: "other" }]])
+    assert.equal(judge(cases).issue, "No confirmed testcase.");
+  assert.match(String(judge([item], 1).issue), /disagrees with runner exit 1/);
+  assert.equal(judge([{ ...item, failed: true }], 1).verified, true);
 });

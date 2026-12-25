@@ -41,6 +41,8 @@ export const codexArgv = (run: ChildRun, dir: string): string[] => {
     const subcommand = run.fork ? "fork" : "resume";
     return [
       "exec",
+      "-C",
+      run.cwd,
       subcommand,
       run.resume,
       "--json",

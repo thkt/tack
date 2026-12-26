@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
-/// <reference types="node" />
 import { exactRoot, workspaceOf, sourceOf } from "./workspace.ts";
-import { stageTimingOf, timeWorkflow } from "./stage-timing.ts";
+import { timeWorkflow } from "./stage-timing.ts";
 import { warningOf } from "./usage.ts";
 import {
   existsSync,
@@ -20,7 +19,7 @@ import {
   treeHash,
   LAUNCH_FILE,
 } from "../../_lib/gate_record.ts";
-import { endAll } from "./claude-child.ts";
+import { endAll } from "./child.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import {
   listOf,
@@ -50,6 +49,7 @@ import {
   type WorktreeCall,
   sha256,
   writeLaunch,
+  unverifiedCheck,
 } from "./launch-state.ts";
 import { capture } from "./capture.ts";
 import { endCommands } from "./command-group.ts";
@@ -91,18 +91,16 @@ const readFlags = (
   switches: readonly string[],
 ): Flags | null => {
   const flags: Flags = {};
-  for (let index = 0; index < argv.length;) {
-    const [name, value] = [argv[index], argv[index + 1]];
+  const args = argv.values();
+  for (const name of args) {
     if (Object.hasOwn(flags, name)) return null;
     if (switches.includes(name)) {
       flags[name] = "";
-      index += 1;
       continue;
     }
-    if (!allowed.includes(name) || value === undefined || value === "")
-      return null;
+    const { value } = args.next();
+    if (!allowed.includes(name) || !value) return null;
     flags[name] = value;
-    index += 2;
   }
   return flags;
 };
@@ -154,21 +152,17 @@ const prepareStop = (issue: number, problem: Problem): Result =>
   stopped("prepare", problem, { issue });
 
 type OpenIssue = Exclude<ReturnType<typeof openIssueOf>, Problem>;
-type ExpectedIssue = {
-  repository: string;
-  issueDigest: string;
-  verification: unknown;
-};
+type Agreement = { plan: Result; opened: OpenIssue };
 
 const planOf = (
   { repo, issue, description }: PrepareCall,
-  expected?: ExpectedIssue,
-  confirmed?: OpenIssue,
+  agreement?: Agreement,
 ): Plan | Result => {
   const source = remoteRepository(repo);
   if ("reason" in source) return prepareStop(issue, source);
   const { repository } = source;
-  if (expected && expected.repository !== repository) return mismatch();
+  if (agreement && agreement.plan.repository !== repository) return mismatch();
+  const confirmed = agreement?.opened;
   if (confirmed && confirmed.found.number !== issue) return mismatch();
   const opened = confirmed ?? openIssueOf(issue, repository, repo);
   if ("reason" in opened) return prepareStop(issue, opened);
@@ -283,13 +277,9 @@ const createWorktree = (
   });
 };
 
-export const prepare = (call: PrepareCall, expected?: ExpectedIssue): Result =>
-  prepareWorktree(call, expected);
-
-const prepareWorktree = (
+export const prepareWorktree = (
   call: PrepareCall,
-  expected?: ExpectedIssue,
-  confirmed?: OpenIssue,
+  agreement?: Agreement,
 ): Result => {
   sweepTempDirs();
   const repo = exactRoot(call.repo);
@@ -298,9 +288,10 @@ const prepareWorktree = (
       reason: "repo-unreadable",
       detail: "Select the exact Git root.",
     });
-  const plan = planOf({ ...call, repo }, expected, confirmed);
+  const plan = planOf({ ...call, repo }, agreement);
   if ("ok" in plan) return plan;
-  if (expected && plan.issueDigest !== expected.issueDigest) return mismatch();
+  if (agreement && plan.issueDigest !== agreement.plan.issue_digest)
+    return mismatch();
   const base = createWorktree({ ...call, repo }, plan);
   if (typeof base !== "string") return base;
   const { issue } = call;
@@ -339,7 +330,7 @@ const prepareWorktree = (
   };
   writeLaunch(join(gate.dir, LAUNCH_FILE), {
     ...launch,
-    verification: expected?.verification,
+    verification: agreement?.plan.verification,
   });
   return {
     action: "prepare",
@@ -456,8 +447,8 @@ const currentWorktree = (worktree: string) => {
   return prepared;
 };
 
-const start = ([input, ...options]: string[]):
-  { plan: Result; opened: OpenIssue } | Result | null => {
+export const start = ([input, ...options]: string[]):
+  Agreement | Result | null => {
   const flags = readFlags(options, ["--repo"], ["--no-publish"]);
   const match =
     /^(?:https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/|#)?([1-9]\d*)\/?$/.exec(
@@ -498,9 +489,12 @@ const start = ([input, ...options]: string[]):
   const issueDigest = digestOf(opened.found);
   const state = confirmation(existing?.stored);
   const id = confirmation(base, issue, issueDigest, comments, state, limits);
-  const optional_flags: string[] = verificationOptions.flatMap(([key, flag]) =>
-    requirements[key] ? [] : [flag],
-  );
+  const optional_flags: string[] = [];
+  const required: string[] = [];
+  for (const [key, flag] of verificationOptions) {
+    if (requirements[key]) required.push(flag);
+    else optional_flags.push(flag);
+  }
   if (existing?.launch.no_publish && !limits.length)
     optional_flags.push("--allow-publish");
   const plan = {
@@ -533,9 +527,7 @@ const start = ([input, ...options]: string[]):
       "--agree",
       id,
       ...limits,
-      ...verificationOptions.flatMap(([key, flag]) =>
-        requirements[key] ? [flag] : [],
-      ),
+      ...required,
     ),
   };
   return { plan, opened };
@@ -579,157 +571,6 @@ const verifyDraft = async (
   };
 };
 
-const localReport = (
-  summary: Record<string, unknown>,
-  detailed: boolean,
-  runId?: string,
-): string => {
-  const publication = objectOf(summary.last_publication);
-  const text = (value: unknown) =>
-    typeof value === "string" ? value : "未確認";
-  const {
-    worktree,
-    branch,
-    head,
-    verdicts,
-    recorded_runs,
-    interrupted,
-    unresolved,
-    review_gaps,
-  } = summary;
-  const lines = [
-    `作業場所 ${text(worktree)}（${text(branch)}）`,
-    `手元 ${text(head)}`,
-    publication
-      ? `最終公開 ${text(publication.commit)} ${text(publication.url)}`
-      : "公開記録なし",
-    `各巡の判定 ${Array.isArray(verdicts) && verdicts.length ? verdicts.map((value) => value ?? "未確認").join(" → ") : "未確認"}`,
-    `レビュー対象の検査 ${text(summary.review_check)}`,
-  ];
-  if (summary.parallel_runs === null) lines.push("並行担当の終了理由は未確認");
-  if (Array.isArray(summary.parallel_runs)) {
-    for (const run of summary.parallel_runs) {
-      for (const side of ["implementation", "verification"]) {
-        const outcome = objectOf(objectOf(run)?.[side]);
-        const elapsed =
-          typeof outcome?.elapsed_ms === "number"
-            ? outcome.elapsed_ms
-            : "未確認";
-        const wait =
-          typeof outcome?.worker_ms === "number"
-            ? `、担当待ち ${outcome.worker_ms} ms`
-            : "";
-        const check =
-          typeof outcome?.check_ms === "number"
-            ? `、訂正後の検査 ${outcome.check_ms} ms`
-            : "";
-        const recovery =
-          typeof outcome?.recovery === "string" ? outcome.recovery : "";
-        lines.push(
-          `第${typeof run?.attempt === "number" ? run.attempt : "?"}回 ${side} ${text(outcome?.stage)} ${text(outcome?.reason)}（${text(outcome?.checkpoint)}、${elapsed} ms${wait}${check}）${recovery}`,
-        );
-      }
-    }
-  }
-  if (Array.isArray(summary.parallel_timing))
-    for (const row of summary.parallel_timing) {
-      if (row.elapsed_ms !== null)
-        lines.push(
-          `第${row.attempt}回 並行区間 ${row.elapsed_ms} ms、担当別の合計 ${row.combined_ms} ms、実装側の合流待ち ${row.implementation_wait_ms} ms、検証側の合流待ち ${row.verification_wait_ms} ms`,
-        );
-      if (row.implementation_reused || row.verification_reused)
-        lines.push(
-          `第${row.attempt}回 再利用 ${[row.implementation_reused && "実装", row.verification_reused && "独立検証"].filter(Boolean).join("・")}`,
-        );
-    }
-  if (objectOf(summary.last_check)?.outcome === "failed")
-    lines.push("直近のローカル検査は失敗");
-  if (Array.isArray(recorded_runs)) {
-    recorded_runs.forEach(({ provider, cost_usd, usage }, i) =>
-      lines.push(
-        `実行 ${i + 1}（${provider}） ${typeof cost_usd === "number" ? cost_usd + " USD" : (JSON.stringify(usage) ?? "未確認")}`,
-      ),
-    );
-  } else lines.push("実行別の費用・使用量は未確認");
-  const total =
-    typeof summary.review_output_tokens === "number"
-      ? summary.review_output_tokens
-      : null;
-  if (Array.isArray(summary.usage_history) && summary.usage_history.length) {
-    for (const {
-      action,
-      side,
-      round,
-      duration_ms,
-      role,
-      prompt_bytes,
-      input_tokens,
-      cached_input_tokens,
-      output_tokens,
-      cost_usd,
-    } of summary.usage_history) {
-      const usage = [
-        typeof prompt_bytes === "number" && `プロンプト ${prompt_bytes} B`,
-        typeof input_tokens === "number" && `入力 ${input_tokens} トークン`,
-        typeof cached_input_tokens === "number" &&
-          `キャッシュ ${cached_input_tokens} トークン`,
-      ].filter(Boolean);
-      lines.push(
-        `${action} ${side ?? (role !== action ? role : "") ?? ""}第${round}巡 ${duration_ms} ms、${usage.length ? usage.join("、") + "、" : ""}${output_tokens === null ? "出力未取得（集計対象外）" : output_tokens + " 出力トークン"}${cost_usd === null ? "" : "、" + cost_usd + " USD"}`,
-      );
-    }
-    lines.push(`初回レビュー以降の出力（取得分） ${total ?? "未確認"}`);
-    const warning = warningOf(total);
-    if (warning) lines.push(warning);
-  }
-  const timing = objectOf(summary.stage_timing);
-  if (detailed && timing) {
-    const duration = (value: unknown) =>
-      typeof value === "number" ? `${value} ms` : "計測不能";
-    lines.push(
-      `工程別の時間・回数 ${text(timing.status)}、合流・最終検査の実行区間 ${duration(timing.active_ms)}、試行間の空白 ${duration(timing.between_attempts_ms)}、うち起動をまたぐ空白 ${duration(timing.between_invocations_ms)}`,
-    );
-    const workflow = objectOf(timing.workflow);
-    if (workflow)
-      lines.push(
-        `準備後のフロー全体の実行区間 ${duration(workflow.active_ms)}、再開までの空白 ${duration(workflow.between_attempts_ms)}`,
-      );
-    if (Array.isArray(timing.history))
-      for (const row of timing.history) {
-        if (row.stage !== "workflow" || !row.counters) continue;
-        const c = row.counters;
-        lines.push(
-          `起動 ${row.invocation}、Git ${c.git_count} 回 ${duration(c.git_ms)}、照合の再利用 ${c.mapping_reused} 回、最終検査の再利用 ${c.check_reused} 回`,
-        );
-      }
-    if (Array.isArray(timing.stages))
-      for (const stage of timing.stages.filter(
-        (row) => row.count || row.status === "unknown",
-      ))
-        lines.push(
-          `${stage.stage}: ${stage.count} 回${stage.later_count ? "（後続の起動で " + stage.later_count + " 回）" : ""}、成功 ${stage.passed}、失敗 ${stage.failed}、未完了 ${stage.unfinished}、${stage.status}、${duration(stage.duration_ms)}`,
-        );
-    if (Array.isArray(timing.history))
-      for (const attempt of timing.history.filter(
-        (row) => row.stage === "integration" || row.stage === "final-check",
-      ))
-        lines.push(
-          `${attempt.stage} ${attempt.attempt}: ${attempt.status}、${duration(attempt.duration_ms)}`,
-        );
-  }
-  if (runId)
-    lines.push(
-      `中断分（${runId}） ${interrupted ? JSON.stringify(interrupted) : "未確認"}`,
-    );
-  if (summary.no_publish) lines.push("公開禁止。未実施の確認と CI は未確認");
-  if (Array.isArray(review_gaps) && review_gaps.length)
-    lines.push(`レビュー未確認 ${JSON.stringify(review_gaps)}`);
-  if (Array.isArray(unresolved) && unresolved.length) {
-    lines.push(`手元の指摘 ${unresolved.length} 件。`);
-  }
-  return lines.join("\n");
-};
-
 const refreshCheck = async (worktree: string): Promise<Result | null> => {
   const prepared = currentWorktree(worktree);
   if (!prepared) return mismatch();
@@ -747,11 +588,12 @@ const refreshCheck = async (worktree: string): Promise<Result | null> => {
     tree,
   );
   if (!check)
-    return stopped("resume", {
-      reason: "check-unverified",
-      detail:
+    return stopped(
+      "resume",
+      unverifiedCheck(
         "Restore check:feedback and its lockfile to verify the previous result.",
-    });
+      ),
+    );
   if (
     confirmation(currentWorktree(worktree)?.stored) !== confirmation(stored) ||
     treeHash(worktree) !== tree
@@ -844,14 +686,14 @@ const resume = async ([
   };
   const preparing = performance.now();
   const existingAgreement = mode === "--agree" && existsSync(worktree);
-  let agreement: { plan: Result; opened: OpenIssue } | undefined;
+  let agreement: Agreement | undefined;
   const confirm = (): Result | null | undefined => {
     const issue = /^implement-([1-9]\d*)$/.exec(basename(worktree))?.[1];
     if (!issue) return null;
     const limits = "--no-publish" in flags ? ["--no-publish"] : [];
     const started = start([issue, "--repo", sourceOf(worktree), ...limits]);
     if (!started || "ok" in started) return started;
-    const { plan, opened } = started;
+    const { plan } = started;
     if (plan.worktree !== worktree || plan.confirmation !== flags[mode])
       return mismatch();
     if (Boolean(plan.existing) !== existingAgreement) return mismatch();
@@ -868,12 +710,7 @@ const resume = async ([
           description: flags["--description"],
           restrictions,
         },
-        {
-          repository: String(plan.repository),
-          issueDigest: String(plan.issue_digest),
-          verification: plan.verification,
-        },
-        opened,
+        started,
       );
       if (!made.ok) return made;
     }
@@ -909,11 +746,10 @@ const resume = async ([
       legacyPass(prepared.stored) &&
       ["--publish", "--ready", "--verify"].includes(mode)
     ) {
-      return stopped("resume", {
-        reason: "check-unverified",
-        detail: "Unverified legacy check result.",
-        next: resumeWith(worktree),
-      });
+      return stopped(
+        "resume",
+        unverifiedCheck("Unverified legacy check result.", worktree, "resume"),
+      );
     }
     if (mode === "--recover" && ["review", "published"].includes(flags[mode])) {
       const blocked = await refreshCheck(worktree);
@@ -1007,8 +843,12 @@ const resume = async ([
       const blocked = await refreshCheck(worktree);
       if (blocked) return blocked;
     }
-    const { report: _, ...result } = await runLogged(call, dir);
-    const summary = inspect(call);
+    const {
+      report: _,
+      parallel_runs: _runs,
+      ...result
+    } = await runLogged(call, dir);
+    const summary = inspect(call, false);
     if (!summary.ok) return summary;
     if (!result.ok || result.verdict !== "accepted")
       return { ...result, summary };
@@ -1049,24 +889,22 @@ const resume = async ([
       : mode === "--inspect"
         ? await advance()
         : await timeWorkflow(dir, mode, advance);
+    const detailed = local || mode === "--inspect";
     const summary =
       objectOf(result.summary) ??
-      inspect({ ...call, runId: flags["--run-id"] });
-    if (result.summary && summary.ok)
-      Object.assign(summary, stageTimingOf(dir));
+      inspect({ ...call, runId: flags["--run-id"] }, detailed);
     if (local && !summary.ok) return summary as Result;
     if (mode === "--inspect") result.next = guide("report", "inspection");
     if (mode === "--run-id") {
       result.next = resumeWith(worktree, "interruption-resolved");
     }
-    return summary.ok
-      ? {
-          ...result,
-          ...preparation,
-          summary,
-          local_report: localReport(summary, local, flags["--run-id"]),
-        }
-      : result;
+    if (!summary.ok) return result;
+    const warning = warningOf(
+      typeof summary.review_output_tokens === "number"
+        ? summary.review_output_tokens
+        : null,
+    );
+    return { ...result, ...preparation, summary, ...(warning && { warning }) };
   };
   return local ? report() : withLock("resume", call, dir, report);
 };

@@ -1,0 +1,8 @@
+id: prefer-exclusive-write
+snapshots:
+  "closeSync(openSync(lock, \"wx\"));":
+    labels:
+    - source: closeSync(openSync(lock, "wx"))
+      style: primary
+      start: 0
+      end: 31

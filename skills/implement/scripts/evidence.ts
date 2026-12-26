@@ -518,12 +518,9 @@ export function consensus(
       faults[i].push(vote.fault);
   }
   const unexecuted = new Set<number>();
-  corrections.forEach((changes, i) => {
-    if (changes.length) unexecuted.add(i);
-  });
-  faults.forEach((changes, i) => {
-    if (changes.length) unexecuted.add(i);
-  });
+  for (const i of cases.keys()) {
+    if (corrections[i].length || faults[i].length) unexecuted.add(i);
+  }
   const { groups, disputed, possible } = conflicts(
     stage,
     unresolved.union(unexecuted),

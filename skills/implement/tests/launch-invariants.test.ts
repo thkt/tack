@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
@@ -6,12 +5,7 @@ import { execFileSync } from "node:child_process";
 import { canAccept, stepStop } from "../../../proofs/tla/rules.ts";
 import * as fc from "fast-check";
 import { nextCaptureNumber } from "../scripts/capture.ts";
-import {
-  addUsage,
-  maxUsage,
-  NO_USAGE,
-  usageSince,
-} from "../scripts/codex-child.ts";
+import { addUsage, maxUsage, NO_USAGE, usageSince } from "../scripts/usage.ts";
 import { failedCheckOf, passedCheckFor } from "../scripts/check.ts";
 import {
   finishedSessionOf,
@@ -28,7 +22,6 @@ import {
   convergenceStop,
   reviewOrderProblem,
 } from "../scripts/review-history.ts";
-import { trialRoute } from "../scripts/improvements.ts";
 import { priorityOf } from "../scripts/evidence.ts";
 import { effective, reviewRoute } from "../scripts/decisions.ts";
 import { recheckOf } from "../scripts/rechecks.ts";
@@ -288,18 +281,15 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
           result.required.some((entry) => entry.key === "a")
             ? "required"
             : "pending",
-          lean[index + 32 + mask],
+          lean[index + 16 + mask],
         );
       }
-      assert.equal(
-        trialRoute(bit(0), bit(1), bit(2), bit(3), bit(4)),
-        lean[index + 72 + mask],
-      );
-      const route = reviewRoute(bit(0), bit(1), bit(2), bit(3), bit(4));
+      if (mask >= 16) continue;
+      const route = reviewRoute(bit(0), bit(1), bit(2), bit(3));
       assert.equal(route, lean[index + mask]);
       assert.equal(
         route === "accept",
-        canAccept(bit(0), bit(1), bit(2), bit(4)),
+        canAccept(bit(0), bit(1), bit(2)),
         `TLA-ts review mask=${mask}`,
       );
     }
@@ -322,7 +312,7 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
       const active = effective({ evidence, pending, decisions });
       assert.equal(
         String(active.repairable.some((item) => item.key === "a")),
-        lean[index + 40 + mask],
+        lean[index + 24 + mask],
       );
     }
   }

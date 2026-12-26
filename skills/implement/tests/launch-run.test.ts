@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -169,7 +168,7 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
   assert.equal(out.provider, "claude");
   assert.equal(out.launch_file, launchPathOf(f));
   assert.equal(
-    JSON.parse(readFileSync(String(out.launch_file), "utf8")).implement.reply,
+    JSON.parse(readFileSync(out.launch_file, "utf8")).implement.reply,
     "run implement reply",
   );
   assert.deepEqual(out.steps, [
@@ -546,12 +545,11 @@ const reviewKeysOf = (out: RunOut): unknown[] =>
     .filter((step) => step.action === "review")
     .map((step) => step.required_keys);
 
-const LINE = SCOPE_LINE;
 type Entry = Record<string, unknown>;
 
 const counterexample = (
   key: string,
-  quote = LINE,
+  quote = SCOPE_LINE,
   extra: Entry = {},
 ): Entry => ({
   key,
@@ -589,7 +587,7 @@ const withHistory = (rounds: Entry[][]): Fixture => {
 };
 
 const incomparable = (key: string, reason = "no-testcase") =>
-  counterexample(key, LINE, { base: { verdict: "unrunnable", reason } });
+  counterexample(key, SCOPE_LINE, { base: { verdict: "unrunnable", reason } });
 
 test("run returns repeated failures without a base comparison to the user before another repair", () => {
   const f = withHistory([
@@ -774,7 +772,7 @@ test("run stops with not-prepared in a worktree that prepare did not set up, and
       "launch.json",
     ),
   );
-  assert.ok(!existsSync(String(out.launch_file)));
+  assert.ok(!existsSync(out.launch_file));
   assert.deepEqual(roundCalls(f), []);
 });
 
@@ -1362,7 +1360,6 @@ test("a run reaching its time limit leaves progress but no completed result", ()
   assert.equal(join(dirname(launchPathOf(f)), run_id), latest);
   const snapshot = outputOf(run(f, next.args));
   assert.equal((snapshot.summary as Record<string, unknown>).interrupted, null);
-  assert.match(String(snapshot.local_report), /中断分.*未確認/);
 });
 
 test("run stopped by SIGTERM while implement waits resumes the same session on the next run", async () => {

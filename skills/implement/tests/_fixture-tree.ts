@@ -54,7 +54,7 @@ function contents(root: string) {
     }
     return hash.digest("hex");
   } catch {
-    return;
+    return undefined;
   }
 }
 

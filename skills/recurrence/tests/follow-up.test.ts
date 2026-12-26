@@ -13,7 +13,7 @@ import {
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { diagnosticLocator, effectiveLint } from "../scripts/recurrence.ts";
 import { prepareFollowUp, type FollowUpPlan } from "../scripts/follow-up.ts";
-import { sha256 } from "../scripts/launch-state.ts";
+import { sha256 } from "../../implement/scripts/launch-state.ts";
 import {
   fixture,
   commitToBase,
@@ -22,7 +22,7 @@ import {
   launchEnv,
   REPO_REPLY,
   useLaunchFixture,
-} from "./_launch-fixture.ts";
+} from "../../implement/tests/_launch-fixture.ts";
 
 useLaunchFixture();
 const common = {

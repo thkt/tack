@@ -124,8 +124,8 @@ for (const [base, override] of [
       new RegExp(`^base=${env.REIN_BASE ?? ""} full=$`, "m"),
     );
     assert.equal(check.outcome, "passed", check.log_tail);
-    assert.match(check.log_tail, /^base=HEAD full=1$/m);
     assert.match(check.log_tail, /changed quality case/);
     assert.match(check.log_tail, /second quality case/);
+    assert.match(check.log_tail, /^base=HEAD full=1$/m);
   });
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { convergenceStop } from "../scripts/review-history.ts";
-import { currentReviewOf } from "../scripts/turns.ts";
+import { currentReviewOf } from "../scripts/review-history.ts";
 const LINE = "Preserve evidence";
 const OTHER_LINE = "Keep the original";
 const TABLE_LINE = "| `run` | 止まる |";

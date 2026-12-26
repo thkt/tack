@@ -3,9 +3,17 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { approved, candidates, trialProblem } from "../scripts/improvements.ts";
-import { prepareFollowUp, type DesignPlan } from "../scripts/follow-up.ts";
-import { nextOf } from "../scripts/turns.ts";
+import {
+  approved,
+  candidates,
+  sealedTrial,
+  trialProblem,
+} from "../scripts/improvements.ts";
+import {
+  prepareFollowUp,
+  type DesignPlan,
+} from "../../recurrence/scripts/follow-up.ts";
+import { nextOf } from "../scripts/rounds.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
 import {
   ISSUE_REPLY,
@@ -69,77 +77,77 @@ function scenario(others: Record<string, unknown>[] = []) {
   return f;
 }
 
-for (const separate of [false, true])
-  for (const keep of [false, true])
-    test(
-      "isolated amended repair, both votes required, no repeat: " +
-        keep +
-        "/" +
-        separate,
-      () => {
-        const f = scenario();
-        const root = worktreeOf(f);
-        const next = () => nextOf(root, preparedAt(root));
-        assert.deepEqual(next(), { kind: "call", action: "repair" });
-        const original = readFileSync(join(root, "calc.ts"), "utf8");
-        const before = git(root, "rev-parse", "HEAD^{tree}");
-        const improved = original.replace("): number", ")");
-        fakeClaude(
-          f,
-          `case "$*" in
-    *--fork-session*) echo '${JSON.stringify({ session_id: "mine", structured_output: output })}' ;;
-    *--json-schema*) echo '${JSON.stringify({ session_id: "other", structured_output: { ...output, assessment: { ...assessment, keep } } })}' ;;
-    *) printf '%s' '${improved}' > calc.ts
-       git commit -qam trial --amend
-       ${SESSION_REPLY} ;;
-  esac`,
-        );
-        const reviewed = storedLaunch(f);
-        const keys = candidates(reviewed, reviewed.reviews[0])
-          .map((t) => t.key)
-          .join(",");
-        assertSucceeded(repair(f, {}, separate ? { TACK_SEPARATE: keys } : {}));
-        const stored = storedLaunch(f);
-        const entry = stored.repairs[0];
-        assert.equal(entry.trial.before, before);
-        assert.equal(
-          entry.trial.decision,
-          keep ? (separate ? "separate" : "keep") : "skip",
-          JSON.stringify(entry.trial),
-        );
-        assert.equal(
-          readFileSync(join(root, "calc.ts"), "utf8"),
-          keep && !separate ? improved : original,
-        );
-        assert.deepEqual(next(), { kind: "call", action: "review" });
-        fakeReviewer(f, {
-          ...CLEAN,
-          self: { reply: shaped("self", [finding]) },
-        });
-        reviewOut(f);
-        assert.deepEqual(assertSucceeded(runLaunch(f)).steps, []);
-        const plan = {
-          kind: "design" as const,
-          repository: stored.repository,
-          source: stored.issue,
-          trigger: "numeric input",
-          impact: "redundant annotation",
-          scope: "calc.ts",
-          evidence: "same result",
-          benefit: "independent rollback",
-          round: entry.review_round,
-          base: git(root, "rev-parse", "HEAD"),
-          tree: entry.trial.after,
-        };
-        if (separate && keep) {
-          assert.equal(prepareFollowUp(root, plan).permission, "issue+draft");
-          publishAfterMerge(f, plan);
-        } else assert.throws(() => prepareFollowUp(root, plan));
-        assert.equal(trialProblem(stored), null);
-        entry.trial.decision = "tampered";
-        assert.equal(trialProblem(stored)?.reason, "review-inconsistent");
-      },
-    );
+for (const decision of ["keep", "separate", "skip", undefined] as const)
+  test(
+    "resuming old optional work preserves the saved decision: " + decision,
+    () => {
+      const f = scenario();
+      const root = worktreeOf(f);
+      const original = readFileSync(join(root, "calc.ts"), "utf8");
+      const before = git(root, "rev-parse", "HEAD^{tree}");
+      const improved = original.replace("): number", ")");
+      const dir = join(f.logs, "saved-copy");
+      git(root, "clone", "-q", root, dir);
+      writeFileSync(join(dir, "calc.ts"), improved);
+      git(dir, "add", "calc.ts");
+      const after = git(dir, "write-tree");
+      const patch = git(dir, "diff", "--binary", before, after) + "\n";
+      const stored = storedLaunch(f);
+      const review = stored.reviews[0];
+      const trial = {
+        before,
+        after,
+        dir,
+        patch,
+        targets: candidates(stored, review),
+        review_round: review.round,
+        issue_digest: stored.issue_digest,
+        generation: stored.agreement_generation,
+        separate: decision === "separate",
+        decision,
+        reviews: [output, output],
+        reply: { session_id: "trial", result: "edited" },
+      };
+      rewriteLaunch(f, (current) => ({ ...current, ...sealedTrial(trial) }));
+      fakeClaude(f, "exit 9");
+      assertSucceeded(repair(f));
+      const updated = storedLaunch(f);
+      const entry = updated.repairs[0];
+      assert.equal(entry.trial.decision, decision ?? "skip");
+      assert.equal(
+        readFileSync(join(root, "calc.ts"), "utf8"),
+        decision === "keep" ? improved : original,
+      );
+      assert.equal(readFileSync(join(dir, "calc.ts"), "utf8"), improved);
+      assert.deepEqual(nextOf(root, preparedAt(root)), {
+        kind: "call",
+        action: "review",
+      });
+      fakeReviewer(f, CLEAN);
+      reviewOut(f);
+      assert.deepEqual(assertSucceeded(runLaunch(f)).steps, []);
+      const plan = {
+        kind: "design" as const,
+        repository: stored.repository,
+        source: stored.issue,
+        trigger: "numeric input",
+        impact: "redundant annotation",
+        scope: "calc.ts",
+        evidence: "same result",
+        benefit: "independent rollback",
+        round: entry.review_round,
+        base: git(root, "rev-parse", "HEAD"),
+        tree: after,
+      };
+      if (decision === "separate") {
+        assert.equal(prepareFollowUp(root, plan).permission, "issue+draft");
+        publishAfterMerge(f, plan);
+      } else assert.throws(() => prepareFollowUp(root, plan));
+      assert.equal(trialProblem(updated), null);
+      entry.trial.decision = "tampered";
+      assert.equal(trialProblem(updated)?.reason, "review-inconsistent");
+    },
+  );
 
 test("performance needs distinct results under the same conditions", () => {
   assert.equal(approved(output, true), false);
@@ -201,7 +209,7 @@ test("pending plus optional waits for the human and refreshes before repair", ()
   assert.deepEqual(assertSucceeded(runLaunch(f)).steps, []);
 });
 
-test("mandatory work precedes the trial, unrelated changes cannot resolve it", () => {
+test("mandatory work finishes without a second optional repair", () => {
   const f = scenario([{ ...FINDING, ...QUOTED, problem: "missing docs" }]);
   const root = worktreeOf(f);
   fakeClaude(f, "echo mandatory > b.ts\n" + SESSION_REPLY);
@@ -220,37 +228,11 @@ test("mandatory work precedes the trial, unrelated changes cannot resolve it", (
     independent: reviewer("other", []),
   });
   reviewOut(f);
-  fakeClaude(f, "echo unrelated > b.ts\n" + SESSION_REPLY);
-  assertSucceeded(repair(f));
-  const trial = storedLaunch(f).repairs[1].trial;
-  assert.equal(trial.before, before);
-  assert.equal(trial.decision, "skip");
+  assertStopped(repair(f), "nothing-to-repair");
+  assert.deepEqual(assertSucceeded(runLaunch(f)).steps, []);
+  assert.equal(storedLaunch(f).repairs.length, 1);
+  assert.equal(git(root, "rev-parse", "HEAD^{tree}"), before);
   assert.equal(readFileSync(join(root, "b.ts"), "utf8"), "mandatory\n");
-});
-
-test("a concurrent edit stops transfer and resume uses the sealed decision", () => {
-  const f = scenario();
-  const root = worktreeOf(f);
-  const other = join(root, "b.ts");
-  const original = readFileSync(other, "utf8");
-  fakeClaude(
-    f,
-    `echo concurrent > "${other}"\necho unrelated > b.ts\n` + SESSION_REPLY,
-  );
-  assertStopped(repair(f), "review-stale");
-  assert.equal(readFileSync(other, "utf8"), "concurrent\n");
-  const pending = storedLaunch(f);
-  assert.equal(pending.trial.decision, "skip");
-  fakeClaude(f, "exit 9");
-  writeFileSync(other, original);
-  assertSucceeded(repair(f));
-  assert.deepEqual(storedLaunch(f).repairs[0].trial, pending.trial);
-  rewriteLaunch(f, (current) => ({
-    ...current,
-    trial: pending.trial,
-    trial_seal: "bad",
-  }));
-  assertStopped(runLaunch(f), "review-inconsistent");
 });
 
 function publishAfterMerge(f: Fixture, plan: DesignPlan) {
@@ -333,7 +315,7 @@ else process.exit(1);
 `,
   );
   const ordinary = (mode: string) => {
-    const script = `import { nextOf } from "${join(import.meta.dirname, "../scripts/turns.ts")}";
+    const script = `import { nextOf } from "${join(import.meta.dirname, "../scripts/rounds.ts")}";
       import { preparedAt } from "${join(import.meta.dirname, "../scripts/launch-state.ts")}";
       const next = nextOf(".", preparedAt("."));
       console.log(next.reason ?? next.kind);`;
@@ -354,7 +336,7 @@ else process.exit(1);
     const result = spawnSync(
       process.execPath,
       [
-        join(import.meta.dirname, "../scripts/follow-up.ts"),
+        join(import.meta.dirname, "../../recurrence/scripts/follow-up.ts"),
         input,
         "issue+draft",
         digest,

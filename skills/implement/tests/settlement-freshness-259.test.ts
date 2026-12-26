@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import {
   readFileSync,
@@ -30,7 +29,7 @@ import {
 import { stageTimingOf } from "../scripts/stage-timing.ts";
 import { treeHash } from "../../_lib/gate_record.ts";
 import { commitAll, preparedAt } from "../scripts/launch-state.ts";
-import { nextOf } from "../scripts/turns.ts";
+import { nextOf } from "../scripts/rounds.ts";
 
 useLaunchFixture();
 
@@ -135,6 +134,7 @@ for (const stop of [
   "hook rejection",
   "hook clearing Git variables",
   "hook staging unchecked content",
+  "hook staging unchecked content only in the index",
 ])
   test(
     `partial index survives ${stop} after staging`,
@@ -172,7 +172,9 @@ for (const stop of [
             ? "exit 1"
             : stop === "hook staging unchecked content"
               ? "printf unchecked > CHANGE.md\ngit add CHANGE.md"
-              : "unset $(git rev-parse --local-env-vars)\ngit add partial.txt";
+              : stop === "hook staging unchecked content only in the index"
+                ? 'git update-index --cacheinfo 100644,"$(printf unchecked | git hash-object -w --stdin)",CHANGE.md'
+                : "unset $(git rev-parse --local-env-vars)\ngit add partial.txt";
         writeFileSync(hook, `#!/bin/sh\n${command}\n`, { mode: 0o755 });
       } else
         interceptGit(
@@ -181,7 +183,7 @@ for (const stop of [
   printf late > partial.txt
 fi`,
         );
-      const unchecked = stop === "hook staging unchecked content";
+      const unchecked = stop.startsWith("hook staging unchecked content");
       assertStopped(
         implementAt(f),
         stop === "late edit" || unchecked ? "tree-changed" : "commit-failed",

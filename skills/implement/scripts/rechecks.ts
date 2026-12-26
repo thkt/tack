@@ -1,6 +1,6 @@
-/// <reference types="node" />
 import {
   nonEmpty,
+  isPositiveSafeInteger,
   recoverWith,
   objectOf,
   type Problem,
@@ -266,8 +266,7 @@ export function validMeasurement(kind: unknown, current: Judgment | null) {
     (match) =>
       nonEmpty(match?.file) &&
       typeof match.text === "string" &&
-      Number.isSafeInteger(match.line) &&
-      match.line > 0 &&
+      isPositiveSafeInteger(match.line) &&
       Number.isSafeInteger(match.end_line) &&
       match.end_line >= match.line,
   );

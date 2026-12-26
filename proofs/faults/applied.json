@@ -1,0 +1,11 @@
+{
+  "module": "skills/implement/scripts/launch-state.ts",
+  "test": "skills/implement/tests/verification-rejoin.test.ts",
+  "faults": [
+    {
+      "from": "sha256(text) === checkpoint.digest",
+      "to": "true",
+      "filter": "resume rejects a changed archive"
+    }
+  ]
+}

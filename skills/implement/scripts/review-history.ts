@@ -1,7 +1,8 @@
-import { candidates } from "./improvements.ts";
+import type { Stage } from "./evidence.ts";
 import { citedTextOf } from "../../_lib/issue.ts";
 import { checkRecordProblem } from "./check.ts";
 import {
+  decisionTarget,
   reviewHistory,
   type EffectiveReview,
   needsReview,
@@ -41,14 +42,15 @@ export const repairAnswering = (
 
 interface CurrentReview extends Record<string, unknown>, EffectiveReview {}
 
-export const currentReviewOf = (
-  stored: Record<string, unknown>,
-): CurrentReview | null => {
-  const last = objectOf(reviewHistory(stored).at(-1));
+const latestReview = (history: unknown[]): CurrentReview | null => {
+  const last = objectOf(history.at(-1));
   return last !== null && Array.isArray(last.required)
     ? { ...last, ...effective(last) }
     : null;
 };
+
+export const currentReviewOf = (stored: Record<string, unknown>) =>
+  latestReview(reviewHistory(stored));
 
 export const separateReviewer = (
   id: unknown,
@@ -57,10 +59,12 @@ export const separateReviewer = (
 ) => nonEmpty(id) && id !== implemented && id !== self;
 
 export function reviewStatus(stored: Record<string, unknown>, issue: string) {
-  const current = currentReviewOf(stored);
+  const history = reviewHistory(stored);
+  const current = latestReview(history);
   const repairing = !!repairAnswering(stored, current?.round);
   const sameIssue = current?.issue_digest === issue;
   return {
+    history,
     current,
     repairing,
     sameIssue,
@@ -92,10 +96,6 @@ export function reviewPlan(
     changed ||
       repairing ||
       (!!current?.unverified.length && !current.repairable.length),
-    !!fresh &&
-      !pending.length &&
-      !current.repairable.length &&
-      candidates(stored, current).length > 0,
   );
   if (route === "stop" || route === "refresh")
     return {
@@ -140,33 +140,41 @@ const counterexamplesOf = (
     const base = objectOf(entry.base)?.verdict;
     if (base !== "fails" && base !== "unrunnable") continue;
     if (objectOf(entry.current)?.verdict !== "fails") continue;
-    const line = citedTextOf(entry.quote);
-    found.push({ line, key: String(entry.key), base });
+    found.push({
+      line: citedTextOf(entry.quote),
+      key: String(entry.key),
+      base,
+    });
   }
   return found;
 };
 
-const settlingStop = (worktree: string, reviews: unknown[]): Stop | null => {
-  const records = reviews.map(objectOf);
-  const digest = records.at(-1)?.issue_digest;
+export const effectivePeriod = (history: unknown[], issue: unknown) =>
+  agreementPeriod(history, issue).map((record) => ({
+    record,
+    active: effective(record),
+  }));
+
+type Period = ReturnType<typeof effectivePeriod>;
+
+const settlingStop = (worktree: string, period: Period): Stop | null => {
+  const digest = period.at(-1)?.record.issue_digest;
   if (typeof digest !== "string" || digest === "") return null;
-  const matching = agreementPeriod(records, digest);
   const waived = new Set(
-    matching.flatMap((record) => [...effective(record).waived.keys()]),
+    period.values().flatMap(({ active }) => active.waived.keys()),
   );
   const origins = new Map<string, string>();
   const eligible = new Map<string, Counterexample>();
   const identities = new Map<string, string>();
   const priorGroups = new Set<string>();
   const groups = new Map<string, Map<string, string>>();
-  for (const record of matching) {
-    if (record === matching.at(-1)) {
+  for (const [index, { record, active }] of period.entries()) {
+    if (index === period.length - 1) {
       for (const hit of representatives())
         priorGroups.add(
           JSON.stringify([hit.base, hit.line, origins.get(hit.key)]),
         );
     }
-    const active = effective(record);
     const identity = groupOf(record);
     for (const side of SIDES) {
       const review = objectOf(record[side]) ?? {};
@@ -238,10 +246,7 @@ const settlingStop = (worktree: string, reviews: unknown[]): Stop | null => {
 
 const clarify = guide("ask", "requirements-clarification");
 
-function repairProgress(
-  stored: Record<string, unknown>,
-  prior: Record<string, unknown>[],
-) {
+function repairProgress(stored: Record<string, unknown>, prior: Period) {
   const attempts = new Map<unknown, { count: number; latest: boolean }>();
   const repairs = listOf(stored, "repairs");
   if (!prior.length || !repairs.length) return attempts;
@@ -249,11 +254,10 @@ function repairProgress(
     repairs.map(objectOf),
     (repair) => repair?.review_round,
   );
-  const last = prior.at(-1);
-  for (const record of prior) {
+  const last = prior.at(-1)?.record;
+  for (const { record, active } of prior) {
     const sent = repairsByRound.get(record.round);
     if (!sent && !attempts.size) continue;
-    const active = effective(record);
     const unresolved = new Set(
       [...active.required, ...active.pending].map((item) => item.key),
     );
@@ -285,15 +289,15 @@ export const convergenceStop = (
   current: { required: unknown[] },
 ): Stop | null => {
   const reviews = reviewHistory(stored);
-  const period = agreementPeriod(
+  const period = effectivePeriod(
     reviews,
     objectOf(reviews.at(-1))?.issue_digest,
   );
-  const before = period.at(-2);
+  const before = period.at(-2)?.record;
   const attempts = repairProgress(stored, period.slice(0, -1));
-  const candidates = period.length
-    ? effective(period.at(-1)!).repairable
-    : current.required.map((value) => objectOf(value) ?? {});
+  const candidates =
+    period.at(-1)?.active.repairable ??
+    current.required.map((value) => objectOf(value) ?? {});
   const unchanged =
     before && repairAnswering(stored, before.round)?.changed === false;
   const kept = candidates
@@ -313,7 +317,7 @@ export const convergenceStop = (
       " remained unresolved after two repair rounds.";
     return { kind: "stop", reason: "not-converging", next: clarify, detail };
   }
-  return settlingStop(worktree, reviews);
+  return settlingStop(worktree, period);
 };
 
 export const reviewOrderProblem = ({
@@ -332,12 +336,16 @@ export const reviewOrderProblem = ({
   };
 };
 
+export const reviewProblem = (
+  worktree: string,
+  stored: Record<string, unknown>,
+) => reviewOrderProblem(stored) ?? decisionProblem(worktree, stored);
+
 export const recordProblem = (
   worktree: string,
   stored: Record<string, unknown>,
 ): Problem | null => {
-  const problem =
-    reviewOrderProblem(stored) ?? decisionProblem(worktree, stored);
+  const problem = reviewProblem(worktree, stored);
   if (problem) return problem;
   const current = lastOf(stored, "reviews");
   if (current && !Array.isArray(current.required))
@@ -359,4 +367,265 @@ export const recordProblem = (
     return { reason: "review-inconsistent", detail };
   }
   return checkRecordProblem(stored);
+};
+
+interface ReviewGap {
+  round: number;
+  field: string;
+  key?: string;
+}
+interface ReviewSummary {
+  unresolved: Record<string, unknown>[] | null;
+  review_gaps: ReviewGap[];
+}
+
+export const unresolvedOf = (
+  stored: Record<string, unknown>,
+  current: ReturnType<typeof currentReviewOf>,
+): ReviewSummary | Problem => {
+  const reviews = listOf(stored, "reviews");
+  const gaps: ReviewGap[] = [];
+  const findings = new Map<
+    string,
+    {
+      key: string;
+      kind: string;
+      location: unknown;
+      problem: unknown;
+      observations: unknown[];
+    }
+  >();
+  const outside = new Map<string, Record<string, unknown>>();
+  let required: Iterable<string> = [];
+
+  for (const [index, value] of reviews.entries()) {
+    const record = objectOf(value) ?? {};
+    const round = index + 1;
+    const gap = (field: string, key?: string) =>
+      gaps.push({ round, field, key });
+    if (record.round !== round) gap("round");
+    if (!nonEmpty(record.tree)) gap("tree");
+    if (!Array.isArray(record.required)) gap("required");
+    const byKey = (field: string, entries: unknown[]) => {
+      const map = new Map<string, Record<string, unknown> | null>();
+      for (const entry of entries) {
+        const item = objectOf(entry);
+        if (!nonEmpty(item?.key)) {
+          gap(field);
+          continue;
+        }
+        const duplicate = map.has(item.key);
+        if (duplicate) gap(field, item.key);
+        map.set(item.key, duplicate ? null : item);
+      }
+      return map;
+    };
+    const active =
+      index === reviews.length - 1 && current ? current : effective(record);
+    if (
+      index &&
+      objectOf(reviewHistory(stored, index).at(-1))?.issue_digest !==
+        record.issue_digest
+    ) {
+      for (const [key, entry] of findings)
+        if (entry.kind === "pending") findings.delete(key);
+    }
+    const next = byKey("required", active.required);
+    const pending = new Set(active.pending.map((item) => item.key));
+    const kindOf = (key: string) =>
+      next.has(key) ? "required" : pending.has(key) ? "pending" : undefined;
+    if (record.panel !== undefined || record.panel_seal !== undefined) {
+      const panel = objectOf(record.panel) ?? {};
+      const stages = listOf(panel, "stages");
+      const monitored = listOf(panel, "monitored");
+      const reports =
+        (stages.at(-1) as Stage | undefined)?.cases ??
+        (monitored.length ? [] : undefined);
+      if (
+        !Array.isArray(reports) ||
+        (!reports.length && !monitored.length) ||
+        reports.some(
+          (report) =>
+            !nonEmpty(report?.key) || !report.finding || !report.check,
+        )
+      ) {
+        return {
+          reason: "review-inconsistent",
+          detail: "Missing assessment cases in review round " + round,
+        };
+      }
+      for (const { key, finding, check, recheck } of reports) {
+        if (active.waived.has(key)) {
+          findings.delete(key);
+          outside.delete(key);
+          continue;
+        }
+        const kind = kindOf(key) ?? check.treatment;
+        const observations = [
+          ...(findings.get(key)?.observations ?? []),
+          { round, tree: record.tree, treatment: check },
+        ];
+        const entry = { ...finding, key, kind, observations };
+        if (
+          kind === "required" ||
+          kind === "pending" ||
+          key.startsWith(round + "-")
+        )
+          findings.set(key, entry);
+        else findings.delete(key);
+        const outsideMatches = recheck?.out_of_scope ?? check.out_of_scope;
+        if (outsideMatches?.length)
+          outside.set(key, {
+            ...entry,
+            kind: "out-of-scope",
+            round,
+            matches: outsideMatches,
+          });
+        else outside.delete(key);
+      }
+      required = next.keys();
+      continue;
+    }
+    for (const value of listOf(record, "refreshed")) {
+      const refreshed = objectOf(value);
+      const key = String(refreshed?.key);
+      const item = findings.get(key);
+      if (!item) continue;
+      const kind = kindOf(key);
+      if (active.waived.has(key) || !kind) {
+        findings.delete(key);
+        outside.delete(key);
+      } else {
+        item.kind = kind;
+        item.observations.push({
+          round,
+          tree: record.tree,
+          treatment: refreshed?.check,
+        });
+      }
+    }
+    const rechecks = byKey("rechecks", listOf(record, "rechecks"));
+    const previous = SIDES.map((side) => {
+      const field = `${side}.previous`;
+      return {
+        field,
+        votes: byKey(field, listOf(objectOf(record[side]) ?? {}, "previous")),
+      };
+    });
+    for (const key of required) {
+      if (active.waived.has(key)) {
+        findings.delete(key);
+        outside.delete(key);
+        continue;
+      }
+      const item = findings.get(key);
+      if (!item) continue;
+      const check = rechecks.get(key);
+      item.observations.push({
+        round,
+        tree: record.tree,
+        recheck: check ?? null,
+        self: previous[0].votes.get(key) ?? null,
+        independent: previous[1].votes.get(key) ?? null,
+      });
+      if (Array.isArray(check?.out_of_scope)) {
+        if (check.out_of_scope.length)
+          outside.set(key, {
+            ...item,
+            kind: "out-of-scope",
+            round,
+            matches: check.out_of_scope,
+          });
+        else outside.delete(key);
+      }
+      if (next.has(key)) continue;
+      let closed = check?.state === "fixed";
+      if (check === undefined || check?.state === "unrunnable") {
+        closed = true;
+        for (const { field, votes } of previous) {
+          const vote = votes.get(key);
+          if (vote?.state === "fixed" || vote?.state === "withdrawn") continue;
+          closed = false;
+          if (vote !== null) gap(field, key);
+        }
+      } else if (check && !closed) gap("rechecks", key);
+      if (closed) findings.delete(key);
+      else item.kind = "unconfirmed";
+    }
+
+    for (const side of SIDES) {
+      const review = objectOf(record[side]) ?? {};
+      const reported = listOf(review, "findings");
+      const treatments = listOf(review, "treatments");
+      if (!Array.isArray(review.findings)) gap(`${side}.findings`);
+      if (treatments.length > reported.length) gap(`${side}.treatments`);
+      for (const [position, entry] of reported.entries()) {
+        const finding = objectOf(entry);
+        const treated = objectOf(treatments[position]);
+        const key = findingKey(round, side, position);
+        if (active.waived.has(key)) continue;
+        const treatment = treated?.treatment;
+        const known = finding && nonEmpty(treatment);
+        if (!known) gap(`${side}.${finding ? "treatments" : "findings"}`, key);
+        const kind = kindOf(key) ?? (known ? treatment : "unconfirmed");
+        const item = {
+          key,
+          kind,
+          location: finding?.location,
+          problem: finding?.problem,
+          condition: finding?.condition,
+          proof: finding?.proof,
+          observations: [{ round, tree: record.tree, treatment: treated }],
+        };
+        findings.set(key, item);
+        const matches = treated?.out_of_scope ?? next.get(key)?.out_of_scope;
+        if (Array.isArray(matches) && matches.length)
+          outside.set(key, { ...item, kind: "out-of-scope", round, matches });
+      }
+    }
+    for (const [key, entry] of next) {
+      if (findings.has(key)) continue;
+      gap("findings", key);
+      findings.set(key, {
+        key,
+        kind: "required",
+        location: entry?.location,
+        problem: entry?.problem,
+        observations: [],
+      });
+    }
+    required = next.keys();
+  }
+  return {
+    unresolved: reviews.length
+      ? [...findings.values(), ...outside.values()]
+      : null,
+    review_gaps: gaps,
+  };
+};
+
+export const decisionFields = (
+  worktree: string,
+  stored: Record<string, unknown>,
+  current: ReturnType<typeof currentReviewOf>,
+) => {
+  const last = lastOf(stored, "reviews");
+  if (!last || !current || current.issue_digest !== stored.issue_digest)
+    return {};
+  if (repairAnswering(stored, last.round)) return {};
+  const disputed = objectOf(objectOf(stored.trial)?.pending);
+  const { required, pending } = disputed
+    ? { required: [], pending: [disputed] }
+    : current;
+  return required.length || pending.length
+    ? {
+        pending,
+        decision_args: [
+          "resume",
+          worktree,
+          "--decide",
+          decisionTarget(worktree, stored, last),
+        ],
+      }
+    : {};
 };

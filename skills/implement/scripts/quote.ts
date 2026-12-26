@@ -77,19 +77,14 @@ const regionsOf = (whole: string, plains: Span[]): Region[] => {
         while (start > consumed && LINKED_PREFIX.test(whole[start - 1]))
           start -= 1;
       }
-      const joins = last !== undefined && last.end === start;
-      if (
-        mention &&
-        !joins &&
-        ALNUM.test(whole[at - 1] ?? "") &&
-        !NUMBERED_GH.test(found[0])
-      ) {
-        consumed = end;
-        at = end;
-        continue;
-      }
+      const joins = last?.end === start;
       if (joins) last.end = end;
-      else regions.push({ start, end });
+      else if (
+        !mention ||
+        !ALNUM.test(whole[at - 1] ?? "") ||
+        NUMBERED_GH.test(found[0])
+      )
+        regions.push({ start, end });
       consumed = end;
       at = end;
     }

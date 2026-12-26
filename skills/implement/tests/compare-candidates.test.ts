@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { realGit } from "../../_lib/tests/_real-git.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -405,6 +404,7 @@ test("correction scope reads both trees and rejects deletions, links and directo
     write(path, "working copy differs\n");
     assert.deepEqual(correctionScope(root, plan, tree), {
       kept: [other, path],
+      hasOriginal: true,
     });
     const assertInvalidScope = () => {
       const result = scope();
@@ -429,7 +429,7 @@ test("correction scope batches added tests and rejects incomplete batch output",
     git("add", ".");
     const tree = git("write-tree");
     const { result, calls } = intercepted(root, tree, [], "ok", "correction");
-    assert.deepEqual(result, { kept: paths });
+    assert.deepEqual(result, { kept: paths, hasOriginal: false });
     assert.deepEqual(
       calls.map((args) => args[0]),
       ["diff", "cat-file"],

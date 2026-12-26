@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { createTempDir, removeTempDir } from "./sweep-temp-dirs.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";

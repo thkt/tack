@@ -1,24 +1,23 @@
-/// <reference types="node" />
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
   lstatSync,
   readFileSync,
   realpathSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { testJobs, baselinePool, type Slots, runFiles } from "./test-pool.ts";
-import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { testJobs, runBaselines, type Slots, runFiles } from "./test-pool.ts";
+import { dirname, join } from "node:path";
 import { git, readJson, treeHash } from "../../_lib/gate_record.ts";
 import { runnerOf } from "../../_lib/repository.ts";
 import { logTailOf, runInGroup } from "./command-group.ts";
 import {
   matchingIntegration,
+  pendingWork,
+  integrationOutcome,
   nonEmpty,
   objectOf,
   parseObject,
-  placeJson,
   proofTimeoutMs,
   resumeWith,
   sha256,
@@ -43,11 +42,10 @@ import {
   currentHandoff,
   joinDecision,
   joinTests,
-  readyForComparison,
   snapshot,
   type Ask,
 } from "./verification.ts";
-import { treeChanges } from "./tree-changes.ts";
+import { patchBetween } from "./tree-changes.ts";
 import { countReuse, StageTiming, type Variant } from "./stage-timing.ts";
 
 type Target = {
@@ -164,62 +162,37 @@ export function mappingRuns(
     if (JSON.stringify(a) === key && JSON.stringify(b) === key)
       identical.add(path);
   }
-  const compact = (files: Run[]) =>
-    files.map((file) => {
+  const refs = new Map<string, number>();
+  const compact = (files: Run[], first = false) =>
+    files.map((file, index) => {
+      const { path, code, cases } = file;
       const output = diagnostics(file);
-      if (!identical.has(file.path)) return { ...file, output };
-      const skipped = file.cases.filter((item) => item.skipped);
-      return {
-        path: file.path,
-        code: file.code,
-        identicalPassed: file.cases.length - skipped.length,
-        ...(skipped.length && { skipped }),
-        output,
-      };
+      if (!identical.has(path)) return { ...file, output };
+      const skipped = cases.filter((item) => item.skipped);
+      const identicalPassed = cases.length - skipped.length;
+      if (output || skipped.length || code)
+        return {
+          path,
+          code,
+          identicalPassed,
+          ...(skipped.length && { skipped }),
+          output,
+        };
+      if (first) refs.set(path, index);
+      else {
+        const ref = refs.get(path);
+        if (
+          ref !== undefined &&
+          independent[ref].cases.length === identicalPassed
+        )
+          return ref;
+      }
+      return [path, identicalPassed] as const;
     });
   return {
-    independent: compact(independent),
+    independent: compact(independent, true),
     implementation: compact(implementation),
     joined: compact(joined),
-  };
-}
-
-type Summary = ReturnType<typeof mappingRuns>;
-type Detail = Summary["independent"][number];
-type Quiet = [path: string, identicalPassed: number];
-type Inline = Detail | Quiet;
-type EncodedRuns = {
-  independent: Inline[];
-  implementation: (Inline | number)[];
-  joined: (Inline | number)[];
-};
-
-export function mappingInput(summary: Summary): EncodedRuns {
-  const quiet = new Map<string, number>();
-  const inline = (file: Detail): Inline =>
-    "identicalPassed" in file &&
-    !file.output &&
-    !file.skipped &&
-    file.code === 0
-      ? [file.path, file.identicalPassed]
-      : file;
-  const independent = summary.independent.map((file, i) => {
-    const row = inline(file);
-    if (Array.isArray(row)) quiet.set(row[0], i);
-    return row;
-  });
-  const reference = (file: Detail) => {
-    const row = inline(file);
-    if (!Array.isArray(row)) return row;
-    const index = quiet.get(row[0]);
-    if (index === undefined) return row;
-    const original = independent[index];
-    return Array.isArray(original) && original[1] === row[1] ? index : row;
-  };
-  return {
-    independent,
-    implementation: summary.implementation.map(reference),
-    joined: summary.joined.map(reference),
   };
 }
 
@@ -330,7 +303,8 @@ export function checkMapping(
   files: CaseRun[],
 ): "executed" | "incomplete" | "unexecuted" {
   type Match = { count: number; executed: boolean };
-  const byPath = new Map<string, Map<string, Map<string | undefined, Match>>>();
+  type Names = Map<string, Map<string | undefined, Match>>;
+  const byPath = new Map<string, Names>();
   const matches: Match[] = [];
   for (const { path, name, suite } of targets) {
     const names = byPath.getOrInsertComputed(path, () => new Map());
@@ -350,20 +324,19 @@ export function checkMapping(
     if (!Array.isArray(names) || !names.every((name) => mappedNames?.has(name)))
       return "incomplete";
   }
+  const matchFor = (names: Names | undefined, item: MeasuredCase) => {
+    const suites = names?.get(item.name);
+    return suites?.get(item.suite) ?? suites?.get(undefined);
+  };
   for (const { path, cases } of observed) {
     const names = byPath.get(path);
-    for (const item of cases) {
-      if (item.skipped) continue;
-      const suites = names?.get(item.name);
-      if (!suites?.has(undefined) && !suites?.has(item.suite))
-        return "incomplete";
-    }
+    if (cases.some((item) => !item.skipped && !matchFor(names, item)))
+      return "incomplete";
   }
   const runs = firstCasesByPath(files);
   for (const [path, names] of byPath) {
     for (const item of runs.get(path) ?? []) {
-      const suites = names.get(item.name);
-      const match = suites?.get(item.suite) ?? suites?.get(undefined);
+      const match = matchFor(names, item);
       if (!match) continue;
       match.count++;
       match.executed = !item.skipped && !item.error;
@@ -372,11 +345,6 @@ export function checkMapping(
   return matches.every((match) => match.count === 1 && match.executed)
     ? "executed"
     : "unexecuted";
-}
-
-function scanCopy(dir: string) {
-  const inventory: string[] | undefined = runnerOf(dir) ? undefined : [];
-  return { tree: treeHash(dir, inventory), inventory };
 }
 
 function testEnvironment(input: NodeJS.ProcessEnv = process.env) {
@@ -392,7 +360,7 @@ function testEnvironment(input: NodeJS.ProcessEnv = process.env) {
   return env;
 }
 
-function reusable(run: Run) {
+function passedFile(run: Run) {
   return (
     run.code === 0 &&
     run.cases.length > 0 &&
@@ -400,70 +368,11 @@ function reusable(run: Run) {
   );
 }
 
-function baselineKey(command: string[], inputs: unknown[]) {
-  for (const folder of process.env.PATH?.split(delimiter) ?? []) {
-    if (!isAbsolute(folder)) return;
-    const file = join(folder, command[0]);
-    const stat = statSync(file, { throwIfNoEntry: false });
-    if (!stat) continue;
-    if (!stat.isFile() || !(stat.mode & 0o111)) return;
-    return sha256(
-      JSON.stringify([
-        2,
-        inputs,
-        command,
-        file,
-        stat.size,
-        stat.mtimeMs,
-        stat.ctimeMs,
-        process.version,
-        process.versions.bun,
-        Object.entries(testEnvironment()).sort(([a], [b]) =>
-          a.localeCompare(b),
-        ),
-      ]),
-    );
-  }
-}
-
-function readBaseline(path: string, key: string, paths: string[]) {
-  const saved = objectOf(readJson(path, null));
-  if (
-    !nonEmpty(saved?.copy) ||
-    !/^verification-[a-zA-Z0-9]+$/.test(saved.copy) ||
-    !nonEmpty(saved.digest)
-  )
-    return;
-  const file = join(dirname(path), saved.copy, ".git", "runs.json");
-  try {
-    if (realpathSync(file) !== file || !lstatSync(file).isFile()) return;
-    const text = readFileSync(file, "utf8");
-    if (
-      !Array.isArray(saved.indices) ||
-      sha256(key + JSON.stringify(saved.indices) + text) !== saved.digest
-    )
-      return;
-    const files = JSON.parse(text);
-    if (!Array.isArray(files)) return;
-    const valid: Run[] = [];
-    for (const index of saved.indices) {
-      const run = files[index];
-      if (
-        !Number.isInteger(index) ||
-        !run ||
-        paths[index] !== run.path ||
-        !reusable(run)
-      )
-        return;
-      valid[index] = run;
-    }
-    return valid;
-  } catch {
-    return;
-  }
-}
-
-type Measurement = { files: Run[]; digest: string };
+type Measurement = {
+  files: Run[];
+  digest: string;
+  reference: { tree: string; file: string };
+};
 function staticRunner(dir: string) {
   const scripts = objectOf(
     objectOf(readJson(join(dir, "package.json")))?.scripts,
@@ -490,6 +399,13 @@ async function installCopy(
   finish("passed");
 }
 
+function testTimings(dir: string) {
+  const path = join(dir, "test-timings.json");
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return;
+  const record = objectOf(readJson(path, null));
+  if (record?.version === 1) return objectOf(record.files);
+}
+
 async function measure(
   dir: string,
   tree: string,
@@ -499,8 +415,10 @@ async function measure(
     inventory?: string[];
     selected?: string[];
     installed?: boolean;
-    resumeSource?: string;
-  } & ({ plan: Promise<Required<Plan> | null> } | Plan),
+    onPartial?: (passed: Set<string>) => void;
+    trace: ReadonlySet<string>;
+    jobs?: number | Slots;
+  },
 ): Promise<Measurement | string> {
   const { runner, command } = comparisonCommands(dir);
   const install = runner && !options.installed;
@@ -509,18 +427,14 @@ async function measure(
     if (problem) return problem;
   }
   const inventory: string[] = install ? [] : (options.inventory ?? []);
-  if (install || (!options.inventory && !options.selected)) {
-    if (treeHash(dir, options.selected ? undefined : inventory) !== tree)
-      return "Installation changed the copy.";
-  }
+  if (
+    (install || (!options.inventory && !options.selected)) &&
+    treeHash(dir, options.selected ? undefined : inventory) !== tree
+  )
+    return "Installation changed the copy.";
   const paths =
     options.selected ??
     inventory.filter((path) => /[._](?:test|spec)\.[cm]?[jt]sx?$/.test(path));
-  const settings = "plan" in options ? await options.plan : options;
-  if (!settings) return "Comparison cancelled.";
-  if ("plan" in options && stage === "implementation" && treeHash(dir) !== tree)
-    return "Stale comparison copy.";
-  const unsafe = new Set<string>();
   const runFile = async (
     path: string,
     index: number,
@@ -530,7 +444,7 @@ async function measure(
       dir,
       path,
       xml,
-      command[0] === "bun" && settings.trace.has(path),
+      command[0] === "bun" && options.trace.has(path),
     );
     if (typeof counter === "string") return counter;
     const ran = await runInGroup(
@@ -555,69 +469,33 @@ async function measure(
       });
     }
     const { cases, unhandled } = readJUnit(xml, path);
-    if (unhandled) unsafe.add(path);
     if (unhandled && cases.length && stage !== "independent")
       return "Unhandled error outside a testcase in " + path;
     const traceError = counter?.collect(cases);
     if (traceError) return traceError;
     return { path, cases, code: ran.code, output: ran.output };
   };
-  const key =
-    paths.length && settings.baseline
-      ? baselineKey(command, [
-          settings.baseline,
-          stage,
-          options.resumeSource,
-          tree,
-          paths,
-          ...settings.trace,
-        ])
-      : undefined;
-  const receipt = key && join(dirname(dir), "baseline-" + key + ".json");
   const execute = async (): Promise<Measurement | string> => {
-    const jobs = runner?.file === "npm" ? 1 : (settings.jobs ?? testJobs());
-    const completed =
-      (key && receipt && readBaseline(receipt, key, paths)) || [];
-    const resumed = completed.length > 0;
+    const jobs = runner?.file === "npm" ? 1 : (options.jobs ?? testJobs());
+    const completed: Run[] = [];
+    const files = await runFiles(
+      paths,
+      jobs,
+      runFile,
+      completed,
+      paths.length > 1 && runner?.file !== "npm" ? testTimings(dir) : undefined,
+    );
+    if (paths.length && treeHash(dir) !== tree)
+      return "Tests changed the copy.";
     const file = join(dir, ".git", "runs.json");
-    const persist = (partial: boolean) => {
-      const text = writeLaunch(file, completed);
-      if (key && receipt) {
-        const indices = completed.flatMap((run, i) =>
-          (partial || stage !== "joined") &&
-          reusable(run) &&
-          !unsafe.has(run.path)
-            ? [i]
-            : [],
-        );
-        if (indices.length || resumed)
-          placeJson(receipt, {
-            copy: basename(dir),
-            indices,
-            digest: sha256(key + JSON.stringify(indices) + text),
-          });
-      }
-      return text;
-    };
-    const interrupted = () => {
-      if (key && completed.length && treeHash(dir) === tree) persist(true);
-    };
-    process.once("exit", interrupted);
-    try {
-      const files = await runFiles(paths, jobs, runFile, completed);
-      if (paths.length && treeHash(dir) !== tree)
-        return "Tests changed the copy.";
-      if (typeof files === "string") {
-        persist(true);
-        return files;
-      }
-      return {
-        files,
-        digest: sha256(persist(false)),
-      };
-    } finally {
-      process.off("exit", interrupted);
+    const text = writeLaunch(file, completed);
+    if (typeof files === "string") {
+      options.onPartial?.(
+        new Set(completed.filter(passedFile).map((run) => run.path)),
+      );
+      return files;
     }
+    return { files, digest: sha256(text), reference: { tree, file } };
   };
   return paths.length
     ? timing.run(
@@ -630,7 +508,7 @@ async function measure(
     : execute();
 }
 
-const assertionReductions = (
+export const compareCases = (
   files: Run[],
   originals: Record<string, Run[]>,
 ) => {
@@ -735,128 +613,49 @@ async function measureCheck(
 }
 
 type Side = "independent" | "implementation";
-type Plan = {
-  trace: ReadonlySet<string>;
-  baseline?: string;
-  jobs?: number | Slots;
-};
-
 const patchText = (diff: string) => diff && diff + "\n";
 
-function baselineCopy(
-  checkout: Checkout,
-  timing: StageTiming,
-  side: Side,
-  patch: string,
+function compareInventory(
+  history: unknown,
+  files: Run[],
+  pending: ReadonlySet<string>,
+  deferred: string[],
+  originals: Record<string, Run[]> & { corrected: Run[] },
 ) {
-  const finish = timing.start("copy", side);
-  const dir = checkout();
-  if (typeof dir !== "string") return dir;
-  if (!apply(dir, side === "implementation" ? patchText(patch) : patch))
-    return {
-      reason: "verification-failed",
-      detail: dir + ": Cannot apply " + side + " patch.",
-    };
-  const { tree, inventory } = scanCopy(dir);
-  if (!tree)
-    return {
-      reason: "verification-failed",
-      detail: dir + ": Cannot read " + side + " tests.",
-    };
-  finish("passed");
-  return { dir, tree, inventory };
-}
-
-function implementationDiff({ gate, launch }: Prepared, source: string) {
-  return git(
-    ["diff", "--binary", "--no-renames", "--no-ext-diff", launch.base, source],
-    gate.root,
-  );
-}
-
-function baselineOf(prepared: Prepared) {
-  return JSON.stringify([
-    prepared.launch.base,
-    prepared.stored.agreement_generation,
-    objectOf(prepared.stored.verification)?.seal,
+  const pendingRuns = files.filter((file) => pending.has(file.path));
+  const { corrected } = originals;
+  const { changes, issue } = deferredInventory(history, [
+    ...corrected,
+    ...pendingRuns,
   ]);
+  const reductions = compareCases(files, originals);
+  if (typeof reductions === "string")
+    return { changes, reductions, issue: issue || reductions };
+  const incomplete =
+    pendingRuns.length !== pending.size || corrected.length !== deferred.length;
+  if (issue || incomplete)
+    return { changes, reductions, issue: issue || "Incomplete remeasurement" };
+  return { changes, reductions, issue: null };
 }
 
-export function earlyComparison(
-  prepared: Prepared,
-  checkout: Checkout,
-  waiting: boolean,
-) {
-  const timing = new StageTiming(prepared.gate.dir);
-  const plan = Promise.withResolvers<Required<Plan> | null>();
-  const pool = baselinePool(testJobs());
-  const begin = (side: Side, slots: Slots) => {
-    const { stored } = prepared;
-    const verification = objectOf(stored.verification);
-    if (!verification) return;
-    const independent = side === "independent";
-    if (independent ? !readyForComparison(prepared) : !currentHandoff(prepared))
-      return;
-    const source = objectOf(stored.implement)?.tree;
-    const patch = independent
-      ? verification.patch
-      : nonEmpty(source) && implementationDiff(prepared, source);
-    if (typeof patch !== "string") return;
-    const copy = baselineCopy(checkout, timing, side, patch);
-    if ("reason" in copy) return copy;
-    if (!independent && copy.tree !== source)
-      return {
-        reason: "verification-failed",
-        detail: "Cannot isolate implementation tests.",
-      };
-    const baseline = baselineOf(prepared);
-    if (independent && !staticRunner(copy.dir))
-      plan.resolve({
-        trace: new Set(verification.paths as string[]),
-        baseline,
-        jobs: slots,
-      });
-    const measurement = measure(copy.dir, copy.tree, timing, side, {
-      inventory: copy.inventory,
-      plan: plan.promise,
-    }).catch((error) => String(error));
-    return {
-      measurement,
-      side,
-      copy,
-      patch,
-      baseline,
-      async run(settings: Required<Plan>) {
-        plan.resolve(settings);
-        const measured = await measurement;
-        return independent &&
-          typeof measured !== "string" &&
-          treeHash(copy.dir) !== copy.tree
-          ? "Stale comparison copy."
-          : measured;
-      },
-    };
-  };
-  return {
-    timing,
-    checkout,
-    pool,
-    first: undefined as ReturnType<typeof begin>,
-    finished(side: Side | null) {
-      if (!waiting) return;
-      waiting = false;
-      if (side && pool) this.first = begin(side, pool.independent);
-    },
-    async [Symbol.asyncDispose]() {
-      waiting = false;
-      plan.resolve(null);
-      if (this.first && "measurement" in this.first)
-        await this.first.measurement;
-      timing.close();
-    },
-  };
+function remeasurementOf(history: Record<string, unknown>) {
+  const execution = objectOf(history.execution);
+  const measured = Array.isArray(execution?.files) ? execution.files : [];
+  const partial = Array.isArray(execution?.discarded)
+    ? execution.discarded.filter((run) => run.unexecuted && run.cases.length)
+    : [];
+  const deferred: string[] = measured
+    .filter((run) => run.unexecuted === "recheck")
+    .map((run) => run.path);
+  const pending = new Set<string>(
+    Array.isArray(history.changes)
+      ? history.changes
+          .filter((change) => change.awaitingAssertion)
+          .map((change) => change.path)
+      : [],
+  );
+  return { measured, partial, deferred, pending };
 }
-type Early = ReturnType<typeof earlyComparison>;
 
 async function integrate(
   prepared: Prepared,
@@ -866,7 +665,7 @@ async function integrate(
   drift: () => Problem | null,
   action: string,
   timing: StageTiming,
-  shared?: Early,
+  checkout?: Checkout,
 ): Promise<Problem | null> {
   const {
     stored,
@@ -876,17 +675,9 @@ async function integrate(
 
   const blocked = drift() ?? joinTests(prepared, session);
   if (blocked) return blocked;
-  using copies = comparisonCopies(
-    prepared.gate.root,
-    prepared.gate.dir,
-    prepared.launch.base,
-    shared?.checkout,
-  );
-  const prepareCopy = (variant: Variant) => {
-    const finish = timing.start("copy", variant);
-    return { dir: copies.checkout(), finish };
-  };
-  const { dir, finish: finishCopy } = prepareCopy("joined");
+  using copies = comparisonCopies(gate.root, gate.dir, base, checkout);
+  const finishCopy = timing.start("copy", "joined");
+  const dir = copies.checkout();
   if (typeof dir !== "string") return dir;
   const stop = (detail: string, reason = "verification-failed"): Problem => ({
     reason,
@@ -895,22 +686,16 @@ async function integrate(
   });
   const source = treeHash(gate.root);
   const head = git(["rev-parse", "HEAD"], gate.root);
-  const early = shared?.first;
-  if (early && "reason" in early) return early;
-  const implementation =
-    early?.side === "implementation"
-      ? early.patch
-      : source && implementationDiff(prepared, source);
-  if (!source || !head || implementation === null)
+  const implementation = source && patchBetween(gate.root, base, source);
+  if (!source || !head || !implementation)
     return stop("Cannot reproduce implementation.");
-  const implementationPatch = patchText(implementation);
+  const { patch: implementationPatch, changes: branchChanges } = implementation;
   if (!apply(dir, implementationPatch) || treeHash(dir) !== source)
     return stop("Cannot reproduce implementation.");
   const patch = String(verification.patch);
   const archive = join(dir, ".git");
   const generation = stored.agreement_generation;
   const original = {
-    dir,
     source,
     head,
     base,
@@ -925,21 +710,32 @@ async function integrate(
     currentHandoff(prepared) &&
     treeHash(gate.root) === source &&
     git(["rev-parse", "HEAD"], gate.root) === head;
-  const checkpointPath = (kind: "resolution" | "applied", tree: string) => {
-    const key = [base, generation, verification.seal, session, head, tree];
-    return join(gate.dir, kind + "-" + sha256(JSON.stringify(key)) + ".json");
-  };
+  const recordPath = (kind: string, inputs: unknown[]) =>
+    join(gate.dir, kind + "-" + sha256(JSON.stringify(inputs)) + ".json");
+  const checkpointPath = (kind: "resolution" | "applied", tree: string) =>
+    recordPath(kind, [
+      base,
+      generation,
+      verification.seal,
+      session,
+      head,
+      tree,
+    ]);
   const candidate = objectOf(readJson(checkpointPath("applied", source), null));
-  const previous =
-    candidate?.tree === source ? candidate : objectOf(stored.integration);
+
   const paths = verification.paths as string[];
   const reviewed = new Set(paths);
-  const prior = matchingIntegration(previous, stored, session);
+  const prior = matchingIntegration(
+    stored,
+    session,
+    candidate?.tree === source ? candidate : undefined,
+  );
   const delivered = stored.delivered_implementation;
   let manual = false;
   if (action === "implement" && nonEmpty(delivered)) {
     const conflict = objectOf(stored.test_conflict);
     const edits =
+      delivered !== source &&
       conflict?.source === delivered &&
       conflict.session === session &&
       conflict.seal === verification.seal &&
@@ -967,12 +763,13 @@ async function integrate(
         "Working tree no longer matches the submitted implementation.",
       );
   }
-  const turn = objectOf(stored.pending_turn);
+  const { turn } = pendingWork(prepared);
   const revisingJoined =
     (action === "continue" || action === "repair") &&
-    objectOf(turn?.round)?.action === action &&
-    (prior?.passed === true || nonEmpty(prior?.staticFailure)) &&
-    turn?.before === prior.tree;
+    turn?.round.action === action &&
+    prior &&
+    (integrationOutcome(prior) === "review" || nonEmpty(prior.staticFailure)) &&
+    turn.before === prior.tree;
   const resolved =
     !!prior &&
     (prior.tree === source ||
@@ -981,12 +778,6 @@ async function integrate(
         ["diff", "--name-only", String(prior.tree), source, "--", ...paths],
         gate.root,
       ) === "");
-  const baseline = baselineOf(prepared);
-  if (
-    early?.side === "independent" &&
-    (early.patch !== patch || early.baseline !== baseline)
-  )
-    return stop("Stale comparison copy.", "verification-technical");
   const history = objectOf(verification.history)!;
   const correction = {
     baseline: history.baseline,
@@ -996,11 +787,8 @@ async function integrate(
     manual ||
     resolved ||
     apply(dir, patch, "--reverse", "--check", "--unidiff-zero");
-  const decision = joinDecision(
-    !!fresh(),
-    present,
-    !present && apply(dir, patch, "--check"),
-  );
+  const applicable = !present && apply(dir, patch, "--check");
+  const decision = joinDecision(!!fresh(), present, applicable);
   if (decision === "stale")
     return stop(
       "Implementation or agreement changed.",
@@ -1015,23 +803,26 @@ async function integrate(
     base,
     paths,
     patch,
-    implementation,
+    implementation: implementationPatch.replace(/\n$/, ""),
     correctedCases: verification.correctedCases,
   };
   const checkpoint = checkpointPath("resolution", source);
   const saved =
     decision === "conflict" ? objectOf(readJson(checkpoint, null)) : null;
+  let restoredTree: string | undefined;
   if (
     saved &&
     nonEmpty(saved.session) &&
     nonEmpty(saved.delta) &&
+    nonEmpty(saved.tree) &&
     !sessions.includes(saved.session)
   ) {
-    if (!apply(dir, saved.delta) || treeHash(dir) !== saved.tree)
+    restoredTree = saved.tree;
+    if (!apply(dir, saved.delta))
       return stop("Cannot restore conflict resolution.");
     sessions.push(saved.session);
   } else if (decision === "conflict") {
-    if (action === "implement" && delivered === source && fresh()) {
+    if (action === "implement" && delivered === source) {
       stored.test_conflict = {
         source,
         session,
@@ -1087,26 +878,46 @@ async function integrate(
     return stop("Cannot apply tests.");
   const resolution =
     decision === "conflict"
-      ? formattedSnapshot(dir, base, source, reviewed)
+      ? formattedSnapshot(dir, base, source, reviewed, restoredTree)
       : snapshot(dir, base, source);
   if (typeof resolution === "string") return stop(resolution, "test-conflict");
   if (!resolution) return stop("Cannot read joined tree.");
   if (resolution.paths.some((path) => !reviewed.has(path)))
     return stop("Resolution outside reviewed tests.");
   const joined = resolution.tree;
-  let changed;
-  try {
-    changed = treeChanges(dir, base, joined).map((change) => change.path);
-  } catch {
-    return stop("Cannot read joined tree.");
-  }
+  const joinedIsFresh = () => !!fresh() && treeHash(dir) === joined;
   const delta = resolution.patch.replace(/\n$/, "");
+  const saveResolution = (passed?: Set<string>) => {
+    if (decision !== "conflict" || !delta) return;
+    if (passed && !resolution.paths.every((path) => passed.has(path))) return;
+    writeLaunch(checkpoint, {
+      session: sessions.at(-1),
+      delta: resolution.patch,
+      tree: joined,
+    });
+  };
+  if (restoredTree) writeLaunch(checkpoint, null);
   const record = join(archive, "integration.json");
+  const joinedState = {
+    ...original,
+    dir,
+    action,
+    ...(delivered !== source && { submitted: delivered }),
+    tree: joined,
+  };
   const applyIntegration = (integration: Record<string, unknown>) => {
+    const text = writeLaunch(record, integration);
+    if (delta)
+      writeLaunch(checkpointPath("applied", joined), {
+        dir,
+        tree: joined,
+        digest: sha256(text),
+      });
     if (
       !fresh() ||
-      !apply(gate.root, resolution.patch) ||
-      treeHash(gate.root) !== joined
+      (resolution.patch
+        ? !apply(gate.root, resolution.patch) || treeHash(gate.root) !== joined
+        : source !== joined)
     )
       return stop("Stale integration.");
     const current = currentHandoff(prepared);
@@ -1130,101 +941,80 @@ async function integrate(
     });
     if ("error" in check || check.timedOut || check.code === null)
       return stop(JSON.stringify(check), "verification-technical");
-    if (!fresh() || treeHash(dir) !== joined)
+    if (!joinedIsFresh())
       return stop("Static check changed the copy or handoff.");
     if (check.code !== 0) {
       const staticFailure =
         command.join(" ") + " exited " + check.code + "\n" + check.output;
-      if (decision === "conflict") {
-        writeLaunch(checkpoint, { rejected: dir });
-        return stop(staticFailure, "test-conflict");
-      }
-      const repair = {
-        ...original,
-        action,
-        tree: joined,
+      if (decision === "conflict") return stop(staticFailure, "test-conflict");
+      return applyIntegration({
+        ...joinedState,
         staticFailure,
         files: prior?.files ?? [],
         outcome: "repair",
         passed: false,
-      };
-      writeLaunch(record, repair);
-      return applyIntegration(repair);
+      });
     }
   }
-  const copyFor = (side: Side) =>
-    early?.side === side
-      ? early.copy
-      : baselineCopy(
-          copies.checkout,
-          timing,
-          side,
-          side === "independent" ? patch : implementation,
-        );
-  const leftCopy = copyFor("independent");
+  const prepareBaseline = (side: Side, diff: string) => {
+    const finish = timing.start("copy", side);
+    const copy = copies.checkout();
+    if (typeof copy !== "string") return copy;
+    if (!apply(copy, diff))
+      return {
+        reason: "verification-failed",
+        detail: copy + ": Cannot apply " + side + " patch.",
+      };
+    const inventory: string[] | undefined = runnerOf(copy) ? undefined : [];
+    const tree = treeHash(copy, inventory);
+    if (!tree)
+      return {
+        reason: "verification-failed",
+        detail: copy + ": Cannot read " + side + " tests.",
+      };
+    finish("passed");
+    return {
+      dir: copy,
+      tree,
+      run: (jobs: number | Slots) =>
+        measure(copy, tree, timing, side, {
+          trace: reviewed,
+          jobs,
+          inventory,
+        }),
+    };
+  };
+  const leftCopy = prepareBaseline("independent", patch);
   if ("reason" in leftCopy) return leftCopy;
-  const { dir: independentDir, tree: independentTree } = leftCopy;
-  const rightCopy = copyFor("implementation");
+  const rightCopy = prepareBaseline("implementation", implementationPatch);
   if ("reason" in rightCopy) return rightCopy;
-  const branchDir = rightCopy.dir;
   if (rightCopy.tree !== source)
     return stop("Cannot isolate implementation tests.");
-  const required = [
-    ...new Set(Iterator.concat(paths, changed.values().filter(isProofPath))),
-  ];
-  const pool = shared ? shared.pool : baselinePool(testJobs());
-  const run = (side: Side, copy: typeof leftCopy) => (jobs: number | Slots) => {
-    const settings = { baseline, trace: reviewed, jobs };
-    return early?.side === side
-      ? early.run(settings)
-      : measure(copy.dir, copy.tree, timing, side, {
-          ...settings,
-          inventory: copy.inventory,
-        });
-  };
-  const left = run("independent", leftCopy);
-  const right = run("implementation", rightCopy);
-  const [leftResult, concurrent] = pool
-    ? await pool.run(left, right)
-    : [await left(1)];
-  if (typeof leftResult === "string")
-    return stop(leftResult, "verification-technical");
-  const rightResult = concurrent ?? (await right(1));
-  if (typeof rightResult === "string")
-    return stop(rightResult, "verification-technical");
+  const required = [...paths];
+  for (const { path } of branchChanges)
+    if (!reviewed.has(path) && isProofPath(path)) required.push(path);
+  const results = await runBaselines(testJobs(), leftCopy.run, rightCopy.run);
+  if (typeof results === "string")
+    return stop(results, "verification-technical");
+  const [leftResult, rightResult] = results;
   const independent = leftResult.files,
     branch = rightResult.files;
   const originals = {
     ...correction,
     ...original,
-    independentDir,
-    independentTree,
-    branchDir,
+    independentDir: leftCopy.dir,
+    branchDir: rightCopy.dir,
   };
   const originalPath = join(archive, "original.json");
   const originalDigest = sha256(writeLaunch(originalPath, originals));
-  const execution = objectOf(history.execution);
-  const measured = Array.isArray(execution?.files) ? execution.files : [];
-  const partial = Array.isArray(execution?.discarded)
-    ? execution.discarded.filter((run) => run.unexecuted && run.cases.length)
-    : [];
-  const deferred: string[] = measured
-    .filter((run) => run.unexecuted === "recheck")
-    .map((run) => run.path);
-  const pending = new Set<string>(
-    Array.isArray(history.changes)
-      ? history.changes
-          .filter((change) => change.awaitingAssertion)
-          .map((change) => change.path)
-      : [],
-  );
+  const { measured, partial, deferred, pending } = remeasurementOf(history);
   const inventory: string[] = [];
   if (!fresh() || treeHash(dir, inventory) !== joined)
     return stop("Stale integration.", "verification-technical");
   const joinedResult = await measure(dir, joined, timing, "joined", {
     installed: !!runner,
-    resumeSource: sha256(implementationPatch),
-    baseline,
+    onPartial:
+      !restoredTree && decision === "conflict" ? saveResolution : undefined,
     inventory,
     trace: reviewed,
   });
@@ -1232,10 +1022,11 @@ async function integrate(
     return stop(joinedResult, "verification-technical");
   const files = joinedResult.files;
   const deferredPaths = new Set(deferred);
-  let corrected: Run[];
+  let corrected: Run[] = [];
   let replayFile: string | undefined;
   if (deferred.length && decision === "conflict") {
-    const { dir: copy, finish: finishReplayCopy } = prepareCopy("remeasure");
+    const finishReplayCopy = timing.start("copy", "remeasure");
+    const copy = copies.checkout();
     if (typeof copy !== "string") return copy;
     const product = git(
       [
@@ -1268,46 +1059,30 @@ async function integrate(
     });
     if (typeof replay === "string")
       return stop(replay, "verification-technical");
-    replayFile = join(copy, ".git", "runs.json");
+    replayFile = replay.reference.file;
     corrected = replay.files;
-  } else {
-    corrected = deferred.length
-      ? files.filter((file) => deferredPaths.has(file.path))
-      : [];
-  }
-  const pendingRuns = files.filter((file) => pending.has(file.path));
-  const transition = deferredInventory(history, [...corrected, ...pendingRuns]);
-  const previousRuns = Array.isArray(prior?.files) ? prior.files : [];
-  const reductions = assertionReductions(files, {
-    independent,
-    implementation: branch,
-    corrected,
-    measured,
-    partial,
-    previous: previousRuns,
-  });
+  } else if (deferred.length)
+    corrected = files.filter((file) => deferredPaths.has(file.path));
+  const { changes, reductions, issue } = compareInventory(
+    history,
+    files,
+    pending,
+    deferred,
+    {
+      independent,
+      implementation: branch,
+      corrected,
+      measured,
+      partial,
+      previous: Array.isArray(prior?.files) ? prior.files : [],
+    },
+  );
   const references = {
-    independent: {
-      tree: independentTree,
-      file: join(independentDir, ".git", "runs.json"),
-    },
-    implementation: {
-      tree: source,
-      file: join(branchDir, ".git", "runs.json"),
-    },
-    joined: { tree: joined, file: join(archive, "runs.json") },
+    independent: leftResult.reference,
+    implementation: rightResult.reference,
+    joined: joinedResult.reference,
   };
-  if (
-    pendingRuns.length !== pending.size ||
-    corrected.length !== deferred.length ||
-    transition.issue ||
-    typeof reductions === "string"
-  ) {
-    const issue =
-      transition.issue ||
-      (typeof reductions === "string"
-        ? reductions
-        : "Incomplete remeasurement");
+  if (issue !== null) {
     const record = join(archive, "inventory.json");
     writeFileSync(
       record,
@@ -1316,7 +1091,7 @@ async function integrate(
         replayFile,
         deferred,
         pending: [...pending],
-        changes: transition.changes,
+        changes,
         reductions,
         issue,
       }),
@@ -1333,13 +1108,7 @@ async function integrate(
       "verification-technical",
     );
   }
-  if (decision === "conflict" && delta)
-    writeLaunch(checkpoint, {
-      session: sessions.at(-1),
-      delta: resolution.patch,
-      tree: joined,
-      dir,
-    });
+  saveResolution();
   const repairDiff =
     prior && reductions.some((r) => r.source === "previous")
       ? git(
@@ -1362,34 +1131,25 @@ async function integrate(
   const invalid = () =>
     stop("Missing or changed mapping evidence.", "verification-technical");
   const mappingPath = checks.length
-    ? join(
-        gate.dir,
-        "probe-mapping-" +
-          sha256(
-            JSON.stringify([
-              session,
-              head,
-              source,
-              joined,
-              independentTree,
-              verification.seal,
-              checks,
-              reductions,
-              transition.changes,
-              repairDiff,
-              ...[independent, branch, files, corrected].map((side) =>
-                side.map((file) => [file.path, file.code, file.cases]),
-              ),
-            ]),
-          ) +
-          ".json",
-      )
+    ? recordPath("probe-mapping", [
+        session,
+        head,
+        source,
+        joined,
+        leftCopy.tree,
+        verification.seal,
+        checks,
+        reductions,
+        changes,
+        repairDiff,
+        ...[independent, branch, files, corrected].map((side) =>
+          side.map((file) => [file.path, file.code, file.cases]),
+        ),
+      ])
     : null;
-  const correctionRecord =
-    history.execution || history.baseline ? originalPath : undefined;
-  const cached = mappingPath && existsSync(mappingPath);
-  const savedMapping = cached ? objectOf(readJson(mappingPath, null)) : null;
-  if (cached && !savedMapping) return invalid();
+  const cached = mappingPath ? readJson(mappingPath, null) : undefined;
+  const savedMapping = objectOf(cached);
+  if (cached !== undefined && !savedMapping) return invalid();
   const validEvidence = () =>
     intact(evidence) &&
     (!savedMapping ||
@@ -1399,13 +1159,12 @@ async function integrate(
   let overflow: string | undefined;
   let reply;
   if (savedMapping) {
-    if (!validEvidence()) return invalid();
     if (Array.isArray(savedMapping.evidenceFiles))
       overflow = savedMapping.evidenceFiles[6]?.[0];
-    countReuse("mapping_reused");
     reply = savedMapping;
   } else {
-    const summary = mappingRuns(independent, branch, files, required);
+    const correctionRecord =
+      history.execution || history.baseline ? originalPath : undefined;
     const input = JSON.stringify({
       ...data,
       correctionRecord,
@@ -1414,11 +1173,11 @@ async function integrate(
       decision,
       references,
       runs: {
-        ...mappingInput(summary),
+        ...mappingRuns(independent, branch, files, required),
         corrected: replayFile ? corrected : undefined,
         correctedFromJoined:
           !replayFile && deferred.length ? deferred : undefined,
-        changes: transition.changes,
+        changes,
         reductions,
       },
       repairDiff: repairDiff || undefined,
@@ -1451,7 +1210,8 @@ async function integrate(
     sessions.includes(reply.session_id)
   )
     return stop("Independent mapping required.");
-  if (!savedMapping && !validEvidence()) return invalid();
+  if (!validEvidence()) return invalid();
+  if (savedMapping) countReuse("mapping_reused");
   const result = nonEmpty(reply.result) ? parseObject(reply.result) : null;
   const approved = approvedReductions(
     result?.reductionReviews,
@@ -1488,23 +1248,30 @@ async function integrate(
     Iterator.concat(measured, corrected),
     files,
   );
-  if (mapping === "incomplete" || treeHash(dir) !== joined) return incomplete();
+  if (mapping === "incomplete") return incomplete();
   const passed = files.every((f) => f.code === 0);
   const executed = mapping === "executed";
-  const mappingSession = reply.session_id;
-  const runProbes = async (probes: unknown[]) => {
-    const measurements = [];
-    let defect = false;
+  const probes =
+    executed &&
+    checks.length &&
+    Array.isArray(result.probes) &&
+    result.probes.length === checks.length
+      ? result.probes
+      : null;
+  const measurements = [];
+  let defect = false;
+  if (probes && mappingPath) {
+    if (treeHash(dir) !== joined) return incomplete();
+    const reviews = objectOf(savedMapping?.reviews) ?? {};
+    const mappingRecord = savedMapping ?? {
+      ...reply,
+      mappingPath,
+      evidenceFiles: evidence,
+    };
     for (const [index, check] of checks.entries()) {
       const probe = objectOf(probes[index]);
       if (probe?.ticket !== check.ticket || !nonEmpty(probe.source)) break;
-      const reviewPath = join(
-        gate.dir,
-        "probe-review-" +
-          sha256(JSON.stringify([check.ticket, probe.source])) +
-          ".json",
-      );
-      const pending = objectOf(readJson(reviewPath, null));
+      const pending = objectOf(reviews[index]);
       const previousFailure = pending?.failure as
         Awaited<ReturnType<typeof measureCheck>> | undefined;
       const failure =
@@ -1514,20 +1281,18 @@ async function integrate(
         !previousFailure.passed
           ? previousFailure
           : await measureCheck(dir, check.ticket, probe.source);
-      if (!passed || !failure.failed || !fresh() || treeHash(dir) !== joined) {
+      if (!passed || !failure.failed || !joinedIsFresh()) {
         measurements.push(failure);
         if (!failure.passed) break;
         continue;
       }
-      if (mappingPath && !savedMapping)
-        writeLaunch(mappingPath, {
-          ...reply,
-          mappingPath,
-          evidenceFiles: evidence,
-        });
+      const remember = (answer?: unknown) => {
+        reviews[index] = { failure, answer };
+        writeLaunch(mappingPath, { ...mappingRecord, reviews });
+      };
       const savedReview =
         failure === previousFailure ? objectOf(pending?.answer) : null;
-      if (!pending) writeLaunch(reviewPath, { failure });
+      if (failure !== previousFailure) remember();
       const answer =
         savedReview ??
         (await ask(
@@ -1539,18 +1304,17 @@ async function integrate(
         measurements.push(failure);
         break;
       }
-      if (!savedReview) writeLaunch(reviewPath, { failure, answer });
+      if (!savedReview) remember(answer);
       const review = nonEmpty(answer.result)
         ? parseObject(answer.result)
         : null;
       const valid =
         nonEmpty(answer.session_id) &&
         !sessions.includes(answer.session_id) &&
-        answer.session_id !== mappingSession &&
+        answer.session_id !== reply.session_id &&
         review?.ticket === check.ticket &&
         nonEmpty(review.evidence) &&
-        !!fresh() &&
-        treeHash(dir) === joined;
+        joinedIsFresh();
       if (
         valid &&
         review.verdict === "probe" &&
@@ -1571,15 +1335,7 @@ async function integrate(
       }
       break;
     }
-    return { measurements, defect };
-  };
-  const { measurements, defect } =
-    executed &&
-    checks.length &&
-    Array.isArray(result.probes) &&
-    result.probes.length === checks.length
-      ? await runProbes(result.probes)
-      : { measurements: [], defect: false };
+  }
   if (measurements.length && !validEvidence()) return invalid();
   const confirmed =
     measurements.length === checks.length &&
@@ -1587,8 +1343,10 @@ async function integrate(
   finishMapping(executed && confirmed && targets.length ? "passed" : "failed");
   const stale = drift();
   if (stale) return stale;
+  const intactCopy = treeHash(dir) === joined;
+  if (!probes && !intactCopy) return incomplete();
   const outcome = joinedOutcome(
-    !!fresh() && treeHash(dir) === joined,
+    intactCopy && !!fresh(),
     targets.length > 0,
     executed,
     passed,
@@ -1596,10 +1354,7 @@ async function integrate(
     defect,
   );
   const integration = {
-    ...original,
-    action,
-    submitted: delivered,
-    tree: joined,
+    ...joinedState,
     comparison: reply.session_id,
     overflow,
     evidence: result.evidence,
@@ -1610,8 +1365,8 @@ async function integrate(
     outcome,
     passed: outcome === "review",
   };
-  writeLaunch(record, integration);
   if (outcome !== "review" && outcome !== "repair") {
+    writeLaunch(record, integration);
     const failed = measurements.find((item) => !item.passed);
     return stop(
       JSON.stringify({
@@ -1631,7 +1386,6 @@ async function integrate(
       "verification-technical",
     );
   }
-  if (delta) writeLaunch(checkpointPath("applied", joined), integration);
   return applyIntegration(integration);
 }
 
@@ -1641,14 +1395,14 @@ export async function integrateCopy(
   ask: Ask,
   drift: () => Problem | null,
   action = "implement",
-  shared?: Early,
+  checkout?: Checkout,
 ): Promise<Problem | null> {
   const verification = objectOf(prepared.stored.verification);
   if (!verification)
     return prepared.stored.verification === undefined
       ? null
       : { reason: "verification-failed", detail: "Invalid verification." };
-  const timing = shared?.timing ?? new StageTiming(prepared.gate.dir);
+  const timing = new StageTiming(prepared.gate.dir);
   try {
     return await timing.run(
       "integration",
@@ -1661,11 +1415,11 @@ export async function integrateCopy(
           drift,
           action,
           timing,
-          shared,
+          checkout,
         ),
       (value) => value === null,
     );
   } finally {
-    if (!shared) timing.close();
+    timing.close();
   }
 }

@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { quoteValidIn } from "../../_lib/issue.ts";
 import { objectOf } from "./launch-state.ts";
 import { PROOF_KINDS } from "./prompts.ts";
@@ -133,7 +132,7 @@ export const findingsOf = (
   const findings = value.map(shapedFinding);
   if (!findings.every((finding) => finding !== null))
     return { unaccepted: FINDINGS_UNACCEPTED };
-  const problems = (findings as Finding[]).flatMap((finding, index) => {
+  const problems = findings.flatMap((finding, index) => {
     const found = [
       proofUnaccepted(finding.proof),
       finding.quote !== "" && !quoteValidIn(body, finding.quote)
@@ -144,9 +143,7 @@ export const findingsOf = (
       .filter(isText)
       .map((problem) => `finding ${index + 1} of \`findings\`: ${problem}.`);
   });
-  return problems.length === 0
-    ? (findings as Finding[])
-    : { unaccepted: problems.join(" ") };
+  return problems.length === 0 ? findings : { unaccepted: problems.join(" ") };
 };
 
 export const proofOf = ({ kind, path, content, rule }: ProofField): Proof =>

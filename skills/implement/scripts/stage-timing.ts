@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import {
   appendFileSync,
   closeSync,
@@ -295,19 +294,21 @@ interface Intervals {
   between_invocations_ms: number | null;
 }
 
-export const stageTimingOf = (
-  directory: string,
-): { stage_timing: TimingReport } => {
-  let lines: string[];
+function timingLines(directory: string): string[] {
   try {
-    lines = withLog(directory, constants.O_RDONLY, (fd) =>
+    return withLog(directory, constants.O_RDONLY, (fd) =>
       readFileSync(fd, "utf8"),
     )
       .split("\n")
       .filter(Boolean);
   } catch {
-    lines = [];
+    return [];
   }
+}
+export const stageTimingOf = (
+  directory: string,
+): { stage_timing: TimingReport } => {
+  const lines = timingLines(directory);
   if (!lines.length)
     return {
       stage_timing: {

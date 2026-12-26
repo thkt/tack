@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -290,15 +289,14 @@ test("publishable on a stacked commit compares the pull request body with the di
   assertStopped(publishable(f), "body-changed");
 });
 
-test("changing a reviewed image outside Git stops body generation", () => {
+test("changing a reviewed image outside Git without changing its size stops body generation", () => {
   const f = withMedia();
   const [capture] = launchRecord(worktreeOf(f)).captures as {
     output: string;
   }[];
-  writeFileSync(
-    join(capture.output, "list.png"),
-    Buffer.concat([PNG, Buffer.from("changed")]),
-  );
+  const changed = Buffer.from(PNG);
+  changed[changed.length - 1] ^= 1;
+  writeFileSync(join(capture.output, "list.png"), changed);
   assertStopped(writeBody(f), "invalid-capture");
   assert.equal(outputOf(captureAt(f)).n, 2);
   assertStopped(writeBody(f), "not-accepted");

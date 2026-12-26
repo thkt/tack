@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { realGit } from "../../_lib/tests/_real-git.ts";
 import type {
   LaunchStep,
@@ -228,21 +227,11 @@ export function planFor(f: Fixture) {
 
 export const startIssue = (f: Fixture) => run(f, planFor(f));
 
-export function prepareVerification(fixture: Fixture) {
-  const started = plannedFixture(fixture);
-  const { plan } = started;
-  assertSucceeded(
-    prepare(started, {
-      base: String(plan.base),
-      restrictions: { no_publish: true },
-      expected: {
-        repository: String(plan.repository),
-        issueDigest: String(plan.issue_digest),
-        verification: plan.verification,
-      },
-    }),
+export function prepareVerification(f: Fixture): PlannedFixture {
+  const plan = assertPlan(
+    run(f, { action: "verification", repo: f.repo, issue: ISSUE }),
   );
-  return started;
+  return { ...f, plan };
 }
 
 function copierOf(template: Fixture): () => Fixture {
@@ -714,24 +703,24 @@ export const CLEAN = {
   independent: { reply: shaped("ind-1") },
 };
 
-export const bunInterpreter =
-  /\s/.test(process.execPath) || Buffer.byteLength(process.execPath) > 125
-    ? "/usr/bin/env bun"
-    : process.execPath;
+export function writeBunCommand(dir: string, name: string, script: string) {
+  const path = join(dir, name);
+  writeFileSync(path + ".js", script);
+  if (!existsSync(path + ".bun")) symlinkSync(process.execPath, path + ".bun");
+  if (!existsSync(path)) symlinkSync(join(HERE, "_session-command.sh"), path);
+}
 
 export function bunCommand(f: Fixture, name: string, script: string): void {
-  executable(
-    f,
+  const dir = join(f.bin, "commands");
+  mkdirSync(dir, { recursive: true });
+  writeBunCommand(
+    dir,
     name,
-    `#!${bunInterpreter}
-const fs = require("node:fs");
+    `const fs = require("node:fs");
 const logs = process.env.LOGS;
 const args = process.argv.slice(2);
 ${script}`,
   );
-  const dir = join(f.bin, "commands");
-  mkdirSync(dir, { recursive: true });
-  symlinkSync(join(HERE, "_launch-command.sh"), join(dir, name));
 }
 
 const providerPrelude = (prompt: string, provider: string) => `
@@ -1194,6 +1183,7 @@ export function roundWorker(
     afterReply?: string;
     mapping?: string;
     effective?: boolean;
+    reductionVerdict?: "weakened";
   },
 ) {
   scriptedClaude(
@@ -1228,10 +1218,9 @@ if (process.env.TACK_LAUNCH_ROLE === "mapping") {
     const names = data.correctedCases?.[path] ?? Array.from(source.matchAll(/(?:test|check)\\(["']([^"']+)/g), m => m[1]);
     return names.map(name => ({path, name, input:"fixture", expected:"fixture", clause:data.body}));
   });
-  const verdict = fs.existsSync(logs+"/reduction-review") ? fs.readFileSync(logs+"/reduction-review","utf8") : "preserved";
   const reductionReviews = data.runs.reductions.map(({id}) => ({
-    id, verdict: verdict === "missing evidence" ? "preserved" : verdict, beforeInput:"[1,2,2]", afterInput:"[1,2]",
-    evidence: verdict === "missing evidence" ? "" : "Each element remains checked and length is still asserted"
+    id, verdict:${JSON.stringify(hooks.reductionVerdict ?? "preserved")}, beforeInput:"[1,2,2]", afterInput:"[1,2]",
+    evidence: "Each element remains checked and length is still asserted"
   }));
   process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({probes, targets, reductionReviews, effective, evidence:"fixture", findings:[]})}));
   process.exit(0);
@@ -2124,14 +2113,10 @@ export async function assertAllEnded(readPids: () => number[]) {
 export const recordedBase = (f: Fixture): string =>
   String(launchRecord(worktreeOf(f)).base);
 
-export const MP4 = Buffer.concat([
-  Buffer.from([0, 0, 0, 24]),
-  Buffer.from("ftypisom"),
-  Buffer.from("0123"),
-]);
+const WEBM = Buffer.from("1a45dfa330313233343536373839", "hex");
 
-export const WRITE_PNG_AND_MP4 =
-  'cp "$LOGS/shot.png" "$last/list.png"\ncp "$LOGS/clip.mp4" "$last/clip.mp4"\nexit 0\n';
+export const WRITE_PNG_AND_WEBM =
+  'cp "$LOGS/shot.png" "$last/list.png"\ncp "$LOGS/clip.webm" "$last/clip.webm"\nexit 0\n';
 
 export const ASSET_A =
   "https://github.com/user-attachments/assets/0123abcd-4567-89ab-cdef-0123456789ab";
@@ -2164,15 +2149,15 @@ export function commitAll(f: Fixture, message: string): void {
 
 export const withMedia = reused("withMedia", (body?: string): Fixture => {
   const f = capturing(body);
-  writeFileSync(join(f.logs, "clip.mp4"), MP4);
+  writeFileSync(join(f.logs, "clip.webm"), WEBM);
   capturedAndReviewed(f);
-  if (!body || body === WRITE_PNG_AND_MP4) bodyText(f);
+  if (!body || body === WRITE_PNG_AND_WEBM) bodyText(f);
   return f;
 });
 
-export const twoMedia = (): Fixture => withMedia(WRITE_PNG_AND_MP4);
+export const twoMedia = (): Fixture => withMedia(WRITE_PNG_AND_WEBM);
 
-export const CLIP = "capture-media/clip.mp4";
+export const CLIP = "capture-media/clip.webm";
 
 export const LIST = "capture-media/list.png";
 

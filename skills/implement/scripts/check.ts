@@ -1,8 +1,6 @@
-/// <reference types="node" />
 import { join } from "node:path";
 import { countReuse, StageTiming } from "./stage-timing.ts";
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
-import { fileURLToPath } from "node:url";
 import { git, treeHash } from "../../_lib/gate_record.ts";
 import {
   type DevelopmentGate,
@@ -10,13 +8,14 @@ import {
   runInGroup,
 } from "./command-group.ts";
 import {
-  recoverWith,
-  resumeWith,
+  integrationOutcome,
   objectOf,
   lastOf,
   listOf,
   nonEmpty,
   type Problem,
+  failedStep,
+  unverifiedCheck,
 } from "./launch-state.ts";
 
 const CHECK_TIMEOUT_MS = 600_000;
@@ -48,7 +47,7 @@ export const checkRecordProblem = (
     last?.outcome === "passed"
       ? "The last check says passed without a numeric exit code of 0."
       : "Cannot determine the last check outcome.";
-  return { reason: "check-unverified", detail };
+  return unverifiedCheck(detail);
 };
 
 export const passedCheckFor = (
@@ -104,7 +103,8 @@ export const failedCheckOf = (
   const integration = objectOf(stored.integration);
   if (
     stored.verification &&
-    integration?.outcome === "repair" &&
+    integration &&
+    integrationOutcome(integration) === "repair" &&
     integration.generation === stored.agreement_generation &&
     integration.seal === objectOf(stored.verification)?.seal
   )
@@ -209,9 +209,7 @@ export const checkTurn = async (
         undefined,
         "Isolated verification\n",
       );
-      const verify = fileURLToPath(
-        new URL("../../../bin/tack-verify.ts", import.meta.url),
-      );
+      const verify = join(import.meta.dirname, "../../../bin/tack-verify.ts");
       if (!snapshot) {
         prepared?.("failed");
         return null;
@@ -237,35 +235,39 @@ export const checkTurn = async (
           },
         },
       );
-      if (!released) prepared?.("failed");
-      finish?.(passed(result) ? "passed" : "failed");
-      if (!released && passed(result))
-        return {
-          ...result,
-          outcome: "failed",
-          exit_code: null,
-          log_tail: "Missing isolated verification.",
-        };
-      return result;
+      const ok = passed(result);
+      if (released) {
+        finish?.(ok ? "passed" : "failed");
+        return result;
+      }
+      prepared?.("failed");
+      return ok
+        ? {
+            ...result,
+            outcome: "failed",
+            exit_code: null,
+            log_tail: "Missing isolated verification.",
+          }
+        : result;
     };
     const [development, isolated] = await Promise.all([
       checking,
       tree ? prepare(tree) : null,
     ]);
-    let checked = development;
-    if (passed(development) && tree) {
-      checked = {
-        ...(isolated ?? {
-          ...development,
-          outcome: "failed",
-          exit_code: null,
-          log_tail: "Cannot create verification snapshot.",
-        }),
-        isolated: passed(isolated),
-        development,
-        stage: "isolated",
-      };
-    }
+    const checked =
+      passed(development) && tree
+        ? {
+            ...(isolated ?? {
+              ...development,
+              outcome: "failed",
+              exit_code: null,
+              log_tail: "Cannot create verification snapshot.",
+            }),
+            isolated: passed(isolated),
+            development,
+            stage: "isolated",
+          }
+        : development;
     return tree && treeHash(root) === tree
       ? checked
       : {
@@ -295,8 +297,10 @@ export const checkFailure = (
   const detail = joined
     ? `Joined tests failed in ${worktree} (integration.files, integration.measurements).`
     : `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit (check ${n}, last_check.log_tail).`;
-  const next = canResume
-    ? resumeWith(worktree)
-    : recoverWith(worktree, "continue", "check-retry");
-  return { reason: "check-failed", detail, next };
+  return failedStep(
+    worktree,
+    detail,
+    "check-failed",
+    canResume ? "resume" : "continue",
+  );
 };

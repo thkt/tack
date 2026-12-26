@@ -30,8 +30,7 @@ export const canAccept = (
   rejected: boolean,
   pending: boolean,
   required: boolean,
-  improvement: boolean,
-) => !rejected && !pending && !required && !improvement;
+) => !rejected && !pending && !required;
 
 export const canReuse = (
   tree: boolean,

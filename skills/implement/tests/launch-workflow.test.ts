@@ -42,6 +42,10 @@ import {
 
 useLaunchFixture();
 
+const details = (f: Fixture) =>
+  assertSucceeded(run(f, ["resume", worktreeOf(f), "--inspect", "local"]))
+    .summary as Record<string, unknown>;
+
 const fresh = () => {
   const f = fixture();
   refusing(f, "claude");
@@ -229,6 +233,21 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   assert.match(String(review.body), /Closes #42/);
   const summary = review.summary as Record<string, unknown>;
   assert.deepEqual(summary.verdicts, ["accepted"]);
+  for (const key of [
+    "reviews",
+    "usage_history",
+    "stage_timing",
+    "parallel_runs",
+    "recorded_runs",
+    "parallel_timing",
+  ]) {
+    assert.ok(!(key in summary), key);
+  }
+  const full = details(f);
+  assert.deepEqual(full.reviews, launchRecord(worktreeOf(f)).reviews);
+  assert.deepEqual(summary.verified, full.verified);
+  assert.deepEqual(summary.implement_reply, full.implement_reply);
+  assert.ok(JSON.stringify(summary).length < JSON.stringify(full).length);
   assert.deepEqual(summary.report, { reply: "finished" });
   assert.equal(originBranchOf(f), null);
   fakePublishGh(f);
@@ -249,7 +268,7 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
   assert.equal(ghCallsOf(f, "ready").length, 0);
   const done = resume(f, draft);
   assert.equal(done.switched, true);
-  const { stage_timing } = done.summary as ReturnType<
+  const { stage_timing } = details(f) as ReturnType<
     typeof import("../scripts/stage-timing.ts").stageTimingOf
   >;
   assert.deepEqual(
@@ -264,8 +283,11 @@ test("resume prepares, runs and shows the body, then separately confirms draft a
       ["ready", "passed"],
     ],
   );
-  assert.ok(String(done.local_report).includes(String(review.commit)));
-  assert.ok(String(done.local_report).includes(PR_URL));
+  const publication = (
+    done.summary as { last_publication: { commit: string; url: string } }
+  ).last_publication;
+  assert.equal(publication.commit, review.commit);
+  assert.equal(publication.url, PR_URL);
   assert.equal(ghCallsOf(f, "ready").length, 1);
 });
 
@@ -293,13 +315,13 @@ test("recover review reuses the publication across rounds until either review ch
   assert.equal(logLines(f, "body-inputs").length, 1);
   revisit("printing unverified", "ind-1 checked");
   assert.equal(logLines(f, "body-inputs").length, 2);
-  const last = revisit("printing unverified", "CI unverified");
+  revisit("printing unverified", "CI unverified");
   const inputs = logLines(f, "body-inputs");
   assert.equal(inputs.length, 3);
   assert.match(inputs[2], /printing unverified/);
   assert.match(inputs[2], /CI unverified/);
   const usage = (
-    last.summary as { usage_history: { action: string; round: number }[] }
+    details(f) as { usage_history: { action: string; round: number }[] }
   ).usage_history;
   assert.deepEqual(
     usage.filter((row) => row.action === "body").map((row) => row.round),
@@ -334,16 +356,11 @@ test("local-only stays local on existing work and capture pauses before implemen
   assert.equal((local.next as { action: string }).action, "report");
   assert.equal(local.body, undefined);
   assert.equal((local.summary as { no_publish: boolean }).no_publish, true);
-  const report = String(local.local_report);
-  for (const term of [
-    worktreeOf(f),
-    headOf(f),
-    "accepted",
-    "claude",
-    "CI",
-    "未確認",
-  ])
-    assert.ok(report.includes(term), term);
+  const summary = local.summary as Record<string, unknown>;
+  assert.equal(summary.worktree, worktreeOf(f));
+  assert.equal(summary.head, headOf(f));
+  assert.equal(summary.provider, "claude");
+  assert.deepEqual(summary.verdicts, ["accepted"]);
   const existing = start(f);
   assert.ok((existing.optional_flags as string[]).includes("--allow-publish"));
   const again = resume(f, existing);
@@ -450,9 +467,13 @@ test("publication inspection only reports, and recovery records the existing dra
   );
   assert.equal(args(conflict), undefined);
   assert.ok((conflict.summary as Record<string, unknown>).report);
-  assert.ok(String(conflict.local_report).includes(worktree));
+  assert.equal(
+    (conflict.summary as Record<string, unknown>).worktree,
+    worktree,
+  );
   assert.deepEqual(launchRecord(worktree), before);
   const review = outputOf(run(f, ["resume", worktree]));
+  const beforeSummary = details(f);
   const blocked = assertStopped(
     run(f, args(review)),
     "branch-pr-exists",
@@ -464,8 +485,8 @@ test("publication inspection only reports, and recovery records the existing dra
     "--recover",
     "published",
   ]);
-  const beforeSummary = review.summary as Record<string, unknown>;
-  const afterSummary = blocked.summary as Record<string, unknown>;
+  assert.deepEqual(blocked.summary, review.summary);
+  const afterSummary = details(f);
   assert.deepEqual(
     { ...afterSummary, stage_timing: beforeSummary.stage_timing },
     beforeSummary,
@@ -485,7 +506,6 @@ test("publication inspection only reports, and recovery records the existing dra
       ["publish", "failed"],
     ],
   );
-  assert.equal(blocked.local_report, review.local_report);
   assert.equal(launchRecord(worktree).publications, undefined);
   const recorded = run(f, args(blocked));
   assert.equal(recorded.status, 0, recorded.stdout + recorded.stderr);

@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readLog } from "./_verification-workers.ts";
@@ -72,7 +71,10 @@ for (const count of [2, 800]) {
       };
       const details = mappingRuns([file], [changed], [file], []);
       assert.ok(
-        "cases" in details.implementation[0] && "cases" in details.joined[0],
+        typeof details.implementation[0] !== "number" &&
+          typeof details.joined[0] !== "number" &&
+          "cases" in details.implementation[0] &&
+          "cases" in details.joined[0],
       );
       assert.deepEqual(details.implementation[0].cases, changed.cases);
       assert.deepEqual(details.joined[0].cases, cases);
@@ -120,17 +122,20 @@ test("large failures retain warning, identity and pointers within both prompt bu
   };
   const summary = mappingRuns([file], [], [file], [file.path]);
   assert.ok(JSON.stringify(summary).length < 4000);
+  assert.ok(
+    typeof summary.joined[0] !== "number" && "cases" in summary.joined[0],
+  );
   assert.match(
     summary.joined[0].output,
     /omitted.*[\s\S]*warning: check setup/,
   );
-  assert.ok("cases" in summary.joined[0]);
   assert.deepEqual(summary.joined[0].cases, file.cases);
   const repair = failedCheckOf({
     verification: { seal: "verified" },
     integration: {
       dir: "/copy",
       outcome: "repair",
+      passed: false,
       seal: "verified",
       files: [file],
       measurements: [{ evidence: output }],
@@ -182,6 +187,8 @@ for (const corrupt of [false, true]) {
           {
             ...IMPLEMENTED,
             files: {
+              "branch with space.test.ts":
+                'import {test} from "bun:test";test("branch",()=>{});',
               "large.ts": "export const text = '" + "x".repeat(50000) + "';",
             },
           },
@@ -190,7 +197,7 @@ for (const corrupt of [false, true]) {
       roundWorker(f, {
         mapping: `
   if (stdin.length > 52000 || !data.omittedInput) process.exit(1);
-  if (data.implementation.length < 50000 || !data.required.includes("result.test.ts")) process.exit(1);
+  if (data.implementation.length < 50000 || JSON.stringify(data.required)!==JSON.stringify(["result.test.ts", "branch with space.test.ts"])) process.exit(1);
   if (${corrupt}) fs.writeFileSync(data.omittedInput, "{}");
 `,
       });
@@ -259,7 +266,8 @@ test("GitHub Actions groups are quiet only for the matching file and preserve di
       cases: [{ name: "same", failed: false, skipped: false }],
       output,
     };
-    return mappingRuns([file], [file], [file], []).joined[0].output;
+    const row = mappingRuns([file], [file], [file], []).joined[0];
+    return typeof row === "number" || !("output" in row) ? "" : row.output;
   };
   const header = "::group::" + path + ":";
   const end = "::endgroup::";

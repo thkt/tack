@@ -1,6 +1,7 @@
-/// <reference types="node" />
 import { capturedParagraph } from "./prompts.ts";
-import { effective, reviewHistory, agreementPeriod } from "./decisions.ts";
+import { reviewHistory } from "./decisions.ts";
+import { nextOf } from "./rounds.ts";
+import { currentReviewOf, effectivePeriod } from "./review-history.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -42,17 +43,13 @@ import {
   worktreeStateOf,
   sha256,
   writeLaunch,
+  requirementsChanged,
 } from "./launch-state.ts";
 import { type BuiltBody, matchBody, mediaSection } from "./rendered-media.ts";
 import { quoteReferences } from "./quote.ts";
 import { PASSED_CHECK, passedCheckFor } from "./check.ts";
 import { captureStateOf } from "./capture.ts";
-import {
-  currentReviewOf,
-  nextOf,
-  generatePublication,
-  publishedUnaccepted,
-} from "./turns.ts";
+import { generatePublication, publishedUnaccepted } from "./turns.ts";
 
 const parseArray = (text: string): unknown[] | null => {
   try {
@@ -129,7 +126,7 @@ const branchPullsOf = (
   return pulls.map(objectOf).filter((pull): pull is Record<string, unknown> => {
     const head = objectOf(pull?.head);
     return (
-      head?.ref === branch && objectOf(head?.repo)?.full_name === repository
+      head?.ref === branch && objectOf(head.repo)?.full_name === repository
     );
   });
 };
@@ -179,10 +176,9 @@ export const agree = (
   const { found } = opened;
   const digest = digestOf(found);
   if (expected && digest !== expected)
-    return stop({
-      reason: "requirements-changed",
-      detail: "Issue changed during agreement.",
-    });
+    return stop(
+      requirementsChanged("Issue changed during agreement.", "agreement"),
+    );
   const changed = digest !== launch.issue_digest;
   const previous = objectOf(stored.verification);
   const moved = previous && previous.base !== launch.base;
@@ -704,11 +700,10 @@ const publishableAt = (
       }
     );
   if (facts.head === facts.last.commit) {
-    const detail = `HEAD of ${worktree} is the commit ${facts.last.commit} that ${facts.last.url} already has, and it holds the reviewed tree. There is nothing to push.`;
     return {
       reason: "already-published",
       next: resumeWith(worktree, "published"),
-      detail,
+      detail: `HEAD of ${worktree} is the commit ${facts.last.commit} that ${facts.last.url} already has, and it holds the reviewed tree. There is nothing to push.`,
     };
   }
   return recordedPullOf(worktree, facts, {
@@ -751,11 +746,10 @@ const publishedPullOf = (
     head !== last.commit &&
     headShaOf(pull) === last.commit
   ) {
-    const detail = `The pull request ${urlOf(pull)} still has the published commit ${last.commit} as its head. Reviewed commit: ${head}.`;
     return {
       reason: "not-pushed",
       next: recoverWith(worktree, "published", "published-head", "verify"),
-      detail,
+      detail: `The pull request ${urlOf(pull)} still has the published commit ${last.commit} as its head. Reviewed commit: ${head}.`,
     };
   }
   const built = sent?.built ?? bodyTextOf(worktree, facts);
@@ -959,11 +953,10 @@ export const createDraft = (
   const url = created.stdout.trim().split("\n").at(-1)?.trim() ?? "";
   const number = Number(url.split("/").at(-1));
   if (!isPositiveSafeInteger(number) || url !== pullUrl(repository, number)) {
-    const detail = `Expected a PR URL for ${repository} with a positive safe integer from gh pr create: ${oneLine(created.stdout).slice(0, STDERR_LIMIT)}`;
     return {
       reason: "pr-create-failed",
       next: verifyDelivery(worktree),
-      detail,
+      detail: `Expected a PR URL for ${repository} with a positive safe integer from gh pr create: ${oneLine(created.stdout).slice(0, STDERR_LIMIT)}`,
     };
   }
   return { number };
@@ -1006,8 +999,8 @@ const sharePull = (
     }
     return { created: number, attached: true };
   }
-  const settled = matchBody(built, pull.body)?.missing.length === 0;
-  if (!pushed && settled) return { attached: false };
+  if (!pushed && matchBody(built, pull.body)?.missing.length === 0)
+    return { attached: false };
   return (
     editPull(worktree, pull.number, facts, built) ?? {
       attached: attachments.size > 0,
@@ -1137,25 +1130,23 @@ const requiredLines = (
 ): string[] => {
   const firsts = new Map<string, Record<string, unknown>>();
   const judgments = new Map<string, Record<string, unknown>>();
-  for (const review of agreementPeriod(
+  for (const { record: review, active } of effectivePeriod(
     reviewHistory(stored),
     stored.issue_digest,
   )) {
-    const record = objectOf(review) ?? {};
-    const { required, waived } = effective(record);
+    const { required, waived } = active;
     for (const key of waived.keys()) firsts.delete(String(key));
-    for (const entry of required) {
-      const finding = objectOf(entry);
-      if (typeof finding?.key === "string")
+    for (const finding of required) {
+      if (typeof finding.key === "string")
         firsts.getOrInsert(finding.key, finding);
     }
-    const previous = listOf(objectOf(record.independent) ?? {}, "previous");
+    const previous = listOf(objectOf(review.independent) ?? {}, "previous");
     for (let i = previous.length - 1; i >= 0; i--) {
       const judgment = objectOf(previous[i]);
       if (typeof judgment?.key === "string")
         judgments.set(judgment.key, judgment);
     }
-    for (const entry of listOf(record, "rechecks")) {
+    for (const entry of listOf(review, "rechecks")) {
       const recheck = objectOf(entry);
       if (
         typeof recheck?.key === "string" &&
@@ -1194,8 +1185,9 @@ const GITHUB_NUL = "\\^@";
 const publicationInput = (worktree: string, facts: PublishFacts) => {
   const { stored, launch } = facts.prepared;
   const review = currentReviewOf(stored);
-  const capture = captureStateOf(facts.prepared, facts.tree);
-  const captured = capture.decision === "reused" ? capture.passed.n : undefined;
+  const attachments = new Map<string, Buffer>();
+  const capture = captureStateOf(facts.prepared, facts.tree, attachments);
+  const captured = capture.decision === "reused" ? capture.n : undefined;
   if (capture.decision === "execute" || captured !== review?.capture) {
     return {
       reason: "not-captured",
@@ -1203,10 +1195,6 @@ const publicationInput = (worktree: string, facts: PublishFacts) => {
       detail: "No reviewed capture for the current script and tree.",
     };
   }
-  const attachments =
-    capture.decision === "reused"
-      ? capture.media.data
-      : new Map<string, Buffer>();
   const media = [...attachments.keys()];
   const unsupported = media.find((path) => !MEDIA_PATH.test(path));
   if (unsupported !== undefined) {
@@ -1232,15 +1220,15 @@ const publicationInput = (worktree: string, facts: PublishFacts) => {
       launch.issue_digest,
       stored.agreement_generation,
       evidence,
-      capture.decision === "reused" ? capture.passed.files : null,
+      capture.decision === "reused" ? capture.files : null,
       captured,
     ]),
   );
   const capturedText =
     capture.decision === "reused"
       ? capturedParagraph(
-          capture.media.output,
-          capture.media.names,
+          capture.output,
+          capture.files,
           join(facts.prepared.gate.dir, "capture.ts"),
         )
       : undefined;

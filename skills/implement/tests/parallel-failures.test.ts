@@ -100,7 +100,11 @@ if (process.env.TEST_CHILD_LIMITS && index === 0 && ["implement","verify"].inclu
       }>;
       assert.ok(runs?.length);
       const { implementation, verification } = runs[0]!;
-      assert.deepEqual(result.parallel_runs, runs);
+      assert.equal(result.parallel_runs, undefined);
+      assert.deepEqual(
+        (result.summary as Record<string, unknown>).last_parallel,
+        runs.at(-1),
+      );
       assert.equal(implementation.reason, work ? "timeout" : "submitted");
       assert.equal(
         verification.reason,
@@ -115,7 +119,10 @@ if (process.env.TEST_CHILD_LIMITS && index === 0 && ["implement","verify"].inclu
       const inspection = assertSucceeded(
         run(f, ["resume", worktree, "--inspect", "local"]),
       );
-      assert.match(String(inspection.local_report), /timeout/);
+      assert.deepEqual(
+        (inspection.summary as Record<string, unknown>).parallel_runs,
+        runs,
+      );
       if (conflict) assertStopped(resume(), "verification-conflict");
       else assertSucceeded(resume());
       assert.equal(
@@ -210,7 +217,6 @@ test("legacy partial work has no inferred termination cause", () => {
   const inspection = assertSucceeded(
     run(f, ["resume", worktree, "--inspect", "local"]),
   );
-  assert.match(String(inspection.local_report), /並行担当の終了理由は未確認/);
   assert.equal(
     (inspection.summary as Record<string, unknown>).parallel_runs,
     null,

@@ -1,48 +1,51 @@
 import { reviewPlan } from "../scripts/review-history.ts";
-import { resumePlan } from "../scripts/turns.ts";
+import { resumePlan } from "../scripts/rounds.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fc from "fast-check";
-import { baselinePool, runFiles } from "../scripts/test-pool.ts";
+import { runBaselines, runFiles } from "../scripts/test-pool.ts";
 import { chargesFor, totalsAfter } from "../scripts/usage.ts";
 import { recoveryFor } from "../scripts/preflight.ts";
-import { mappingInput, mappingRuns } from "../scripts/integration.ts";
-import { retryEligible, stableSnapshot } from "../scripts/retry.ts";
+import { mappingRuns } from "../scripts/integration.ts";
 
 test("a blocked worker stops admission and waits for the outstanding report", async () => {
   const held = Promise.withResolvers<void>();
   const started: string[] = [];
   let closed = false;
-  const completed = [{ path: "saved" }];
+  const completed: { path: string }[] = [];
   const run = async (path: string) => {
     started.push(path);
     if (path === "a") return "cannot run";
     await held.promise;
     return { path };
   };
-  const result = runFiles(["saved", "a", "b", "c"], 2, run, completed).finally(
-    () => {
-      closed = true;
-    },
-  );
+  const result = runFiles(["a", "b", "c"], 2, run, completed).finally(() => {
+    closed = true;
+  });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(closed, false);
   held.resolve();
   assert.equal(await result, "cannot run");
   assert.deepEqual(started, ["a", "b"]);
-  assert.deepEqual(
-    [...completed],
-    [{ path: "saved" }, undefined, { path: "b" }],
-  );
+  assert.deepEqual([...completed], [undefined, { path: "b" }]);
 });
 
 test("test failures keep their slot and do not suppress other files", async () => {
   const held = Promise.withResolvers<void>();
-  const results = await runFiles(["a", "b", "c"], 2, async (path) => {
-    if (path === "a") await held.promise;
-    if (path === "b") held.resolve();
-    return { path, code: Number(path === "b") };
-  });
+  const started: string[] = [];
+  const results = await runFiles(
+    ["a", "b", "c"],
+    2,
+    async (path) => {
+      started.push(path);
+      if (path === "a") await held.promise;
+      if (path === "b") held.resolve();
+      return { path, code: Number(path === "b") };
+    },
+    [],
+    { c: 4, a: 2, b: "invalid" },
+  );
+  assert.deepEqual(started, ["c", "a", "b"]);
   assert.deepEqual(results, [
     { path: "a", code: 0 },
     { path: "b", code: 1 },
@@ -80,9 +83,7 @@ test("mapping references restore summaries in each checkout's order", async () =
           joined,
           files.filter((_, i) => rows[i].required).map((file) => file.path),
         );
-        const encoded: ReturnType<typeof mappingInput> = JSON.parse(
-          JSON.stringify(mappingInput(summary)),
-        );
+        const encoded: typeof summary = JSON.parse(JSON.stringify(summary));
         for (const side of [
           "independent",
           "implementation",
@@ -96,7 +97,23 @@ test("mapping references restore summaries in each checkout's order", async () =
               ? { path: row[0], identicalPassed: row[1], code: 0, output: "" }
               : row;
           });
-          assert.deepEqual(restored, summary[side]);
+          const expected = (side === "joined" ? joined : files).map(
+            (file, i) => {
+              const { required, failed, skip } = rows[i];
+              if (required || failed) return file;
+              return {
+                path: file.path,
+                code: 0,
+                output: file.output,
+                identicalPassed: skip ? 0 : 1,
+                ...(skip && { skipped: file.cases }),
+              };
+            },
+          );
+          assert.deepEqual(
+            restored,
+            side === "implementation" ? expected.reverse() : expected,
+          );
         }
       },
     ),
@@ -107,19 +124,14 @@ test("baseline slots move to the unfinished checkout without exceeding the share
   const gate = Promise.withResolvers<void>();
   const short = Promise.withResolvers<void>();
   const started: string[] = [];
-  const pool = baselinePool(3)!;
-  const early = runFiles(
-    ["a", "b", "c", "d"],
-    pool.independent,
-    async (path) => {
-      started.push(path);
-      await gate.promise;
-      return { path };
-    },
-  );
-  assert.deepEqual(started, ["a", "b"]);
-  const done = pool.run(
-    () => early,
+  const done = runBaselines(
+    3,
+    (slots) =>
+      runFiles(["a", "b", "c", "d"], slots, async (path) => {
+        started.push(path);
+        await gate.promise;
+        return { path };
+      }),
     (slots) =>
       runFiles(["e"], slots, async (path) => {
         started.push(path);
@@ -143,20 +155,19 @@ test("a borrowed slot that blocks stops admission and drains its checkout", asyn
   const held = Promise.withResolvers<void>();
   const started: string[] = [];
   let finished = false;
-  const done = baselinePool(2)!
-    .run(
-      (slots) =>
-        runFiles(["a", "b", "c"], slots, async (path) => {
-          started.push(path);
-          if (path === "b") throw new Error("blocked");
-          await held.promise;
-          return { path };
-        }),
-      (slots) => runFiles([], slots, async (path) => ({ path })),
-    )
-    .finally(() => {
-      finished = true;
-    });
+  const done = runBaselines(
+    2,
+    (slots) =>
+      runFiles(["a", "b", "c"], slots, async (path) => {
+        started.push(path);
+        if (path === "b") throw new Error("blocked");
+        await held.promise;
+        return { path };
+      }),
+    (slots) => runFiles([], slots, async (path) => ({ path })),
+  ).finally(() => {
+    finished = true;
+  });
   const rejected = assert.rejects(done, /blocked/);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(started, ["a", "b"]);
@@ -226,56 +237,6 @@ test("reused work is free and final review charges use only readable replies", a
         assert.deepEqual(
           totalsAfter(progress, measured),
           totalsAfter(progress, step),
-        );
-      },
-    ),
-  );
-});
-
-test("timeout reuse requires stable inputs, no pending work and preserved output", async () => {
-  const timeout = { timed_out: true, exit_code: null, retry_digest: "digest" };
-  const keys = [
-    "pending_implementation",
-    "pending_turn",
-    "pending_reread",
-    "test_conflict",
-    "trial",
-  ];
-  assert.equal(retryEligible({}, timeout, true), true);
-  for (const key of keys)
-    assert.equal(retryEligible({ [key]: {} }, timeout, true), false);
-  for (const change of [
-    { timed_out: false },
-    { exit_code: 1 },
-    { retry_digest: "" },
-    { changed: true },
-  ])
-    assert.equal(retryEligible({}, { ...timeout, ...change }, true), false);
-  assert.equal(retryEligible({}, timeout, false), false);
-  await fc.assert(
-    fc.property(
-      fc.boolean(),
-      fc.boolean(),
-      fc.boolean(),
-      (same, before, after) => {
-        const snapshot = {
-          inputs: "a",
-          digest: "before",
-          records: {},
-          hasOutput: before,
-        };
-        assert.equal(
-          stableSnapshot(
-            snapshot,
-            {
-              ...snapshot,
-              inputs: same ? "a" : "b",
-              digest: "after",
-              hasOutput: after,
-            },
-            null,
-          ),
-          same && (!before || after),
         );
       },
     ),

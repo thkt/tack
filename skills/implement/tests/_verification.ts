@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import {
   assessments,
   verified,
@@ -34,15 +33,13 @@ import {
 } from "./_launch-fixture.ts";
 
 export function stubBun(f: ReturnType<typeof fixture>, beforeDispatch = "") {
-  writeFileSync(
-    join(f.bin, "bun"),
-    `#!/bin/sh
+  const script = `#!/bin/sh
 ${beforeDispatch}
 [ "$1" = install ] && exit 0
 exec '${process.execPath}' "$@"
-`,
-    { mode: 0o755 },
-  );
+`;
+  writeFileSync(join(f.bin, "bun"), script, { mode: 0o755 });
+  if (!beforeDispatch) writeFileSync(join(f.logs, "fixed-bun"), script);
 }
 
 const checkedFixture = reused("verification-with-check", () => {

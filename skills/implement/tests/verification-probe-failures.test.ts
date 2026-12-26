@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  readdirSync,
+  renameSync,
+} from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../scripts/launch-state.ts";
@@ -185,6 +191,15 @@ function failedProbe(variant: string) {
 }
 const pendingProbe = replayFixture(() => failedProbe("correct"));
 
+function mappingFile(root: string) {
+  const { dir } = preparedAt(root)!.gate;
+  const saved = readdirSync(dir).filter((name) =>
+    name.startsWith("probe-mapping-"),
+  );
+  assert.equal(saved.length, 1);
+  return join(dir, saved[0]);
+}
+
 for (const mode of [
   "correct",
   "wrong",
@@ -214,30 +229,26 @@ for (const mode of [
       const root = worktreeOf(f);
       const roles = () => roundCalls(f).map((c) => c.role);
       assert.match(readLog(f, "judgments"), /toBe/);
-      writeFileSync(
-        join(f.logs, "judgment"),
-        JSON.stringify({
-          ...(mode === "stale" && { ticket: "previous version" }),
-          verdict: "probe",
-          evidence:
-            mode === "unsupported" ? "" : "expected nine instead of ten",
-          source:
-            mode === "wrong"
-              ? limitProbe.replace("toBe(10)", "toBe(8)")
-              : limitProbe,
-        }),
-      );
+      const judge = (evidence = "expected nine instead of ten") =>
+        writeFileSync(
+          join(f.logs, "judgment"),
+          JSON.stringify({
+            ...(mode === "stale" && { ticket: "previous version" }),
+            verdict: "probe",
+            evidence,
+            source:
+              mode === "wrong"
+                ? limitProbe.replace("toBe(10)", "toBe(8)")
+                : limitProbe,
+          }),
+        );
+      judge(mode === "unsupported" ? "" : undefined);
       if (mode === "tamper" || mode === "unreadable") {
         if (mode === "tamper") {
           const { references } = JSON.parse(readLog(f, "mapping-input"));
           writeFileSync(references.joined.file, "[]");
         } else {
-          const { dir } = preparedAt(root)!.gate;
-          const saved = readdirSync(dir).filter((name) =>
-            name.startsWith("probe-mapping-"),
-          );
-          assert.equal(saved.length, 1);
-          writeFileSync(join(dir, saved[0]), "{");
+          writeFileSync(mappingFile(root), "{");
         }
         const { detail } = assertStopped(
           run(f, ["resume", root]),
@@ -269,7 +280,9 @@ for (const mode of [
         };
         assert.ok(readFileSync(omittedInput, "utf8").length > 48000);
         assert.equal(receipt.overflow, omittedInput);
-        const { stage_timing } = outputOf(resumed).summary as ReturnType<
+        const { stage_timing } = outputOf(
+          run(f, ["resume", root, "--inspect", "local"]),
+        ).summary as ReturnType<
           typeof import("../scripts/stage-timing.ts").stageTimingOf
         >;
         assert.equal(
@@ -285,6 +298,13 @@ for (const mode of [
       const judgments = readLog(f, "judgments").trim().split("\n");
       assert.deepEqual(judgments, [judgments[0], judgments[0]]);
       assert.equal(readLog(f, "tickets").trim().split("\n").length, 1);
+      if (mode === "unsupported") {
+        const file = mappingFile(root);
+        renameSync(file, file + ".old");
+        judge();
+        assertSucceeded(run(f, ["resume", root]));
+        assert.equal(readLog(f, "judgments").trim().split("\n").length, 3);
+      }
     },
   );
 }

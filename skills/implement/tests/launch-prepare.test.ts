@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -625,7 +624,7 @@ test("prepare records issue_digest as the sha256 of the title, body, and state t
   assert.equal(prepare(f).status, 0);
   const digest = launchRecord(worktreeOf(f)).issue_digest;
   assert.equal(digest, digestOf(reply));
-  assert.match(String(digest), /^[0-9a-f]{64}$/);
+  assert.match(digest, /^[0-9a-f]{64}$/);
 });
 
 test("prepare rejects an empty Issue body before creating a worktree", () => {
@@ -669,12 +668,12 @@ test("preflight reads the fetched default branch, and prepare refuses a differen
   commitToBase(f, { "web/playwright.config.mjs": "export default {}" });
   const start = (base: string) =>
     run(f, { action: "prepare", repo: f.repo, issue: ISSUE, base });
-  assertStopped(start(String(before.base)), "base-changed", "start");
+  assertStopped(start(before.base), "base-changed", "start");
   assertNothingCreated(f);
   const after = outputOf(inspect());
   assert.equal(after.playwright, undefined);
   assert.equal(after.base, git(f.origin, "rev-parse", "main"));
-  assert.equal(outputOf(start(String(after.base))).base, after.base);
+  assert.equal(outputOf(start(after.base)).base, after.base);
 });
 
 test("a fetch of another branch cannot replace the default branch inspected by preflight", () => {

@@ -1,0 +1,7 @@
+id: implement-provider-accounting
+valid:
+  - 'if (countsTokens(provider)) addUsage(a, b)'
+  - 'const provider = "claude"'
+invalid:
+  - 'provider !== "claude"'
+  - 'run.provider === "claude"'

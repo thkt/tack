@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -271,8 +270,11 @@ test("resume retries only publication after repair, reuses the result and invali
   publicationReply(f, () => PUBLISHED);
   const first = outputOf(resume());
   assert.equal(first.ok, true, String(first.detail));
-  const usage = (first.summary as { usage_history: { action: string }[] })
-    .usage_history;
+  const usage = (
+    outputOf(run(f, ["resume", worktree, "--inspect", "local"])).summary as {
+      usage_history: { action: string }[];
+    }
+  ).usage_history;
   assert.equal(usage.filter((row) => row.action === "body").length, 2);
   assert.equal(outputOf(resume()).body, first.body);
   assert.deepEqual(launchRecord(worktree).reviews, before);

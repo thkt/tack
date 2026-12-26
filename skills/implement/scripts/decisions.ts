@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import {
   candidates,
   sealedTrial,
@@ -177,7 +176,8 @@ export function effective(record: Item): EffectiveReview {
     if (item.inherited) waived.set(item.key, item);
   }
   const shares = sharesDecision(record, group);
-  for (const decision of items(record, "decisions")) {
+  const decisions = items(record, "decisions");
+  for (const decision of decisions) {
     const { key, judgment } = decision;
     const targets = new Set([
       key,
@@ -211,9 +211,7 @@ export function effective(record: Item): EffectiveReview {
   for (const item of required)
     if (objectOf(item.current)?.verdict === "passes") passed.add(item.key);
   const selected = new Set(
-    items(record, "decisions")
-      .filter((d) => d.judgment === "require")
-      .map((d) => d.key),
+    decisions.filter((d) => d.judgment === "require").map((d) => d.key),
   );
   const open = required.filter(
     (item) =>
@@ -234,12 +232,12 @@ export function effective(record: Item): EffectiveReview {
     (item) => passed.has(item.key) || invalid.has(group(item.key)),
   );
   for (const item of unverified) blocked.add(group(item.key));
-  const excluded = new Set(Array.from(waived.keys(), group));
+  const excluded = new Set(waived.keys().map(group));
+  const openKeys = new Set(open.map((item) => item.key));
   for (let size = -1; size !== blocked.size;) {
     size = blocked.size;
     for (const [key, link] of links) {
-      if (excluded.has(group(key)) && !open.some((item) => item.key === key))
-        continue;
+      if (excluded.has(group(key)) && !openKeys.has(key)) continue;
       if (
         [...link.depends_on, ...link.possible_duplicates].some((k) =>
           blocked.has(group(k)),
@@ -1020,7 +1018,6 @@ export const reviewRoute = (
   pending: boolean,
   required: boolean,
   changed: boolean,
-  improvement = false,
 ) =>
   pending && changed
     ? "refresh"
@@ -1030,9 +1027,7 @@ export const reviewRoute = (
         ? "stop"
         : rejected
           ? "review"
-          : improvement
-            ? "repair"
-            : "accept";
+          : "accept";
 
 export interface Panel {
   context: string;
@@ -1063,9 +1058,10 @@ export function reviewHistory(
       (nonEmpty(next?.at) && read.at >= next.at)
     )
       continue;
+    const { at } = read;
     const index = history.findLastIndex((value) => {
       const record = objectOf(value);
-      return nonEmpty(record?.at) && String(record.at) < String(read.at);
+      return nonEmpty(record?.at) && record.at < at;
     });
     if (
       index >= 0 &&
@@ -1105,7 +1101,7 @@ export function confirmationsOf(
   );
   if (!confirmed.length) return [];
   const waived = new Set(
-    period.flatMap((record) => [...effective(record).waived.keys()]),
+    period.values().flatMap((record) => effective(record).waived.keys()),
   );
   return confirmed.flatMap((record) => {
     const shares = sharesDecision(record);
@@ -1182,8 +1178,7 @@ export function tracked(
   if (!last) return [];
   const previous = effective(last);
   const same = last.issue_digest === issue;
-  const panel = last.panel as Panel | undefined;
-  const stage = panel?.stages.at(-1);
+  const stage = (last.panel as Panel | undefined)?.stages.at(-1);
   const reports = firstByKey(stage?.cases ?? []);
   const assessments = firstByKey(assessmentsOf(last));
   const entries = [...previous.required, ...(same ? previous.pending : [])];
@@ -1198,8 +1193,7 @@ export function tracked(
   const leaders = new Map<unknown, string>();
   const duplicateOf = (key: string) => {
     if (!same) return undefined;
-    const identity = group(key);
-    const leader = leaders.getOrInsert(identity, key);
+    const leader = leaders.getOrInsert(group(key), key);
     return leader === key
       ? undefined
       : {
@@ -1212,8 +1206,8 @@ export function tracked(
   const targets = entries.map((item, index) => {
     const prior_duplicate = duplicateOf(String(item.key));
     const prior_dependencies = dependenciesOf(item.key);
-    const prior = reports.get(item.key);
-    const finding = prior?.finding ?? (item as unknown as Finding);
+    const finding =
+      reports.get(item.key)?.finding ?? (item as unknown as Finding);
     const origin =
       index < previous.required.length
         ? ("required" as const)
@@ -1436,8 +1430,7 @@ export function project(
     checkMeasurements(report);
     const source = present.get(report.key);
     if (
-      !source ||
-      source.origin !== "watch" ||
+      source?.origin !== "watch" ||
       !source.passed ||
       silent.has(report.key) ||
       report.origin !== "watch" ||

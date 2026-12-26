@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { effective } from "../scripts/decisions.ts";
 import { preparedAt } from "../scripts/launch-state.ts";
-import { nextOf } from "../scripts/turns.ts";
+import { nextOf } from "../scripts/rounds.ts";
 import { convergenceStop } from "../scripts/review-history.ts";
 import {
   checkedPackage,

@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import {
   existsSync,
   readdirSync,
@@ -665,6 +664,7 @@ test(
     for (const change of [
       { session: "other" },
       { passed: false },
+      { outcome: "repair" },
       { evidence: "" },
       null,
     ]) {

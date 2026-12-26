@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -207,14 +206,10 @@ async function checkCorrection(
       }
       assert.equal(role, "correction");
       writeFileSync(file, updated);
-      if (missing) {
-        const run = spawnSync("bun", [check], { cwd: dir, encoding: "utf8" });
-        assert.equal(run.status, 1);
-        assert.match(run.stdout, missing);
-      }
       return draft("v2", expected);
     },
   );
+  if (missing) assert.match(String(result?.detail), missing);
   assert.deepEqual(
     roles,
     ["draft", "comparison", "correction", "recheck"].slice(

@@ -14,7 +14,7 @@ type Candidate = {
   performance: boolean;
 };
 
-export const attempted = (stored: Item) =>
+const attempted = (stored: Item) =>
   listOf(stored, "repairs").flatMap((item) => {
     const trial = objectOf(objectOf(item)?.trial);
     return trial &&
@@ -33,16 +33,11 @@ export const attempted = (stored: Item) =>
       : [];
   });
 
-export function candidates(
-  stored: Item,
-  current: Item | null,
-  reconsider = false,
-): Candidate[] {
+export function candidates(stored: Item, current: Item | null): Candidate[] {
   if (
     !current?.panel ||
-    (!reconsider &&
-      (current.verdict !== "accepted" ||
-        listOf(current, "decisions").length)) ||
+    current.verdict !== "accepted" ||
+    listOf(current, "decisions").length ||
     current.issue_digest !== stored.issue_digest
   )
     return [];
@@ -120,11 +115,10 @@ export function touchesTargets(
   targets: Candidate[],
 ) {
   const diff = diffOf(dir, after, before);
-  if (typeof diff !== "string") return false;
-  if (/^deleted file mode /m.test(diff)) return false;
-  const changes = changedIn(diff);
+  if (typeof diff !== "string" || /^deleted file mode /m.test(diff))
+    return false;
   const touched = new Set<Candidate>();
-  for (const [path, { lines, gaps }] of changes) {
+  for (const [path, { lines, gaps }] of changedIn(diff)) {
     if (!lines.length && !gaps.length) return false;
     for (const line of [...lines, ...gaps]) {
       const matches = targets.filter(
@@ -180,32 +174,6 @@ export interface Trial {
   reason?: string;
 }
 
-export const trialRoute = (
-  disputed: boolean,
-  reconsidered: boolean,
-  self: boolean,
-  independent: boolean,
-  separate = false,
-) =>
-  disputed
-    ? reconsidered
-      ? "stop"
-      : "exchange"
-    : !self || !independent
-      ? "skip"
-      : separate
-        ? "separate"
-        : "keep";
-
-export function disagreement(reviews: unknown[]) {
-  const votes = reviews.map(objectOf);
-  const finding = votes
-    .flatMap((v) => listOf(v ?? {}, "findings"))
-    .map(objectOf)
-    .find((item) => nonEmpty(item?.problem) && nonEmpty(item?.condition));
-  return votes.some((v) => approved(v, false)) ? finding : undefined;
-}
-
 export const sealedTrial = (trial: Trial) => ({
   trial,
   trial_seal: sha256(JSON.stringify(trial)),
@@ -213,13 +181,14 @@ export const sealedTrial = (trial: Trial) => ({
 
 export function trialProblem(stored: Item) {
   for (const entry of [...listOf(stored, "repairs").map(objectOf), stored]) {
-    if (entry?.trial === undefined && entry?.trial_seal === undefined) continue;
-    if (!objectOf(entry?.trial))
+    if (!entry || (entry.trial === undefined && entry.trial_seal === undefined))
+      continue;
+    if (!objectOf(entry.trial))
       return {
         reason: "review-inconsistent",
         detail: "Missing improvement record.",
       };
-    if (entry?.trial_seal !== sha256(JSON.stringify(entry?.trial)))
+    if (entry.trial_seal !== sha256(JSON.stringify(entry.trial)))
       return {
         reason: "review-inconsistent",
         detail: "Improvement record changed.",

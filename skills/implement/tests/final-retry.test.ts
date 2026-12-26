@@ -1,11 +1,9 @@
-/// <reference types="node" />
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import {
   existsSync,
   mkdirSync,
   readFileSync,
-  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -26,9 +24,6 @@ import {
   roundWorker,
 } from "./_launch-fixture.ts";
 import { setup, stubBun } from "./_verification.ts";
-import { preparedAt } from "../scripts/launch-state.ts";
-import { retrySnapshot, stableRecords } from "../scripts/retry.ts";
-
 useLaunchFixture();
 
 const buildTimeout = (output = "", seed = false) => {
@@ -82,15 +77,6 @@ if (role === "implement") {
   case "$PWD" in */tack-verify-*/repo) exec "$NODE" "$@";; esac
   echo final >> "$LOGS/starts"
   result=$(cat "$LOGS/outcome")
-  if [ "$result" = rein-writer ]; then
-    "$NODE" "$@" || exit 1
-    exec "$NODE" -e 'new (require("node:sqlite").DatabaseSync)(".rein-records/writers.sqlite").exec("INSERT INTO verification VALUES (2, 1, 1)")'
-  fi
-  if [ "$result" = rein-extra ]; then
-    mkdir -p .rein-records
-    echo mine > .rein-records/unrelated
-    exec "$NODE" "$@"
-  fi
   if [ "${output}" = rein ] || { [ "${output}" = rein-pass ] && [ "$result" = pass ]; }; then
     if [ "$result" = wait ]; then export SLOW=1; fi
     exec "$NODE" "$@"
@@ -98,17 +84,7 @@ if (role === "implement") {
   if [ "$result" = "${output}" ]; then
     "$NODE" check --no-script --incremental || exit 2
   fi
-  if [ "${output}" = "records-$result" ] || [ "$result" = records-pass ] || [ "$result" = unlogged ]; then
-    mkdir -p .rein-records
-    echo '*' > .rein-records/.gitignore
-    records='{}'
-    if [ "$result" = unlogged ]; then records='${JSON.stringify({ version: 4, tests: {} }, null, 2)}'; fi
-    echo "$records" > .rein-records/records.json
-  fi
   if [ "${output}" = leftover ] && [ "$result" = wait ]; then echo mine > leftover.tmp; fi
-  if [ "$result" = invalid ]; then
-    printf 'bun check\\000truncated' > tsconfig.bun-check.tsbuildinfo
-  fi
   case "$result" in wait) echo ready > "$LOGS/final-ready"; exec sleep 10;; fail) exit 1;; esac
   exit 0
 fi
@@ -137,7 +113,7 @@ if [ "$1" = test ]; then echo "$PWD $2" >> "$LOGS/starts"; fi`,
 
 const timeout = replayFixture(buildTimeout);
 
-test("only explicit recovery repeats the final check on unchanged integration", () => {
+test("only explicit recovery reruns integration before each final check", () => {
   const { worktree, roles, retry, starts, outcome, resume } = timeout();
   const head = git(worktree, "rev-parse", "HEAD");
   const before = starts();
@@ -146,7 +122,10 @@ test("only explicit recovery repeats the final check on unchanged integration", 
   assert.equal(git(worktree, "rev-parse", "HEAD"), head);
   outcome("pass");
   assertSucceeded(retry());
-  assert.deepEqual(starts(), [...before, "final", "final"]);
+  const attempts = starts().slice(before.length);
+  assert.equal(attempts.filter((stage) => stage === "final").length, 2);
+  assert.ok(attempts.indexOf("final") > 0);
+  assert.ok(attempts.lastIndexOf("final") > attempts.indexOf("final") + 1);
   assert.ok(!roles().includes("continue"));
   assert.equal(
     git(worktree, "rev-parse", "HEAD^{tree}"),
@@ -179,112 +158,47 @@ test("untracked edits after timeout remain untouched at the same HEAD", () => {
   assert.ok(!roles().includes("continue"));
 });
 
-for (const state of ["unchanged", "changed", "missing"]) {
-  test("final retry with " + state + " mapping-input.json", () => {
-    const { worktree, retry, outcome, roles, starts } = timeout("overflow");
-    const before = starts();
-    const receipt = () =>
-      launchRecord(worktree).integration as { dir: string; overflow: string };
-    const { dir, overflow } = receipt();
-    assert.equal(overflow, join(dir, ".git", "mapping-input.json"));
-    assert.ok(
-      JSON.parse(readFileSync(overflow, "utf8")).implementation.length > 48000,
-    );
-    if (state === "changed") writeFileSync(overflow, "{}");
-    if (state === "missing") unlinkSync(overflow);
-    outcome("pass");
-    assertSucceeded(retry());
-    if (state === "unchanged") {
-      assert.deepEqual(starts(), [...before, "final"]);
-      assert.equal(receipt().dir, dir);
-      assert.ok(!roles().includes("continue"));
-    } else {
-      assert.notEqual(receipt().dir, dir);
-      assert.ok(starts().length > before.length + 1);
-      assert.ok(roles().includes("continue"));
-    }
-  });
-}
-
-function retryEvidence() {
-  const { worktree, logs } = timeout();
-  const prepared = preparedAt(worktree)!;
-  const { tree, dir } = prepared.stored.integration as {
-    tree: string;
-    dir: string;
-  };
-  return { worktree, logs, dir, read: () => retrySnapshot(prepared, tree) };
-}
-
-test("retry binds local link targets and rejects links outside the worktree", () => {
-  const { worktree, logs, read } = retryEvidence();
-  const link = join(worktree, "link");
-  const snapshot = (target: string) => {
-    symlinkSync(target, link);
-    const value = read();
-    unlinkSync(link);
-    return value;
-  };
-  const first = snapshot("value.ts");
-  const second = snapshot("package.json");
-  assert.ok(first && second);
-  assert.notEqual(first.digest, second.digest);
-  assert.equal(snapshot(logs), null);
-});
-
-test("final retry binds both baselines and the integration records", () => {
-  const { dir, read: snapshot } = retryEvidence();
-  const original = join(dir, ".git", "original.json");
-  const { independentDir, branchDir } = JSON.parse(
-    readFileSync(original, "utf8"),
+test("regenerate missing overflow evidence from the submitted work", () => {
+  const { worktree, retry, outcome, roles } = timeout("overflow");
+  const receipt = () =>
+    launchRecord(worktree).integration as { dir: string; overflow: string };
+  const { dir, overflow } = receipt();
+  assert.equal(overflow, join(dir, ".git", "mapping-input.json"));
+  unlinkSync(overflow);
+  outcome("pass");
+  assertSucceeded(retry());
+  assert.notEqual(receipt().dir, dir);
+  assert.ok(
+    JSON.parse(readFileSync(receipt().overflow, "utf8")).implementation.length >
+      48000,
   );
-  const before = snapshot();
-  assert.ok(before);
-  assert.equal(snapshot()?.digest, before.digest);
-  for (const path of [
-    join(independentDir, ".git", "runs.json"),
-    join(branchDir, ".git", "runs.json"),
-    join(dir, ".git", "integration.json"),
-    original,
-  ]) {
-    const data = readFileSync(path, "utf8");
-    writeFileSync(path, data + " ");
-    const changed = snapshot();
-    assert.ok(changed, path);
-    assert.notEqual(changed.digest, before.digest, path);
-    unlinkSync(path);
-    assert.equal(snapshot(), null, path);
-    writeFileSync(path, data);
-  }
-  writeFileSync(original, "{broken");
-  assert.equal(snapshot(), null);
+  assert.ok(!roles().includes("continue"));
 });
 
-for (const [change, name] of [
-  ["changed", "mapping.json"],
-  ["missing", "mapping.json"],
-  ["changed", "original.json"],
-  ["changed", "integration.json"],
-  ["dependency"],
-  ["environment"],
-] as const) {
-  test("repeat integration after " + [change, name].join(" ").trim(), () => {
+for (const change of [
+  "missing mapping",
+  "broken integration",
+  "environment",
+  "dependency",
+]) {
+  test("repeat integration after " + change, () => {
     const { worktree, retry, outcome, roles, starts } = timeout();
     const before = starts().length;
     const dir = (launchRecord(worktree).integration as { dir: string }).dir;
     if (change === "dependency") {
-      mkdirSync(join(worktree, "node_modules"), { recursive: true });
-      writeFileSync(join(worktree, "node_modules/extra.js"), "changed");
-    } else if (name) {
-      const path = join(dir, ".git", name);
-      if (change === "missing") unlinkSync(path);
-      else writeFileSync(path, "{broken");
+      const modules = join(worktree, "node_modules");
+      mkdirSync(modules, { recursive: true });
+      writeFileSync(join(modules, "extra.js"), "changed");
     }
+    if (change === "missing mapping")
+      unlinkSync(join(dir, ".git", "mapping.json"));
+    if (change === "broken integration")
+      writeFileSync(join(dir, ".git", "integration.json"), "{broken");
     outcome("pass");
     assertSucceeded(
       retry(change === "environment" ? { NODE_ENV: "changed" } : {}),
     );
-    assert.ok(roles().includes("continue"));
+    assert.ok(!roles().includes("continue"));
     assert.ok(starts().length > before + 1);
     assert.notEqual(
       (launchRecord(worktree).integration as { dir: string }).dir,
@@ -315,19 +229,14 @@ test("a timeout with leftover edits requires restoration and fresh integration",
   assert.deepEqual(starts(), before);
   unlinkSync(path);
   assertSucceeded(retry());
-  assert.deepEqual(
-    roles().filter((role) => role === "continue"),
-    ["continue"],
-  );
+  assert.ok(!roles().includes("continue"));
   assert.ok(starts().length > before.length + 1);
   assert.equal(starts().filter((stage) => stage === "final").length, 2);
 });
 
 for (const stage of ["wait", "pass"]) {
   test(
-    "incremental Bun output during " +
-      stage +
-      " preserves the final-only retry",
+    "incremental Bun output during " + stage + " allows fresh integration",
     () => {
       const { worktree, roles, retry, starts, outcome } = timeout(stage);
       const before = starts();
@@ -339,49 +248,11 @@ for (const stage of ["wait", "pass"]) {
           .toString(),
         "bun check\0",
       );
-      assert.deepEqual(starts(), [...before, "final"]);
+      assert.ok(starts().length > before.length + 1);
       assert.ok(!roles().includes("continue"));
       assert.equal(
         git(worktree, "rev-parse", "HEAD^{tree}"),
         (launchRecord(worktree).integration as { tree: string }).tree,
-      );
-    },
-  );
-}
-
-test("removing incremental output between attempts requires fresh integration", () => {
-  const { worktree, roles, retry, outcome } = timeout("wait");
-  unlinkSync(join(worktree, "tsconfig.bun-check.tsbuildinfo"));
-  outcome("pass");
-  assertSucceeded(retry());
-  assert.ok(roles().includes("continue"));
-});
-
-for (const stage of ["wait", "pass"]) {
-  test(
-    "malformed ignored test selection records during " +
-      stage +
-      " require fresh integration",
-    () => {
-      const { worktree, retry, outcome, roles, starts } = timeout(
-        stage === "wait" ? "records-wait" : "",
-      );
-      const head = git(worktree, "rev-parse", "HEAD");
-      const before = starts();
-      outcome(stage === "pass" ? "records-pass" : "pass");
-      if (stage === "pass") {
-        assertStopped(retry(), "tree-changed");
-        assert.equal(git(worktree, "rev-parse", "HEAD"), head);
-        assert.deepEqual(starts(), [...before, "final"]);
-      }
-      assertSucceeded(retry());
-      assert.deepEqual(
-        roles().filter((role) => role === "continue"),
-        ["continue"],
-      );
-      assert.equal(
-        starts().filter((s) => s === "final").length,
-        stage === "pass" ? 3 : 2,
       );
     },
   );
@@ -428,15 +299,12 @@ for (const mode of ["rein", "rein-pass", "stopped"]) {
       ).version,
       1,
     );
-    assert.equal(
-      roles().filter((role) => role === "continue").length,
-      Number(changed),
+    assert.ok(!roles().includes("continue"));
+    assert.notEqual(
+      (launchRecord(worktree).integration as { dir: string }).dir,
+      dir,
     );
-    assert.equal(
-      (launchRecord(worktree).integration as { dir: string }).dir !== dir,
-      changed,
-    );
-    if (!changed) assert.deepEqual(starts(), [...before, "final"]);
+    assert.ok(starts().length > before.length + 1);
     assert.equal(
       git(worktree, "rev-parse", "HEAD^{tree}"),
       (launchRecord(worktree).integration as { tree: string }).tree,
@@ -444,29 +312,9 @@ for (const mode of ["rein", "rein-pass", "stopped"]) {
   });
 }
 
-for (const [name, initial, result] of [
-  ["invalid build info", "", "invalid"],
-  ["valid records without a Rein success log", "", "unlogged"],
-  ["an unrelated file beside Rein records", "rein-pass", "rein-extra"],
-  ["an extra Rein writer row", "rein-pass", "rein-writer"],
-]) {
-  test("final retry cannot commit with " + name, () => {
-    const { worktree, retry, outcome } = timeout(initial);
-    const head = git(worktree, "rev-parse", "HEAD");
-    outcome(result);
-    assertStopped(retry(), "tree-changed");
-    if (result === "rein-extra")
-      assert.equal(
-        readFileSync(join(worktree, ".rein-records/unrelated"), "utf8"),
-        "mine\n",
-      );
-    assert.equal(git(worktree, "rev-parse", "HEAD"), head);
-  });
-}
-
 for (const seed of [false, true]) {
   test(
-    "only the final check retries after " +
+    "fresh integration preserves Rein publication after " +
       (seed ? "a previous publication" : "two timeouts"),
     () => {
       const { worktree, retry, outcome, roles, starts } = timeout("rein", seed);
@@ -492,46 +340,14 @@ for (const seed of [false, true]) {
       outcome("pass");
       assertSucceeded(retry());
       assert.deepEqual(state(), seed ? [4, 4] : [3, 3]);
-      assert.equal(integration(), dir);
+      assert.notEqual(integration(), dir);
       assert.ok(!roles().includes("continue"));
-      assert.deepEqual(starts(), [
-        ...before,
-        ...(seed ? [] : ["final"]),
-        "final",
-      ]);
+      assert.equal(
+        starts()
+          .slice(before.length)
+          .filter((stage) => stage === "final").length,
+        seed ? 1 : 2,
+      );
     },
   );
 }
-
-test("only a single new ticket can change during a logged Rein timeout", () => {
-  const check = {
-    outcome: "failed",
-    timed_out: true,
-    log_tail: "再実行: bun run check:feedback --base HEAD",
-  };
-  const records = (issued: number, published: number) => ({
-    ".gitignore": { mode: 420, digest: "ignore" },
-    "writers.sqlite": {
-      mode: 420,
-      writer: { issued, published },
-      digest: String(issued),
-    },
-    "records.json": { mode: 420, digest: "tests" },
-    "verified.json": { mode: 420, digest: "verified" },
-  });
-  const before = records(2, 2);
-  const after = records(3, 2);
-  assert.ok(stableRecords(before, after, check));
-  assert.ok(!stableRecords(before, records(4, 2), check));
-  assert.ok(!stableRecords(before, records(3, 3), check));
-  assert.ok(!stableRecords(before, after, { ...check, log_tail: "" }));
-  for (const name of ["records.json", "verified.json"]) {
-    assert.ok(
-      !stableRecords(
-        before,
-        { ...after, [name]: { mode: 420, digest: "changed" } },
-        check,
-      ),
-    );
-  }
-});

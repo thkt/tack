@@ -1,5 +1,5 @@
-/// <reference types="node" />
 import { rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 
@@ -7,7 +7,8 @@ const remote = process.env.LAUNCH_TEST_REMOTE_GIT;
 const logs = process.env.LOGS;
 function fixedGh(dir: string, args: string[]) {
   const fixed = dir + "/fixed-gh";
-  const gh = dir + "/../bin/gh";
+  const command = join(dir, "../bin/commands/gh");
+  const gh = existsSync(command) ? command + ".js" : join(dir, "../bin/gh");
   if (!existsSync(gh)) return;
   const script = readFileSync(gh);
   const reader = dir + "/publish-reader";
@@ -61,6 +62,20 @@ if (logs) {
   childProcess.spawnSync = new Proxy(childProcess.spawnSync, {
     apply(spawn, receiver, args) {
       const [file, argv] = args;
+      if (file === "bun" && argv?.[0] === "install") {
+        const fixed = logs + "/fixed-bun";
+        const bun = join(logs, "../bin/bun");
+        if (
+          existsSync(fixed) &&
+          process.env.PATH?.startsWith(
+            join(logs, "../bin/commands") + ":" + join(logs, "../bin") + ":",
+          ) &&
+          !existsSync(join(logs, "../bin/commands/bun")) &&
+          existsSync(bun) &&
+          readFileSync(bun).equals(readFileSync(fixed))
+        )
+          return { status: 0, stdout: null, stderr: null, signal: null };
+      }
       if (file === "gh" && argv && args[2]?.encoding === "utf8") {
         const result = fixedGh(logs, argv);
         if (result) return result;

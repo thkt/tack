@@ -33,8 +33,8 @@ export const conditionOf = (value: unknown) =>
 
 export function implementationBlock(outside: unknown): Condition | null {
   if (typeof outside !== "string") return null;
-  const text = outside.trimStart(),
-    marker = "preflight:";
+  const text = outside.trimStart();
+  const marker = "preflight:";
   if (!text.startsWith(marker)) return null;
   return conditionOf(text.slice(marker.length).trim()) ?? "feature";
 }
@@ -77,7 +77,7 @@ export const preflight = (
     checkPlan(role, launch) +
     (role === "implement"
       ? "Run targeted tests for the changed behavior and agreed fault controls. "
-      : "Run the independent tests on the base and preserve explicitly agreed base measurements. ") +
+      : "") +
     (recovery.kind === "recheck"
       ? `Recheck the previously blocked ${recovery.condition} prerequisite first if still required. `
       : "") +
@@ -123,10 +123,9 @@ export function available(kind: string, value: string) {
         return false;
       }
     case "version": {
+      if (!value) return false;
       const revision = output("bun", ["--revision"]);
-      return (
-        !!value && (revision === value || revision.split("+")[0] === value)
-      );
+      return revision === value || revision.split("+", 1)[0] === value;
     }
     case "bun-lint":
     case "bun-check": {

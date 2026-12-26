@@ -1,0 +1,12 @@
+id: implement-provider-errors
+language: TypeScript
+severity: error
+message: Decode CLI diagnostics in the provider adapter and use sessionLost elsewhere.
+files: [skills/implement/scripts/*.ts]
+ignores: [skills/implement/scripts/*-child.ts]
+rule:
+  any:
+    - kind: string_fragment
+      regex: 'No conversation found with session ID|no rollout found for thread id'
+    - kind: template_string
+      regex: 'conversation ".+" not found'

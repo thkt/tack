@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PASSED_CHECK } from "../scripts/check.ts";
@@ -438,18 +437,17 @@ for (const [name, prompt] of resumingPrompts) {
 }
 
 test("the explanation of basis separates a proven test proof from a proven ast-grep proof", () => {
-  const paragraph = followup;
   assert.ok(
-    paragraph.includes(
+    followup.includes(
       "whose `test` proof fails on the current tree and passes on the base commit",
     ),
-    paragraph,
+    followup,
   );
   assert.ok(
-    paragraph.includes(
+    followup.includes(
       "whose `ast-grep` proof has on the current tree a match that the base commit does not have",
     ),
-    paragraph,
+    followup,
   );
 });
 

@@ -1,0 +1,8 @@
+id: implement-provider-errors
+valid:
+  - 'if (outcome.sessionLost) retry()'
+  - 'stderr.includes("not found")'
+invalid:
+  - 'stderr.includes("No conversation found with session ID")'
+  - 'stderr.includes("no rollout found for thread id")'
+  - 'const missing = `conversation "${id}" not found`'

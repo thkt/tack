@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fc from "fast-check";
@@ -92,7 +91,12 @@ test("case inventory keeps targets scoped to each finding and preserves conflict
   };
   const inventory = () =>
     deferredInventory(history, [{ path, cases: [renamed] }]);
-  assert.equal(inventory().issue, undefined);
+  const result = inventory();
+  assert.equal(result.issue, undefined);
+  assert.deepEqual(
+    result.changes.map((c) => [c.action, c.destination?.name]),
+    [["replace", "after"]],
+  );
   findings[1].paths.push(path);
   assert.match(String(inventory().issue), /conflicting destinations/);
 });
@@ -115,11 +119,17 @@ test("every reduction needs a preserved verdict with nonempty inputs, evidence a
     { beforeInput: "" },
     { afterInput: "" },
     { evidence: "" },
-  ])
+  ]) {
+    assert.equal(
+      approvedReductions([{ ...first, ...change }], 1),
+      false,
+      JSON.stringify(change),
+    );
     assert.ok(
       !approvedReductions([first, { ...second, ...change }], 2),
       JSON.stringify(change),
     );
+  }
 });
 
 const target = {

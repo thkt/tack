@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import type { WorktreeStep } from "./_launch-step.ts";
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
@@ -201,15 +200,16 @@ test("implement returns and records an empty reply for missing and non-string re
 });
 
 test("implement stops with child-failed when claude exits non-zero, prints no JSON, or gives no session_id", () => {
-  for (const body of [
-    `${SESSION_REPLY}exit 3\n`,
-    "echo 'not json'\n",
-    `echo '{"type":"result","result":"finished"}'\n`,
-  ]) {
+  for (const [body, expected] of [
+    [`${SESSION_REPLY}exit 3\n`, /claude -p exited 3/],
+    ["echo 'not json'\n", /claude -p printed no result event/],
+    [`echo '{"type":"result","result":"finished"}'\n`, /no session_id string/],
+  ] as const) {
     const f = fixture();
     assert.equal(prepare(f).status, 0);
     fakeClaude(f, body);
-    assertStopped(implementAt(f), "child-failed");
+    const failure = assertStopped(implementAt(f), "child-failed");
+    assert.match(String(failure.detail), expected);
     const record = (
       launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> }
     ).implement;

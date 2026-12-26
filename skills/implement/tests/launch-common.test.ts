@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import type { WorktreeStep } from "./_launch-step.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -78,11 +77,7 @@ test("inspect reads all rounds and both replies without changing the record", ()
   const inspect = () => {
     const result = run(f, ["resume", worktree, "--inspect", "local"]);
     assert.equal(result.status, 0, result.stderr);
-    const { summary, local_report } = outputOf(result);
-    return { ...(summary as Record<string, unknown>), local_report } as Record<
-      string,
-      unknown
-    >;
+    return outputOf(result).summary as Record<string, unknown>;
   };
   const empty = inspect();
   assert.equal(empty.repository, "owner/repo");
@@ -127,15 +122,7 @@ test("inspect reads all rounds and both replies without changing the record", ()
   const before = JSON.stringify(record);
   writeFileSync(launchPathOf(f), before);
   const summary = inspect();
-  const report = String(summary.local_report);
-  for (const term of [
-    summary.head,
-    record.publications[1].commit,
-    "レビュー未確認",
-    "未確認 → 未確認",
-    "直近のローカル検査は失敗",
-  ])
-    assert.ok(report.includes(String(term)), String(term));
+  assert.equal(summary.head, git(worktree, "rev-parse", "HEAD"));
   assert.equal(summary.base, record.base);
   assert.deepEqual(summary.last_publication, record.publications[1]);
   assert.deepEqual(summary.verified, { self: null, independent: "checked" });

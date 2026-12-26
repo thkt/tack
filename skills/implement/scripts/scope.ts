@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import { outputOf } from "./launch-state.ts";
 import { type Match, scanTree } from "./proof.ts";
@@ -53,7 +52,7 @@ export const pathOfHeader = (header: string): string => {
     .slice(3, -1)
     .replace(/\\([0-7]{3}|.)/g, (_, code: string) =>
       code.length === 3
-        ? String.fromCharCode(parseInt(code, 8))
+        ? String.fromCharCode(Number.parseInt(code, 8))
         : (ESCAPES[code] ?? code),
     );
 };
@@ -70,7 +69,7 @@ export const changedIn = (diff: string): Map<string, Changed> => {
       const hunk = HUNK.exec(line);
       if (!hunk) continue;
       const start = Number(hunk[1]);
-      const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      const count = Number(hunk[2] ?? 1);
       if (count === 0) gaps.push(start);
       for (const offset of Array(count).keys()) lines.push(start + offset);
     }

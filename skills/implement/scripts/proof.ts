@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { runnerOf } from "../../_lib/repository.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { spawnSync } from "node:child_process";
@@ -197,7 +196,7 @@ export interface JUnitCase {
 }
 
 export const junitReport = (xml: string, path?: string) =>
-  parseCases(Array.from(xml.matchAll(TESTCASE)), path);
+  parseCases([...xml.matchAll(TESTCASE)], path);
 
 function parseCases(entries: RegExpMatchArray[], path?: string) {
   const outside = ([, attributes]: RegExpMatchArray) =>
@@ -208,15 +207,15 @@ function parseCases(entries: RegExpMatchArray[], path?: string) {
     xmlText(/ file="([^"]*)"/.exec(attributes)?.[1] ?? "") === path;
   const cases: JUnitCase[] = entries
     .filter((entry) => !outside(entry) && (!path || inFile(entry[1])))
-    .map((found) => ({
+    .map(([, attributes, body = ""]) => ({
       ...(path && {
-        suite: xmlText(/ classname="([^"]*)"/.exec(found[1])?.[1] ?? ""),
-        assertions: / assertions="([0-9]+)"/.exec(found[1])?.[1],
+        suite: xmlText(/ classname="([^"]*)"/.exec(attributes)?.[1] ?? ""),
+        assertions: / assertions="([0-9]+)"/.exec(attributes)?.[1],
       }),
-      name: xmlText(/ name="([^"]*)"/.exec(found[1])?.[1] ?? ""),
-      ...(/<error[\s/>]/.test(found[2] ?? "") && { error: true }),
-      skipped: /<skipped[\s/>]/.test(found[2] ?? ""),
-      failed: /<failure[\s/>]/.test(found[2] ?? ""),
+      name: xmlText(/ name="([^"]*)"/.exec(attributes)?.[1] ?? ""),
+      ...(/<error[\s/>]/.test(body) && { error: true }),
+      skipped: /<skipped[\s/>]/.test(body),
+      failed: /<failure[\s/>]/.test(body),
     }));
   const possibleMissingApi =
     !!path &&
@@ -336,7 +335,7 @@ const judgeTest = async (
   if ("error" in ran) return unrunnable("no-testcase", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
-  const entries = Array.from(report.matchAll(TESTCASE));
+  const entries = [...report.matchAll(TESTCASE)];
   const { cases, unhandled } = parseCases(entries);
   if (unhandled)
     return unrunnable(cases.length ? "error" : "no-testcase", ran.output);
@@ -403,9 +402,7 @@ const matchesOf = (stdout: string, functions: boolean): Match[] | null => {
     const parsed: unknown = JSON.parse(stdout);
     if (!Array.isArray(parsed)) return null;
     const matches = parsed.map((entry) => matchOf(entry, functions));
-    return matches.every((match) => match !== null)
-      ? (matches as Match[])
-      : null;
+    return matches.every((match) => match !== null) ? matches : null;
   } catch {
     return null;
   }

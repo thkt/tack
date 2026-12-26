@@ -1,0 +1,11 @@
+{
+  "module": "skills/implement/scripts/publish.ts",
+  "test": "skills/implement/tests/launch-publish.test.ts",
+  "faults": [
+    {
+      "from": "if (found === undefined) return null;",
+      "to": "return null;",
+      "filter": "lost create response"
+    }
+  ]
+}

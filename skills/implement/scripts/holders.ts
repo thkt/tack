@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -118,20 +117,18 @@ const detailOf = (
   gateDir: string,
 ): string => {
   const { file } = holder;
+  if (kind === "holder-unreadable")
+    return `The record ${file} of a launch.ts working on ${worktree} cannot be read. Confirm with \`ps -axo pid,pgid,command\`, run outside any sandbox, that no launch.ts and no ${providerNameOf(gateDir)} it started is running on ${worktree}. Then delete ${file} and call again.`;
+  const { pid, action, at } = holder;
   if (kind === "busy") {
-    const { pid, action, at } = holder;
     return `launch.ts ${action} (pid ${pid}, started ${at}) is working on ${worktree}. Wait for it to end, or end it, and call again. Its record is ${file}. Delete the record only when \`ps -p ${pid} -o command=\`, run outside any sandbox, shows a process that is not launch.ts.`;
   }
-  if (kind === "child-left-running") {
-    const { pid, action, at, children } = holder;
-    const ids = children.join(", ");
-    if (holder.command !== undefined) {
-      return `launch.ts ${action} (pid ${pid}) ended with a capture, check or proof group still running on ${worktree}. Confirm process group ids ${ids} before retrying. Its record is ${file}.`;
-    }
-    const name = providerNameOf(gateDir);
-    return `launch.ts ${action} (pid ${pid}, started ${at}) ended and left ${name} running on ${worktree}. Process group ids still running: ${ids}. A ${name} that launch.ts ended on a signal is gone within a second, so call again first. If the groups stay, list their processes with \`ps -axo pid,pgid,command\`, run outside any sandbox, end each group that is ${name} with \`kill -TERM -- -<id>\`, and call again. Its record is ${file}. Delete the record only when ps shows that no process in those groups is ${name}.`;
+  const ids = holder.children.join(", ");
+  if (holder.command !== undefined) {
+    return `launch.ts ${action} (pid ${pid}) ended with a capture, check or proof group still running on ${worktree}. Confirm process group ids ${ids} before retrying. Its record is ${file}.`;
   }
-  return `The record ${file} of a launch.ts working on ${worktree} cannot be read. Confirm with \`ps -axo pid,pgid,command\`, run outside any sandbox, that no launch.ts and no ${providerNameOf(gateDir)} it started is running on ${worktree}. Then delete ${file} and call again.`;
+  const name = providerNameOf(gateDir);
+  return `launch.ts ${action} (pid ${pid}, started ${at}) ended and left ${name} running on ${worktree}. Process group ids still running: ${ids}. A ${name} that launch.ts ended on a signal is gone within a second, so call again first. If the groups stay, list their processes with \`ps -axo pid,pgid,command\`, run outside any sandbox, end each group that is ${name} with \`kill -TERM -- -<id>\`, and call again. Its record is ${file}. Delete the record only when ps shows that no process in those groups is ${name}.`;
 };
 
 export const hold = (

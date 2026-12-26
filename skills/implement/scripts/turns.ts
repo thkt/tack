@@ -1,32 +1,21 @@
-/// <reference types="node" />
 import {
   convergenceStop,
-  reviewOrderProblem,
-  recordProblem,
+  reviewProblem,
+  unresolvedOf,
+  decisionFields,
   repairAnswering,
-  reviewPlan,
   reviewStatus,
   currentReviewOf,
   separateReviewer,
 } from "./review-history.ts";
-export { currentReviewOf, separateReviewer };
-import { retrySnapshot, stableSnapshot, retryEligible } from "./retry.ts";
+
 import { stageTimingOf } from "./stage-timing.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { correctionPrompt, prepareEvaluation } from "./evaluation.ts";
-import {
-  closeSync,
-  fstatSync,
-  openSync,
-  readSync,
-  unlinkSync,
-  mkdtempSync,
-  existsSync,
-  readdirSync,
-} from "node:fs";
+import { unlinkSync, existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { checkDetailsOf, runnerOf } from "../../_lib/repository.ts";
-import { earlyComparison, integrateCopy } from "./integration.ts";
+import { integrateCopy } from "./integration.ts";
 import {
   parallelTiming,
   parallelFields,
@@ -35,6 +24,7 @@ import {
 } from "./parallel.ts";
 import {
   type Ask,
+  type Checkout,
   comparisonCopies,
   currentHandoff,
   reviewTree,
@@ -43,7 +33,21 @@ import {
   verify,
 } from "./verification.ts";
 import { randomUUID } from "node:crypto";
-import { type Phase, recordUsage, usageOf } from "./usage.ts";
+import {
+  type Phase,
+  recordTurnUsage,
+  baselineOf,
+  usageOf,
+  combinedCharges,
+  NO_USAGE,
+  type Usage,
+  runProgress,
+  runsOf,
+  spentOf,
+  recordedUsageOf,
+  sinceBaseline,
+  threadUsageOf,
+} from "./usage.ts";
 import { dirname, join } from "node:path";
 import {
   git,
@@ -51,29 +55,17 @@ import {
   readJson,
   treeHash,
 } from "../../_lib/gate_record.ts";
-import { agyConversationLost, agyReplyOf, runAgyOnce } from "./agy-child.ts";
+import { agyChild } from "./agy-child.ts";
 import {
-  type ChildOutcome,
+  type Outcome,
   type ChildRun,
-  GIVE_REPLY,
-  runClaudeOnce,
-} from "./claude-child.ts";
-import {
-  addUsage,
-  codexMessage,
-  codexReplyOf,
-  countOf,
-  eventsOf,
-  maxUsage,
-  NO_ROLLOUT,
-  NO_USAGE,
-  runCodexOnce,
-  type Usage,
-  usageSince,
-} from "./codex-child.ts";
+  childResult,
+  sessionReplyOf,
+} from "./child.ts";
+import { GIVE_REPLY, claudeChild } from "./claude-child.ts";
+import { codexChild } from "./codex-child.ts";
 import {
   passedIntegration,
-  finishedSessionOf,
   type Side,
   placeJson,
   sha256,
@@ -84,6 +76,7 @@ import {
   agreedIssueOf,
   ASSESSED,
   type ChildCall,
+  hasPendingImplementation,
   chosenProviderOf,
   commitAll,
   commitOntoOf,
@@ -92,15 +85,17 @@ import {
   type WorktreeState,
   holding,
   implementStateOf,
+  pendingWork,
+  pendingImplementation,
+  type SavedWork,
+  type ResumedRound,
   type Launch,
-  isProvider,
   lastOf,
   listOf,
   nonEmpty,
   notDoneOf,
   notPrepared,
   objectOf,
-  oneLine,
   outputOf,
   parseObject,
   type Prepared,
@@ -122,16 +117,14 @@ import {
   type WorktreeCall,
   worktreeStateOf,
   writeLaunch,
+  failedStep,
+  captureUnavailable,
+  unverifiedCheck,
 } from "./launch-state.ts";
 import {
-  approved,
-  attempted,
   applyTrial,
   candidates,
-  disagreement,
-  trialRoute,
   sealedTrial,
-  touchesTargets,
   type Trial,
 } from "./improvements.ts";
 import {
@@ -144,9 +137,6 @@ import {
   reportSchema,
   legacyReportOf,
   type Report as WorkReport,
-  optionalRepairPrompt,
-  trialPrompt,
-  trialSchema,
   publicationSchema,
   publicationPrompt,
   evaluationPrompt,
@@ -175,8 +165,7 @@ import {
   failedCheckOf,
   passedCheckFor,
 } from "./check.ts";
-import { capture, captureStateOf } from "./capture.ts";
-import { runInGroup } from "./command-group.ts";
+import { captureStateOf } from "./capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
 import {
   citedTextOf,
@@ -215,7 +204,6 @@ import {
 } from "./evidence.ts";
 import {
   type Confirmation,
-  reviewHistory,
   previousMatches,
   tracked,
   confirmationsOf,
@@ -226,7 +214,6 @@ import {
   decisionHistory,
   needsReview,
   decisionProblem,
-  decisionTarget,
   effective,
   findingKey,
   pendingProblem,
@@ -278,10 +265,13 @@ const restack = (
   const read = () => worktreeStateOf(worktree, stored, launch);
   const state = read();
   if (state.done || !state.restackOnto) return state;
-  const onto = state.restackOnto;
   const issueText = agreedTextOf(launch, worktree);
   if ("reason" in issueText) return issueText;
-  const reset = runQuiet("git", ["reset", "--soft", onto], worktree);
+  const reset = runQuiet(
+    "git",
+    ["reset", "--soft", state.restackOnto],
+    worktree,
+  );
   if (reset.status !== 0)
     return {
       reason: "commit-failed",
@@ -308,21 +298,11 @@ type Settled =
   | { problem: null; tree: string; checks: Record<string, unknown> }
   | { problem: Problem; tree: string | null; checks: Record<string, unknown> };
 
-const retryHandoff = (prepared: Prepared) => {
-  const current = currentHandoff(prepared);
-  return current &&
-    isDeepStrictEqual(current.integration, prepared.stored.integration) &&
-    isDeepStrictEqual(current.checks, prepared.stored.checks)
-    ? current
-    : null;
-};
-
 const settleTurn = async (
   worktree: string,
   prepared: Prepared,
   title: string,
   action: "implement" | "integrate" | ResumedRound["action"],
-  retry?: NonNullable<ReturnType<typeof retrySnapshot>>,
 ): Promise<Settled> => {
   const { gate, stored, launch } = prepared;
   const tree = treeHash(gate.root);
@@ -336,35 +316,23 @@ const settleTurn = async (
     return {
       tree,
       checks: {},
-      problem: {
-        reason: "check-failed",
-        detail: previous.log_tail,
-        next: resumeWith(worktree),
-      },
+      problem: failedStep(
+        worktree,
+        previous.log_tail,
+        "check-failed",
+        "resume",
+      ),
     };
   }
   if (!tree) return { tree, checks: {}, problem: changed() };
-  const before =
-    retry ??
-    (stored.integration &&
-    (stored.trial || !passedCheckFor(lastOf(stored, "checks"), tree))
-      ? retrySnapshot(prepared, tree)
-      : null);
   const check = await checkTurn(
     worktree,
     gate.root,
     stored,
-    !!stored.trial || !!retry,
+    !!stored.trial,
     gate.dir,
     tree,
   );
-  const afterCheck =
-    before && (retry || check?.timed_out)
-      ? retrySnapshot(prepared, tree)
-      : null;
-  const stable = stableSnapshot(before, afterCheck, check);
-  if (check?.timed_out && stable && afterCheck)
-    check.retry_digest = afterCheck.digest;
   if (check?.outcome === "failed") check.action = action;
   const checks =
     check === null ? {} : { checks: [...listOf(stored, "checks"), check] };
@@ -385,10 +353,9 @@ const settleTurn = async (
       ),
     };
   if (
-    retry &&
-    (!check ||
-      !retryHandoff(prepared) ||
-      !stable ||
+    previous?.timed_out &&
+    stored.verification &&
+    (!currentHandoff(prepared, "integration", "checks") ||
       issueChange(launch, worktree) ||
       reviewTree(prepared, objectOf(stored.implement)?.session_id).problem)
   )
@@ -418,7 +385,7 @@ const settleTurn = async (
   };
 };
 
-const issueChange = (
+export const issueChange = (
   launch: Launch,
   worktree: string,
   purpose?: "inspect" | DesignInspection,
@@ -430,115 +397,12 @@ const issueChange = (
 const alreadyImplemented = (worktree: string): string =>
   `The implementing session of ${worktree} has finished.`;
 
-interface Outcome extends ChildOutcome {
-  completedWithoutSession?: boolean;
-  provider: Provider;
-  reply: Record<string, unknown> | string;
-}
-
-const NO_SESSION: Record<Exclude<Provider, "agy">, string> = {
-  claude: "No conversation found with session ID",
-  codex: NO_ROLLOUT,
-};
-
-const COMMAND: Record<Provider, string> = {
-  claude: "claude -p",
-  codex: "codex exec",
-  agy: "agy",
-};
-
-const noSessionOf = (outcome: Outcome, expectedId: string): boolean =>
-  outcome.provider === "agy"
-    ? agyConversationLost(outcome, expectedId)
-    : outcome.code !== 0 &&
-      outcome.stderr.includes(NO_SESSION[outcome.provider]);
-
-const countsTokens = (
-  provider: Provider,
-): provider is Exclude<Provider, "claude"> => provider !== "claude";
-
-const tailOf = (outcome: ChildOutcome): string =>
-  oneLine(outcome.stderr.split("\n").slice(-3).join(" "));
-
-const failureOf = (outcome: Outcome): string | null => {
-  const command = COMMAND[outcome.provider];
-  if (outcome.sessionError !== undefined)
-    return `${outcome.sessionError}. launch.ts ended ${command}.`;
-  if (outcome.timedOut)
-    return `${command} was ended at its ${CHILD_TIMEOUT_MS} ms limit. ${tailOf(outcome)}`;
-  if (outcome.code !== 0)
-    return `${command} exited ${outcome.code}. ${tailOf(outcome)}`;
-  return null;
-};
-
-const replyOf = (outcome: Outcome) => failureOf(outcome) ?? outcome.reply;
-
-const claudeReplyOf = (
-  outcome: ChildOutcome,
-  everyTurn = false,
-): Record<string, unknown> | string => {
-  if (!everyTurn)
-    return (
-      parseObject(outcome.stdout) ??
-      `claude -p printed no JSON object. ${tailOf(outcome)}`
-    );
-  const turns = eventsOf(outcome.stdout).filter(
-    (event) => event.type === "result",
-  );
-  if (turns.length === 0)
-    return `claude -p printed no result event. ${tailOf(outcome)}`;
-  const said = turns.map((turn) => turn.result).filter(nonEmpty);
-  return {
-    ...turns.at(-1),
-    result: said.map((text) => text.trim()).join("\n\n"),
-  };
-};
-
-interface SessionReply extends Record<string, unknown> {
-  session_id: string;
-}
-
 function workReply(reply: Record<string, unknown>) {
   const report = reportOf(reply.structured_output) ?? reportOf(reply.result);
   return report
     ? { reply: report.outside, report }
     : { reply: typeof reply.result === "string" ? reply.result : "" };
 }
-
-const sessionReplyOf = (outcome: Outcome): SessionReply | string => {
-  const reply = replyOf(outcome);
-  if (typeof reply === "string") return reply;
-  if (typeof reply.session_id !== "string")
-    return "the JSON claude -p printed has no session_id string.";
-  return reply as SessionReply;
-};
-
-const spentOf = (provider: Provider, reply: Record<string, unknown>) =>
-  countsTokens(provider)
-    ? { usage: reply.usage }
-    : { cost_usd: reply.total_cost_usd };
-
-const recordedUsageOf = (provider: Provider, reply: Record<string, unknown>) =>
-  countsTokens(provider) ? { usage: reply.usage } : {};
-
-const sinceBaseline = <T extends Record<string, unknown>>(
-  provider: Provider,
-  reply: T,
-  baseline: Usage,
-): T =>
-  countsTokens(provider)
-    ? { ...reply, usage: usageSince(reply.usage, baseline) }
-    : reply;
-
-const baselineOf = (stored: Record<string, unknown>, thread: unknown): Usage =>
-  typeof thread === "string"
-    ? addUsage(NO_USAGE, objectOf(stored.thread_usage)?.[thread])
-    : NO_USAGE;
-
-const threadUsageOf = (record: unknown) => {
-  const threads = objectOf(record)?.thread_usage;
-  return threads === undefined ? {} : { thread_usage: threads };
-};
 
 const shownOf = (
   provider: Provider,
@@ -573,22 +437,7 @@ const childAt = (call: WorktreeCall): Implemented | Problem => {
     : provider;
 };
 
-const noteThreadUsage = (
-  launchPath: string,
-  current: Record<string, unknown> | null,
-  reply: Record<string, unknown>,
-): void => {
-  if (current === null) return;
-  const threads = objectOf(current.thread_usage) ?? {};
-  const thread = String(reply.session_id);
-  writeLaunch(launchPath, {
-    ...current,
-    thread_usage: {
-      ...threads,
-      [thread]: maxUsage(addUsage(NO_USAGE, threads[thread]), reply.usage),
-    },
-  });
-};
+const providers = { claude: claudeChild, codex: codexChild, agy: agyChild };
 
 const runChild = async (
   provider: Provider,
@@ -596,71 +445,28 @@ const runChild = async (
   launchPath: string,
   phase: Phase,
 ): Promise<Outcome> => {
-  const once = { claude: runClaudeOnce, codex: runCodexOnce, agy: runAgyOnce }[
-    provider
-  ];
   const usagePhase = {
     ...phase,
     role: run.role ?? phase.side ?? phase.action,
     prompt_bytes: Buffer.byteLength(run.prompt),
   };
+  const { once, decode, command } = providers[provider];
   const outcome = await once({
     ...run,
     role: usagePhase.role,
     side: phase.side,
   });
   holding?.ended();
-  const root = dirname(launchPath);
-  if (!countsTokens(provider)) {
-    const reply = claudeReplyOf(outcome, run.everyTurn);
-    const data = typeof reply === "string" ? {} : reply;
-    recordUsage(root, usagePhase, provider, {
-      session_id: data.session_id,
-      duration_ms:
-        typeof data.duration_ms === "number"
-          ? data.duration_ms
-          : outcome.durationMs,
-      input_tokens: objectOf(data.usage)?.input_tokens,
-      cached_input_tokens: objectOf(data.usage)?.cache_read_input_tokens,
-      output_tokens: objectOf(data.usage)?.output_tokens,
-      cost_usd: data.total_cost_usd,
-    });
-    return { ...outcome, provider, reply };
-  }
-  const events = eventsOf(outcome.stdout);
-  const parsed =
-    provider === "agy"
-      ? agyReplyOf(events, run.schema !== undefined)
-      : codexReplyOf(events);
-  const session = typeof parsed === "string" ? run.resume : parsed.session_id;
-  const stored = objectOf(readJson(launchPath));
-  const baseline = baselineOf(stored ?? {}, run.fork ? run.resume : session);
-  const event =
-    provider === "agy"
-      ? objectOf(events.findLast((e) => e.event === "result")?.result)
-      : events.findLast((e) => e.type === "turn.completed");
-  recordUsage(root, usagePhase, provider, {
-    session_id: session,
-    baseline: baseline.output_tokens,
-    tokens:
-      typeof parsed === "string"
-        ? undefined
-        : usageSince(parsed.usage, baseline),
-    duration_ms: outcome.durationMs,
-    output_tokens: objectOf(event?.usage)?.output_tokens,
-    cost_usd: event?.total_cost_usd,
-  });
-  if (typeof parsed !== "string") noteThreadUsage(launchPath, stored, parsed);
-  const reply =
-    typeof parsed === "string"
-      ? `${parsed} ${tailOf(outcome)}`
-      : { ...parsed, duration_ms: outcome.durationMs };
-  const completedWithoutSession =
-    typeof parsed === "string" &&
-    (provider === "agy"
-      ? event?.status === "SUCCESS" && nonEmpty(event.response)
-      : !!event && nonEmpty(codexMessage(events)));
-  return { ...outcome, provider, reply, completedWithoutSession };
+  const turn = decode(outcome, run);
+  recordTurnUsage(
+    launchPath,
+    usagePhase,
+    provider,
+    turn,
+    run,
+    outcome.durationMs,
+  );
+  return childResult(outcome, turn, command, run.timeoutMs);
 };
 
 const implementingRun = ({ worktree, model, effort }: WorktreeCall) => ({
@@ -716,27 +522,11 @@ const verificationTurn =
     if (timedOut) return { reason: "timeout", detail: reply };
     if (code === null) return { reason: "interrupt", detail: reply };
     if (code !== 0) return { reason: "exit", code, detail: reply };
-    const hasBody =
-      completedWithoutSession ?? nonEmpty(objectOf(outcome.reply)?.result);
     return {
-      reason: hasBody ? "missing-session" : "missing-result",
+      reason: completedWithoutSession ? "missing-session" : "missing-result",
       detail: reply,
     };
   };
-
-const verifyBeforeWork = async (
-  prepared: Prepared,
-  call: ChildCall,
-  body: string,
-) => {
-  if (prepared.stored.verification === undefined) return null;
-  const problem = await verify(
-    prepared,
-    body,
-    verificationTurn(prepared, call),
-  );
-  return issueChange(prepared.launch, prepared.gate.root) ?? problem;
-};
 
 async function completeTurn(
   prepared: Prepared,
@@ -745,7 +535,7 @@ async function completeTurn(
   title: string,
   session: unknown,
   base = prepared.stored,
-  early?: ReturnType<typeof earlyComparison>,
+  checkout?: Checkout,
 ): Promise<Settled | Problem> {
   const { gate, launch, stored } = prepared;
   const conflict = await integrateCopy(
@@ -754,7 +544,7 @@ async function completeTurn(
     verificationTurn(prepared, call),
     () => issueChange(launch, gate.root),
     action,
-    early,
+    checkout,
   );
   if (conflict) return conflict;
   if (base !== stored && stored.integration)
@@ -950,7 +740,10 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   const answered = (reply: Record<string, unknown>) =>
     nonEmpty(reply.session_id) &&
     (nonEmpty(reply.result) || !!reportOf(reply.structured_output));
-  const savedReply = stored.pending_implementation ?? earlierWork?.pending;
+  const { saved: savedReply, reusable } = pendingImplementation({
+    stored,
+    launch,
+  });
   if (attempt && savedReply && !answered(objectOf(savedReply) ?? {}))
     return stop({
       reason: "child-failed",
@@ -993,7 +786,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       provider,
       implement: { session_id, ...started },
     });
-    const sessionId = provider === "claude" ? randomUUID() : undefined;
+    const sessionId = providers[provider].newSession?.();
     const base = recordOn(sessionId);
     const startedSession = (id?: string) =>
       parallel
@@ -1042,7 +835,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       launchPath,
       { action: "implement", round: 1 },
     );
-    return noSessionOf(outcome, earlier.session_id as string)
+    return outcome.sessionLost
       ? startNew()
       : {
           outcome,
@@ -1056,22 +849,13 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   let termination = "child-failed";
   let workerMs = 0;
   const complete = async () => {
-    const earlier = objectOf(stored.implement);
-    const pending = objectOf(savedReply);
-    if (
-      !fresh &&
-      pending &&
-      earlier?.agreement_generation === stored.agreement_generation &&
-      earlier?.issue_digest === launch.issue_digest &&
-      nonEmpty(pending.session_id) &&
-      pending.session_id === earlier.session_id
-    ) {
+    if (!fresh && reusable) {
       termination = "reused";
       return {
         base: stored,
         resumed: true,
-        issueDigest: earlier.issue_digest,
-        reply: pending,
+        issueDigest: launch.issue_digest,
+        reply: reusable,
       };
     }
     const started = Date.now();
@@ -1132,11 +916,6 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     return { ...child, reply };
   };
   using copies = comparisonCopies(gate.root, gate.dir, launch.base);
-  await using early = earlyComparison(
-    prepared,
-    copies.checkout,
-    parallel && !savedReply,
-  );
   const ask = verificationTurn(prepared, call, objectOf(prior?.verification));
   let partial: string | null = null;
   const [child, verification] = await Promise.all([
@@ -1155,7 +934,6 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
           termination === "reused" ? termination : "submitted",
           workerMs,
         );
-      early.finished(typeof result === "string" ? null : "implementation");
       return result;
     }),
     verify(
@@ -1166,7 +944,6 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       copies.checkout,
     ).then((problem) => {
       attempt?.verified(problem);
-      early.finished(problem ? null : "independent");
       return problem;
     }),
   ]);
@@ -1197,16 +974,15 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       detail: "Submitted implementation changed in " + directory,
     });
   if (parallel && !stored.delivered_implementation) {
-    const tree = submitted;
-    if (!tree || !restoreImplementation(prepared, tree))
+    if (!submitted || !restoreImplementation(prepared, submitted))
       return stop({
         reason: "verification-failed",
         detail: "Cannot restore implementation from " + directory,
       });
     if (typeof child === "string")
-      saveWork({ ...objectOf(stored.implement), partial: tree });
+      saveWork({ ...objectOf(stored.implement), partial: submitted });
     else {
-      stored.delivered_implementation = tree;
+      stored.delivered_implementation = submitted;
       writeLaunch(launchPath, stored);
     }
   }
@@ -1226,7 +1002,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     issueText.title,
     reply.session_id,
     child.base,
-    early,
+    copies.checkout,
   );
   if ("reason" in result) return stop(result);
   const { checks, problem: unsettled, tree } = result;
@@ -1249,7 +1025,9 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     ...checks,
     ...threadUsageOf(readJson(launchPath)),
     implement:
-      parallel && stored.pending_implementation ? stored.implement : finished,
+      parallel && hasPendingImplementation(stored)
+        ? stored.implement
+        : finished,
     pending_implementation: undefined,
     delivered_implementation: undefined,
     previous_implementation: undefined,
@@ -1332,15 +1110,14 @@ const previousOf = (
     return judged as Record<string, unknown>[];
   const unknown = [...names.difference(new Set(keys))];
   const repeated = repeatedIn(named);
-  const parts = [
-    ...(missing.length > 0 ? [`it misses ${quoted(missing)}`] : []),
-    ...(unknown.length > 0
-      ? [`it names ${quoted(unknown)}, which the earlier round did not report`]
-      : []),
-    ...(repeated.length > 0
-      ? [`it judges ${quoted(repeated)} more than once`]
-      : []),
-  ];
+  const parts: string[] = [];
+  if (missing.length) parts.push(`it misses ${quoted(missing)}`);
+  if (unknown.length)
+    parts.push(
+      `it names ${quoted(unknown)}, which the earlier round did not report`,
+    );
+  if (repeated.length)
+    parts.push(`it judges ${quoted(repeated)} more than once`);
   return `\`previous\` must judge each earlier key exactly once, but ${parts.length > 0 ? parts.join(", and ") : "it does not"}.`;
 };
 
@@ -1460,7 +1237,12 @@ const runReview = async (
     keys === null
       ? FINDINGS_SHAPE
       : `${FINDINGS_SHAPE}, and whose previous array judges each earlier key exactly once as fixed, open, or withdrawn`;
-  const firstReply = replyOf(await runChild(provider, run, launchPath, phase));
+  const { reply: firstReply } = await runChild(
+    provider,
+    run,
+    launchPath,
+    phase,
+  );
   if (typeof firstReply === "string") return firstReply;
   const first = sinceBaseline(provider, firstReply, baseline);
   const review = reviewOf(provider, first, keys, body);
@@ -1471,19 +1253,17 @@ const runReview = async (
     review.unaccepted === null
       ? GIVE_REPLY
       : notAcceptedPrompt(review.unaccepted);
-  const again = replyOf(
-    await runChild(
-      provider,
-      {
-        ...run,
-        role: "again",
-        prompt,
-        resume: first.session_id,
-        fork: undefined,
-      },
-      launchPath,
-      phase,
-    ),
+  const { reply: again } = await runChild(
+    provider,
+    {
+      ...run,
+      role: "again",
+      prompt,
+      resume: first.session_id,
+      fork: undefined,
+    },
+    launchPath,
+    phase,
   );
   if (typeof again === "string")
     return `${unshaped}; asked once more, ${again}`;
@@ -1522,12 +1302,10 @@ export const generatePublication = async (
     schema: publicationSchema,
     prompt,
   };
-  const reply = replyOf(
-    await runChild(provider, run, launchPath, {
-      action: "body",
-      round: Number(lastOf(prepared.stored, "reviews")?.round),
-    }),
-  );
+  const { reply } = await runChild(provider, run, launchPath, {
+    action: "body",
+    round: Number(lastOf(prepared.stored, "reviews")?.round),
+  });
   return typeof reply === "string"
     ? { error: reply }
     : { output: objectOf(reply.structured_output) };
@@ -1615,28 +1393,28 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   };
   const { tree, problem: conflict } = reviewTree(prepared, implemented);
   if (tree === null)
-    return stop({
-      reason: "capture-unavailable",
-      detail: `The working tree of ${worktree} has no tree id.`,
-    });
+    return stop(
+      captureUnavailable(`The working tree of ${worktree} has no tree id.`),
+    );
   if (conflict) return stop(conflict);
+  const checkPassed = passedCheckFor(lastOf(stored, "checks"), tree);
   if (
     stored.verification &&
-    !passedCheckFor(lastOf(stored, "checks"), tree) &&
+    !checkPassed &&
     (launch.check_required ||
       checkCommandOf(worktree) ||
       checkDetailsOf(worktree, launch.base).command)
   ) {
-    return stop({
-      reason: "check-unverified",
-      detail: "The integrated tree needs a passing check before review.",
-      next: recoverWith(worktree, "continue", "joined-check"),
-    });
+    return stop(
+      unverifiedCheck(
+        "The integrated tree needs a passing check before review.",
+        worktree,
+        "joined",
+      ),
+    );
   }
-  const treeChanged = (
-    what: string,
-    after = treeHash(gate.root),
-  ): Problem | null => {
+  const treeChanged = (what: string): Problem | null => {
+    const after = treeHash(gate.root);
     return after === tree
       ? null
       : {
@@ -1655,8 +1433,8 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const captured =
     state.decision === "reused"
       ? capturedParagraph(
-          state.media.output,
-          state.media.names,
+          state.output,
+          state.files,
           join(gate.dir, "capture.ts"),
         )
       : undefined;
@@ -1665,6 +1443,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
   const earlier = listOf(stored, "reviews");
   const round = earlier.length + 1;
   const {
+    history,
     current: last,
     pending: pendingBefore,
     repairing,
@@ -1676,13 +1455,11 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       detail: "Finish the isolated repair before reviewing.",
     });
   const blocked =
-    reviewOrderProblem(stored) ??
-    decisionProblem(gate.root, stored) ??
+    reviewProblem(gate.root, stored) ??
     (last?.tree === tree && !last.unverified.length && !repairing
       ? pendingProblem(pendingBefore)
       : null);
   if (blocked) return stop(blocked);
-  const history = reviewHistory(stored);
   const previous = tracked(
     objectOf(history.at(-1)),
     launch.issue_digest,
@@ -1740,12 +1517,19 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       rerunByProof(required, last?.issue_digest !== launch.issue_digest),
       scope,
     ));
-  if (rerun.length || !stored.verification) {
-    const changedByRechecks =
-      headMoved() ?? treeChanged("the proofs ran again");
-    if (changedByRechecks !== null)
-      return stop(changedByRechecks, { rechecks: rerun });
-  }
+  const stale =
+    (stored.verification && earlier.length
+      ? issueChange(launch, worktree)
+      : null) ??
+    headMoved() ??
+    treeChanged("the proofs ran again");
+  if (stale) return stop(stale, { rechecks: rerun });
+  if (
+    stored.verification &&
+    (!currentHandoff(prepared, "integration", "checks") ||
+      !passedIntegration(stored, implemented, tree))
+  )
+    return stop(unverifiedCheck("Verification changed before review."));
   const settled = rerun.filter((recheck) => recheck.state !== "unrunnable");
   const settledByKey = Map.groupBy<unknown, Recheck>(
     settled,
@@ -1759,7 +1543,6 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     ...requiredByKey.get(key)?.[0],
     state,
   }));
-  const checkPassed = passedCheckFor(lastOf(stored, "checks"), tree);
   const {
     keys,
     self: selfReview,
@@ -1772,14 +1555,6 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     rechecked,
     reply,
   });
-  const reconsider = candidates(stored, last, true).map((t) => t.finding);
-  if (reconsider.length) {
-    const reminder =
-      "\nReassess these earlier optional observations against the latest tree. Report only still-grounded improvements in findings, without duplicating cases already being assessed.\n" +
-      JSON.stringify(reconsider);
-    selfReview.prompt += reminder;
-    independentReview.prompt += reminder;
-  }
   const common = {
     model,
     effort,
@@ -1788,15 +1563,6 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     tools: REVIEW_TOOLS,
   };
   const { body } = issueText;
-  if (stored.verification) {
-    const stale =
-      (earlier.length ? issueChange(launch, worktree) : null) ?? headMoved();
-    if (stale) return stop(stale);
-    const verified = reviewTree(prepared, implemented);
-    const problem =
-      treeChanged("verification", verified.tree) ?? verified.problem;
-    if (problem) return stop(problem);
-  }
   const [self, independent] = draft
     ? [draft.reviews.self, draft.reviews.independent]
     : await Promise.all([
@@ -1922,7 +1688,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     round,
     tree,
     ...(checkPassed ? { review_check: "passed" } : {}),
-    ...(state.decision === "reused" ? { capture: state.passed.n } : {}),
+    ...(state.decision === "reused" ? { capture: state.n } : {}),
     issue_digest: launch.issue_digest,
     agreement_generation: stored.agreement_generation,
     at: progress.at,
@@ -1964,7 +1730,6 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
       scope: panel.scope,
       waivers,
       exchange,
-      attempted: attempted(stored),
       verified: [mine.verified, other.verified],
       original: phase === "initial" ? undefined : cases,
       initial_reasons:
@@ -2032,13 +1797,11 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
           schema: evaluationSchema,
           evidenceDir: dir,
         };
-        const result = replyOf(
-          await runChild(provider, run, launchPath, {
-            action: "review",
-            round,
-            side,
-          }),
-        );
+        const { reply: result } = await runChild(provider, run, launchPath, {
+          action: "review",
+          round,
+          side,
+        });
         if (typeof result === "string") throw Error(side + ": " + result);
         if (retry && result.session_id !== retry.resume)
           throw Error(side + ": evaluation session changed during correction");
@@ -2087,10 +1850,8 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     for (const side of SIDES) {
       const review = reviews[side];
       const reply = batch[side];
-      if (!reply) continue;
-      if (countsTokens(provider))
-        review.usage = addUsage(addUsage(NO_USAGE, review.usage), reply.usage);
-      else review.cost_usd = countOf(review.cost_usd) + countOf(reply.cost_usd);
+      if (reply)
+        Object.assign(review, combinedCharges(provider, review, reply));
     }
     if (failures.length) {
       const stale =
@@ -2128,8 +1889,8 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
     };
     if (cases.length) {
       let stage = await assess("initial", cases);
-      const early = needsProposalExchange(stage);
-      if (early) stage = await assess("reconsider", cases, stage.votes);
+      if (needsProposalExchange(stage))
+        stage = await assess("reconsider", cases, stage.votes);
       const revised =
         progress.revised ??
         (await together(
@@ -2313,99 +2074,80 @@ const repairLine = (
   });
 };
 
-type ResumedRound =
-  | { action: "repair"; reviewRound: unknown; targets: unknown[] }
-  | { action: "reread" }
-  | { action: "continue"; failed?: Record<string, unknown> };
+const heldReread = (prepared: SavedWork, action: ResumedRound["action"]) =>
+  action === "reread" ? undefined : pendingWork(prepared).reread?.record;
 
-type SavedWork = Pick<Prepared, "stored" | "launch">;
-const pendingWork = ({ stored, launch }: SavedWork, reread = false) => {
-  const legacy = reread && objectOf(stored.pending_reread);
-  const pending = legacy || objectOf(stored.pending_turn);
-  const round = legacy ? { action: "reread" } : objectOf(pending?.round);
-  const reply = objectOf(pending?.reply);
-  if (
-    !pending ||
-    !round ||
-    !stored.verification ||
-    pending.base !== launch.base ||
-    pending.issue_digest !== launch.issue_digest ||
-    pending.agreement_generation !== stored.agreement_generation ||
-    pending.implemented !== objectOf(stored.implement)?.session_id ||
-    !reply ||
-    !nonEmpty(reply.session_id)
-  )
-    return null;
-  return { round, reply, before: pending.before };
-};
-
-const resumeRound = async (
+const runRound = async (
   prepared: Implemented,
   prompt: string,
   before: string | null,
   title: string,
   round: ResumedRound,
-  trial?: Trial,
+  checkout?: Checkout,
 ): Promise<Result> => {
   const { action } = round;
   const { stored, launch, launchPath, implemented, child: call } = prepared;
   const baseline = baselineOf(stored, implemented);
-  const key = `${action}s`;
-  const earlier = listOf(stored, key);
-  const pending = pendingWork(prepared, action === "reread");
-  const heldReread =
-    action !== "reread" &&
-    pendingWork(prepared, true)?.round.action === "reread"
-      ? (stored.pending_reread ?? stored.pending_turn)
-      : undefined;
-  let reply: Record<string, unknown>;
-  if (trial) {
-    reply = trial.reply ?? { session_id: implemented, result: trial.reason };
-  } else if (pending?.round.action === action) {
-    reply = pending.reply;
-    if (nonEmpty(pending.before)) before = pending.before;
-  } else {
-    const replied = sessionReplyOf(
-      await resumeImplementing(call, prompt, implemented, launchPath, {
-        action,
-        round: earlier.length + 1,
-      }),
-    );
-    if (typeof replied === "string")
-      return stopped(action, { reason: "child-failed", detail: replied });
-    reply = sinceBaseline(call.provider, replied, baseline);
-    if (stored.verification) {
-      const current = currentHandoff(prepared);
-      if (!current)
-        return stopped(action, {
-          reason: "verification-failed",
-          detail: "Verification handoff changed during work.",
-        });
-      const turn = {
-        round,
+  const replied = sessionReplyOf(
+    await resumeImplementing(call, prompt, implemented, launchPath, {
+      action,
+      round: listOf(stored, `${action}s`).length + 1,
+    }),
+  );
+  if (typeof replied === "string")
+    return stopped(action, { reason: "child-failed", detail: replied });
+  const reply = sinceBaseline(call.provider, replied, baseline);
+  const turn = { round, before, reply };
+  if (stored.verification) {
+    const current = currentHandoff(prepared);
+    if (!current)
+      return stopped(action, {
+        reason: "verification-failed",
+        detail: "Verification handoff changed during work.",
+      });
+    const updated = {
+      ...current,
+      pending_turn: {
+        ...turn,
         base: launch.base,
         issue_digest: launch.issue_digest,
         agreement_generation: stored.agreement_generation,
         implemented,
-        before,
-        reply,
-      };
-      const updated = {
-        ...current,
-        pending_turn: turn,
-        pending_reread: heldReread,
-      };
-      writeLaunch(launchPath, updated);
-      Object.assign(stored, updated);
-    }
+      },
+      pending_reread: heldReread(prepared, action),
+    };
+    writeLaunch(launchPath, updated);
+    Object.assign(stored, updated);
   }
 
+  return finishRound(prepared, title, turn, checkout);
+};
+
+type AnsweredRound = {
+  round: ResumedRound;
+  before: string | null;
+  reply: Record<string, unknown>;
+  trial?: Trial;
+};
+
+const finishRound = async (
+  prepared: Implemented,
+  title: string,
+  { round, before, reply, trial }: AnsweredRound,
+  checkout?: Checkout,
+): Promise<Result> => {
+  const { action } = round;
+  const { stored, launch, launchPath, implemented, child: call } = prepared;
+  const key = `${action}s`;
+  const earlier = listOf(stored, key);
   const result = await completeTurn(
     prepared,
     call,
     action,
     title,
     trial ? implemented : reply.session_id,
+    stored,
+    checkout,
   );
   if ("reason" in result) return stopped(action, result);
   const { checks, problem, tree } = result;
@@ -2441,7 +2183,10 @@ const resumeRound = async (
   writeLaunch(launchPath, {
     ...stored,
     ...(trial && { trial: undefined, trial_seal: undefined }),
-    ...(recorded && { pending_turn: undefined, pending_reread: heldReread }),
+    ...(recorded && {
+      pending_turn: undefined,
+      pending_reread: heldReread(prepared, action),
+    }),
     ...checks,
     ...threadUsageOf(readJson(launchPath)),
     ...(recorded ? { [key]: [...earlier, entry] } : {}),
@@ -2452,226 +2197,53 @@ const resumeRound = async (
     : { action, ok: true, ...shown };
 };
 
-const pendingRound = (prepared: SavedWork) => {
-  const round = pendingWork(prepared)?.round;
-  return round?.action === "repair" || round?.action === "continue"
-    ? (round as ResumedRound)
-    : null;
-};
-
-const finishPending = (prepared: Implemented, round: ResumedRound) => {
+const finishPending = (prepared: Implemented) => {
+  const pending = pendingWork(prepared).turn;
+  if (!pending) return null;
   const issue = agreedTextOf(prepared.launch, prepared.gate.root);
   return "reason" in issue
-    ? stopped(round.action, issue)
-    : resumeRound(prepared, "", null, issue.title, round);
+    ? stopped(pending.round.action, issue)
+    : finishRound(prepared, issue.title, pending);
 };
 
-const improve = async (
+const finishLegacyTrial = (
   prepared: Implemented,
   issue: IssueText,
-  trial: Trial,
-  fresh: boolean,
-): Promise<Result> => {
-  const { gate, stored, launchPath, launch, child } = prepared;
-  const stop = (detail: string) =>
-    stopped("repair", {
-      reason: "review-stale",
-      detail,
-      next: verifyChange(gate.root),
-    });
+  saved: Trial,
+) => {
+  const { gate, launch, stored, launchPath } = prepared;
+  const trial: Trial = saved.decision
+    ? saved
+    : {
+        ...saved,
+        decision: "skip",
+        reason: saved.reason ?? "Optional edit left in " + saved.dir,
+      };
   const { before, dir, targets } = trial;
-  const phase = {
-    action: "repair" as const,
-    round: listOf(stored, "repairs").length + 1,
-  };
-  const historyOf = (record: unknown) =>
-    JSON.stringify({ ...objectOf(record), thread_usage: undefined });
-  let snapshot = historyOf(stored);
-  const unchanged = () => {
-    const current = readJson(launchPath);
-    return historyOf(current) === snapshot ? threadUsageOf(current) : null;
-  };
-  const save = () => {
-    const threads = unchanged();
-    if (!threads) return false;
-    Object.assign(stored, sealedTrial(trial), threads);
-    writeLaunch(launchPath, stored);
-    snapshot = historyOf(stored);
-    return true;
-  };
-  const saveReply = () => {
-    if (!save()) return stop("Review history changed during repair.");
-    if (!trial.reply)
-      return stopped("repair", {
-        reason: "child-failed",
-        detail: String(trial.reason),
-        next: resumeWith(gate.root),
-      });
-    return null;
-  };
-  if (fresh) {
-    if (
-      git(["clone", "--quiet", "--no-local", gate.root, "."], dir) === null ||
-      (existsSync(join(dir, ".gitmodules")) &&
-        git(["submodule", "update", "--init", "--recursive"], dir) === null) ||
-      treeHash(dir) !== before
-    )
-      return stop("Cannot isolate the reviewed tree in " + dir);
-    const runner = runnerOf(dir);
-    if (runner && checkCommandOf(dir)) {
-      const install = await runInGroup(
-        [runner.file, ...runner.install],
-        dir,
-        CHILD_TIMEOUT_MS,
-        { tail: 6000 },
-      );
-      if (
-        "error" in install ||
-        install.code !== 0 ||
-        install.timedOut ||
-        treeHash(dir) !== before
-      )
-        return stop(
-          "Cannot prepare the improvement check. " + JSON.stringify(install),
-        );
-    }
-    if (!save()) return stop("Review history changed before repair.");
-    const prompt = optionalRepairPrompt(issue, launch.base, dir, targets);
-    const reply = sessionReplyOf(
-      await runChild(
-        child.provider,
-        { ...implementingRun(child), cwd: dir, prompt },
-        launchPath,
-        phase,
-      ),
-    );
-    if (typeof reply === "string") trial.reason = reply;
-    else trial.reply = reply;
-    trial.after = treeHash(dir) ?? undefined;
-    const failure = saveReply();
-    if (failure) return failure;
-  }
-  if (!trial.decision) {
-    const after = trial.after;
-    if (!trial.reply || !after || treeHash(dir) !== after)
-      trial.reason ??= "Interrupted or changed copy.";
-    else if (
-      before === after ||
-      suppressionOf(dir, before, after) ||
-      !touchesTargets(dir, before, after, targets)
-    )
-      trial.reason = "No isolated change covering the targets.";
-    else {
-      const patch = git(
-        ["diff", "--binary", "--no-ext-diff", "--no-renames", before, after],
-        dir,
-      );
-      if (!patch) return stop("Cannot separate the improvement patch.");
-      trial.patch = patch + "\n";
-      const check = await checkTurn(dir, dir, stored);
-      trial.check = check;
-      if (check?.outcome === "failed" || (launch.check_required && !check))
-        trial.reason = "Improvement check did not pass.";
-      else {
-        const prompts = reviewPrompts(launch, issue, { checkPassed: !!check });
-        const assess = () =>
-          Promise.all(
-            SIDES.map(async (side) => {
-              const prompt = trialPrompt(prompts[side].prompt, before, after, {
-                targets,
-                reply: trial.reply?.result,
-                check,
-                exchange: trial.initial,
-              });
-              const result = replyOf(
-                await runChild(
-                  child.provider,
-                  {
-                    ...implementingRun(child),
-                    everyTurn: false,
-                    cwd: dir,
-                    prompt,
-                    schema: trialSchema,
-                    tools: REVIEW_TOOLS,
-                    ...(side === "self"
-                      ? { resume: String(trial.reply?.session_id), fork: true }
-                      : {}),
-                  },
-                  launchPath,
-                  { action: "review", round: Number(trial.review_round), side },
-                ),
-              );
-              return typeof result === "string"
-                ? result
-                : result.structured_output;
-            }),
-          );
-        const performance = targets.some((t) => t.performance);
-        const compare = async () => {
-          const reviews = await assess();
-          const finding =
-            disagreement(reviews) ??
-            (trial.initial && reviews.some((v) => typeof v === "string")
-              ? disagreement(trial.initial)
-              : undefined);
-          const route = trialRoute(
-            !!finding,
-            !!trial.initial,
-            approved(reviews[0], performance),
-            approved(reviews[1], performance),
-            trial.separate,
-          );
-          return { reviews, finding, route };
-        };
-        let comparison = await compare();
-        if (comparison.route === "exchange") {
-          trial.initial = comparison.reviews;
-          if (!save())
-            return stop("Review history changed before reconsideration.");
-          comparison = await compare();
-        }
-        trial.reviews = comparison.reviews;
-        const { route, finding } = comparison;
-        if (route === "stop" && finding)
-          trial.pending = {
-            key: "trial-" + String(trial.review_round),
-            problem: finding.problem,
-            condition: finding.condition,
-            question:
-              "Does the agreed behavior permit this change for " +
-              finding.condition +
-              "?",
-          };
-        if (
-          (route !== "keep" && route !== "separate") ||
-          treeHash(dir) !== after
-        )
-          trial.reason =
-            "The two reviews did not confirm the same improvement and preserved behavior.";
-      }
-    }
-    trial.decision = trial.reason
-      ? "skip"
-      : trial.separate
-        ? "separate"
-        : "keep";
-    const failure = saveReply();
-    if (failure) return failure;
-  }
   const stale = issueChange(launch, gate.root);
   if (stale) return stopped("repair", stale);
   if (trial.pending) return stopped("repair", pendingProblem([trial.pending])!);
-  if (!unchanged() || !applyTrial(gate.root, trial))
-    return stop(
-      "Cannot separate the reviewed improvement from other edits. Preserved " +
+  if (
+    !isDeepStrictEqual(readJson(launchPath), stored) ||
+    !applyTrial(gate.root, trial)
+  )
+    return stopped("repair", {
+      reason: "review-stale",
+      next: verifyChange(gate.root),
+      detail:
+        "Cannot separate the reviewed improvement from other edits. Preserved " +
         dir,
-    );
+    });
   const round = {
     action: "repair" as const,
     reviewRound: trial.review_round,
     targets: targets.map((t) => t.key),
   };
-  return resumeRound(prepared, "", before, issue.title, round, trial);
+  const reply = trial.reply ?? {
+    session_id: prepared.implemented,
+    result: trial.reason,
+  };
+  return finishRound(prepared, issue.title, { round, before, reply, trial });
 };
 
 export const repair = async (call: WorktreeCall): Promise<Result> => {
@@ -2680,8 +2252,8 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
 
   const prepared = childAt(call);
   if ("reason" in prepared) return stop(prepared);
-  const pending = pendingRound(prepared);
-  if (pending) return finishPending(prepared, pending);
+  const pending = finishPending(prepared);
+  if (pending) return pending;
   const { gate, stored, launch } = prepared;
   if (listOf(stored, "reviews").length === 0)
     return stop({
@@ -2690,8 +2262,8 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
       detail: `launch.json of ${worktree} has no review record.`,
     });
   const {
+    history,
     current: last,
-    repairing,
     sameIssue,
   } = reviewStatus(stored, launch.issue_digest);
   if (last === null)
@@ -2701,12 +2273,10 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
       detail: `The last review record of ${worktree} has no required array.`,
     });
   const blocked =
-    reviewOrderProblem(stored) ??
-    decisionProblem(gate.root, stored) ??
+    reviewProblem(gate.root, stored) ??
     (last.repairable.length ? null : pendingProblem(last.pending));
   if (blocked) return stop(blocked);
   const required = last.repairable;
-  const targets = candidates(stored, last);
   if (stored.trial) {
     const trial = stored.trial as Trial;
     if (
@@ -2714,7 +2284,7 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
       trial.before !== last.tree ||
       trial.issue_digest !== launch.issue_digest ||
       trial.generation !== stored.agreement_generation ||
-      !isDeepStrictEqual(targets, trial.targets)
+      !isDeepStrictEqual(candidates(stored, last), trial.targets)
     )
       return stop({
         reason: "review-stale",
@@ -2723,9 +2293,9 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
     const issue = agreedTextOf(launch, worktree);
     return "reason" in issue
       ? stop(issue)
-      : improve(prepared, issue, trial, false);
+      : finishLegacyTrial(prepared, issue, trial);
   }
-  if (required.length === 0 && (!targets.length || repairing)) {
+  if (!required.length) {
     return stop({
       reason: "nothing-to-repair",
       next: resumeWith(worktree),
@@ -2750,53 +2320,34 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
   const issueText = agreedTextOf(launch, worktree);
   if ("reason" in issueText) return stop(issueText);
 
-  if (!required.length && before)
-    return improve(
-      prepared,
-      issueText,
-      {
-        separate:
-          process.env.TACK_SEPARATE === targets.map((t) => t.key).join(","),
-        before,
-        targets,
-        issue_digest: launch.issue_digest,
-        generation: stored.agreement_generation,
-        review_round: last.round,
-        dir: mkdtempSync(join(gate.dir, "improvement-")),
-      },
-      true,
-    );
   const stopBeforeRepair = convergenceStop(worktree, stored, last);
   if (
     stopBeforeRepair?.kind === "stop" &&
     stopBeforeRepair.reason === "not-converging"
   )
     return stop(stopBeforeRepair);
-  const confirmations = confirmationsOf(
-    reviewHistory(stored),
-    launch.issue_digest,
-  );
+  const confirmations = confirmationsOf(history, launch.issue_digest);
   const prompt = repairPrompt(
     launch.issue,
     launch.base,
     required.map((item) => repairLine(item, last, confirmations)).join("\n"),
   );
-  return resumeRound(prepared, prompt, before, issueText.title, {
+  return runRound(prepared, prompt, before, issueText.title, {
     action: "repair",
     reviewRound: last.round,
     targets: required.map((item) => item.key),
   });
 };
 
-const readDigestOf = (stored: Record<string, unknown>): unknown => {
-  if (pendingVerification(stored)) return undefined;
-  const rereads = listOf(stored, "rereads");
-  if (lastOf(stored, "agreement_changes")?.rereads === rereads.length)
-    return null;
+export const needsReread = ({ stored, launch }: SavedWork) => {
   const read = lastOf(stored, "rereads") ?? objectOf(stored.implement);
-  return read?.agreement_generation === stored.agreement_generation
-    ? read?.issue_digest
-    : undefined;
+  return (
+    pendingVerification(stored) ||
+    lastOf(stored, "agreement_changes")?.rereads ===
+      listOf(stored, "rereads").length ||
+    read?.agreement_generation !== stored.agreement_generation ||
+    read?.issue_digest !== launch.issue_digest
+  );
 };
 
 export const reread = async (call: WorktreeCall): Promise<Result> => {
@@ -2806,7 +2357,7 @@ export const reread = async (call: WorktreeCall): Promise<Result> => {
   const prepared = childAt(call);
   if ("reason" in prepared) return stop(prepared);
   const { gate, stored, launch } = prepared;
-  if (readDigestOf(stored) === launch.issue_digest) {
+  if (!needsReread(prepared)) {
     return stop({
       reason: "nothing-to-reread",
       next: resumeWith(worktree),
@@ -2817,18 +2368,37 @@ export const reread = async (call: WorktreeCall): Promise<Result> => {
   if ("reason" in issueText) return stop(issueText);
 
   const before = treeHash(gate.root);
-  const verification = await verifyBeforeWork(
-    prepared,
-    prepared.child,
-    issueText.body,
-  );
-  if (verification) return stop(verification);
+  using copies = comparisonCopies(gate.root, gate.dir, launch.base);
+  if (stored.verification !== undefined) {
+    const problem = await verify(
+      prepared,
+      issueText.body,
+      verificationTurn(prepared, prepared.child),
+      undefined,
+      copies.checkout,
+    );
+    const failure = issueChange(launch, gate.root) ?? problem;
+    if (failure) return stop(failure);
+  }
+  const pending = pendingWork(prepared).reread;
+  if (pending)
+    return await finishRound(
+      prepared,
+      issueText.title,
+      { ...pending, before: pending.before ?? before },
+      copies.checkout,
+    );
   const prompt =
     rereadPrompt(launch.issue, launch.repository, issueText, launch.base) +
     reservedTests(stored);
-  return resumeRound(prepared, prompt, before, issueText.title, {
-    action: "reread",
-  });
+  return await runRound(
+    prepared,
+    prompt,
+    before,
+    issueText.title,
+    { action: "reread" },
+    copies.checkout,
+  );
 };
 
 const capturePromptOf = (
@@ -2853,50 +2423,20 @@ export const continueWork = async (
 
   const prepared = childAt(call);
   if ("reason" in prepared) return stop(prepared);
-  const pending = pendingRound(prepared);
-  if (pending) return finishPending(prepared, pending);
+  const pending = finishPending(prepared);
+  if (pending) return pending;
   const { gate, stored, launch } = prepared;
   const failedCheck = failedCheckOf(stored);
   if (failedCheck?.timed_out && stored.verification) {
     if (source === "run") return stop(checkFailure(worktree, failedCheck));
-    const issue = agreedTextOf(launch, worktree);
-    if ("reason" in issue) return stop(issue);
-    const { tree, problem } = reviewTree(prepared, prepared.implemented);
+    const tree = treeHash(gate.root);
     if (!tree || tree !== failedCheck.tree)
       return stop({
         reason: "tree-changed",
         detail: "Tree changed since the timed out check.",
         next: resumeWith(worktree),
       });
-    if (
-      !problem &&
-      retryEligible(
-        stored,
-        failedCheck,
-        readDigestOf(stored) === launch.issue_digest,
-      )
-    ) {
-      const snapshot = retrySnapshot(prepared, tree);
-      if (snapshot && snapshot.digest === failedCheck.retry_digest) {
-        const result = await settleTurn(
-          worktree,
-          prepared,
-          issue.title,
-          "continue",
-          snapshot,
-        );
-        const current = retryHandoff(prepared);
-        if (!current)
-          return stop({
-            reason: "verification-failed",
-            detail: "Handoff changed during final check.",
-          });
-        writeLaunch(prepared.launchPath, { ...current, ...result.checks });
-        return result.problem
-          ? stop(result.problem)
-          : { action: "continue", ok: true, tree, changed: false };
-      }
-    }
+    return rejoinPrepared(prepared, "continue");
   }
   const state = restack(worktree, stored, launch);
   if ("reason" in state) return stop(state);
@@ -2945,272 +2485,48 @@ export const continueWork = async (
       "\nFinish only the independent repairs and their checks. Leave pending questions and dependent repairs untouched. Repair targets:\n" +
       active.repairable.map((item) => JSON.stringify(item)).join("\n");
   }
-  return resumeRound(prepared, prompt, before, issueText.title, {
+  return runRound(prepared, prompt, before, issueText.title, {
     action: "continue",
     failed: unrepaired ?? undefined,
   });
 };
 
-const rejoin = async (call: WorktreeCall): Promise<Result> => {
+export const rejoin = async (call: WorktreeCall): Promise<Result> => {
   const prepared = childAt(call);
   if ("reason" in prepared) return stopped("integrate", prepared);
+  return rejoinPrepared(prepared, "integrate");
+};
+
+const rejoinPrepared = async (
+  prepared: Implemented,
+  action: "continue" | "integrate",
+): Promise<Result> => {
   const { gate, launch, launchPath, implemented, child } = prepared;
   const issue = agreedTextOf(launch, gate.root);
-  if ("reason" in issue) return stopped("integrate", issue);
+  if ("reason" in issue) return stopped(action, issue);
   const result = await completeTurn(
     prepared,
     child,
-    "integrate",
+    action,
     issue.title,
     implemented,
   );
-  if ("reason" in result) return stopped("integrate", result);
+  if ("reason" in result) return stopped(action, result);
   const { checks, problem, tree } = result;
-  const current = currentHandoff(prepared);
+  const current = currentHandoff(prepared, "integration", "checks");
   if (!current)
-    return stopped("integrate", {
+    return stopped(action, {
       reason: "verification-failed",
       detail: "Handoff changed during checks.",
     });
   writeLaunch(launchPath, { ...current, ...checks });
   if (!problem && (!tree || treeHash(gate.root) !== tree))
-    return stopped("integrate", {
+    return stopped(action, {
       reason: "tree-changed",
       detail: "The working tree changed after settlement.",
       next: resumeWith(gate.root),
     });
-  return problem
-    ? stopped("integrate", problem)
-    : { action: "integrate", ok: true };
-};
-
-const resumedFields = ["round", "changed", "cost_usd", "usage", "duration_ms"];
-export const stepsByAction = {
-  integrate: { run: rejoin, fields: [], advanceOn: ["check-failed"] },
-  implement: {
-    run: implement,
-    fields: ["cost_usd", "usage", "duration_ms", "resumed"],
-    advanceOn: ["check-failed"],
-  },
-  reread: { run: reread, fields: resumedFields, advanceOn: ["check-failed"] },
-  repair: { run: repair, fields: resumedFields, advanceOn: ["check-failed"] },
-  review: {
-    run: review,
-    fields: ["round", "verdict", "required_keys", "cost_usd", "usage"],
-    advanceOn: [],
-  },
-  continue: {
-    run: (call: WorktreeCall) => continueWork(call, "run"),
-    fields: resumedFields,
-    advanceOn: ["nothing-to-continue"],
-  },
-  capture: {
-    run: capture,
-    fields: ["decision", "n"],
-    advanceOn: ["capture-failed", "not-done"],
-  },
-};
-
-type StepAction = keyof typeof stepsByAction;
-interface Stop extends Problem {
-  kind: "stop";
-}
-export type Next =
-  { kind: "call"; action: StepAction } | { kind: "done" } | Stop;
-
-const requiredKeysOf = (record: unknown): unknown[] => {
-  return listOf(objectOf(record) ?? {}, "required").map(
-    (entry) => objectOf(entry)?.key,
-  );
-};
-
-const reviewOrContinue = (
-  worktree: string,
-  prepared: Prepared,
-  tree: string | null,
-  state: WorktreeState,
-  capture?: ReturnType<typeof captureStateOf>,
-): Next => {
-  const last = lastOf(prepared.stored, "continues");
-  if (!state.done) {
-    if (state.unreadable)
-      return { kind: "stop", reason: "not-done", detail: state.detail };
-    if (last?.done === false && last.tree === tree) {
-      const detail = `continue round ${String(last.round)} ended with the change still not committed onto its target commit, and the working tree has not changed since.`;
-      return {
-        kind: "stop",
-        reason: "not-done",
-        detail,
-        next: recoverWith(worktree, "continue", "retry-approved"),
-      };
-    }
-    return { kind: "call", action: "continue" };
-  }
-  const plan =
-    capture ?? (tree === null ? null : captureStateOf(prepared, tree));
-  if (plan?.decision !== "execute") return { kind: "call", action: "review" };
-  const { failed } = plan;
-  if (failed === null) return { kind: "call", action: "capture" };
-  if (last?.capture === failed.n) {
-    const detail = `Capture ${String(failed.n)} failed on the working tree ${String(failed.tree)}, and the implementing session changed nothing after it (last_capture.log_tail).`;
-    return {
-      kind: "stop",
-      reason: "capture-failed",
-      next: recoverWith(worktree, "capture", "capture-retry"),
-      detail,
-    };
-  }
-  return { kind: "call", action: "continue" };
-};
-
-export function resumePlan(prepared: SavedWork): Next | null {
-  const { stored, launch } = prepared;
-  if (implementStateOf(stored) !== "finished")
-    return { kind: "call", action: "implement" };
-  if (readDigestOf(stored) !== launch.issue_digest)
-    return { kind: "call", action: "reread" };
-  const disputed = objectOf(objectOf(stored.trial)?.pending);
-  if (disputed) return { kind: "stop", ...pendingProblem([disputed])! };
-  if (stored.trial) return { kind: "call", action: "repair" };
-  const turn = pendingRound(prepared);
-  if (turn) return { kind: "call", action: turn.action };
-  return null;
-}
-
-export const nextOf = (
-  worktree: string,
-  prepared: Prepared | null,
-  running = false,
-  inspect: boolean | DesignInspection = !running,
-): Next => {
-  if (prepared === null) return { kind: "stop", ...notPrepared(worktree) };
-  const { gate, stored, launch } = prepared;
-  const problem = recordProblem(gate.root, stored);
-  if (problem) return { kind: "stop", ...problem };
-  const resume = resumePlan(prepared);
-  if (resume) return resume;
-  const failed = failedCheckOf(stored);
-  if (failed !== null) {
-    if (
-      running &&
-      (failed.timed_out ||
-        failed.action === "continue" ||
-        (!failed.joined && checkCommandOf(worktree) === null))
-    ) {
-      return { kind: "stop", ...checkFailure(worktree, failed) };
-    }
-    return { kind: "call", action: "continue" };
-  }
-  const tree = treeHash(gate.root);
-  const state = stored.verification
-    ? worktreeStateOf(worktree, stored, launch)
-    : undefined;
-  const nextReview = (capture?: ReturnType<typeof captureStateOf>) =>
-    reviewOrContinue(
-      worktree,
-      prepared,
-      tree,
-      state ?? worktreeStateOf(worktree, stored, launch),
-      capture,
-    );
-  if (
-    state?.done &&
-    !passedIntegration(stored, finishedSessionOf(stored), tree)
-  )
-    return { kind: "call", action: "integrate" };
-  const plan = reviewPlan(stored, launch.issue_digest, tree);
-  switch (plan.kind) {
-    case "refresh": {
-      const refresh = nextReview();
-      return !plan.repairing &&
-        refresh.kind === "call" &&
-        refresh.action === "continue"
-        ? { kind: "stop", ...plan.pending }
-        : refresh;
-    }
-    case "stop":
-      return { kind: "stop", ...plan.pending };
-    case "review":
-      return nextReview();
-    case "repair":
-      return (
-        (plan.current.repairable.length
-          ? convergenceStop(worktree, stored, plan.current)
-          : null) ?? { kind: "call", action: "repair" }
-      );
-  }
-  const { current } = plan;
-  const capture = captureStateOf(prepared, plan.tree);
-  if (!running && capture.decision === "execute" && capture.invalid)
-    return {
-      kind: "stop",
-      reason: "invalid-capture",
-      next: resumeWith(worktree, "media-recapture"),
-      detail: capture.invalid,
-    };
-  if (
-    capture.decision === "execute" ||
-    (capture.decision === "reused" && capture.passed.n !== current.capture)
-  )
-    return nextReview(capture);
-  const changed = issueChange(
-    launch,
-    worktree,
-    typeof inspect === "object" ? inspect : inspect ? "inspect" : undefined,
-  );
-  if (changed) return { kind: "stop", ...changed };
-  if (
-    launch.check_required &&
-    !passedCheckFor(lastOf(stored, "checks"), plan.tree)
-  ) {
-    return {
-      kind: "stop",
-      reason: "check-unverified",
-      detail: "No passing local check for the reviewed tree.",
-    };
-  }
-  return { kind: "done" };
-};
-
-const reviewSpentOf = (
-  provider: Provider,
-  reviews: Record<string, unknown>,
-) => {
-  const sides = SIDES.map((side) => objectOf(reviews[side]));
-  return countsTokens(provider)
-    ? {
-        usage: sides.reduce<Usage>(
-          (sum, side) => addUsage(sum, side?.usage),
-          NO_USAGE,
-        ),
-      }
-    : {
-        cost_usd: sides.reduce((sum, side) => sum + countOf(side?.cost_usd), 0),
-      };
-};
-
-export const stepOf = (
-  provider: Provider,
-  action: StepAction,
-  result: Result,
-): Record<string, unknown> => {
-  const reviews = objectOf(result.reviews);
-  const fields: Record<string, unknown> =
-    action === "review"
-      ? {
-          ...result,
-          required_keys: Array.isArray(result.required)
-            ? requiredKeysOf(result)
-            : undefined,
-          ...(reviews === null ? {} : reviewSpentOf(provider, reviews)),
-        }
-      : result;
-  const names = ["action", "ok", ...stepsByAction[action].fields, "reason"];
-  return Object.fromEntries(
-    names
-      .filter((name) => fields[name] !== undefined)
-      .map((name) => [name, fields[name]]),
-  );
+  return problem ? stopped(action, problem) : { action, ok: true };
 };
 
 const launchFileOf = (worktree: string): string | null => {
@@ -3241,246 +2557,6 @@ function lastReplyOf(stored: Record<string, unknown>): SavedReply | null {
   return latest;
 }
 
-interface ReviewGap {
-  round: number;
-  field: string;
-  key?: string;
-}
-interface ReviewSummary {
-  unresolved: Record<string, unknown>[] | null;
-  review_gaps: ReviewGap[];
-}
-
-const unresolvedOf = (
-  stored: Record<string, unknown>,
-): ReviewSummary | Problem => {
-  const reviews = listOf(stored, "reviews");
-  const gaps: ReviewGap[] = [];
-  const findings = new Map<
-    string,
-    {
-      key: string;
-      kind: string;
-      location: unknown;
-      problem: unknown;
-      observations: unknown[];
-    }
-  >();
-  const outside = new Map<string, Record<string, unknown>>();
-  let required: Iterable<string> = [];
-
-  for (const [index, value] of reviews.entries()) {
-    const record = objectOf(value) ?? {};
-    const round = index + 1;
-    const gap = (field: string, key?: string) =>
-      gaps.push({ round, field, key });
-    if (record.round !== round) gap("round");
-    if (!nonEmpty(record.tree)) gap("tree");
-    if (!Array.isArray(record.required)) gap("required");
-    const byKey = (field: string, entries: unknown[]) => {
-      const map = new Map<string, Record<string, unknown> | null>();
-      for (const entry of entries) {
-        const item = objectOf(entry);
-        if (!nonEmpty(item?.key)) {
-          gap(field);
-          continue;
-        }
-        if (map.has(item.key)) gap(field, item.key);
-        map.set(item.key, map.has(item.key) ? null : item);
-      }
-      return map;
-    };
-    const active = effective(record);
-    if (
-      index &&
-      objectOf(reviewHistory(stored, index).at(-1))?.issue_digest !==
-        record.issue_digest
-    ) {
-      for (const [key, entry] of findings)
-        if (entry.kind === "pending") findings.delete(key);
-    }
-    const next = byKey("required", active.required);
-    if (record.panel !== undefined || record.panel_seal !== undefined) {
-      const stages = listOf(objectOf(record.panel) ?? {}, "stages");
-      const monitored = listOf(objectOf(record.panel) ?? {}, "monitored");
-      const reports =
-        (stages.at(-1) as Stage | undefined)?.cases ??
-        (monitored.length ? [] : undefined);
-      if (
-        !Array.isArray(reports) ||
-        (!reports.length && !monitored.length) ||
-        reports.some(
-          (report) =>
-            !nonEmpty(report?.key) || !report.finding || !report.check,
-        )
-      ) {
-        return {
-          reason: "review-inconsistent",
-          detail: "Missing assessment cases in review round " + round,
-        };
-      }
-      for (const { key, finding, check, recheck } of reports) {
-        if (active.waived.has(key)) {
-          findings.delete(key);
-          outside.delete(key);
-          continue;
-        }
-        const kind = next.has(key)
-          ? "required"
-          : active.pending.some((entry) => entry.key === key)
-            ? "pending"
-            : check.treatment;
-        const observations = [
-          ...(findings.get(key)?.observations ?? []),
-          { round, tree: record.tree, treatment: check },
-        ];
-        const entry = { ...finding, key, kind, observations };
-        if (
-          kind === "required" ||
-          kind === "pending" ||
-          key.startsWith(round + "-")
-        )
-          findings.set(key, entry);
-        else findings.delete(key);
-        const outsideMatches = recheck?.out_of_scope ?? check.out_of_scope;
-        if (outsideMatches?.length)
-          outside.set(key, {
-            ...entry,
-            kind: "out-of-scope",
-            round,
-            matches: outsideMatches,
-          });
-        else outside.delete(key);
-      }
-      required = next.keys();
-      continue;
-    }
-    for (const value of listOf(record, "refreshed")) {
-      const refreshed = objectOf(value);
-      const key = String(refreshed?.key);
-      const item = findings.get(key);
-      if (!item) continue;
-      if (
-        active.waived.has(key) ||
-        (!next.has(key) && !active.pending.some((entry) => entry.key === key))
-      ) {
-        findings.delete(key);
-        outside.delete(key);
-      } else {
-        item.kind = next.has(key) ? "required" : "pending";
-        item.observations.push({
-          round,
-          tree: record.tree,
-          treatment: refreshed?.check,
-        });
-      }
-    }
-    const rechecks = byKey("rechecks", listOf(record, "rechecks"));
-    const previous = SIDES.map((side) => {
-      const field = `${side}.previous`;
-      return {
-        field,
-        votes: byKey(field, listOf(objectOf(record[side]) ?? {}, "previous")),
-      };
-    });
-    for (const key of required) {
-      if (active.waived.has(key)) {
-        findings.delete(key);
-        outside.delete(key);
-        continue;
-      }
-      const item = findings.get(key);
-      if (!item) continue;
-      const check = rechecks.get(key);
-      item.observations.push({
-        round,
-        tree: record.tree,
-        recheck: check ?? null,
-        self: previous[0].votes.get(key) ?? null,
-        independent: previous[1].votes.get(key) ?? null,
-      });
-      if (Array.isArray(check?.out_of_scope)) {
-        if (check.out_of_scope.length)
-          outside.set(key, {
-            ...item,
-            kind: "out-of-scope",
-            round,
-            matches: check.out_of_scope,
-          });
-        else outside.delete(key);
-      }
-      if (next.has(key)) continue;
-      let closed = check?.state === "fixed";
-      if (check === undefined || check?.state === "unrunnable") {
-        closed = true;
-        for (const { field, votes } of previous) {
-          const vote = votes.get(key);
-          if (vote?.state === "fixed" || vote?.state === "withdrawn") continue;
-          closed = false;
-          if (vote !== null) gap(field, key);
-        }
-      } else if (check && !closed) gap("rechecks", key);
-      if (closed) findings.delete(key);
-      else item.kind = "unconfirmed";
-    }
-
-    for (const side of SIDES) {
-      const review = objectOf(record[side]) ?? {};
-      const reported = listOf(review, "findings");
-      const treatments = listOf(review, "treatments");
-      if (!Array.isArray(review.findings)) gap(`${side}.findings`);
-      if (treatments.length > reported.length) gap(`${side}.treatments`);
-      for (const [position, entry] of reported.entries()) {
-        const finding = objectOf(entry);
-        const treated = objectOf(treatments[position]);
-        const key = findingKey(round, side, position);
-        if (active.waived.has(key)) continue;
-        const treatment = treated?.treatment;
-        const known = finding && nonEmpty(treatment);
-        if (!known) gap(`${side}.${finding ? "treatments" : "findings"}`, key);
-        const kind = next.has(key)
-          ? "required"
-          : active.pending.some((item) => item.key === key)
-            ? "pending"
-            : known
-              ? treatment
-              : "unconfirmed";
-        const item = {
-          key,
-          kind,
-          location: finding?.location,
-          problem: finding?.problem,
-          condition: finding?.condition,
-          proof: finding?.proof,
-          observations: [{ round, tree: record.tree, treatment: treated }],
-        };
-        findings.set(key, item);
-        const matches = treated?.out_of_scope ?? next.get(key)?.out_of_scope;
-        if (Array.isArray(matches) && matches.length)
-          outside.set(key, { ...item, kind: "out-of-scope", round, matches });
-      }
-    }
-    for (const [key, entry] of next) {
-      if (findings.has(key)) continue;
-      gap("findings", key);
-      findings.set(key, {
-        key,
-        kind: "required",
-        location: entry?.location,
-        problem: entry?.problem,
-        observations: [],
-      });
-    }
-    required = next.keys();
-  }
-  return {
-    unresolved: reviews.length
-      ? [...findings.values(), ...outside.values()]
-      : null,
-    review_gaps: gaps,
-  };
-};
-
 const checkEvidenceOf = (stored: Record<string, unknown>, tree: unknown) => {
   const check = lastOf(stored, "checks");
   return {
@@ -3490,117 +2566,21 @@ const checkEvidenceOf = (stored: Record<string, unknown>, tree: unknown) => {
   };
 };
 
-function lastCompleteLine(path: string) {
-  const fd = openSync(path, "r");
-  try {
-    let position = fstatSync(fd).size;
-    const parts: Buffer[] = [];
-    while (position > 0) {
-      const length = Math.min(position, 4096);
-      position -= length;
-      const chunk = Buffer.allocUnsafe(length);
-      if (readSync(fd, chunk, 0, length, position) !== length) return null;
-      const end = parts.length ? length : chunk.lastIndexOf(10);
-      if (end < 0) continue;
-      const start = chunk.subarray(0, end).lastIndexOf(10);
-      parts.push(chunk.subarray(start + 1, end));
-      if (start >= 0) break;
-    }
-    if (!parts.length) return null;
-    return parts.length === 1
-      ? parts[0].toString()
-      : Buffer.concat(parts.reverse()).toString();
-  } finally {
-    closeSync(fd);
-  }
-}
-
-const interruptedOf = (dir: string) => {
-  if (existsSync(join(dir, "result.json"))) return null;
-  try {
-    const line = lastCompleteLine(join(dir, "progress.jsonl"));
-    const progress = line && parseObject(line);
-    if (!progress) return null;
-    const { total_cost_usd, total_usage } = progress;
-    if (typeof total_cost_usd === "number") return { total_cost_usd };
-    const usage = objectOf(total_usage);
-    return usage &&
-      Object.keys(NO_USAGE).every((key) => typeof usage[key] === "number")
-      ? { total_usage: usage }
-      : null;
-  } catch {
-    return null;
-  }
-};
-
-const runsOf = (root: string, runId?: string) => {
-  const ids = readdirSync(root, { withFileTypes: true })
-    .filter(
-      (entry) =>
-        entry.isDirectory() && /^run-\d+-\d+-[a-zA-Z0-9]+$/.test(entry.name),
-    )
-    .map((entry) => entry.name)
-    .sort();
-  const runs = [];
-  for (const id of ids) {
-    const result = objectOf(readJson(join(root, id, "result.json")));
-    if (
-      result?.action !== "run" ||
-      !isProvider(result.provider) ||
-      !listOf(result, "steps").length
-    )
-      continue;
-    const { provider, usage, cost_usd } = result;
-    runs.push(
-      countsTokens(provider) ? { provider, usage } : { provider, cost_usd },
-    );
-  }
-  const latest = ids.at(-1);
-  return {
-    latest_run: latest ? join(root, latest) : null,
-    recorded_runs: runs.length ? runs : null,
-    interrupted:
-      runId && ids.includes(runId) ? interruptedOf(join(root, runId)) : null,
-  };
-};
-
-const decisionFields = (
-  worktree: string,
-  stored: Record<string, unknown>,
-  current: ReturnType<typeof currentReviewOf>,
-) => {
-  const last = lastOf(stored, "reviews");
-  if (!last || !current || current.issue_digest !== stored.issue_digest)
-    return {};
-  if (repairAnswering(stored, last.round)) return {};
-  const disputed = objectOf(objectOf(stored.trial)?.pending);
-  const { required, pending } = disputed
-    ? { required: [], pending: [disputed] }
-    : current;
-  return required.length || pending.length
-    ? {
-        pending,
-        decision_args: [
-          "resume",
-          worktree,
-          "--decide",
-          decisionTarget(worktree, stored, last),
-        ],
-      }
-    : {};
-};
-
-export const inspect = ({ worktree, runId }: WorktreeCall): Result => {
+export const inspect = (
+  { worktree, runId }: WorktreeCall,
+  detailed = true,
+): Result => {
   const prepared = preparedAt(worktree);
   if (!prepared) return stopped("inspect", notPrepared(worktree));
   const { stored, launch, launchPath } = prepared;
-  const summary = unresolvedOf(stored);
+  const current = currentReviewOf(stored);
+  const summary = unresolvedOf(stored, current);
   if ("reason" in summary)
     return stopped("inspect", summary, { reviews: stored.reviews });
   const reply = lastReplyOf(stored);
   const reviews = listOf(stored, "reviews");
   const last = objectOf(reviews.at(-1));
-  const current = currentReviewOf(stored);
+  const usage = usageOf(prepared.gate.dir, detailed);
   return {
     action: "inspect",
     ok: true,
@@ -3619,21 +2599,29 @@ export const inspect = ({ worktree, runId }: WorktreeCall): Result => {
     ...(last?.evidence || last?.decisions
       ? { required: current?.required ?? effective(last).required }
       : {}),
-    reviews: stored.reviews ?? null,
-    improvements: [
-      ...listOf(stored, "repairs").map((entry) => objectOf(entry)?.trial),
-      stored.trial,
-    ].filter(Boolean),
     ...summary,
     ...decisionFields(worktree, stored, current),
-    ...parallelFields(stored),
-    parallel_timing: parallelTiming(stored),
-    test_comparison: stored.test_comparison,
     implement_reply: objectOf(stored.implement)?.reply ?? null,
     latest_reply: reply?.reply ?? null,
-    ...runsOf(prepared.gate.dir, runId),
-    ...usageOf(prepared.gate.dir),
-    ...stageTimingOf(prepared.gate.dir),
+    review_output_tokens: usage.review_output_tokens,
+    ...(detailed
+      ? {
+          reviews: stored.reviews ?? null,
+          improvements: [
+            ...listOf(stored, "repairs").map((entry) => objectOf(entry)?.trial),
+            stored.trial,
+          ].filter(Boolean),
+          ...parallelFields(stored),
+          parallel_timing: parallelTiming(stored),
+          test_comparison: stored.test_comparison,
+          ...runsOf(prepared.gate.dir, runId),
+          usage_history: usage.usage_history,
+          ...stageTimingOf(prepared.gate.dir),
+        }
+      : {
+          provider: recordedProviderOf(stored),
+          last_parallel: lastOf(stored, "parallel_runs"),
+        }),
     ...checkEvidenceOf(stored, current?.tree),
     check_required: launch.check_required ?? false,
     no_publish: launch.no_publish ?? false,
@@ -3656,13 +2644,6 @@ const reportFieldOf = (
         better_approach: report.better_approach,
       };
 };
-
-export const runProgress = (provider: Provider) => ({
-  steps: [] as Record<string, unknown>[],
-  provider,
-  ...(countsTokens(provider) ? { usage: NO_USAGE } : {}),
-  cost_usd: 0,
-});
 
 export const runFields = (
   call: WorktreeCall,

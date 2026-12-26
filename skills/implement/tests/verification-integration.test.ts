@@ -1,9 +1,10 @@
-/// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { compareCases } from "../scripts/integration.ts";
+import { junitReport } from "../scripts/proof.ts";
 import {
   replayFixture,
   roundWorker,
@@ -268,17 +269,67 @@ test("a joined assertion returns to implementation even without a project check 
 });
 
 test("original branch cannot disappear from a resolution accepted by the mapper", () => {
-  const { start, roles } = setup({
-    implement: [
-      { ...IMPLEMENTED, files: { "result.test.ts": sampleTest("branch") } },
-    ],
-    resolve: [{ files: { "result.test.ts": sampleTest("verify 0") } }],
+  const path = "result.test.ts";
+  const original = sampleTest("branch");
+  const merged = original + 'test("verify 0", () => {});';
+  const { start, roles, read, f, resume } = setup({
+    implement: [{ ...IMPLEMENTED, files: { [path]: original } }],
+    resolve: [{ files: { [path]: sampleTest("verify 0") } }],
   });
-  assertStopped(start(), "verification-technical");
+  const failure = assertStopped(start(), "verification-technical");
+  assert.match(
+    String(failure.detail),
+    /Missing, duplicate or unexecuted original cases: .*branch/,
+  );
   assertNoReview(roles());
+  assert.equal(read(path), original);
+  fakeRounds(f, { resolve: [{ files: { [path]: merged } }], ...CLEAN_REVIEWS });
+  assertSucceeded(resume());
+  assert.equal(read(path), merged);
 });
 
-for (const mode of ["skip", "missing", "duplicate", "unchanged"]) {
+for (const mode of ["skip", "joined duplicate", "duplicate"]) {
+  test(
+    "original existing case in another file with the same name: " + mode,
+    () => {
+      const path = "existing & other_test.ts";
+      const xml =
+        '<testcase file="existing &amp; other_test.ts" name="verify 0"';
+      const run = (body: string) => ({
+        path,
+        code: 0,
+        output: "",
+        cases: junitReport(body, path).cases,
+      });
+      const one = run(xml + "/>");
+      const two = run((xml + "/>").repeat(2));
+      const originals = {
+        independent: [one],
+        implementation: [mode === "duplicate" ? two : one],
+      };
+      const joined =
+        mode === "skip" ? run(xml + "><skipped/></testcase>") : two;
+      assert.deepEqual(
+        joined.cases.map((item) => item.skipped),
+        mode === "skip" ? [true] : [false, false],
+      );
+      const other = { ...one, path: "result.test.ts" };
+      assert.deepEqual(
+        compareCases([other, one], {
+          independent: [one],
+          implementation: [one],
+        }),
+        [],
+      );
+      assert.equal(
+        compareCases([other, joined], originals),
+        'independent to joined: ["existing & other_test.ts","","verify 0"]',
+      );
+    },
+  );
+}
+
+for (const mode of ["missing", "branch duplicate", "unchanged"]) {
   test(
     "original existing case in another file with the same name: " + mode,
     () => {
@@ -297,13 +348,25 @@ for (const mode of ["skip", "missing", "duplicate", "unchanged"]) {
           "helper.ts": 'export const mode = "base";',
           "existing & other_test.ts": `import {test} from "bun:test"; import {mode} from "./helper";
         test("always",()=>{});
-        if(mode!=="missing") (mode==="skip"?test.skip:test)("verify 0",()=>{});
-        if(mode==="duplicate") test("verify 0",()=>{});`,
+        if(mode!=="missing") test("verify 0",()=>{});
+        import {existsSync} from "node:fs";
+        const merged = existsSync(new URL("./result.test.ts", import.meta.url));
+        if(!merged && mode==="branch duplicate") test("verify 0",()=>{});`,
         },
       );
       if (mode === "unchanged") assertSucceeded(start());
       else {
-        assertStopped(start(), "verification-technical");
+        const stop = assertStopped(start(), "verification-technical");
+        const source =
+          mode === "branch duplicate" ? "implementation" : "independent";
+        assert.ok(
+          String(stop.detail).includes(source + " to joined:"),
+          String(stop.detail),
+        );
+        assert.match(
+          String(stop.detail),
+          /existing & other_test\.ts.*verify 0/,
+        );
         assertNoReview(roles());
       }
     },

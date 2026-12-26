@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { spawn, spawnSync } from "node:child_process";
 import { holding } from "./launch-state.ts";
 
@@ -31,8 +30,8 @@ export const sessionGroups = (
   const rows = listing.split("\n").flatMap((line) => {
     const row = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
     if (!row) return [];
-    const [, pid, parent, group] = row.map(Number);
-    return [{ pid, parent, group }];
+    const [, pid, parent, group] = row;
+    return [{ pid: Number(pid), parent: Number(parent), group: Number(group) }];
   });
   const launcherGroup =
     rows.findLast(({ pid }) => pid === launcherPid)?.group ?? 0;
@@ -73,6 +72,23 @@ export const gatedCommand = (file: string, args: string[]) => [
   ...args,
 ];
 
+export function spawnGroup(
+  file: string,
+  args: string[],
+  cwd: string,
+  env?: NodeJS.ProcessEnv,
+) {
+  const child = spawn(
+    holding ? "/bin/sh" : file,
+    holding ? gatedCommand(file, args) : args,
+    { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true },
+  );
+  child.stdin.on("error", () => {});
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  return child;
+}
+
 export const ISOLATION_READY = "\x06";
 
 export interface DevelopmentGate {
@@ -100,12 +116,7 @@ export const runInGroup = (
   } = {},
 ): Promise<CommandResult | { error: string }> =>
   new Promise((done) => {
-    const child = spawn(
-      holding ? "/bin/sh" : file,
-      holding ? gatedCommand(file, args) : args,
-      { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true },
-    );
-    child.stdin.on("error", () => {});
+    const child = spawnGroup(file, args, cwd, env);
     const pid = child.pid;
     let output = "";
     let stdout = "";
@@ -114,9 +125,8 @@ export const runInGroup = (
       output += chunk;
       if (tail) output = output.slice(-tail);
     };
-    child.stdout.setEncoding("utf8");
     if (!development) child.stdout.on("data", collect);
-    child.stderr.setEncoding("utf8").on("data", collect);
+    child.stderr.on("data", collect);
     if (keepStdout)
       child.stdout.on("data", (chunk) => {
         stdout += chunk;

@@ -1,0 +1,31 @@
+{
+  "module": "skills/implement/scripts/integration.ts",
+  "test": "skills/implement/tests/verification-integration.test.ts",
+  "faults": [
+    {
+      "from": "      independent,\n      implementation: branch,",
+      "to": "      independent: [],\n      implementation: branch,",
+      "filter": "original existing case.*missing"
+    },
+    {
+      "from": "    implementation: branch,",
+      "to": "    implementation: [],",
+      "filter": "original branch cannot disappear"
+    },
+    {
+      "from": "item.skipped || joined.has(key) ? null : item",
+      "to": "joined.has(key) ? null : item",
+      "filter": "original existing case.*skip"
+    },
+    {
+      "from": "item.skipped || joined.has(key) ? null : item",
+      "to": "item.skipped ? null : item",
+      "filter": "original existing case.*joined duplicate"
+    },
+    {
+      "from": "if (!result || seen.has(key))",
+      "to": "if (!result)",
+      "filter": "original existing case.*branch duplicate"
+    }
+  ]
+}

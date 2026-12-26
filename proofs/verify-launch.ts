@@ -208,7 +208,7 @@ const launch = {
   issue_digest: "d",
 };
 if (enabled("check")) {
-  const { nextOf } = await import("../skills/implement/scripts/turns.ts");
+  const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
   const blocked = (
     checks: unknown,
     check_required: boolean,
@@ -318,14 +318,19 @@ if (properties.length) {
 }
 
 const primary = 2 ** 16;
+const execute = {
+  decision: "execute",
+  script: "capture.ts",
+  digest: null,
+} as const;
 const plans = [
   { decision: "not_required" },
-  { decision: "reused", passed: { n: 1 } },
-  { decision: "reused", passed: { n: 2 } },
-  { decision: "execute", failed: null },
-  { decision: "execute", failed: null, invalid: "damaged" },
-  { decision: "execute", failed: { n: 2, tree: "tree" } },
-];
+  { decision: "reused", n: 1, output: "media", files: [] },
+  { decision: "reused", n: 2, output: "media", files: [] },
+  { ...execute, failed: null },
+  { ...execute, failed: null, invalid: "damaged" },
+  { ...execute, failed: { n: 2, tree: "tree" } },
+] satisfies ReturnType<typeof capture.captureStateOf>[];
 let mask = 0;
 const bit = (i: number) => (mask & (1 << i)) !== 0;
 const dir = createTempDir("launch-evidence-", tmpdir());
@@ -536,7 +541,7 @@ if (enabled("resume") || enabled("capture")) {
             : 3
       ],
   }));
-  const { nextOf } = await import("../skills/implement/scripts/turns.ts");
+  const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
   const verify = (stored: Record<string, unknown>, running: boolean) => {
     const next = nextOf(
       ".",

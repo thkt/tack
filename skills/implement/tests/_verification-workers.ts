@@ -16,8 +16,8 @@ export function launch(script: Script = {}) {
   return { f, root, roles, start };
 }
 
-export function blocking(waiting: string, ready?: string) {
-  const signal = ready ?? (waiting === "implement" ? "compare" : "implement");
+export function blocking(waiting: string) {
+  const signal = waiting === "implement" ? "compare" : "implement";
   const hook = `
 if (role === "verify" || role === "implement") {
   fs.writeFileSync(logs + "/" + role + "-cwd", process.cwd());

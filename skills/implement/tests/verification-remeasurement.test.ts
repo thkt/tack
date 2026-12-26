@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -232,7 +231,7 @@ test("zero exit cannot hide either JUnit failure or error", () => {
 
 for (const mode of ["empty", "product", "still missing"]) {
   test("one chance to supply missing tests: " + mode, () => {
-    const { start, resume, roles, read } = setup({
+    const { f, start, resume, roles, read } = setup({
       verify: [
         {
           files: mode === "product" ? { "product.ts": "excluded" } : {},
@@ -245,6 +244,10 @@ for (const mode of ["empty", "product", "still missing"]) {
       ],
       compare: [comparison("c"), comparison("c2")],
     });
+    interceptGit(
+      f,
+      'case "$PWD" in */.git/verification-*) [ "$1" != checkout ] || exit 1;; esac',
+    );
     if (mode === "product")
       assertStopped(start(), "verification-non-test", "resume");
     if (mode === "still missing") {

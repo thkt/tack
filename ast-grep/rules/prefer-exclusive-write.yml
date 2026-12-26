@@ -1,0 +1,6 @@
+id: prefer-exclusive-write
+language: TypeScript
+severity: error
+message: 'Use writeFileSync(path, "", { flag: "wx" }) to create an empty file exclusively.'
+rule:
+  pattern: closeSync(openSync($PATH, "wx"))

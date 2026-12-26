@@ -1,0 +1,9 @@
+id: implement-nested-guard
+valid:
+  - 'if (a && b) run()'
+  - 'if (a) { if (b) run(); else stop() }'
+  - 'if (a) { if (b) run() } else stop()'
+  - 'if (a) { if (b) run(); check() }'
+invalid:
+  - 'if (a) { if (b) run() }'
+  - 'if (a) { if (b) { run(); check() } }'

@@ -1,4 +1,4 @@
-import { canStart } from "../skills/implement/scripts/test-pool.ts";
+import { runFiles } from "../skills/implement/scripts/test-pool.ts";
 import { chargesFor, totalsAfter } from "../skills/implement/scripts/usage.ts";
 import { dispatch, charge } from "./tla/rules.ts";
 import assert from "node:assert/strict";
@@ -80,8 +80,9 @@ mock.module("../skills/implement/scripts/capture.ts", () => ({
   ...capture,
   captureStateOf: () => ({ decision: "not_required" }),
 }));
-const { nextOf, separateReviewer } =
-  await import("../skills/implement/scripts/turns.ts");
+const { separateReviewer } =
+  await import("../skills/implement/scripts/review-history.ts");
+const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
 
 for (const id of [undefined, "", "worker", "self", "independent"]) {
   assert.equal(
@@ -174,13 +175,29 @@ for (let mask = 0; mask < 256; mask++) {
 }
 console.log("nextOf agrees with the TLA-ts resume model (256 cases)");
 
-for (let next = 0; next <= 3; next++)
-  for (let active = 0; active <= 2; active++)
-    for (const stopped of [false, true])
-      assert.equal(
-        canStart(stopped, next, 3, active, 2),
-        dispatch(stopped, next, active),
-      );
+for (let mask = 0; mask < 8; mask++) {
+  const gates = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+  const started: number[] = [];
+  const done = runFiles(["a", "b", "c"], 2, async (path, index) => {
+    started.push(index);
+    await gates[index].promise;
+    return mask & (1 << index) ? "blocked" : { path };
+  });
+  let next = 0,
+    stopped = false;
+  for (let finished = 0; finished < 3; finished++) {
+    while (dispatch(stopped, next, next - finished)) next++;
+    assert.deepEqual(
+      started,
+      Array.from({ length: next }, (_, i) => i),
+    );
+    if (finished === next) break;
+    gates[finished].resolve();
+    stopped ||= !!(mask & (1 << finished));
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal((await done) === "blocked", stopped);
+}
 for (const reused of [false, true])
   for (let calls = 0; calls <= 2; calls++) {
     const reported = calls + Number(reused);

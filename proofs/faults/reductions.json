@@ -1,0 +1,11 @@
+{
+  "module": "skills/implement/scripts/integration.ts",
+  "test": "skills/implement/tests/verification-loop-rejections.test.ts",
+  "faults": [
+    {
+      "from": "!approved ||\n    result?.effective !== true ||",
+      "to": "result?.effective !== true ||",
+      "filter": "joined loop reduction rejects weakened"
+    }
+  ]
+}

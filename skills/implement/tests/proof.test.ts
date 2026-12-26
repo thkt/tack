@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { realGit } from "../../_lib/tests/_real-git.ts";
 import { snapshotFixture } from "../../_lib/tests/_snapshot-fixture.ts";
 import assert from "node:assert/strict";

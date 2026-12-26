@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-/// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import {
   closeSync,

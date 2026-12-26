@@ -1,0 +1,11 @@
+id: implement-pending-work
+language: TypeScript
+severity: error
+message: Read pending work through launch-state helpers so stale replies cannot resume.
+files: [skills/implement/scripts/*.ts]
+ignores: [skills/implement/scripts/launch-state.ts]
+rule:
+  kind: member_expression
+  has:
+    field: property
+    regex: ^pending_(implementation|reread|turn)$

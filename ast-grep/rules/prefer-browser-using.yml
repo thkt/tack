@@ -1,0 +1,14 @@
+id: prefer-browser-using
+language: TypeScript
+severity: error
+message: Use await using for a Chromium browser whose only cleanup is close().
+rule:
+  pattern: 'try { $$$BODY } finally { await $BROWSER.close(); }'
+  not:
+    precedes:
+      pattern: $NEXT
+  follows:
+    pattern: const $BROWSER = await chromium.launch($$$ARGS);
+constraints:
+  BROWSER:
+    kind: identifier

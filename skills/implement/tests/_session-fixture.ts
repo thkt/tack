@@ -7,20 +7,17 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { before, after, type TestContext } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  type ChildRun,
-  endAll,
-  runClaudeOnce,
-} from "../scripts/claude-child.ts";
+import { type ChildRun, endAll } from "../scripts/child.ts";
+import { runClaudeOnce } from "../scripts/claude-child.ts";
 import { runCodexOnce } from "../scripts/codex-child.ts";
 import { runAgyOnce } from "../scripts/agy-child.ts";
 import {
+  writeBunCommand,
   type Fixture,
   implementRecordOf,
   isRunning as isAlive,
@@ -74,17 +71,6 @@ export { isAlive };
 type Command = "agy" | "codex";
 const providers = { agy: runAgyOnce, codex: runCodexOnce };
 
-export function sessionCommand(
-  dir: string,
-  command: Command | "claude",
-  script: string,
-) {
-  const path = join(dir, command);
-  writeFileSync(path + ".js", script);
-  symlinkSync(process.execPath, path + ".bun");
-  symlinkSync(join(import.meta.dirname, "_session-command.sh"), path);
-}
-
 export const withProvider = async <T>(
   command: Command,
   script: string,
@@ -93,7 +79,7 @@ export const withProvider = async <T>(
   const dir = realpathSync(mkdtempSync(join(tmpdir(), `${command}-`)));
   const before = process.env.PATH;
   try {
-    sessionCommand(dir, command, `const fs = require("node:fs");\n${script}`);
+    writeBunCommand(dir, command, `const fs = require("node:fs");\n${script}`);
     process.env.PATH = `${dir}:${before}`;
     return await body(dir);
   } finally {
@@ -281,7 +267,7 @@ export const checkSessionStop = async (
   let pid: number | undefined;
   const before = process.env.PATH;
   try {
-    sessionCommand(
+    writeBunCommand(
       dir,
       command,
       spawnGrandchild(file) + "setTimeout(() => {}, 30000);",

@@ -10,11 +10,15 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { git, treeHash } from "../../_lib/gate_record.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
-import { decisionProblem } from "./decisions.ts";
-import { treeChanges } from "./tree-changes.ts";
-import { nextOf } from "./turns.ts";
-import { quoteReferences } from "./quote.ts";
-import { approved, touchesTargets, type Trial } from "./improvements.ts";
+import { decisionProblem } from "../../implement/scripts/decisions.ts";
+import { treeChanges } from "../../implement/scripts/tree-changes.ts";
+import { nextOf } from "../../implement/scripts/rounds.ts";
+import { quoteReferences } from "../../implement/scripts/quote.ts";
+import {
+  approved,
+  touchesTargets,
+  type Trial,
+} from "../../implement/scripts/improvements.ts";
 import {
   digestOf,
   lastOf,
@@ -29,8 +33,13 @@ import {
   remoteProblem,
   runQuiet,
   sha256,
-} from "./launch-state.ts";
-import { createDraft, pushCommit, remoteHeadOf, sendBody } from "./publish.ts";
+} from "../../implement/scripts/launch-state.ts";
+import {
+  createDraft,
+  pushCommit,
+  remoteHeadOf,
+  sendBody,
+} from "../../implement/scripts/publish.ts";
 
 type Inspection = {
   tree: string;
@@ -406,8 +415,10 @@ function closedByMerge(
     launch.base_branch !== branch ||
     publication.url !==
       `https://github.com/${launch.repository}/pull/${publication.number}` ||
-    publication.commit !== git(["rev-parse", "HEAD"], root) ||
-    publication.tree !== git(["rev-parse", base + "^{tree}"], root)
+    typeof publication.commit !== "string" ||
+    typeof publication.tree !== "string" ||
+    git(["rev-parse", "HEAD", base + "^{tree}"], root) !==
+      `${publication.commit}\n${publication.tree}`
   )
     return false;
   const [owner, name] = launch.repository.split("/");

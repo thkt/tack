@@ -1,4 +1,4 @@
-import { stubBun } from "./_verification.ts";
+import { setup, stubBun } from "./_verification.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { verify } from "../scripts/verification.ts";
 import {
   checkedPackage,
   editId,
+  assertNoReview,
   assertStopped,
   assertSucceeded,
   commitToBase,
@@ -59,17 +60,12 @@ for (const waiting of ["implement", "verify"]) {
         f,
         `case "$PWD" in
  */verification-*)
+  if [ ! -f "$LOGS/released" ]; then exit 1; fi
   if [ "$1" = install ] && [ -f CHANGE.md ] && [ ! -f .git/implementation.patch ]; then echo install >> "$LOGS/branch-done"; fi
   if [ "$1" = test ] && [ -f result.test.ts ] && [ ! -f CHANGE.md ]; then echo test >> "$LOGS/independent-run-done"; fi;;
 esac`,
       );
-      roundWorker(
-        f,
-        blocking(
-          waiting,
-          waiting === "implement" ? "independent-run" : "branch",
-        ),
-      );
+      roundWorker(f, blocking(waiting));
       const outcome = run(f, ["resume", root], { LAUNCH_TEST_JOBS: "2" });
       assertSucceeded(outcome);
       const log = (name: string) =>
@@ -107,25 +103,17 @@ esac`,
   );
 }
 
-test("an independent comparison edited after its run cannot authorize integration", () => {
-  const { f, root } = launch();
-  roundWorker(f, {
-    beforeTurn: `
- if(role==="implement"){
-  const parent = require("node:path").dirname(process.cwd());
-  const copy = waitForValue(() => fs.readdirSync(parent).find(name =>
-    name.startsWith("verification-") && fs.existsSync(parent+"/"+name+"/.git/runs.json")
-  ), 5000, 10);
-  if (copy) fs.writeFileSync(parent+"/"+copy+"/result.test.ts","edited");
- }`,
-  });
-  const stopped = assertStopped(
-    run(f, ["resume", root], { LAUNCH_TEST_JOBS: "2" }),
-    "verification-technical",
+test("independent comparison edited during measurement cannot authorize integration", () => {
+  const { f, start, roles, worktree } = setup({}, true);
+  stubBun(
+    f,
+    'if [ "$1" = test ] && [ "$2" = ./result.test.ts ] && [ ! -f .git/implementation.patch ]; then echo altered > mutation.txt; fi',
   );
-  assert.match(String(stopped.detail), /Stale comparison copy/);
+  const stop = assertStopped(start(), "verification-technical");
+  assert.match(String(stop.detail), /Tests changed the copy/);
+  assertNoReview(roles());
   assert.equal(existsSync(join(f.logs, "mapping-input")), false);
-  assert.equal(launchRecord(root).integration, undefined);
+  assert.equal(launchRecord(worktree).integration, undefined);
 });
 
 test(
@@ -444,8 +432,28 @@ test("equal rules remain a question after exchange without a patch and on resume
       ["verify", "compare", "verify", "compare"],
     );
   }
-  for (const name of ["compare-0-stdin", "verify-1-stdin", "compare-1-stdin"]) {
-    const input = readLog(f, name);
+  const author = readLog(f, "verify-0-stdin");
+  const editor = readLog(f, "verify-1-stdin");
+  const comparison = readLog(f, "compare-0-stdin");
+  const recheck = readLog(f, "compare-1-stdin");
+  assert.match(author, /new test file by default/);
+  assert.match(editor, /edits[.]append/);
+  assert.match(editor, /edits[.]targets/);
+  assert.doesNotMatch(editor, /new test file by default/);
+  assert.match(comparison, /sites PATH/);
+  assert.doesNotMatch(recheck, /sites PATH|For replace omit replacement/);
+  for (const writer of [author, editor]) {
+    assert.match(writer, /Run your added or changed tests/);
+    assert.match(writer, /repository formatter/);
+  }
+  for (const reader of [comparison, recheck]) {
+    assert.match(reader, /Do not edit/);
+    assert.doesNotMatch(
+      reader,
+      /Run (the independent|your added or changed) tests/,
+    );
+  }
+  for (const input of [comparison, editor, recheck]) {
     assert.match(input, /Accept input 7/);
     assert.match(input, /Reject input 7/);
   }

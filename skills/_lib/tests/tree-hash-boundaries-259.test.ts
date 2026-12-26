@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { realGit } from "./_real-git.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

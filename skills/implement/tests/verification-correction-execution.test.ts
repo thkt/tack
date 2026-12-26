@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -18,10 +17,6 @@ import {
   finding,
   draft,
   comparison,
-  limitPath,
-  ordinaryLimit,
-  limitSuite,
-  limitCoverage,
 } from "./_verification-replies.ts";
 import { verificationRetryWorktree, numbersPath } from "./_verification.ts";
 
@@ -135,7 +130,25 @@ for (const n of [1,2]) test("item "+n,()=>{
             ...finding("test", mode, [numbersPath]),
             targets,
           }).reply;
-        if (turn === 4)
+        if (turn === 4) {
+          if (mode === "assert kept") {
+            const { prior } = JSON.parse(prompt.split("\n").at(-1)!);
+            assert.deepEqual(
+              prior.execution.files[0].cases.map(
+                ({
+                  assertions,
+                  nodeAssertions,
+                }: {
+                  assertions: string;
+                  nodeAssertions: number;
+                }) => [assertions, nodeAssertions],
+              ),
+              [
+                ["1", 5],
+                ["1", 5],
+              ],
+            );
+          }
           return {
             session_id: "again",
             result: JSON.stringify({
@@ -151,22 +164,19 @@ for (const n of [1,2]) test("item "+n,()=>{
               }),
             }),
           };
-        const check = JSON.parse(prompt.split("\n").at(-1)!).check;
-        const preflight = (text: string) => {
-          writeFileSync(join(dir, numbersPath), text);
-          return spawnSync("bun", [check], { cwd: dir, encoding: "utf8" });
-        };
+        }
+        const path = join(dir, numbersPath);
         if (mode.endsWith("table")) {
-          const neighbor = preflight(
-            corrected.replace("[9,true]", "[9,false]"),
-          );
+          writeFileSync(path, corrected.replace("[9,true]", "[9,false]"));
+          const { check } = JSON.parse(prompt.split("\n").at(-1)!);
+          const neighbor = spawnSync("bun", [check, "scope"], {
+            cwd: dir,
+            encoding: "utf8",
+          });
+          assert.equal(neighbor.status, 1);
           assert.match(neighbor.stdout, /Invalid correction scope/);
         }
-        const checked = preflight(corrected);
-        assert.equal(checked.status, blocked ? 1 : 0, checked.stdout);
-        if (blocked) assert.match(checked.stdout, /item 2/);
-        if (mode === "assert kept")
-          assert.match(checked.stdout, /"assertions":"1".*"nodeAssertions":5/);
+        writeFileSync(path, corrected);
         return draft("v2", "corrected");
       },
     );
@@ -197,27 +207,3 @@ for (const n of [1,2]) test("item "+n,()=>{
     }
   });
 }
-
-test("partial correction on the base: self-check defers missing API execution", async () => {
-  const worktree = verificationRetryWorktree({
-    "value.ts": "export const allowed=(n:number)=>n<10;",
-  });
-  let turn = 0;
-  await verify(preparedAt(worktree)!, ISSUE_REPLY.body, async (dir, prompt) => {
-    if (++turn === 1) {
-      writeFileSync(join(dir, limitPath), ordinaryLimit);
-      return verified;
-    }
-    if (turn === 2) return limitCoverage.reply;
-    writeFileSync(join(dir, limitPath), ordinaryLimit + limitSuite);
-    const check = spawnSync(
-      "bun",
-      [JSON.parse(prompt.split("\n").at(-1)!).check],
-      { cwd: dir, encoding: "utf8" },
-    );
-    assert.equal(check.status, 2);
-    assert.match(check.stdout, /"name":"ordinary"/);
-    return draft("v2", "limit");
-  });
-  assert.equal(turn, 3);
-});

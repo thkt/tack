@@ -1,12 +1,5 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { panelContext } from "../scripts/decisions.ts";
@@ -21,7 +14,6 @@ import {
   IMPLEMENTED,
   PNG,
   REJECTED,
-  type Script,
   type Turn,
   WRITE_PNG,
   allStates,
@@ -29,7 +21,6 @@ import {
   captureAt,
   capturing,
   continueWork,
-  executable,
   fakeCapture,
   fakeContinuer,
   fakeRounds,
@@ -113,20 +104,9 @@ function capturedFixture(body: string, planned = true): Fixture {
   return f;
 }
 
-function recordingRounds(f: Fixture, script: Script): void {
-  fakeRounds(f, script);
-  const rounds = join(f.bin, "claude-rounds");
-  renameSync(join(f.bin, "claude"), rounds);
-  executable(
-    f,
-    "claude",
-    `#!/bin/sh\ncat > "$LOGS/prompt-$TACK_LAUNCH_ROLE-$$"\nexec '${rounds}' "$@" < "$LOGS/prompt-$TACK_LAUNCH_ROLE-$$"\n`,
-  );
-}
-
 const continuePromptsOf = (f: Fixture): string[] =>
   readdirSync(f.logs)
-    .filter((name) => name.startsWith("prompt-continue-"))
+    .filter((name) => /^continue-\d+-stdin$/.test(name))
     .map((name) => readFileSync(join(f.logs, name), "utf8"));
 
 test("with a screen change, run implements, captures, and reviews in that order, completes accepted, and the capture step has action, ok, decision, and n", () => {
@@ -200,7 +180,7 @@ test("after a repair that changes a screen file, run captures again before the n
 
 test("when a capture fails and the resumed session fixes it, run continues with the capture prompt, captures again, and reviews", () => {
   const f = capturedFixture(FAIL_ONCE);
-  recordingRounds(f, {
+  fakeRounds(f, {
     implement: [SCREEN_IMPLEMENTED],
     continue: [CONTINUED],
     ...CLEAN_REVIEWS,
@@ -246,12 +226,11 @@ test("a failed capture without further edits stops again without steps, then a m
   });
   const out = assertStopped(runLaunch(f), "capture-failed");
   const detail = `Capture 1 failed on the working tree ${treeHash(worktreeOf(f))}, and the implementing session changed nothing after it (last_capture.log_tail).`;
-  assert.deepEqual((out.next as { args: string[] }).args, [
-    "resume",
-    worktreeOf(f),
-    "--recover",
-    "capture",
-  ]);
+  assert.deepEqual(out.next, {
+    action: "ask",
+    condition: "capture-retry",
+    args: ["resume", worktreeOf(f), "--recover", "capture"],
+  });
   assert.equal(out.detail, detail);
   assert.deepEqual(actionsOf(out as RunOut), [
     "implement",
@@ -354,6 +333,11 @@ test("a failed capture without n is not an unrepaired failed capture, so continu
 test("continue after a capture command that ended by a signal says the command failed without an exit code", () => {
   const f = capturing("kill -KILL $$\n");
   const failed = assertStopped(captureAt(f), "capture-failed");
+  assert.deepEqual(failed.next, {
+    action: "resume",
+    condition: "capture-retry",
+    args: ["resume", worktreeOf(f)],
+  });
   assert.equal(failed.exit_code, null);
   fakeContinuer(f, CONTINUE_REPLY);
   assert.equal(continueWork(f).status, 0);

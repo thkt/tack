@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import {
   callsFor,
   type ChildOverrides,
@@ -10,7 +9,7 @@ import {
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { codexArgv, codexReplyOf } from "../scripts/codex-child.ts";
+import { codexArgv, codexTurnOf } from "../scripts/codex-child.ts";
 
 checkSessionCleanup();
 
@@ -198,7 +197,8 @@ test("when one codex exec prints turn.completed twice, the reply usage is the us
   ]
     .map((event) => JSON.stringify(event))
     .join("\n");
-  const reply = codexReplyOf(stdout);
-  assert.equal(typeof reply, "object");
-  assert.deepEqual((reply as Record<string, unknown>).usage, second);
+  const { parsed, event } = codexTurnOf({ stdout, code: 0, stderr: "" });
+  assert(typeof parsed !== "string");
+  assert.deepEqual(parsed.usage, second);
+  assert.deepEqual(event?.usage, second);
 });

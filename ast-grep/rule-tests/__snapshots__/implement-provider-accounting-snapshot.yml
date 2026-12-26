@@ -1,0 +1,14 @@
+id: implement-provider-accounting
+snapshots:
+  provider !== "claude":
+    labels:
+    - source: provider !== "claude"
+      style: primary
+      start: 0
+      end: 21
+  run.provider === "claude":
+    labels:
+    - source: run.provider === "claude"
+      style: primary
+      start: 0
+      end: 25

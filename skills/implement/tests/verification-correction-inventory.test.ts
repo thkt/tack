@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -8,6 +7,7 @@ import { preparedAt } from "../scripts/launch-state.ts";
 import { verify } from "../scripts/verification.ts";
 import {
   editId,
+  git,
   ISSUE_REPLY,
   launchRecord,
   useLaunchFixture,
@@ -37,11 +37,18 @@ const wrongTwo = {
   ],
 };
 
-for (const mode of ["retry", "after", "omit", "expectation", "return"]) {
+for (const mode of [
+  "retry",
+  "after",
+  "omit",
+  "expectation",
+  "return",
+  "no new case",
+]) {
   test("correction protects other assertions: " + mode, async () => {
     const worktree = verificationRetryWorktree();
     let turn = 0;
-    const coverage = mode === "retry" || mode === "return";
+    const coverage = ["retry", "return", "no new case"].includes(mode);
     const original = coverage ? fixedTwo : casesSource;
     const problem = await verify(
       preparedAt(worktree)!,
@@ -66,31 +73,52 @@ for (const mode of ["retry", "after", "omit", "expectation", "return"]) {
         const valid = fixedTwo + (coverage ? addedCase : "");
         const invalid = valid.replace("  expect(1)", "  return;\n  expect(1)");
         const { check: script } = JSON.parse(prompt.split("\n").at(-1)!);
-        const check = (...args: string[]) =>
-          spawnSync("bun", [script, ...args], {
+        const check = () =>
+          spawnSync("bun", [script, "scope"], {
             cwd: dir,
             encoding: "utf8",
           });
+        if (mode === "no new case") {
+          write(original + "void 0;\n");
+          assert.equal(check().status, 0);
+          const id = git(dir, "hash-object", numbersPath).trim();
+          assert.equal(
+            spawnSync("git", ["cat-file", "-e", id], { cwd: dir }).status,
+            1,
+          );
+          return draft("v2", "three");
+        }
         if (mode === "retry") {
           write(valid.replace("expect(1)", "expect(0)"));
-          const bad = check("scope");
+          for (const args of [[], ["unknown"]]) {
+            const invalid = spawnSync("bun", [script, ...args], {
+              cwd: dir,
+              encoding: "utf8",
+            });
+            assert.equal(invalid.status, 1);
+            assert.match(invalid.stdout, /Expected sites, compare or scope/);
+          }
+          const bad = check();
           assert.equal(bad.status, 1);
           assert.match(bad.stdout, /numbers.test.ts.*append.*expect\(0\)/s);
         }
         if (mode === "retry" || mode === "after") {
           write(valid);
-          const scope = check("scope");
+          const scope = check();
           assert.equal(scope.status, 0, scope.stdout + scope.stderr);
           assert.equal(scope.stdout, "");
-          const good = check();
-          assert.equal(good.status, 0, good.stdout + good.stderr);
-          assert.match(good.stdout, /"assertions":"1"/);
         }
         write(mode === "retry" || mode === "expectation" ? valid : invalid);
         return draft("v2", "numbers");
       },
     );
-    if (mode === "retry" || mode === "expectation") {
+    if (mode === "no new case") {
+      assert.match(
+        String(problem?.detail),
+        /No new independent case: numbers\.test\.ts/,
+      );
+      assert.equal(turn, 3);
+    } else if (mode === "retry" || mode === "expectation") {
       assert.equal(problem, null);
       assert.equal(turn, 4);
     } else {
@@ -119,7 +147,7 @@ test("a new case cannot make an existing passing case stop executing its asserti
   const result = await verify(
     preparedAt(worktree)!,
     ISSUE_REPLY.body,
-    async (dir, prompt) => {
+    async (dir) => {
       const path = join(dir, numbersPath);
       if (++turn === 1) {
         writeFileSync(path, original);
@@ -129,22 +157,12 @@ test("a new case cannot make an existing passing case stop executing its asserti
         return comparison("c", finding("coverage", "three", [numbersPath]))
           .reply;
       writeFileSync(path, original + "enabled = false;\n" + addedCase);
-      const check = spawnSync(
-        "bun",
-        [JSON.parse(prompt.split("\n").at(-1)!).check],
-        { cwd: dir, encoding: "utf8" },
-      );
-      assert.equal(check.status, 1);
-      assert.match(
-        check.stdout,
-        /Changed unrelated case: .*"assertions":"1".*"assertions":"0"/,
-      );
       return draft("v2", "three");
     },
   );
   assert.match(
     JSON.parse(result!.detail).technical,
-    /Changed unrelated case: .*"one".*"assertions":"0"|"assertions":"0".*"one"/,
+    /Changed unrelated case: .*"one".*"assertions":"1".*"assertions":"0"/,
   );
   assert.equal(turn, 3);
 });

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { treeHash } from "../../_lib/gate_record.ts";
 import {
   guide,
+  hasPendingImplementation,
   lastOf,
   sha256,
   nonEmpty,
@@ -13,6 +14,9 @@ import {
 } from "./launch-state.ts";
 import { missingReply, currentHandoff, type Ask } from "./verification.ts";
 
+const duration = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
 export function parallelTiming(stored: Record<string, unknown>) {
   return listOf(stored, "parallel_runs").map((entry) => {
     const attempt = objectOf(entry);
@@ -20,13 +24,7 @@ export function parallelTiming(stored: Record<string, unknown>) {
     const verification = objectOf(attempt?.verification);
     const a = implementation?.elapsed_ms,
       b = verification?.elapsed_ms;
-    const known =
-      typeof a === "number" &&
-      Number.isFinite(a) &&
-      a >= 0 &&
-      typeof b === "number" &&
-      Number.isFinite(b) &&
-      b >= 0;
+    const known = duration(a) && duration(b);
     return {
       attempt: typeof attempt?.attempt === "number" ? attempt.attempt : null,
       elapsed_ms: known ? Math.max(a, b) : null,
@@ -60,7 +58,7 @@ export const resumeTree = (
   const partial = prior?.dir === directory ? prior.partial : work?.partial;
   const tree =
     work?.dir === directory &&
-    !stored.pending_implementation &&
+    !hasPendingImplementation(stored) &&
     (interrupted || nonEmpty(partial))
       ? treeHash(directory)
       : undefined;
@@ -145,10 +143,10 @@ export const parallelRun = (
       return reply;
     };
   const verified = (problem: Problem | null) => {
-    const record = objectOf(stored.verification);
+    const history = objectOf(objectOf(stored.verification)?.history);
     const last = turns.at(-1);
     const absent = last && last.reason !== "answered";
-    const checkpoint = objectOf(record?.history)?.phase ?? "none";
+    const checkpoint = history?.phase ?? "none";
     save({
       verification: {
         stage: timeout ? checkStage : (last?.stage ?? checkpoint),

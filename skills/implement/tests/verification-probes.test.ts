@@ -287,7 +287,7 @@ function checkReconsideration(
       assert.partialDeepStrictEqual(launchRecord(root).verification, {
         history: { phase: "rechecked" },
       });
-    else assert.match(String(result.stdout), /Account for every concern/);
+    else assert.match(result.stdout, /Account for every concern/);
   }
   const prompt = JSON.parse(
     readLog(f, "compare-1-stdin").trim().split("\n").at(-1)!,

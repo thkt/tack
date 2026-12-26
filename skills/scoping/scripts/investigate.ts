@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { promisify } from "node:util";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";

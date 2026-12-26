@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -747,7 +746,7 @@ test("an npm script ignoring the corrected file cannot provide evidence", () => 
           session_id: "c2",
           result: JSON.stringify({
             reason: "base",
-            expectedFailure: "expected",
+            expectedFailures: { "check.test.ts": "expected" },
             findings: [],
           }),
         },
@@ -783,7 +782,7 @@ test("a measured assertion failure on the base can be explained on recheck", () 
             result: JSON.stringify({
               reason: "boundary",
               assessments: assessments(),
-              expectedFailure: "base denies ten",
+              expectedFailures: { "acceptance.test.ts": "base denies ten" },
               findings: [],
             }),
           },

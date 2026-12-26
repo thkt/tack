@@ -1,9 +1,11 @@
 import { availableParallelism } from "node:os";
 export const testJobs = () => {
   const requested = Number(process.env.LAUNCH_TEST_JOBS);
-  return Number.isSafeInteger(requested) && requested > 0
-    ? Math.min(4, requested)
-    : Math.min(4, availableParallelism());
+  const jobs =
+    Number.isSafeInteger(requested) && requested > 0
+      ? requested
+      : availableParallelism();
+  return Math.min(4, jobs);
 };
 
 export async function together<T>(tasks: Promise<T>[]) {
@@ -16,37 +18,26 @@ export async function together<T>(tasks: Promise<T>[]) {
 
 export type Slots = { initial: number; spare: Promise<number> };
 
-export function baselinePool(jobs: number) {
-  if (jobs === 1) return null;
-  const leftDone = Promise.withResolvers<number>();
-  const rightDone = Promise.withResolvers<number>();
+export async function runBaselines<T>(
+  jobs: number,
+  left: (slots: number | Slots) => Promise<T | string>,
+  right: (slots: number | Slots) => Promise<T | string>,
+): Promise<T[] | string> {
+  if (jobs === 1) {
+    const first = await left(1);
+    if (typeof first === "string") return first;
+    const second = await right(1);
+    return typeof second === "string" ? second : [first, second];
+  }
+  const { promise: spare, resolve } = Promise.withResolvers<number>();
   const first = Math.ceil(jobs / 2),
     second = jobs - first;
-  const independent = { initial: first, spare: rightDone.promise };
-  return {
-    independent,
-    run<T>(
-      left: (slots: Slots) => Promise<T>,
-      right: (slots: Slots) => Promise<T>,
-    ) {
-      return together([
-        left(independent).finally(() => leftDone.resolve(first)),
-        right({ initial: second, spare: leftDone.promise }).finally(() =>
-          rightDone.resolve(second),
-        ),
-      ]);
-    },
-  };
-}
-
-export function canStart(
-  stopped: boolean,
-  next: number,
-  count: number,
-  active: number,
-  limit: number,
-) {
-  return !stopped && next < count && active < limit;
+  const [a, b] = await together([
+    left({ initial: first, spare }).finally(() => resolve(first)),
+    right({ initial: second, spare }).finally(() => resolve(second)),
+  ]);
+  if (typeof a === "string") return a;
+  return typeof b === "string" ? b : [a, b];
 }
 
 export async function runFiles<T extends object>(
@@ -54,45 +45,46 @@ export async function runFiles<T extends object>(
   slots: number | Slots,
   run: (path: string, index: number) => Promise<T | string>,
   results: T[] = [],
+  timings?: Record<string, unknown> | null,
 ): Promise<T[] | string> {
-  let limit = typeof slots === "number" ? slots : slots.initial;
+  const limit = typeof slots === "number" ? slots : slots.initial;
   if (!Number.isSafeInteger(limit) || limit < 1)
     throw new RangeError("Invalid test job limit");
-  let next = 0,
-    active = 0,
-    stopped = false;
+  const queue = [...paths.keys()];
+  if (timings) {
+    const duration = (i: number) => {
+      const ms = timings[paths[i]];
+      return typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : 0;
+    };
+    queue.sort((a, b) => duration(b) - duration(a));
+  }
+  queue.reverse();
   const worker = async () => {
-    while (canStart(stopped, next, paths.length, active, limit)) {
-      const index = next++;
-      if (results[index] !== undefined) continue;
-      active++;
+    while (queue.length) {
+      const index = queue.pop()!;
       try {
         const result = await run(paths[index], index);
         if (typeof result === "string") {
-          stopped = true;
+          queue.length = 0;
           return result;
         }
         results[index] = result;
       } catch (error) {
-        stopped = true;
+        queue.length = 0;
         throw error;
-      } finally {
-        active--;
       }
     }
   };
   const start = (n: number) =>
-    together(Array.from({ length: Math.min(n, paths.length - next) }, worker));
+    together(Array.from({ length: Math.min(n, queue.length) }, worker));
   const initial = start(limit);
-  let errors = initial;
-  if (typeof slots !== "number" && next < paths.length) {
-    const extra = await Promise.race([slots.spare, initial.then(() => 0)]);
-    if (extra && !stopped && next < paths.length) {
-      limit += extra;
-      errors = together([initial, start(extra)]).then((groups) =>
-        groups.flat(),
-      );
-    }
-  }
-  return (await errors).find((error) => typeof error === "string") ?? results;
+  const extra =
+    typeof slots !== "number" && queue.length
+      ? await Promise.race([slots.spare, initial.then(() => 0)])
+      : 0;
+  const errors =
+    extra && queue.length
+      ? (await together([initial, start(extra)])).flat()
+      : await initial;
+  return errors.find((error) => typeof error === "string") ?? results;
 }

@@ -84,14 +84,12 @@ const scan = (
       ": " +
       (result.error ?? result.stderr)
     );
-  let nodes: Node[];
   try {
-    nodes = JSON.parse(result.stdout);
-    if (!Array.isArray(nodes)) return "Invalid target inventory: " + path;
+    const nodes: Node[] = JSON.parse(result.stdout);
+    return Array.isArray(nodes) ? nodes : "Invalid target inventory: " + path;
   } catch {
     return "Cannot parse target inventory: " + path;
   }
-  return nodes;
 };
 
 export const assertionImports = (path: string, original: string) => {

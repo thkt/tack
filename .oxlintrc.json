@@ -2,9 +2,42 @@
   "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
   "ignorePatterns": ["node_modules/**"],
   "rules": {
-    "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }]
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+    "prefer-const": "error",
+    "typescript/no-unnecessary-type-conversion": "error",
+    "unicorn/prefer-at": "error",
+    "unicorn/no-unnecessary-slice-end": "error",
+    "unicorn/no-unnecessary-array-flat-depth": "error",
+    "unicorn/no-useless-iterator-to-array": "error",
+    "no-useless-call": "error",
+    "no-useless-assignment": "error",
+    "no-lonely-if": "error",
+    "unicorn/no-lonely-if": "error",
+    "no-else-return": "error",
+    "no-unneeded-ternary": "error",
+    "no-useless-return": "error",
+    "no-restricted-syntax": [
+      "error",
+      {
+        "selector": "IfStatement[alternate=null][consequent.type=ReturnStatement][consequent.argument.raw=false]:not([test.type=LogicalExpression]) + IfStatement[alternate=null][consequent.type=ReturnStatement][consequent.argument.raw=false]:not([test.type=LogicalExpression])",
+        "message": "Combine adjacent simple false guards with ||, preserving evaluation order."
+      },
+      {
+        "selector": "ArrayExpression > SpreadElement[argument.consequent.type=ArrayExpression][argument.alternate.type=ArrayExpression] + SpreadElement[argument.consequent.type=ArrayExpression][argument.alternate.type=ArrayExpression] + SpreadElement[argument.consequent.type=ArrayExpression][argument.alternate.type=ArrayExpression]",
+        "message": "Build the array in order with conditional pushes."
+      }
+    ]
   },
   "overrides": [
+    {
+      "files": ["skills/implement/scripts/**/*.ts"],
+      "rules": {
+        "typescript/no-unnecessary-type-assertion": "error",
+        "typescript/prefer-optional-chain": "error",
+        "unicorn/prefer-number-properties": "error",
+        "unicorn/prefer-spread": "error"
+      }
+    },
     {
       "files": ["**/tests/**/*.ts"],
       "rules": {

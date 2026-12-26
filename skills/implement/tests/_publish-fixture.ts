@@ -178,7 +178,7 @@ if (call === "issue") {
       if (arg !== "--attach") return;
       const path = args[at + 1];
       fs.copyFileSync(path, s.logs + "/attached-" + path.split("/").pop());
-      const attached = /\\.(mp4|webm)$/i.test(path) ? s.video : "![" + path + "](" + s.image + ")";
+      const attached = /\\.webm$/i.test(path) ? s.video : "![" + path + "](" + s.image + ")";
       text = text.replaceAll("![" + path + "](" + path + ")", () => attached);
     });
     state.pr = { ...state.pr, body: stored(text) };
@@ -196,7 +196,7 @@ if (call === "issue") {
   if (!plan.during) {
     writeFileSync(
       join(f.logs, "publish-reader"),
-      readFileSync(join(f.bin, "gh")),
+      readFileSync(join(f.bin, "commands/gh.js")),
     );
     writeFileSync(
       join(f.logs, "publish-repo"),

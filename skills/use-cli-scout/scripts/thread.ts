@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-/// <reference types="node" />
 import { readFileSync } from "node:fs";
 
 declare const Bun: { YAML: { parse(input: string): unknown } };

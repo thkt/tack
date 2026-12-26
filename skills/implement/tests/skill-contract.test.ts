@@ -7,20 +7,15 @@ import { join } from "node:path";
 const dir = join(import.meta.dirname, "..");
 const skill = readFileSync(join(dir, "SKILL.md"), "utf8");
 
-const guide = skill + "\n" + readFileSync(join(dir, "operations.md"), "utf8");
 const cli = join(dir, "scripts", "launch.ts");
 const help = spawnSync(process.execPath, [cli], { encoding: "utf8" });
 
-test("the launcher and conditional guides are reachable from the skill", () => {
+test("the skill delegates changes and publication to the launcher", () => {
   assert.ok(skill.includes("`scripts/launch.ts`"));
-  for (const path of ["operations.md", "recurrence.md"]) {
-    assert.ok(skill.includes("](" + path + ")"), path);
-    assert.ok(readFileSync(join(dir, path), "utf8").trim(), path);
-  }
   assert.match(skill, /outside (?:the )?sandbox/i);
   assert.match(skill, /only .*request.*draft.*ready/i);
   assert.doesNotMatch(
-    guide,
+    skill,
     /`jq |git [^`]*\b(?:add|commit|push)\b|gh pr (create|comment|edit|checks|ready)/,
   );
 });
@@ -35,7 +30,7 @@ test("the documented launcher flags are supported by the public CLI", () => {
   assert.ok(skill.includes("`launch.ts start <issue>`"));
   assert.match(usage, /launch\.ts start .*--no-publish/);
   const supported = new Set(usage.match(/--[a-z][a-z-]*/g));
-  for (const flag of guide.match(/--[a-z][a-z-]*/g) ?? [])
+  for (const flag of skill.match(/--[a-z][a-z-]*/g) ?? [])
     assert.ok(supported.has(flag), flag);
   assert.ok(skill.includes("`--no-publish`"));
 });
@@ -47,12 +42,11 @@ test("the skill names the launch fields used for inspection, decisions and repor
     "next.args",
     "inspect.local",
     "inspect.publication",
-    "local_report",
     "summary.report",
     "summary.decision_args",
     "next.pull",
   ])
-    assert.ok(guide.includes("`" + field + "`"), field);
+    assert.ok(skill.includes("`" + field + "`"), field);
 });
 
 test("only start and resume are public, even with valid former arguments", () => {

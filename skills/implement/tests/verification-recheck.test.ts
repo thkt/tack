@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,6 +34,15 @@ import {
 } from "./_verification.ts";
 
 useLaunchFixture();
+
+const lastVerification = (stopped: Record<string, unknown>) =>
+  (
+    stopped.summary as {
+      last_parallel: {
+        verification: { stage: string; reason: string; check_ms: number };
+      };
+    }
+  ).last_parallel.verification;
 
 const mixedErrors =
   'import {test,expect} from "bun:test";test("both",()=>expect(1).toBe(2));Promise.reject(Error("outside"));';
@@ -118,14 +126,10 @@ for (const skipped of [true, false]) {
         "verification-technical",
       );
       assert.match(String(stopped.detail), /Timed out/);
-      const run = (
-        stopped.parallel_runs as {
-          verification: { stage: string; reason: string; check_ms: number };
-        }[]
-      )[0]!;
-      assert.equal(run.verification.stage, "execution");
-      assert.equal(run.verification.reason, "test-timeout");
-      assert.ok(run.verification.check_ms >= 900);
+      const verification = lastVerification(stopped);
+      assert.equal(verification.stage, "execution");
+      assert.equal(verification.reason, "test-timeout");
+      assert.ok(verification.check_ms >= 900);
       assert.match(String(stopped.detail), /b.test.ts/);
       if (skipped) assert.match(String(stopped.detail), /a.test.ts/);
       const files = () =>
@@ -362,12 +366,10 @@ test("comparison baseline timeout records the check separately from the correcti
     "verification-failed",
   );
   assert.match(String(stopped.detail), /Timed out/);
-  const [run] = stopped.parallel_runs as {
-    verification: { stage: string; reason: string; check_ms: number };
-  }[];
-  assert.equal(run.verification.stage, "baseline");
-  assert.equal(run.verification.reason, "test-timeout");
-  assert.ok(run.verification.check_ms >= 900);
+  const verification = lastVerification(stopped);
+  assert.equal(verification.stage, "baseline");
+  assert.equal(verification.reason, "test-timeout");
+  assert.ok(verification.check_ms >= 900);
 });
 
 for (const outcome of [

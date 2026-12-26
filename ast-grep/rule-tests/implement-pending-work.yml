@@ -1,0 +1,9 @@
+id: implement-pending-work
+valid:
+  - 'pendingWork(prepared).reread'
+  - 'writeLaunch(path, {pending_turn: answer})'
+  - 'trial.pending'
+invalid:
+  - 'stored.pending_turn'
+  - 'saved?.pending_implementation'
+  - 'prepared.stored.pending_reread'

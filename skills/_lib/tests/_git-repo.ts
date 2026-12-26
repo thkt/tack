@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { snapshotFixture } from "./_snapshot-fixture.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";

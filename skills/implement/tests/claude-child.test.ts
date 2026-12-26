@@ -1,13 +1,15 @@
-/// <reference types="node" />
 import { spawnSync } from "node:child_process";
-import { waitFor, useLaunchFixture } from "./_launch-fixture.ts";
+import {
+  waitFor,
+  useLaunchFixture,
+  writeBunCommand,
+} from "./_launch-fixture.ts";
 import {
   childRun,
   checkSessionCleanup,
   checkSessionStop,
   cleanGrandchild,
   isAlive,
-  sessionCommand,
   spawnGrandchild,
 } from "./_session-fixture.ts";
 import { test } from "node:test";
@@ -24,13 +26,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  claudeArgv,
-  endAll,
-  runClaudeOnce,
-  sessionGroups,
-} from "../scripts/claude-child.ts";
-import type { ChildRun } from "../scripts/claude-child.ts";
+import { claudeArgv, runClaudeOnce } from "../scripts/claude-child.ts";
+import { type ChildRun, endAll } from "../scripts/child.ts";
+import { sessionGroups } from "../scripts/command-group.ts";
 import { errorMessage } from "../scripts/launch-state.ts";
 
 checkSessionCleanup();
@@ -129,7 +127,7 @@ const hangingClaude = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "claude-child-hang-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  sessionCommand(bin, "claude", "setTimeout(() => {}, 60_000);");
+  writeBunCommand(bin, "claude", "setTimeout(() => {}, 60_000);");
   return bin;
 };
 
@@ -231,7 +229,7 @@ const runWithSettings = async (
   const bin = join(dir, "bin");
   mkdirSync(bin);
   const called = join(dir, "called");
-  sessionCommand(
+  writeBunCommand(
     bin,
     "claude",
     `
@@ -287,7 +285,7 @@ const passedSettingsOf = async (
   const { outcome, argv } = await runWithSettings(settings, {}, file);
   assert.equal(outcome.code, 0, outcome.stderr);
   assert.ok(argv, "claude was not started");
-  assert.equal(argv[argv.length - 2], "--settings");
+  assert.equal(argv.at(-2), "--settings");
   return JSON.parse(argv.at(-1)!);
 };
 
@@ -636,7 +634,7 @@ test(
     const file = join(dir, "grandchild");
     try {
       preparePs(dir, '/bin/ps "$@"\n: > "${0%/*}/snapshot"\nsleep 0.5\n');
-      sessionCommand(
+      writeBunCommand(
         dir,
         "claude",
         `

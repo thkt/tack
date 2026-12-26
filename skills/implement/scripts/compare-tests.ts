@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
@@ -148,13 +147,12 @@ async function prepare(root: string, tree: string, dir: string) {
   const file = join(dir, ".rein.json");
   assert(lstatSync(file).isFile(), "Expected regular Rein configuration");
   const original = readFileSync(file, "utf8");
-  const config = JSON.parse(original);
   return {
     dir,
     original,
     all: all as string[],
     quality: quality as string[],
-    config,
+    config: JSON.parse(original),
   };
 }
 

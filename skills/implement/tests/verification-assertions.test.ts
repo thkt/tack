@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { stubBun } from "./_verification.ts";
 import test from "node:test";
@@ -202,7 +201,6 @@ for (const mode of [
                         : limitEvidence(limitPath),
                 assessments: assessments(),
                 findings: [],
-                expectedFailure: "boundary fails",
                 expectedFailures:
                   mode === "missing evidence"
                     ? {}

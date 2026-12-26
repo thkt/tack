@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import {
   callsFor,
   type ChildOverrides,
@@ -10,13 +9,8 @@ import {
 } from "./_session-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ChildOutcome } from "../scripts/claude-child.ts";
-import {
-  agyArgv,
-  agyConversationLost,
-  agyReplyOf,
-  runAgyOnce,
-} from "../scripts/agy-child.ts";
+import type { ChildOutcome } from "../scripts/child.ts";
+import { agyArgv, agyTurnOf, runAgyOnce } from "../scripts/agy-child.ts";
 
 checkSessionCleanup();
 
@@ -74,7 +68,7 @@ function callOf(extra: ChildOverrides) {
     "--effort",
     "high",
   ]);
-  assert.equal(both[both.length - 2], "--settings");
+  assert.equal(both.at(-2), "--settings");
   for (const flag of ["--sandbox", "--disable-slash-commands"])
     assert.ok(both.includes(flag), flag);
   return invoke(extra);
@@ -221,6 +215,23 @@ test(
 
 const ndjson = (events: unknown[]): string =>
   events.map((event) => JSON.stringify(event)).join("\n");
+
+const outcomeOf = (extra: Partial<ChildOutcome>): ChildOutcome => ({
+  code: 0,
+  stdout: "",
+  stderr: "",
+  timedOut: false,
+  durationMs: 1,
+  ...extra,
+});
+
+const agyReplyOf = (stdout: string, expectSchema: boolean) =>
+  agyTurnOf(outcomeOf({ stdout }), {
+    schema: expectSchema ? SCHEMA : undefined,
+  }).parsed;
+
+const agyConversationLost = (outcome: ChildOutcome, resume: string) =>
+  agyTurnOf(outcome, { resume, schema: undefined }).sessionLost;
 
 const RAW_USAGE = {
   input_tokens: 30,
@@ -441,15 +452,6 @@ test("with expectSchema, agyReplyOf ignores a structured_output left from an ear
   assert.deepEqual(fromResponse.structured_output, { findings: [] });
 });
 
-const lostOutcome = (extra: Partial<ChildOutcome>): ChildOutcome => ({
-  code: 0,
-  stdout: "",
-  stderr: "",
-  timedOut: false,
-  durationMs: 1,
-  ...extra,
-});
-
 const NOT_FOUND = 'conversation "c-gone" not found';
 
 test("agyConversationLost is true only for an unsuccessful, untimed agy run whose stderr or result error says the expected conversation was not found", () => {
@@ -458,25 +460,25 @@ test("agyConversationLost is true only for an unsuccessful, untimed agy run whos
   ]);
   assert.equal(
     agyConversationLost(
-      lostOutcome({ stdout: errorResult, stderr: `error: ${NOT_FOUND}\n` }),
+      outcomeOf({ stdout: errorResult, stderr: `error: ${NOT_FOUND}\n` }),
       "c-gone",
     ),
     true,
   );
   assert.equal(
-    agyConversationLost(lostOutcome({ stdout: errorResult }), "c-gone"),
+    agyConversationLost(outcomeOf({ stdout: errorResult }), "c-gone"),
     true,
   );
   assert.equal(
     agyConversationLost(
-      lostOutcome({ code: 1, stderr: `error: ${NOT_FOUND}\n` }),
+      outcomeOf({ code: 1, stderr: `error: ${NOT_FOUND}\n` }),
       "c-gone",
     ),
     true,
   );
   assert.equal(
     agyConversationLost(
-      lostOutcome({
+      outcomeOf({
         stdout: ndjson([
           resultEvent({ status: "ERROR", error: { message: NOT_FOUND } }),
         ]),
@@ -486,19 +488,19 @@ test("agyConversationLost is true only for an unsuccessful, untimed agy run whos
     false,
   );
   assert.equal(
-    agyConversationLost(lostOutcome({ stdout: errorResult }), "c-other"),
+    agyConversationLost(outcomeOf({ stdout: errorResult }), "c-other"),
     false,
   );
   assert.equal(
     agyConversationLost(
-      lostOutcome({ stdout: errorResult, timedOut: true, code: null }),
+      outcomeOf({ stdout: errorResult, timedOut: true, code: null }),
       "c-gone",
     ),
     false,
   );
   assert.equal(
     agyConversationLost(
-      lostOutcome({ stdout: errorResult, sessionError: "could not write" }),
+      outcomeOf({ stdout: errorResult, sessionError: "could not write" }),
       "c-gone",
     ),
     false,
@@ -512,14 +514,14 @@ test("agyConversationLost is true only for an unsuccessful, untimed agy run whos
   ]);
   assert.equal(
     agyConversationLost(
-      lostOutcome({ stdout: succeeded, stderr: `error: ${NOT_FOUND}\n` }),
+      outcomeOf({ stdout: succeeded, stderr: `error: ${NOT_FOUND}\n` }),
       "c-gone",
     ),
     false,
   );
   assert.equal(
     agyConversationLost(
-      lostOutcome({
+      outcomeOf({
         code: 1,
         stdout: succeeded,
         stderr: `error: ${NOT_FOUND}\n`,
@@ -530,7 +532,7 @@ test("agyConversationLost is true only for an unsuccessful, untimed agy run whos
   );
   assert.equal(
     agyConversationLost(
-      lostOutcome({
+      outcomeOf({
         stdout: ndjson([
           resultEvent({ status: "ERROR", error: "invalid model selection x" }),
         ]),

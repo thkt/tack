@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { hash, randomUUID } from "node:crypto";
 import {
@@ -9,6 +8,7 @@ import {
   existsSync,
   lstatSync,
   openSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -21,6 +21,7 @@ import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { openDraftOf, viewIssue, type ViewedIssue } from "../../_lib/issue.ts";
 import {
   runnerOf,
+  parseObject,
   BRANCH_NAME,
   fixAccess,
   nonEmpty,
@@ -128,6 +129,65 @@ export const recoverWith = (
   ...flags: string[]
 ) =>
   guide(action, condition, ["resume", worktree, "--recover", step, ...flags]);
+export const failedStep = (
+  worktree: string,
+  detail: string,
+  ...[reason, retry]:
+    | ["check-failed", "resume" | "continue"]
+    | ["capture-failed", "resume" | "capture"]
+): Problem => {
+  if (retry === "resume")
+    return {
+      reason,
+      detail,
+      next: resumeWith(
+        worktree,
+        reason === "capture-failed" ? "capture-retry" : undefined,
+      ),
+    };
+  return {
+    reason,
+    detail,
+    next: recoverWith(
+      worktree,
+      retry,
+      retry === "capture" ? "capture-retry" : "check-retry",
+    ),
+  };
+};
+
+export const unverifiedCheck = (
+  detail: string,
+  ...recovery: [] | [string, "resume" | "joined"]
+): Problem => ({
+  reason: "check-unverified",
+  detail,
+  next: !recovery.length
+    ? undefined
+    : recovery[1] === "joined"
+      ? recoverWith(recovery[0], "continue", "joined-check")
+      : resumeWith(recovery[0]),
+});
+
+export const captureUnavailable = (
+  detail: string,
+  ...recovery: [] | [string, "capture-environment" | "capture-script"]
+): Problem => ({
+  reason: "capture-unavailable",
+  detail,
+  next: recovery.length ? resumeWith(...recovery) : undefined,
+});
+
+export const requirementsChanged = (
+  detail: string,
+  phase: "agreement" | "execution",
+): Problem => ({
+  reason: "requirements-changed",
+  detail,
+  next:
+    phase === "execution" ? guide("verify", "open-agreed-issue") : undefined,
+});
+
 export const retryRead = guide("retry", "remote-access");
 export const retryCommit = (worktree: string) =>
   resumeWith(worktree, "commit-retry");
@@ -269,49 +329,65 @@ const invalidatedVerificationDirs = (stored: Record<string, unknown>) => {
   return dirs;
 };
 
-export const matchingIntegration = (
-  value: unknown,
+export function integrationOutcome(receipt: Record<string, unknown>) {
+  if (receipt.outcome === "repair" && receipt.passed === false) return "repair";
+  if (
+    receipt.outcome === "review" &&
+    receipt.passed === true &&
+    !receipt.staticFailure &&
+    nonEmpty(receipt.evidence)
+  )
+    return "review";
+  return null;
+}
+
+export function matchingIntegration(
   stored: Record<string, unknown>,
   session: unknown,
-) => {
-  const receipt = objectOf(value);
+  checkpoint?: Record<string, unknown>,
+) {
+  const saved = checkpoint ?? objectOf(stored.integration);
+  if (!saved || !nonEmpty(saved.dir)) return null;
+  let text;
+  try {
+    text = readFileSync(join(saved.dir, ".git", "integration.json"), "utf8");
+  } catch {
+    return null;
+  }
+  const receipt = parseObject(text);
   const verification = objectOf(stored.verification);
-  return receipt &&
-    receipt.generation === stored.agreement_generation &&
-    receipt.seal === verification?.seal &&
-    receipt.base === verification?.base &&
-    receipt.session === session &&
-    nonEmpty(receipt.tree) &&
-    nonEmpty(receipt.base) &&
-    nonEmpty(receipt.dir) &&
-    JSON.stringify(
-      readJson(join(receipt.dir, ".git", "integration.json"), null),
-    ) === JSON.stringify(receipt)
-    ? receipt
-    : null;
-};
+  if (
+    !receipt ||
+    receipt.dir !== saved.dir ||
+    receipt.tree !== saved.tree ||
+    receipt.generation !== stored.agreement_generation ||
+    receipt.seal !== verification?.seal ||
+    receipt.base !== verification?.base ||
+    receipt.session !== session ||
+    !nonEmpty(receipt.tree) ||
+    !nonEmpty(receipt.base)
+  )
+    return null;
+  const intact =
+    checkpoint?.digest !== undefined
+      ? sha256(text) === checkpoint.digest
+      : JSON.stringify(receipt) === JSON.stringify(saved);
+  return intact ? receipt : null;
+}
 
 export function passedIntegration(
   stored: Record<string, unknown>,
   session: unknown,
   tree: string | null,
 ) {
-  const receipt = matchingIntegration(stored.integration, stored, session);
-  return receipt &&
-    receipt.tree === tree &&
-    receipt.passed === true &&
-    nonEmpty(receipt.evidence)
-    ? receipt
-    : null;
+  const receipt = matchingIntegration(stored, session);
+  if (!receipt || receipt.tree !== tree) return null;
+  return integrationOutcome(receipt) === "review" ? receipt : null;
 }
 
 export const appliedImplementation = (stored: Record<string, unknown>) => {
   const work = objectOf(stored.implement);
-  const joined = matchingIntegration(
-    stored.integration,
-    stored,
-    work?.session_id,
-  );
+  const joined = matchingIntegration(stored, work?.session_id);
   if (joined) return { tree: joined.tree, base: joined.base };
   const tree = stored.delivered_implementation ?? work?.partial;
   return tree
@@ -387,8 +463,7 @@ export const agreedIssueOf = (
   if (purpose !== "inspect" && typeof purpose !== "object") {
     const prepared = preparedAt(worktree);
     if (
-      prepared &&
-      prepared.launch.base === base &&
+      prepared?.launch.base === base &&
       prepared.launch.issue_digest === issue_digest
     ) {
       const { stored, launchPath } = prepared;
@@ -408,11 +483,7 @@ export const agreedIssueOf = (
   let detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
   if (dirs.length)
     detail += "\nInvalidated verification directories:\n" + dirs.join("\n");
-  return {
-    reason: "requirements-changed",
-    next: guide("verify", "open-agreed-issue"),
-    detail,
-  };
+  return requirementsChanged(detail, "execution");
 };
 
 const publishedCommitOf = (stored: Record<string, unknown>): string | null => {
@@ -466,7 +537,7 @@ export const commitAll = (
   const lock = index + ".lock";
   let locked = false;
   try {
-    closeSync(openSync(lock, "wx"));
+    writeFileSync(lock, "", { flag: "wx" });
     locked = true;
     copyFileSync(index, lock);
     const { atime, mtimeMs } = statSync(index);
@@ -533,10 +604,13 @@ export const commitAll = (
         env: candidate,
       });
       if (ran.status !== 0) return failed(outputOf(ran));
-      const oid = git(["rev-parse", "HEAD"], worktree, candidate);
+      const [oid, committedTree] =
+        git(["rev-parse", "HEAD", "HEAD^{tree}"], worktree, candidate)?.split(
+          "\n",
+        ) ?? [];
       if (
         !oid ||
-        git(["rev-parse", oid + "^{tree}"], worktree) !== expectedTree ||
+        committedTree !== expectedTree ||
         treeHash(worktree) !== expectedTree
       )
         return {
@@ -678,14 +752,11 @@ export const launchOf = (value: unknown): Launch | null => {
     return null;
   if (!isDigest(issue_digest)) return null;
   const session = objectOf(fields.implement)?.session_id;
-  if (
-    (fields.provider !== undefined || nonEmpty(session)) &&
-    !isProvider(fields.provider)
-  )
-    return null;
-  if (
+  if (!isProvider(fields.provider)) {
+    if (fields.provider !== undefined || nonEmpty(session)) return null;
+  } else if (
     nonEmpty(session) &&
-    fields.provider !== "claude" &&
+    countsTokens(fields.provider) &&
     implementStateOf(fields) === "finished" &&
     !objectOf(objectOf(fields.thread_usage)?.[session])
   )
@@ -717,6 +788,8 @@ export type Provider = "claude" | "codex" | "agy";
 
 const PROVIDERS: readonly Provider[] = ["claude", "codex", "agy"];
 
+export const countsTokens = (provider: string) => provider !== "claude";
+
 export const isProvider = (value: unknown): value is Provider =>
   PROVIDERS.includes(value as Provider);
 
@@ -744,6 +817,66 @@ export interface Prepared {
   launch: Launch;
 }
 
+export type ResumedRound =
+  | { action: "repair"; reviewRound: unknown; targets: unknown[] }
+  | { action: "reread" }
+  | { action: "continue"; failed?: Record<string, unknown> };
+
+export type SavedWork = Pick<Prepared, "stored" | "launch">;
+export const hasPendingImplementation = (stored: Record<string, unknown>) =>
+  !!stored.pending_implementation;
+
+export function pendingImplementation({ stored, launch }: SavedWork) {
+  const implementation = objectOf(stored.implement);
+  const saved = stored.pending_implementation ?? implementation?.pending;
+  const answer = objectOf(saved);
+  const reusable =
+    implementation?.agreement_generation === stored.agreement_generation &&
+    implementation?.issue_digest === launch.issue_digest &&
+    nonEmpty(answer?.session_id) &&
+    answer.session_id === implementation?.session_id
+      ? answer
+      : null;
+
+  return { saved, reusable };
+}
+
+export function pendingWork({ stored, launch }: SavedWork) {
+  const implemented = objectOf(stored.implement)?.session_id;
+  function read(pending: Record<string, unknown> | null, held = false) {
+    const round = held ? { action: "reread" } : objectOf(pending?.round);
+    const reply = objectOf(pending?.reply);
+    if (
+      !pending ||
+      !round ||
+      (round.action !== "reread" &&
+        round.action !== "repair" &&
+        round.action !== "continue") ||
+      !stored.verification ||
+      pending.base !== launch.base ||
+      pending.issue_digest !== launch.issue_digest ||
+      pending.agreement_generation !== stored.agreement_generation ||
+      pending.implemented !== implemented ||
+      !reply ||
+      !nonEmpty(reply.session_id)
+    )
+      return null;
+    return {
+      round: round as ResumedRound,
+      reply,
+      before: nonEmpty(pending.before) ? pending.before : null,
+      record: pending,
+    };
+  }
+  const turn = read(objectOf(stored.pending_turn));
+  const held = objectOf(stored.pending_reread);
+  const rereading = turn?.round.action === "reread";
+  return {
+    turn: rereading ? null : turn,
+    reread: held ? read(held, true) : rereading ? turn : null,
+  };
+}
+
 export const preparedAt = (worktree: string): Prepared | null => {
   const gate = gateAt(worktree);
   const launchPath = gate ? join(gate.dir, LAUNCH_FILE) : "";
@@ -765,7 +898,7 @@ export const implementStateOf = (
 ): ImplementState => {
   const record = objectOf(stored.implement);
   if (!nonEmpty(record?.session_id)) return "none";
-  return typeof record?.at === "string" && !stored.pending_implementation
+  return typeof record?.at === "string" && !hasPendingImplementation(stored)
     ? "finished"
     : "unfinished";
 };
@@ -807,7 +940,6 @@ export const providerOf = (
   if (recorded === null) return chosenProviderOf(call.provider);
   if (call.provider === undefined || call.provider === recorded)
     return recorded;
-  const detail = `launch.json of ${call.worktree} records the provider ${recorded}, and --provider asks for ${call.provider}.`;
   return {
     reason: "provider-mismatch",
     next: recoverWith(
@@ -818,7 +950,7 @@ export const providerOf = (
       "--provider",
       call.provider,
     ),
-    detail,
+    detail: `launch.json of ${call.worktree} records the provider ${recorded}, and --provider asks for ${call.provider}.`,
   };
 };
 

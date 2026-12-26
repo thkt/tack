@@ -2,7 +2,8 @@ import {
   execute,
   gateDirOf,
   preflight,
-  prepare,
+  start,
+  prepareWorktree,
   type PrepareCall,
   runLogged,
   withLock,
@@ -51,24 +52,41 @@ export interface WorktreeStep extends Partial<WorktreeCall> {
 }
 interface PrepareStep extends PrepareCall {
   action: "prepare";
-  expected?: Parameters<typeof prepare>[1];
 }
 export type LaunchStep =
-  WorktreeStep | { action: "preflight"; repo: string } | PrepareStep;
+  | WorktreeStep
+  | { action: "preflight"; repo: string }
+  | PrepareStep
+  | { action: "verification"; repo: string; issue: number };
 
 export function exercise(input: LaunchStep) {
   return execute(async () => {
     if ("repo" in input) {
+      if (input.action === "verification") {
+        const { issue, repo } = input;
+        const started = start([String(issue), "--repo", repo, "--no-publish"]);
+        if (!started || "ok" in started) return started;
+        const { plan } = started;
+        const prepared = prepareWorktree(
+          {
+            issue,
+            repo,
+            base: String(plan.base),
+            restrictions: { no_publish: true },
+          },
+          started,
+        );
+        return prepared.ok ? plan : prepared;
+      }
       return input.action === "preflight"
         ? preflight(input.repo)
-        : prepare(input, input.expected);
+        : prepareWorktree(input);
     }
     const { action } = input;
-    const call = input;
-    const dir = gateDirOf(call.worktree);
-    if (!dir) return steps[action](call);
-    return withLock(action, call, dir, () =>
-      action === "run" ? runLogged(call, dir) : steps[action](call),
+    const dir = gateDirOf(input.worktree);
+    if (!dir) return steps[action](input);
+    return withLock(action, input, dir, () =>
+      action === "run" ? runLogged(input, dir) : steps[action](input),
     );
   }, input.action === "run");
 }

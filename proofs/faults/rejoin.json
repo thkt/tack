@@ -3,9 +3,24 @@
   "test": "skills/implement/tests/verification-rejoin.test.ts",
   "faults": [
     {
-      "from": "if (delta) writeLaunch(checkpointPath(\"applied\", joined), integration);",
-      "to": "void delta;",
+      "from": "if (delta)\n      writeLaunch(checkpointPath(\"applied\", joined), {",
+      "to": "if (false)\n      writeLaunch(checkpointPath(\"applied\", joined), {",
       "filter": "interruption just after applying"
+    },
+    {
+      "from": "  saveResolution();",
+      "to": "  void 0;",
+      "filter": "a resolved copy survives interruption before mapping"
+    },
+    {
+      "from": "options.selected ??",
+      "to": "stage === \"implementation\" ? [] : options.selected ??",
+      "filter": "mapping resume remeasures all three copies: unchanged"
+    },
+    {
+      "from": "if (passed && !resolution.paths.every((path) => passed.has(path))) return;",
+      "to": "if (false) return;",
+      "filter": "a crashing resolution can be replaced"
     }
   ]
 }

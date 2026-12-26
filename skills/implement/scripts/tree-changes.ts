@@ -43,9 +43,8 @@ export function patchBetween(root: string, base: string, tree: string) {
   const split = output.indexOf("\0\0");
   if (split < 0 || split + 2 === output.length) return null;
   try {
-    const changes = parseChanges(output.subarray(0, split + 1));
     return {
-      changes,
+      changes: parseChanges(output.subarray(0, split + 1)),
       patch: output.toString("utf8", split + 2),
     };
   } catch {

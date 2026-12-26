@@ -21,8 +21,11 @@ import {
 } from "../../_lib/gate_record.ts";
 import { readBlobs } from "../../_lib/git-blobs.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
-import { codexReplyOf, runCodexOnce } from "./codex-child.ts";
-import { remoteHeadOf } from "./publish.ts";
+import {
+  codexTurnOf,
+  runCodexOnce,
+} from "../../implement/scripts/codex-child.ts";
+import { remoteHeadOf } from "../../implement/scripts/publish.ts";
 import {
   isPositiveSafeInteger,
   launchOf,
@@ -32,7 +35,7 @@ import {
   REMOTE,
   remoteProblem,
   sha256,
-} from "./launch-state.ts";
+} from "../../implement/scripts/launch-state.ts";
 
 declare const Bun: { YAML: { parse(input: string): unknown } };
 type Example = { revision: string; path: string };
@@ -413,9 +416,9 @@ async function compare(
         result.code === 0 && !result.timedOut,
         result.stderr || "Codex comparison failed or timed out",
       );
-      const reply = codexReplyOf(result.stdout);
+      const { parsed: reply } = codexTurnOf(result);
       if (typeof reply === "string") assert.fail(reply);
-      const tokens = (reply.usage as { output_tokens: number }).output_tokens;
+      const tokens = reply.usage.output_tokens;
       const decisions = (reply.structured_output as { decisions: string[] })
         .decisions;
       assert(

@@ -1,0 +1,14 @@
+id: implement-nested-guard
+snapshots:
+  "if (a) { if (b) run() }":
+    labels:
+    - source: if (a) { if (b) run() }
+      style: primary
+      start: 0
+      end: 23
+  "if (a) { if (b) { run(); check() } }":
+    labels:
+    - source: if (a) { if (b) { run(); check() } }
+      style: primary
+      start: 0
+      end: 36

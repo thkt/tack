@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-/// <reference types="node" />
 
 import { isDeepStrictEqual, promisify } from "node:util";
 import { execFile, spawnSync } from "node:child_process";

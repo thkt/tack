@@ -1,0 +1,20 @@
+id: implement-provider-errors
+snapshots:
+  "const missing = `conversation \"${id}\" not found`":
+    labels:
+    - source: "`conversation \"${id}\" not found`"
+      style: primary
+      start: 16
+      end: 48
+  stderr.includes("No conversation found with session ID"):
+    labels:
+    - source: No conversation found with session ID
+      style: primary
+      start: 17
+      end: 54
+  stderr.includes("no rollout found for thread id"):
+    labels:
+    - source: no rollout found for thread id
+      style: primary
+      start: 17
+      end: 47

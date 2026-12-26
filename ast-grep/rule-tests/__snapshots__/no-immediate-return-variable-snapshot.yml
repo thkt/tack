@@ -1,0 +1,12 @@
+id: no-immediate-return-variable
+snapshots:
+  "function f() { const value = read(); return value; }":
+    labels:
+    - source: return value;
+      style: primary
+      start: 37
+      end: 50
+    - source: const value = read();
+      style: secondary
+      start: 15
+      end: 36

@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -965,7 +964,7 @@ test("review usage crosses 150000 without stopping, including after SIGTERM duri
         (before.summary as Record<string, unknown>).review_output_tokens,
         149999,
       );
-      assert.doesNotMatch(String(before.local_report), /警告/);
+      assert.equal(before.warning, undefined);
     }
     const result = run(f, { action: "run", worktree, provider: "codex" });
     assert.equal(assertSucceeded(result).verdict, "accepted");
@@ -983,8 +982,17 @@ test("review usage crosses 150000 without stopping, including after SIGTERM duri
       (after.summary as Record<string, unknown>).review_output_tokens,
       150001,
     );
-    assert.match(String(after.local_report), /警告.*150001/);
-    assert.match(String(after.local_report), /independent.*第2巡.*集計対象外/);
+    assert.match(String(after.warning), /150001/);
+    assert.ok(
+      (
+        after.summary as { usage_history: Record<string, unknown>[] }
+      ).usage_history.some(
+        (row) =>
+          row.side === "independent" &&
+          row.round === 2 &&
+          row.output_tokens === null,
+      ),
+    );
   }
 });
 

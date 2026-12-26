@@ -186,8 +186,10 @@ for (const unavailable of [false, true]) {
     const local = assertSucceeded(
       run(f, ["resume", root, "--inspect", "local"]),
     );
-    assert.match(String(local.local_report), /工程別の時間・回数/);
-    assert.match(String(local.local_report), /実装側の合流待ち/);
+    assert.deepEqual(
+      (local.summary as Record<string, unknown>).stage_timing,
+      timing,
+    );
     assert.deepEqual(stageTimingOf(directory).stage_timing, timing);
     assert.doesNotMatch(
       readFileSync(join(directory, "stage-timing.jsonl"), "utf8"),
@@ -625,10 +627,6 @@ test("live local inspection leaves the running launch and its exclusive lock int
   const completed = timing(inspect());
   assert.equal(completed.status, "recorded");
   const current = timing(live);
-  assert.match(
-    String(assertSucceeded(live).local_report),
-    /integration .*: running/,
-  );
   for (const stage of ["integration", "mapping"]) {
     const row = current.history.find((entry) => entry.stage === stage)!;
     assert.equal(row.status, "running");

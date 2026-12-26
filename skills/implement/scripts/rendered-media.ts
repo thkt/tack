@@ -7,7 +7,7 @@ export type BuiltBody = { text: string; attachments: Map<string, Buffer> };
 const ASSET =
   /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 const referenceOf = (path: string, url = path): string => `![${path}](${url})`;
-const isVideo = (path: string): boolean => /\.(mp4|webm)$/i.test(path);
+const isVideo = (path: string): boolean => /\.webm$/i.test(path);
 
 export const matchBody = ({ text, attachments }: BuiltBody, body: unknown) => {
   if (typeof body !== "string") return null;
@@ -52,25 +52,21 @@ async function verifyMedia(
   attachments: Map<string, Buffer>,
 ) {
   const { chromium } = await import("playwright");
-  const browser = await chromium.launch();
-  try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
-    const response = await page.goto(url, {
-      waitUntil: "domcontentloaded",
-      timeout: 15000,
-    });
-    if (!response?.ok() || page.url() !== url)
-      throw Error("Cannot open the PR in Chromium");
-    for (const attachment of assets) {
-      await checkRenderedMedia(page, attachment);
-      const { path, asset } = attachment;
-      const file = await page.request.get(asset, { timeout: 15000 });
-      if (!file.ok()) throw Error(`Cannot read attachment: ${path}`);
-      if (!attachments.get(path)?.equals(await file.body())) return path;
-    }
-  } finally {
-    await browser.close();
+  await using browser = await chromium.launch();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const response = await page.goto(url, {
+    waitUntil: "domcontentloaded",
+    timeout: 15000,
+  });
+  if (!response?.ok() || page.url() !== url)
+    throw Error("Cannot open the PR in Chromium");
+  for (const attachment of assets) {
+    await checkRenderedMedia(page, attachment);
+    const { path, asset } = attachment;
+    const file = await page.request.get(asset, { timeout: 15000 });
+    if (!file.ok()) throw Error(`Cannot read attachment: ${path}`);
+    if (!attachments.get(path)?.equals(await file.body())) return path;
   }
 }
 

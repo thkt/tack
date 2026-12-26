@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import type { WorktreeStep } from "./_launch-step.ts";
 import assert from "node:assert/strict";
 import test from "node:test";

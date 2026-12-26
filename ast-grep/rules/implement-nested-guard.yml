@@ -1,0 +1,9 @@
+id: implement-nested-guard
+language: TypeScript
+severity: error
+message: Combine the two guards with && in evaluation order.
+files: [skills/implement/scripts/*.ts]
+rule:
+  pattern:
+    context: 'if ($A) { if ($B) $BODY }'
+    strictness: ast

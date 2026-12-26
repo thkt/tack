@@ -1,0 +1,12 @@
+id: implement-provider-accounting
+language: TypeScript
+severity: error
+message: Use countsTokens(provider) to select token or cost accounting.
+files: [skills/implement/scripts/*.ts]
+ignores: [skills/implement/scripts/launch-state.ts]
+rule:
+  any:
+    - pattern: provider !== "claude"
+    - pattern: provider === "claude"
+    - pattern: $OBJ.provider !== "claude"
+    - pattern: $OBJ.provider === "claude"

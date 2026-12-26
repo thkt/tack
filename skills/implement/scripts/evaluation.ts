@@ -144,13 +144,14 @@ export function prepareEvaluation(
             ? reply.read_error
             : "missing read_error"),
       );
-    const votes = reply?.votes;
-    const seen = new Set<string>();
+    const { votes } = reply;
     if (Array.isArray(votes)) {
+      const seen = new Set<string>();
       for (const [i, vote] of votes.entries()) {
-        if (seen.has(vote?.key))
-          throw Error(label + ": duplicate votes at " + i + " " + vote?.key);
-        seen.add(vote?.key);
+        const key = vote?.key;
+        if (seen.has(key))
+          throw Error(`${label}: duplicate votes at ${i} ${key}`);
+        seen.add(key);
       }
       const missing = rows.find((row) => !seen.has(row.key));
       if (missing)

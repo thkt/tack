@@ -68,9 +68,7 @@ export function recycle() {
 
 export function acquire() {
   const busy = pidAlive && !laterProcess && !released;
-  if (!busy) {
-    if (!registered || (!writing && !descendant)) contender = true;
-  }
+  if (!busy && (!registered || (!writing && !descendant))) contender = true;
 }
 
 export const exclusive = () => !(contender && (owner || writing || descendant));

@@ -13,7 +13,7 @@ import {
 import { basename, isAbsolute, join } from "node:path";
 import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate_record.ts";
 import { endAll } from "./child/session.ts";
-import { type HolderStop, hold } from "./holders.ts";
+import { type HolderStop, hold } from "./launch-lock.ts";
 import {
   runShown,
   exitOf,
@@ -60,7 +60,7 @@ import {
   inspect,
   repair,
   runFields,
-} from "./turns.ts";
+} from "./actions.ts";
 import { agree } from "./agreement.ts";
 import {
   publishable,
@@ -70,7 +70,7 @@ import {
 } from "./publish/pulls.ts";
 import { body } from "./publish/body.ts";
 import { publish, published } from "./publish/publish.ts";
-import { verifyPublication } from "./publish/verify.ts";
+import { verifyPublication } from "./publish/checks.ts";
 import { cleanupOnExit, sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
 
 type Flags = Record<string, string>;
@@ -377,7 +377,7 @@ const holderStopped = (
 export const runLogged = async (
   call: WorktreeCall,
   gateDir: string,
-): Promise<import("./rounds.ts").RoundResult> => {
+): Promise<import("./workflow.ts").RoundResult> => {
   const failed = (error: unknown) =>
     stopped("run", { reason: "log-failed", detail: String(error) });
   let dir: string;
@@ -399,7 +399,7 @@ export const runLogged = async (
     writeSync(2, `${JSON.stringify({ run_id, next })}\n`);
   };
   process.once("exit", onExit);
-  const { runRounds } = await import("./rounds.ts");
+  const { runRounds } = await import("./workflow.ts");
   const { target, ...result } = await runRounds(
     call,
     join(dir, "progress.jsonl"),

@@ -44,6 +44,8 @@ import {
   junitCommand,
   readJUnit,
   type MeasuredCase,
+} from "./measurement.ts";
+import {
   formattedSnapshot,
   comparisonCopies,
   comparisonCommands,
@@ -53,7 +55,7 @@ import {
   joinTests,
   snapshot,
   type Ask,
-} from "./verify.ts";
+} from "./independent.ts";
 import { patchBetween } from "./tree-changes.ts";
 import { StageTiming, type Variant } from "../stage-timing.ts";
 

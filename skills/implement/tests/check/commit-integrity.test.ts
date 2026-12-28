@@ -36,7 +36,7 @@ useLaunchFixture();
 
 for (const when of ["unchanged", "during-check", "before-commit"]) {
   test(
-    `259 settlement binds success to the checked tree: ${when}`,
+    `commit requires the checked tree: ${when}`,
     { timeout: 120_000 },
     () => {
       const f = fixture();
@@ -45,20 +45,20 @@ for (const when of ["unchanged", "during-check", "before-commit"]) {
           scripts: { "check:feedback": "echo checked" },
         }),
         "package-lock.json": "{}\n",
-        "259-safe.txt": "safe0000",
+        "safe.txt": "safe0000",
       });
-      const editor = join(f.logs, "259-editor.ts");
+      const editor = join(f.logs, "editor.ts");
       writeFileSync(
         editor,
         `import {statSync,writeFileSync,utimesSync} from 'node:fs';
-const path='259-safe.txt';const stat=statSync(path);writeFileSync(path,'safe1111');utimesSync(path,stat.atime,stat.mtime);`,
+const path='safe.txt';const stat=statSync(path);writeFileSync(path,'safe1111');utimesSync(path,stat.atime,stat.mtime);`,
       );
-      const checker = join(f.logs, "259-checker.ts");
+      const checker = join(f.logs, "checker.ts");
       writeFileSync(
         checker,
         `import {spawnSync} from 'node:child_process';import {writeFileSync} from 'node:fs';
 if (${JSON.stringify(when)}==='during-check') {const ran=spawnSync(process.execPath,[${JSON.stringify(editor)}],{stdio:'inherit'});if(ran.status!==0)process.exit(1);}
-writeFileSync(${JSON.stringify(join(f.logs, "259-check-finished"))},'finished');`,
+writeFileSync(${JSON.stringify(join(f.logs, "check-finished"))},'finished');`,
       );
       const quote = (value: string) =>
         "'" + value.replaceAll("'", "'\\''") + "'";
@@ -69,16 +69,16 @@ writeFileSync(${JSON.stringify(join(f.logs, "259-check-finished"))},'finished');
       );
       assertSucceeded(prepare(f));
       const root = worktreeOf(f);
-      utimesSync(join(root, "259-safe.txt"), 1_700_000_000, 1_700_000_000);
+      utimesSync(join(root, "safe.txt"), 1_700_000_000, 1_700_000_000);
       const head = git(root, "rev-parse", "HEAD");
       const staged = git(root, "write-tree");
-      const mtime = statSync(join(root, "259-safe.txt")).mtimeMs;
+      const mtime = statSync(join(root, "safe.txt")).mtimeMs;
       fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
       if (when === "before-commit")
         interceptGit(
           f,
-          `if [ "$1" = status ] && [ -f "$LOGS/259-check-finished" ] && [ ! -f "$LOGS/259-edited" ]; then
-  touch "$LOGS/259-edited"
+          `if [ "$1" = status ] && [ -f "$LOGS/check-finished" ] && [ ! -f "$LOGS/edited" ]; then
+  touch "$LOGS/edited"
   ${quote(process.execPath)} ${quote(editor)}
 fi`,
         );
@@ -107,11 +107,8 @@ fi`,
       assertStopped(result, "tree-changed");
       assert.equal(git(root, "rev-parse", "HEAD"), head);
       assert.equal(git(root, "write-tree"), staged);
-      assert.equal(
-        readFileSync(join(root, "259-safe.txt"), "utf8"),
-        "safe1111",
-      );
-      assert.equal(statSync(join(root, "259-safe.txt")).mtimeMs, mtime);
+      assert.equal(readFileSync(join(root, "safe.txt"), "utf8"), "safe1111");
+      assert.equal(statSync(join(root, "safe.txt")).mtimeMs, mtime);
       assert.ok(!stored.reviews);
       const next = stepPlan(f, true);
       assert.equal(next.kind, "call");

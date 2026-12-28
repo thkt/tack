@@ -54,7 +54,8 @@ export function duringTest() {
 async function prepare() {
   const { preparedAt, writeLaunch } =
     await import("../../../scripts/launch-state.ts");
-  const { verify } = await import("../../../scripts/verification/verify.ts");
+  const { verify } =
+    await import("../../../scripts/verification/independent.ts");
   const p = preparedAt(root)!;
   const body = "fixture content";
   p.stored.verification = {
@@ -85,7 +86,7 @@ async function prepare() {
 async function integrate() {
   const { preparedAt } = await import("../../../scripts/launch-state.ts");
   const { integrateCopy } =
-    await import("../../../scripts/verification/integration.ts");
+    await import("../../../scripts/verification/join.ts");
   const p = preparedAt(root)!;
   const mode = drift?.edit;
   if (mode === "same mtime") utimesSync(tracked, stamp, stamp);

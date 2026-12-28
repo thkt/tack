@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../../scripts/launch-state.ts";
-import { verify } from "../../scripts/verification/verify.ts";
+import { verify } from "../../scripts/verification/independent.ts";
 import {
   assertAllEnded,
   assertStopped,

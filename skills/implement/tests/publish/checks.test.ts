@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checksOf } from "../../scripts/publish/verify.ts";
+import { checksOf } from "../../scripts/publish/checks.ts";
 import * as fc from "fast-check";
 import { fakePublishGh, ghCallsOf, type PublishGh } from "./_fixture.ts";
 import {

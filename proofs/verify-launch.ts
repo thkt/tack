@@ -14,9 +14,9 @@ import { execFile, execFileSync } from "node:child_process";
 import { mock } from "bun:test";
 import { canJoin, canReuse } from "./tla/rules.ts";
 import * as fc from "fast-check";
-import { hold } from "../skills/implement/scripts/holders.ts";
+import { hold } from "../skills/implement/scripts/launch-lock.ts";
 import * as gate from "../skills/_lib/gate_record.ts";
-import * as verificationModule from "../skills/implement/scripts/verification/verify.ts";
+import * as verificationModule from "../skills/implement/scripts/verification/independent.ts";
 import * as state from "../skills/implement/scripts/launch-state.ts";
 import * as checks from "../skills/implement/scripts/check.ts";
 import * as capture from "../skills/implement/scripts/capture/capture.ts";
@@ -150,7 +150,7 @@ if (enabled("verification")) {
     );
   }
   const { missingReply, matchingWork, joinDecision, rejectedTestPaths } =
-    await import("../skills/implement/scripts/verification/verify.ts");
+    await import("../skills/implement/scripts/verification/independent.ts");
   assert.deepEqual(
     Array.from(
       { length: 4 },
@@ -186,7 +186,7 @@ const launch = {
   issue_digest: "d",
 };
 if (enabled("check")) {
-  const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
+  const { nextOf } = await import("../skills/implement/scripts/workflow.ts");
   const blocked = (
     checks: unknown,
     check_required: boolean,
@@ -501,7 +501,7 @@ if (enabled("resume") || enabled("capture")) {
   const joined = verificationModule.passedIntegration;
   const agreed = verifiedAgreement(launch.base, launch.issue_digest);
   await mock.module(
-    "../skills/implement/scripts/verification/verify.ts",
+    "../skills/implement/scripts/verification/independent.ts",
     () => ({
       ...verificationModule,
       passedIntegration: (
@@ -540,7 +540,7 @@ if (enabled("resume") || enabled("capture")) {
             : 3
       ],
   }));
-  const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
+  const { nextOf } = await import("../skills/implement/scripts/workflow.ts");
   const verify = (stored: Record<string, unknown>, running: boolean) => {
     const next = nextOf(
       ".",
@@ -828,7 +828,7 @@ if (enabled("resume") || enabled("capture")) {
 }
 if (enabled("ci")) {
   const { checksOf } =
-    await import("../skills/implement/scripts/publish/verify.ts");
+    await import("../skills/implement/scripts/publish/checks.ts");
   const ci = table("ci", 432);
   const buckets = ["pass", "pending", "fail", "cancel", "skipping", "unknown"];
   for (const a of buckets)

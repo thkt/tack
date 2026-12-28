@@ -1,4 +1,4 @@
-import { publicationDisabled } from "../rounds.ts";
+import { publicationDisabled } from "../workflow.ts";
 import { parseArray } from "../../../_lib/repository.ts";
 import { type SpawnSyncReturns } from "node:child_process";
 import { git } from "../../../_lib/gate_record.ts";

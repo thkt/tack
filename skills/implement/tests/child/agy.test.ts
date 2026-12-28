@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, unlinkSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { hold } from "../../scripts/holders.ts";
+import { hold } from "../../scripts/launch-lock.ts";
 import { holding, setHolding } from "../../scripts/launch-state.ts";
 import {
   callsFor,

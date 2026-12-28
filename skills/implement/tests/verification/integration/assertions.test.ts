@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertionImports } from "../../../scripts/verification/assertion-imports.ts";
-import { compareCases } from "../../../scripts/verification/integration.ts";
+import { compareCases } from "../../../scripts/verification/join.ts";
 test("trace both node assertion entry points, leaving unrelated imports alone", () => {
   const text =
     'import a from "node:assert/strict"; const b = require("assert"); import {expect} from "bun:test";';

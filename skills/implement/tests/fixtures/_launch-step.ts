@@ -8,7 +8,7 @@ import {
   runLogged,
   withLock,
 } from "../../scripts/launch.ts";
-import { nextOf, runRounds } from "../../scripts/rounds.ts";
+import { nextOf, runRounds } from "../../scripts/workflow.ts";
 import { type Result, type WorktreeCall } from "../../scripts/launch-state.ts";
 import {
   implement,
@@ -18,7 +18,7 @@ import {
   reread,
   continueWork,
   inspect,
-} from "../../scripts/turns.ts";
+} from "../../scripts/actions.ts";
 import { agree } from "../../scripts/agreement.ts";
 import { publishable } from "../../scripts/publish/pulls.ts";
 import {
@@ -26,10 +26,10 @@ import {
   deliveryBody,
   rememberDelivery,
 } from "../../scripts/publish/body.ts";
-import { reviewedChangeOf } from "../../scripts/rounds.ts";
+import { reviewedChangeOf } from "../../scripts/workflow.ts";
 import { sha256, stopped } from "../../scripts/launch-state.ts";
 import { publish, published } from "../../scripts/publish/publish.ts";
-import { verifyPublication } from "../../scripts/publish/verify.ts";
+import { verifyPublication } from "../../scripts/publish/checks.ts";
 import { capture } from "../../scripts/capture/capture.ts";
 
 const steps = {

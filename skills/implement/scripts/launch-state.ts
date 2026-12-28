@@ -49,7 +49,7 @@ import {
   readJson,
   treeMatches,
 } from "../../_lib/gate_record.ts";
-import { type Holding } from "./holders.ts";
+import { type Holding } from "./launch-lock.ts";
 
 export function logRows(text: string) {
   const lines = text.split("\n").filter(Boolean);

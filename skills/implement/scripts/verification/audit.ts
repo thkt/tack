@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import { nonEmpty, objectOf } from "../launch-state.ts";
 import { isProofPath } from "../proof.ts";
 import { treeChanges } from "./tree-changes.ts";
-import type { MeasuredCase } from "./verify.ts";
+import type { MeasuredCase } from "./measurement.ts";
 
 type Run = { path: string; cases: MeasuredCase[] };
 type Condition = { clause: string; method: "test" | "code" };

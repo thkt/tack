@@ -25,7 +25,7 @@ import {
   worktreeOf,
   type Fixture,
 } from "../fixtures/_launch-fixture.ts";
-import { inspect } from "../../scripts/turns.ts";
+import { inspect } from "../../scripts/actions.ts";
 import { setup } from "../verification/_verification.ts";
 
 useLaunchFixture();

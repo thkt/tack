@@ -372,7 +372,7 @@ if (import.meta.main) {
   const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
   assert(
     base && tree && oid.test(base) && oid.test(tree) && paths.length,
-    "Usage: bun compare-tests.ts <base SHA> <joined tree SHA> <independent test path>...",
+    "Usage: bun mutation-comparison.ts <base SHA> <joined tree SHA> <independent test path>...",
   );
   console.log(
     JSON.stringify(await compareTests(process.cwd(), base, tree, paths)),

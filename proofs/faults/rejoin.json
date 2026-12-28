@@ -1,5 +1,5 @@
 {
-  "module": "skills/implement/scripts/verification/integration.ts",
+  "module": "skills/implement/scripts/verification/join.ts",
   "test": "skills/implement/tests/verification/integration/rejoin.test.ts",
   "faults": [
     {
@@ -13,8 +13,8 @@
       "filter": "a resolved copy survives interruption before mapping"
     },
     {
-      "from": "options.selected ??",
-      "to": "stage === \"implementation\" ? [] : options.selected ??",
+      "from": "inventory.filter((path) => targets.has(path))",
+      "to": "side === \"implementation\" ? [] : inventory.filter((path) => targets.has(path))",
       "filter": "mapping resume remeasures all three copies: unchanged"
     },
     {

@@ -1,5 +1,5 @@
 {
-  "module": "skills/implement/scripts/verification/integration.ts",
+  "module": "skills/implement/scripts/verification/join.ts",
   "test": "skills/implement/tests/verification/integration/join.test.ts",
   "faults": [
     {

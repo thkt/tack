@@ -8,7 +8,7 @@ import {
   createTempDir,
   removeTempDir,
 } from "../../../../_lib/sweep-temp-dirs.ts";
-import { compareTests } from "../../../scripts/verification/compare-tests.ts";
+import { compareTests } from "../../../scripts/verification/mutation-comparison.ts";
 
 test(
   "joined tests retain shared detections and each side's unique boundary",
@@ -57,7 +57,7 @@ test(
           [
             join(
               import.meta.dirname,
-              "../../../scripts/verification/compare-tests.ts",
+              "../../../scripts/verification/mutation-comparison.ts",
             ),
             git("rev-parse", "HEAD"),
             tree,

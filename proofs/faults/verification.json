@@ -1,5 +1,5 @@
 {
-  "module": "skills/implement/scripts/verification/verify.ts",
+  "module": "skills/implement/scripts/verification/independent.ts",
   "test": "skills/implement/tests/verification/changed-base-after-acceptance.test.ts",
   "faults": [
     {

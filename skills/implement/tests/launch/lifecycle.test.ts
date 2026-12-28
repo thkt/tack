@@ -10,7 +10,7 @@ import {
   runInGroup,
   endGroup,
 } from "../../scripts/command-group.ts";
-import { hold } from "../../scripts/holders.ts";
+import { hold } from "../../scripts/launch-lock.ts";
 import {
   isRunning,
   useLaunchFixture,

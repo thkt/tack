@@ -15,12 +15,12 @@ import { correctionPrompt, prepareEvaluation } from "./review/evaluation.ts";
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { checkDetailsOf, runnerOf } from "../../_lib/repository.ts";
-import { integrateCopy } from "./verification/integration.ts";
+import { integrateCopy } from "./verification/join.ts";
 import {
   parallelTiming,
   parallelRun,
   resumeTree,
-} from "./verification/parallel.ts";
+} from "./verification/parallel-run.ts";
 import {
   type Ask,
   type Checkout,
@@ -31,7 +31,7 @@ import {
   pendingVerification,
   reservedTests,
   verify,
-} from "./verification/verify.ts";
+} from "./verification/independent.ts";
 import {
   type Phase,
   recordTurnUsage,

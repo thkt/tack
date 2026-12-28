@@ -74,7 +74,7 @@ if (role === "implement") {
   stubBun(
     f,
     `if [ "$1" = run ] && [ "$2" = check:feedback ]; then
-  case "$PWD" in */tack-verify-*/repo) exec "$NODE" "$@";; esac
+  [ "$REIN_FULL" = 1 ] && exec "$NODE" "$@"
   echo final >> "$LOGS/starts"
   result=$(cat "$LOGS/outcome")
   if [ "${output}" = rein ] || { [ "${output}" = rein-pass ] && [ "$result" = pass ]; }; then

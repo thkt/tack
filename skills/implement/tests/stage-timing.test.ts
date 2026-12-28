@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { parallelTiming } from "../scripts/verification/parallel.ts";
+import { parallelTiming } from "../scripts/verification/parallel-run.ts";
 import {
   StageTiming,
   stageTimingOf,

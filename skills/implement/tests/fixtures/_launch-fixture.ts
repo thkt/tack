@@ -101,6 +101,8 @@ export function isolatedEnv(
     LAUNCH_SWEEP_PLACES: "",
   };
   for (const key of [
+    "REIN_FULL",
+    "REIN_BASE",
     "GIT_DIR",
     "GIT_INDEX_FILE",
     "GIT_WORK_TREE",

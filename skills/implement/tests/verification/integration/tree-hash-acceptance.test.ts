@@ -197,8 +197,8 @@ exit 93
 import {readFileSync,writeFileSync,existsSync} from "node:fs";
 import {join} from "node:path";
 import {preparedAt,writeLaunch} from ${JSON.stringify(join(scripts, "launch-state.ts"))};
-import {verify} from ${JSON.stringify(join(scripts, "verification/verify.ts"))};
-import {integrateCopy} from ${JSON.stringify(join(scripts, "verification/integration.ts"))};
+import {verify} from ${JSON.stringify(join(scripts, "verification/independent.ts"))};
+import {integrateCopy} from ${JSON.stringify(join(scripts, "verification/join.ts"))};
 import {git,treeHash} from ${JSON.stringify(join(import.meta.dirname, "../../../../_lib/gate_record.ts"))};
 const p=preparedAt(${JSON.stringify(root)});
 p.stored.verification={base:p.launch.base,body:"copy content",issue_digest:p.launch.issue_digest};writeLaunch(p.launchPath,p.stored);

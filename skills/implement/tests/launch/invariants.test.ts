@@ -22,7 +22,7 @@ import {
   type Judgment,
   type Match,
 } from "../../scripts/proof.ts";
-import { boundedNext } from "../../scripts/rounds.ts";
+import { boundedNext } from "../../scripts/workflow.ts";
 import {
   convergenceStop,
   reviewOrderProblem,

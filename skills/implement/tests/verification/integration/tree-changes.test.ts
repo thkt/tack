@@ -9,7 +9,7 @@ import {
   patchBetween,
   treeChanges,
 } from "../../../scripts/verification/tree-changes.ts";
-import { preservesRestoredTests } from "../../../scripts/verification/verify.ts";
+import { preservesRestoredTests } from "../../../scripts/verification/independent.ts";
 
 function save(root: string) {
   execFileSync("git", ["add", "-A"], { cwd: root });

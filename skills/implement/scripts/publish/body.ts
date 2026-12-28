@@ -20,7 +20,7 @@ import { markdown } from "bun";
 import { PASSED_CHECK, passedCheckFor } from "../check.ts";
 import { mediaPath } from "../capture/capture.ts";
 import { parseObject } from "../../../_lib/repository.ts";
-import { type ReviewedChange } from "../rounds.ts";
+import { type ReviewedChange } from "../workflow.ts";
 
 const HOME_OR_DRIVE = /(?<![\w/:])(?:file:\/\/\/|~\/|[A-Za-z]:\\)/;
 

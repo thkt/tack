@@ -14,7 +14,7 @@ import {
   writeLaunch,
   type Prepared,
 } from "../../../scripts/launch-state.ts";
-import { integrateCopy } from "../../../scripts/verification/integration.ts";
+import { integrateCopy } from "../../../scripts/verification/join.ts";
 
 async function integrationScenario(edit?: (root: string) => void) {
   const root = createTempDir("tree-hash-integration-");

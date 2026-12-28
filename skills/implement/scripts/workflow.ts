@@ -1,4 +1,4 @@
-import { passedIntegration } from "./verification/verify.ts";
+import { passedIntegration } from "./verification/independent.ts";
 import { reviewedAt } from "./review/decisions.ts";
 import { StageTiming } from "./stage-timing.ts";
 import { appendFileSync } from "node:fs";
@@ -69,7 +69,7 @@ import {
   rejoin,
   agreedTextOf,
   needsReread,
-} from "./turns.ts";
+} from "./actions.ts";
 const resumedFields = ["round", "changed", "cost_usd", "usage", "duration_ms"];
 const stepsByAction = {
   integrate: { run: rejoin, fields: [] },

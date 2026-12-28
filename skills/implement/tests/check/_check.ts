@@ -37,7 +37,7 @@ export const checking = reused(
       join(f.bin, runner),
       `#!/bin/sh
 [ "$1" = "${INSTALL[runner]}" ] && exit 0
-${runner === "bun" ? `[ "$1" = "run" ] || exec '${process.execPath}' "$@"\n` : ""}case "$PWD" in */tack-verify-*/repo) exit 0;; esac
+${runner === "bun" ? `[ "$1" = "run" ] || exec '${process.execPath}' "$@"\n` : ""}[ "$REIN_FULL" = 1 ] && exit 0
 pwd -P > "$LOGS/check-cwd"
 printf '%s\\n' "$*" >> "$LOGS/check-calls"
 n=$(wc -l < "$LOGS/check-calls" | tr -d ' ')

@@ -4,10 +4,10 @@ import { mock } from "bun:test";
 import { existsSync, renameSync } from "node:fs";
 import { treeHash } from "../../../_lib/gate_record.ts";
 import * as state from "../../scripts/launch-state.ts";
-import * as verification from "../../scripts/verification/verify.ts";
-import * as integration from "../../scripts/verification/integration.ts";
+import * as verification from "../../scripts/verification/independent.ts";
+import * as integration from "../../scripts/verification/join.ts";
 
-await mock.module("../../scripts/verification/verify.ts", () => ({
+await mock.module("../../scripts/verification/independent.ts", () => ({
   ...verification,
   verify: async () => null,
   passedIntegration: () => true,
@@ -17,7 +17,7 @@ await mock.module("../../scripts/verification/verify.ts", () => ({
     problem: null,
   }),
 }));
-await mock.module("../../scripts/verification/integration.ts", () => ({
+await mock.module("../../scripts/verification/join.ts", () => ({
   ...integration,
   integrateCopy: async () => null,
 }));

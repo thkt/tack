@@ -1,6 +1,6 @@
 {
-  "module": "skills/implement/scripts/verification/integration.ts",
-  "test": "skills/implement/tests/verification/parallel.test.ts",
+  "module": "skills/implement/scripts/verification/join.ts",
+  "test": "skills/implement/tests/verification/parallel-run.test.ts",
   "faults": [
     {
       "from": "if (paths.length && !treeMatches(dir, tree))",

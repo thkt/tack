@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { preparedAt } from "../../scripts/launch-state.ts";
-import { joinTests } from "../../scripts/verification/verify.ts";
+import { joinTests } from "../../scripts/verification/independent.ts";
 import {
   assertStopped,
   assertSucceeded,

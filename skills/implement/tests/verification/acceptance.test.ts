@@ -12,7 +12,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import test from "node:test";
 
-import { comparisonCopies } from "../../scripts/verification/verify.ts";
+import { comparisonCopies } from "../../scripts/verification/independent.ts";
 import {
   assertSucceeded,
   checkedPackage,

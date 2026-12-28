@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -10,10 +9,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { draft } from "./verification/_replies.ts";
+import { draft } from "../verification/_replies.ts";
 
-import { gateLocation } from "../../_lib/gate_record.ts";
-import { stageTimingOf } from "../scripts/stage-timing.ts";
+import { gateLocation } from "../../../_lib/gate_record.ts";
+import { stageTimingOf } from "../../scripts/stage-timing.ts";
 import {
   CLEAN_RUN,
   replayFixture,
@@ -29,10 +28,8 @@ import {
   holdersOf,
   IMPLEMENTED,
   ISSUE_REPLY,
-  launchEnv,
   launchFile,
   launchRecord,
-  prepare,
   readHolder,
   recordFilesOf,
   roundCalls,
@@ -45,7 +42,7 @@ import {
   planFor,
   waitFor,
   worktreeOf,
-} from "./fixtures/_launch-fixture.ts";
+} from "../fixtures/_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -195,163 +192,6 @@ for (const unavailable of [false, true]) {
     );
   });
 }
-
-test("isolated setup overlaps development and a failed development stops setup before the isolated command", () => {
-  const f = fixture();
-  commitToBase(f, {
-    "package.json": JSON.stringify({
-      scripts: { "check:feedback": "fixture check" },
-    }),
-    "package-lock.json": "{}\n",
-  });
-  writeFileSync(
-    join(f.bin, "npm"),
-    `#!/bin/sh
-if [ "$1" = ci ]; then
-  echo "$PWD" > "$LOGS/setup"
-  [ ! -f "$LOGS/install-failure" ] || exit 29
-  if [ ! -f "$LOGS/retry" ]; then sleep 10; touch "$LOGS/late"; fi
-  exit 0
-fi
-case "$PWD" in
-  */tack-verify-*/repo)
-    [ -f "$LOGS/passed" ] || exit 31
-    echo isolated >> "$LOGS/calls";;
-  *)
-    for i in $(seq 1 250); do [ -s "$LOGS/setup" ] && break; sleep 0.01; done
-    [ -s "$LOGS/setup" ] || exit 32
-    echo development >> "$LOGS/calls"
-    [ -f "$LOGS/retry" ] || exit 7
-    sleep 0.2
-    touch "$LOGS/passed";;
-esac
-`,
-    { mode: 0o755 },
-  );
-  const check = () => {
-    const child = spawnSync(
-      process.execPath,
-      [
-        "-e",
-        `
-    import {checkTurn} from ${JSON.stringify(new URL("../scripts/check.ts", import.meta.url).pathname)};
-    import { treeHash } from ${JSON.stringify(new URL("../../_lib/gate_record.ts", import.meta.url).pathname)};
-    const root=process.cwd();
-    console.log(JSON.stringify(await checkTurn({gate:{root,dir:process.env.LOGS},stored:{}},treeHash(root))));
-    `,
-      ],
-      { cwd: f.repo, env: launchEnv(f), encoding: "utf8" },
-    );
-    assert.equal(child.status, 0, child.stderr);
-    return JSON.parse(child.stdout);
-  };
-  const first = check();
-  assert.equal(first.exit_code, 7, first.log_tail);
-  assert.equal(existsSync(join(f.logs, "late")), false);
-  const setup = join(f.logs, "setup");
-  assert.equal(existsSync(readFileSync(setup, "utf8").trim()), false);
-  rmSync(setup);
-  writeFileSync(join(f.logs, "retry"), "yes");
-  const second = check();
-  assert.equal(second.isolated, true, second.log_tail);
-  assert.equal(
-    readFileSync(join(f.logs, "calls"), "utf8"),
-    "development\ndevelopment\nisolated\n",
-  );
-  assert.equal(existsSync(readFileSync(setup, "utf8").trim()), false);
-  rmSync(setup);
-  writeFileSync(join(f.logs, "install-failure"), "yes");
-  const failed = check();
-  assert.equal(failed.development.outcome, "passed");
-  assert.equal(failed.exit_code, 29);
-  assert.equal(failed.isolated, false);
-  const history = stageTimingOf(f.logs).stage_timing.history;
-  assert.deepEqual(
-    history
-      .filter((row) => row.stage === "isolated-prepare")
-      .map((row) => row.status),
-    ["failed", "passed", "failed"],
-  );
-  assert.equal(
-    history.filter((row) => row.stage === "isolated-check").length,
-    1,
-  );
-});
-
-test("final check failure and retry remain separate while cached success adds no execution", () => {
-  const f = fixture();
-  commitToBase(f, {
-    "package.json": JSON.stringify({
-      scripts: { "check:feedback": "fixture check" },
-    }),
-    "package-lock.json": "{}\n",
-  });
-  writeFileSync(
-    join(f.bin, "npm"),
-    `#!/bin/sh
-[ "$1" = ci ] && exit 0
-sleep 0.2
-if [ ! -f "$LOGS/failed-check" ]; then
-  touch "$LOGS/failed-check"
-  exit 7
-fi
-exit 0
-`,
-    { mode: 0o755 },
-  );
-  assertSucceeded(prepare(f));
-  const root = worktreeOf(f);
-  const module = new URL("../scripts/check.ts", import.meta.url).pathname;
-  const child = spawnSync(
-    process.execPath,
-    [
-      "-e",
-      `
-import { checkTurn } from ${JSON.stringify(module)};
-import { treeHash } from ${JSON.stringify(new URL("../../_lib/gate_record.ts", import.meta.url).pathname)};
-const root = process.argv[1];
-const check = stored => checkTurn({gate:{root,dir:process.argv[2]},stored},treeHash(root));
-const first = await check({});
-const second = await check({ checks: [first] });
-const cached = await check({ checks: [first, second] });
-console.log(JSON.stringify([first, second, cached]));
-`,
-      root,
-      gateLocation(root)!.dir,
-    ],
-    { env: launchEnv(f), encoding: "utf8" },
-  );
-  assert.equal(child.status, 0, child.stderr);
-  const [first, second, cached] = JSON.parse(child.stdout);
-  assert.equal(first.exit_code, 7);
-  assert.equal(first.outcome, "failed");
-  assert.equal(second.exit_code, 0);
-  assert.equal(second.outcome, "passed");
-  assert.equal(cached, null);
-  const timing = stageTimingOf(gateLocation(root)!.dir).stage_timing;
-  assert.deepEqual(
-    timing.history
-      .filter((row) => row.stage !== "isolated-prepare")
-      .map((row) => [row.stage, row.status]),
-    [
-      ["final-check", "failed"],
-      ["development-check", "failed"],
-      ["final-check", "passed"],
-      ["development-check", "passed"],
-      ["isolated-check", "passed"],
-    ],
-  );
-  const setups = timing.history.filter(
-    (row) => row.stage === "isolated-prepare",
-  );
-  assert.equal(setups.length, 2);
-  assert.equal(setups[1].status, "passed");
-  assert.ok(
-    timing.history
-      .filter((row) => row.stage !== "isolated-prepare")
-      .every((row) => row.duration_ms! >= 180),
-  );
-});
 
 test("deferred tests after conflict resolution record the additional measurement separately", () => {
   const f = fixture();

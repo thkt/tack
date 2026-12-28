@@ -3,7 +3,7 @@ import {
   reviewedChangeOf,
   type ReviewedChange,
   type PublicationPurpose,
-} from "../rounds.ts";
+} from "../workflow.ts";
 import {
   isDigest,
   isPositiveSafeInteger,

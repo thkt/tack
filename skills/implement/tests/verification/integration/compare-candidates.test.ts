@@ -11,7 +11,7 @@ import {
 import {
   candidates,
   compareObservations,
-} from "../../../scripts/verification/compare-tests.ts";
+} from "../../../scripts/verification/mutation-comparison.ts";
 function fixture(
   run: (
     root: string,
@@ -282,7 +282,7 @@ if (args[0] !== "cat-file") {
   );
   const api = join(
     import.meta.dirname,
-    "../../../scripts/verification/compare-tests.ts",
+    "../../../scripts/verification/mutation-comparison.ts",
   );
   const script = `import { candidates, compareTests } from ${JSON.stringify(api)};
 const result = ${compare ? "await compareTests" : "candidates"}(${JSON.stringify(root)}, "HEAD", ${JSON.stringify(tree)}, ${JSON.stringify(paths)});
@@ -406,7 +406,7 @@ test("multiple pairs without a lockfile retain their skip reasons without clonin
 const api = join(import.meta.dirname, "../../../../../rein/src/index.ts");
 const compare = join(
   import.meta.dirname,
-  "../../../scripts/verification/compare-tests.ts",
+  "../../../scripts/verification/mutation-comparison.ts",
 );
 function installWorkspace(
   root: string,

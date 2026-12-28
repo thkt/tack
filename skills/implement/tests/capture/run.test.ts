@@ -49,7 +49,7 @@ import test from "node:test";
 import { panelContext } from "../../scripts/review/decisions.ts";
 import { captureStateOf } from "../../scripts/capture/capture.ts";
 import { preparedAt } from "../../scripts/launch-state.ts";
-import { inspect } from "../../scripts/turns.ts";
+import { inspect } from "../../scripts/actions.ts";
 
 useLaunchFixture();
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { compareCases } from "../../../scripts/verification/integration.ts";
+import { compareCases } from "../../../scripts/verification/join.ts";
 import { junitReport } from "../../../scripts/proof.ts";
 import {
   roundWorker,

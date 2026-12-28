@@ -11,7 +11,7 @@ import {
   type Problem,
   writeLaunch,
 } from "../launch-state.ts";
-import { workerResponse, currentHandoff, type Ask } from "./verify.ts";
+import { workerResponse, currentHandoff, type Ask } from "./independent.ts";
 
 const duration = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;

@@ -1,4 +1,4 @@
-import { pendingVerification } from "../../scripts/verification/verify.ts";
+import { pendingVerification } from "../../scripts/verification/independent.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {

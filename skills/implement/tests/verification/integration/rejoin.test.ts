@@ -1,7 +1,7 @@
 import { gateLocation } from "../../../../_lib/gate_record.ts";
-import { integrateCopy } from "../../../scripts/verification/integration.ts";
+import { integrateCopy } from "../../../scripts/verification/join.ts";
 import { pendingWork, preparedAt } from "../../../scripts/launch-state.ts";
-import { resumePlan } from "../../../scripts/rounds.ts";
+import { resumePlan } from "../../../scripts/workflow.ts";
 import { stageTimingOf } from "../../../scripts/stage-timing.ts";
 import { realGit } from "../../../../_lib/tests/_real-git.ts";
 import assert from "node:assert/strict";

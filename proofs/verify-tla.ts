@@ -15,7 +15,7 @@ import {
 } from "../skills/_lib/sweep-temp-dirs.ts";
 import * as capture from "../skills/implement/scripts/capture/capture.ts";
 import * as checks from "../skills/implement/scripts/check.ts";
-import * as verificationModule from "../skills/implement/scripts/verification/verify.ts";
+import * as verificationModule from "../skills/implement/scripts/verification/independent.ts";
 import * as state from "../skills/implement/scripts/launch-state.ts";
 import { recordUsage, usageOf } from "../skills/implement/scripts/usage.ts";
 import { decision, increment, separate } from "./tla/rules.ts";
@@ -65,10 +65,13 @@ await mock.module("../skills/_lib/gate_record.ts", () => ({
   ...gate,
   treeHash: () => "tree",
 }));
-await mock.module("../skills/implement/scripts/verification/verify.ts", () => ({
-  ...verificationModule,
-  passedIntegration: () => true,
-}));
+await mock.module(
+  "../skills/implement/scripts/verification/independent.ts",
+  () => ({
+    ...verificationModule,
+    passedIntegration: () => true,
+  }),
+);
 await mock.module("../skills/implement/scripts/launch-state.ts", () => ({
   ...state,
   worktreeStateOf: () => ({ done: true, tree: "tree", head: "head" }),
@@ -87,7 +90,7 @@ await mock.module("../skills/implement/scripts/capture/capture.ts", () => ({
 }));
 const { separateReviewer } =
   await import("../skills/implement/scripts/review/history.ts");
-const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
+const { nextOf } = await import("../skills/implement/scripts/workflow.ts");
 
 for (const id of [undefined, "", "worker", "self", "independent"]) {
   assert.equal(

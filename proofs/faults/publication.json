@@ -3,8 +3,8 @@
   "test": "skills/implement/tests/publish/publish.test.ts",
   "faults": [
     {
-      "from": "if (found === undefined) return null;",
-      "to": "return null;",
+      "from": "if (!found) return { kind: \"ready\" };",
+      "to": "return { kind: \"ready\" };",
       "filter": "lost create response"
     }
   ]

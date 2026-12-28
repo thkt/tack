@@ -13,7 +13,7 @@ import {
 import { join, dirname } from "node:path";
 import test from "node:test";
 import * as fc from "fast-check";
-import { hold } from "../../scripts/holders.ts";
+import { hold } from "../../scripts/launch-lock.ts";
 import { writeLaunch } from "../../scripts/launch-state.ts";
 import {
   assertSucceeded,

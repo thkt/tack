@@ -43,8 +43,7 @@ useLaunchFixture();
 const allSides = ["implementation", "independent", "joined"];
 const observations = (f: Fixture) =>
   readLog(f, "observations").trim().split("\n");
-const referencesOf = (f: Fixture) =>
-  JSON.parse(readLog(f, "mapping-input")).references;
+const runPathsOf = (f: Fixture) => JSON.parse(readLog(f, "mapping-runs"));
 const observedFiles = {
   "observe.test.ts":
     sampleTest("observe") +
@@ -54,8 +53,17 @@ const observedFiles = {
       appendFileSync(process.env.LOGS + "/observations", side+"\\n");
     `,
 };
+const changedObserver = {
+  "observe.test.ts":
+    observedFiles["observe.test.ts"] + '\ntest("added",()=>{});',
+};
 const interruptedMapping = replayFixture(() => {
-  const { f, start } = setup({}, false, ISSUE_REPLY.body, observedFiles);
+  const { f, start } = setup(
+    { implement: [{ ...IMPLEMENTED, files: changedObserver }] },
+    false,
+    ISSUE_REPLY.body,
+    observedFiles,
+  );
   writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
   assertStopped(start(), "verification-failed");
 
@@ -65,7 +73,7 @@ const interruptedMapping = replayFixture(() => {
 for (const mode of ["unchanged", "implementation", "environment"]) {
   test("mapping resume remeasures all three copies: " + mode, () => {
     const f = interruptedMapping();
-    const references = referencesOf(f);
+    const references = runPathsOf(f);
     const gate = dirname(launchPathOf(f));
     const copies = () =>
       stageTimingOf(gate).stage_timing.history.filter(
@@ -74,7 +82,7 @@ for (const mode of ["unchanged", "implementation", "environment"]) {
     const before = copies().length;
     assert.deepEqual(observations(f).sort(), allSides);
     if (mode === "implementation") {
-      const path = references[mode].file;
+      const path = references[mode];
       const runs = JSON.parse(readFileSync(path, "utf8"));
       runs[0].output = "altered";
       writeFileSync(path, JSON.stringify(runs, null, 2) + "\n");
@@ -94,11 +102,11 @@ for (const mode of ["unchanged", "implementation", "environment"]) {
         .sort(),
       allSides,
     );
-    const current = referencesOf(f);
+    const current = runPathsOf(f);
     for (const side of allSides) {
-      assert.notEqual(current[side].file, references[side].file);
+      assert.notEqual(current[side], references[side]);
       assert.equal(
-        JSON.parse(readFileSync(current[side].file, "utf8")).some(
+        JSON.parse(readFileSync(current[side], "utf8")).some(
           (file: { path: string }) => file.path === "observe.test.ts",
         ),
         true,
@@ -135,17 +143,16 @@ const sameTree = {
   files: { "result.test.ts": sampleTest("verify 0") },
 };
 test("identical tracked trees still expose a case lost only in the joined checkout", () => {
-  const { start, roles } = setup(
-    { implement: [sameTree] },
-    false,
-    ISSUE_REPLY.body,
-    {
-      "existing.test.ts": `import { existsSync } from "node:fs";
+  const files = {
+    "existing.test.ts": `import { existsSync } from "node:fs";
       import { test } from "bun:test";
       test("always", () => {});
       if (!existsSync(".git/implementation.patch")) test("lost", () => {});`,
-    },
-  );
+  };
+  const { start, roles } = setup({
+    implement: [{ ...IMPLEMENTED, change: false, files }],
+    verify: [{ files, reply: verified }],
+  });
   const stop = assertStopped(start(), "verification-technical");
   assert.match(String(stop.detail), /existing.test.ts.*lost/);
   assertNoReview(roles());
@@ -160,7 +167,9 @@ function repairRun(repair: Turn) {
   });
   return setup(
     {
-      implement: [sameTree],
+      implement: [
+        { ...sameTree, files: { ...sameTree.files, ...changedObserver } },
+      ],
       self: [REJECTED.self as Turn, second("self")],
       independent: [REJECTED.independent as Turn, second("ind")],
       repair: [repair],
@@ -302,7 +311,7 @@ test("a resolved copy survives interruption before mapping without requesting an
   fakeRounds(f, CLEAN_REVIEWS);
   writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
   const mapping = assertStopped(resume(), "verification-failed");
-  assert.match(String(mapping.detail), /Independent mapping required/);
+  assert.match(String(mapping.detail), /Independent audit required/);
   assert.equal(read(path), original);
   const dir = dirname(launchPathOf(f));
   const file = join(
@@ -490,7 +499,7 @@ for (const interrupted of [false, true])
       const files = checkedPackage("exit 0");
       const manifest = JSON.parse(files["package.json"]);
       manifest.scripts["check:static"] =
-        'echo static >> "$LOGS/order"; test -f fixed';
+        'echo static >> "$LOGS/order"; test -f fixed || { echo "CHANGE.md:1: error"; exit 1; }';
       const { f, start, read, resume, worktree } = setup(
         { continue: [{ ...IMPLEMENTED, files: { fixed: "yes" } }] },
         true,
@@ -507,7 +516,7 @@ for (const interrupted of [false, true])
         interruptApply(f, worktree);
         assertStopped(start(), "verification-failed");
         assert.equal(launchRecord(worktree).integration, undefined);
-        assert.equal(readLog(f, "order"), "static\n");
+        assert.equal(readLog(f, "order"), "static\nstatic\n");
         interceptGit(f, "");
         assertSucceeded(resume());
       } else assertSucceeded(start());
@@ -515,11 +524,10 @@ for (const interrupted of [false, true])
       assert.deepEqual(
         readFileSync(join(f.logs, "order"), "utf8").trim().split("\n"),
         [
-          ...(interrupted ? ["static"] : []),
+          ...(interrupted ? ["static", "static"] : []),
           "static",
           "static",
-          "test",
-          "test",
+          "static",
           "test",
         ],
       );
@@ -548,7 +556,7 @@ test("scheduler changes rerun both failing and successful files", () => {
   writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
   assertStopped(start({ LAUNCH_TEST_JOBS: "2" }), "verification-failed");
   assertSucceeded(resume());
-  assert.deepEqual(observations(f).sort(), [...allSides, ...allSides].sort());
+  assert.deepEqual(observations(f), ["joined", "joined"]);
   assert.equal(readLog(f, "limit").trim().split("\n").length, 4);
 });
 
@@ -560,9 +568,7 @@ test("joined tests run in their own copy even when only independent tests change
     observedFiles,
   );
   assertSucceeded(start());
-  const runs = observations(f);
-  assert.equal(runs.length, 3);
-  assert.equal(runs.filter((side) => side === "joined").length, 1);
+  assert.deepEqual(observations(f), ["joined"]);
 });
 
 test("an interrupted join reruns completed and interrupted files", () => {
@@ -588,8 +594,31 @@ test("an interrupted join reruns completed and interrupted files", () => {
     "verification-technical",
   );
   assert.match(String(failure.detail), /a.test.ts.*SIGKILL/);
-  assert.deepEqual(observations(f).sort(), allSides);
+  assert.deepEqual(observations(f), ["joined"]);
   assertSucceeded(resume());
   assert.equal(readLog(f, "attempts"), "attempt\nattempt\n");
-  assert.deepEqual(observations(f).slice(3).sort(), allSides);
+  assert.deepEqual(observations(f), ["joined", "joined"]);
 });
+
+for (const onlyJoined of [true, false])
+  test(
+    "unattributed static failure stops without repair, joined only=" +
+      onlyJoined,
+    () => {
+      const files = checkedPackage("exit 0");
+      const manifest = JSON.parse(files["package.json"]);
+      manifest.scripts["check:static"] = onlyJoined
+        ? "test ! -f result.test.ts"
+        : "echo 'base.ts:3: error'; exit 1";
+      const { start, roles } = setup({}, true, ISSUE_REPLY.body, {
+        ...files,
+        "package.json": JSON.stringify(manifest),
+      });
+      assertStopped(
+        start(),
+        onlyJoined ? "test-conflict" : "verification-technical",
+      );
+      assert.ok(!roles().includes("continue"));
+      assertNoReview(roles());
+    },
+  );

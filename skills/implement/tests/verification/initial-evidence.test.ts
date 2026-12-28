@@ -1,4 +1,4 @@
-import { draft, comparisonWithReason } from "./_replies.ts";
+import { draft } from "./_replies.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -60,35 +60,3 @@ for (const { name, findings, malformed } of [
       assert.ok(String(stop.detail).includes(item.example), item.example);
   });
 }
-test("an invalid case map does not erase an independently valid question", () => {
-  const f = prepared();
-  const q = question("save or reject require", "two readings remain");
-  const issue = {
-    kind: "summary",
-    clause: "ten",
-    example: "ten",
-    reason: "summary incomplete",
-    remaining: "clarify",
-  };
-  fakeRounds(f, {
-    verify: [
-      { files: { "known.test.ts": "known" }, reply: draft("v", "known") },
-      {
-        reply: {
-          session_id: "v2",
-          result: JSON.stringify({
-            expected: "clarified",
-            findings: [q],
-            correctedCases: { "known.test.ts": [] },
-          }),
-        },
-      },
-    ],
-    compare: [comparisonWithReason("c", "incomplete", [issue])],
-  });
-  const stop = assertStopped(implementAt(f), "verification-conflict", "ask");
-  assert.match(String(stop.detail), /save or reject require/);
-  assert.partialDeepStrictEqual(launchRecord(worktreeOf(f)).verification, {
-    history: { failure: { rejected: { findings: [q] } } },
-  });
-});

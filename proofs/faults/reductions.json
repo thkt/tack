@@ -1,10 +1,10 @@
 {
-  "module": "skills/implement/scripts/verification/integration.ts",
-  "test": "skills/implement/tests/verification/correction/loop-rejections.test.ts",
+  "module": "skills/implement/scripts/verification/audit.ts",
+  "test": "skills/implement/tests/verification/integration/loop-rejections.test.ts",
   "faults": [
     {
-      "from": "!approved ||\n    result?.effective !== true ||",
-      "to": "result?.effective !== true ||",
+      "from": "reviewed.some((r) => r.verdict === \"weakened\")",
+      "to": "false",
       "filter": "joined loop reduction rejects weakened"
     }
   ]

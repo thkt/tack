@@ -119,10 +119,15 @@ if (enabled("verification")) {
     ),
     table("projectCheck", 32),
   );
-  const { joinedOutcome } =
-    await import("../skills/implement/scripts/verification/integration.ts");
-  const joined = table("joined", 64);
-  for (const [mask, expected] of joined.entries()) {
+  const { auditOutcome } =
+    await import("../skills/implement/scripts/verification/audit.ts");
+  assert.deepEqual(
+    Array.from({ length: 16 }, (_, mask) =>
+      auditOutcome(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8)),
+    ),
+    table("audit", 16),
+  );
+  for (let mask = 0; mask < 64; mask++) {
     const inputs = [
       !!(mask & 1),
       !!(mask & 2),
@@ -131,35 +136,27 @@ if (enabled("verification")) {
       !!(mask & 16),
       !!(mask & 32),
     ] as const;
-    const outcome = joinedOutcome(...inputs);
-    assert.equal(outcome, expected, `joined mask=${mask}`);
+    const [fresh, covered, executed, passed, confirmed, defect] = inputs;
+    const outcome = auditOutcome(
+      !fresh || !covered || !executed,
+      defect,
+      !confirmed,
+      !passed,
+    );
     assert.equal(
       outcome === "review",
       canJoin(...inputs),
       `TLA-ts joined mask=${mask}`,
     );
   }
-  const {
-    missingReply,
-    matchingWork,
-    correctionDecision,
-    joinDecision,
-    rejectedTestPaths,
-    unexecutedDecision,
-    verificationDecision,
-  } = await import("../skills/implement/scripts/verification/verify.ts");
+  const { missingReply, matchingWork, joinDecision, rejectedTestPaths } =
+    await import("../skills/implement/scripts/verification/verify.ts");
   assert.deepEqual(
     Array.from(
       { length: 4 },
       (_, mask) => missingReply(!!(mask & 1), !!(mask & 2)) ?? "received",
     ),
     table("missingReply", 4),
-  );
-  assert.deepEqual(
-    Array.from({ length: 4 }, (_, mask) =>
-      correctionDecision(!!(mask & 1), !!(mask & 2)),
-    ),
-    table("correction", 4),
   );
   assert.deepEqual(
     Array.from({ length: 16 }, (_, mask) =>
@@ -175,28 +172,8 @@ if (enabled("verification")) {
       : joinDecision(!!(mask & 1), !!(mask & 4), !!(mask & 8)),
   );
   assert.deepEqual(decisions, table("verification", 16));
-  const resolution = Array.from({ length: 16 }, (_, mask) =>
-    verificationDecision(
-      !!(mask & 1),
-      !!(mask & 2),
-      !!(mask & 4),
-      !!(mask & 8),
-    ),
-  );
-  assert.deepEqual(resolution, table("resolution", 16));
-  const unexecuted = Array.from(
-    { length: 16 },
-    (_, mask) =>
-      unexecutedDecision(
-        !!(mask & 1),
-        !!(mask & 2),
-        !!(mask & 4),
-        !!(mask & 8),
-      ) ?? "ordinary",
-  );
-  assert.deepEqual(unexecuted, table("unexecuted", 16));
   console.log(
-    "verification: 16 handoff, 4 replies, 4 correction, 16 unexecuted, 16 resolution, 64 execution, 32 project check and 16 join decisions agree with Lean",
+    "verification: 16 handoff, 4 replies, 16 audit, 64 execution, 32 project check and 16 join decisions agree with Lean",
   );
 }
 
@@ -592,23 +569,9 @@ if (enabled("resume") || enabled("capture")) {
   try {
     mkdirSync(join(archive, ".git"));
     for (mask = 0; mask < joins.length; mask++) {
-      const correction = {
-        patch: "tests",
-        paths: ["file.test.ts"],
-        findings: [],
-      };
       const history = bit(4)
-        ? {
-            phase: "rechecked",
-            correction,
-            comparison: { findings: [] },
-            recheck: { findings: [] },
-          }
-        : {
-            phase: "corrected",
-            correction,
-            attempts: [{ stage: "recheck", count: 1, reason: "exit", code: 7 }],
-          };
+        ? agreed.verification.history
+        : { original: agreed.verification.history.original };
       const seal = state.sha256(
         JSON.stringify([launch.base, launch.issue_digest, "body", history]),
       );
@@ -650,6 +613,28 @@ if (enabled("resume") || enabled("capture")) {
                 tree: bit(8) ? "tree" : "old",
                 seal: bit(9) ? seal : "old",
                 generation: bit(6) ? 2 : 0,
+                auditComplete: true,
+                defects: bit(3) ? ["defect"] : undefined,
+                files: [
+                  {
+                    path: "file.test.ts",
+                    code: 0,
+                    cases: [{ name: "example", failed: false, skipped: false }],
+                  },
+                ],
+                conditions: [
+                  {
+                    id: 0,
+                    verdict: "test",
+                    caseIds: [0],
+                    evidence: "measured",
+                  },
+                ],
+                required: ["file.test.ts"],
+                conditionCount: 1,
+                changes: [],
+                changeCount: 0,
+                failures: [],
                 evidence: bit(5) ? "checked" : undefined,
               }
             : undefined,
@@ -684,8 +669,8 @@ if (enabled("resume") || enabled("capture")) {
       [
         "test",
         "-t",
-        "^recheck resumes after exit 0$",
-        "./skills/implement/tests/verification/no-response.test.ts",
+        "^resume after interrupted audit reuses the frozen draft$",
+        "./skills/implement/tests/verification/parallel-failures.test.ts",
       ],
       { stdio: "inherit" },
     );

@@ -1,11 +1,3 @@
-import {
-  assessments,
-  verified,
-  draft,
-  comparison,
-  finding,
-  rechecked,
-} from "./_replies.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { investigationMarker } from "../../../_lib/issue.ts";
@@ -16,8 +8,6 @@ import {
   plannedFixture,
   replayFixture,
   reused,
-  assertStopped,
-  implementAt,
   prepareVerification,
   assertSucceeded,
   commitToBase,
@@ -109,77 +99,8 @@ export const completedVerification = (script: Script) =>
     return f;
   });
 
-const beforeRetry = reused((baseFiles?: Record<string, string>) => {
-  const f = verificationBase(false, ISSUE_REPLY.body, baseFiles);
-  prepareVerification(f);
-  fakeRounds(f, {
-    ...CLEAN_RUN,
-    verify: [{ exit: 1 }],
-  });
-  assertStopped(implementAt(f), "verification-failed");
-  return f;
-});
-
-export const verificationRetryWorktree = (baseFiles?: Record<string, string>) =>
-  worktreeOf(beforeRetry(baseFiles));
-
-export const twoCorrections = (
-  first: string,
-  second: string,
-  objections: unknown[] = [],
-) =>
-  setup(
-    {
-      verify: [
-        {
-          files: { "a.test.ts": "wrong", "b.test.ts": "wrong" },
-          reply: verified,
-        },
-        {
-          reply: draft("v2", "fixed", [], {
-            "a.test.ts": { replace: [first] },
-            "b.test.ts": { replace: [second] },
-          }),
-        },
-      ],
-      compare: [
-        comparison("c", finding("test", "both", ["a.test.ts", "b.test.ts"])),
-        rechecked("c2", 1, ...objections),
-      ],
-    },
-    true,
-  );
-
 export const passing = 'import test from "node:test";test("check",()=>{});';
 export const boundary =
   'import {test,expect} from "bun:test"; import {limit} from "./value"; test("limit",()=>expect(limit).toBe(10));';
 export const limitSource =
   "export const limit = 10; export const allowed = (n:number) => n <= limit;";
-export const numbersPath = "numbers.test.ts";
-
-export const limitEvidence = (path: string) =>
-  [1, 2].map((attempt) => ({
-    id: `${path}#${attempt}.1`,
-    clause: "provide limit",
-    baseApi: "value.ts exports only allowed",
-    site: "limit is unavailable at import or registration",
-  }));
-
-export const limitRecheck = (
-  path: string,
-  reason: string,
-  failure?: string,
-  count = 1,
-  evidence = limitEvidence(path),
-) => ({
-  reply: {
-    session_id: "c2",
-    result: JSON.stringify({
-      reason,
-      outsideEvidence: evidence,
-      assessments: assessments(count),
-      ...(failure && { expectedFailures: { [path]: failure } }),
-      findings: [],
-    }),
-  },
-});

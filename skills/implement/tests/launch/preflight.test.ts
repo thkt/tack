@@ -4,12 +4,17 @@ import {
   readFileSync,
   mkdtempDisposableSync,
   readdirSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
+  commitToBase,
+  fixture,
+  git,
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
@@ -22,6 +27,71 @@ import { implementationBlock } from "../../scripts/preflight.ts";
 import { setup } from "../verification/_verification.ts";
 
 useLaunchFixture();
+
+test("worker survey reports local facts without exposing file contents or assuming readiness", () => {
+  const f = fixture();
+  const { repo } = f;
+  commitToBase(f, {
+    "src/AGENTS.md": "private instructions",
+    ".tool-versions": "private runtime settings",
+    "tests/item.test.ts": "private example",
+    "tests/other.test.ts": "",
+    "package.json": JSON.stringify({
+      packageManager: "bun@0.0.1",
+      scripts: { test: "private command", deploy: "private" },
+    }),
+  });
+  const base = git(repo, "rev-parse", "HEAD");
+  const survey = (path: string) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        join(import.meta.dirname, "../../scripts/preflight.ts"),
+        "survey",
+        base,
+        "item",
+        "bun-test",
+      ],
+      { cwd: repo, env: { PATH: path }, encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /private|other.test|deploy/);
+    return JSON.parse(result.stdout);
+  };
+  const path = dirname(process.execPath) + ":/usr/bin:/bin";
+  const facts = survey(path);
+  assert.equal(facts.head, base);
+  assert.equal(facts.clean, true);
+  assert.equal(facts.baseline, true);
+  assert.equal(facts.pin, "0.0.1");
+  assert.equal(facts.pinMatches, false);
+  assert.equal(
+    facts.revision,
+    spawnSync(process.execPath, ["--revision"], {
+      encoding: "utf8",
+    }).stdout.trim(),
+  );
+  assert.equal(facts["bun-test"], true);
+  assert.deepEqual(facts.scripts, ["test"]);
+  assert.ok(facts.candidates.includes("src/AGENTS.md"));
+  assert.ok(facts.candidates.includes(".tool-versions"));
+  assert.ok(facts.candidates.includes("tests/item.test.ts"));
+  writeFileSync(join(repo, "private"), "dirty");
+  assert.equal(survey(path).clean, false);
+  const missing = survey("/usr/bin:/bin");
+  assert.equal(missing.revision, null);
+  assert.equal(missing.pinMatches, null);
+  assert.equal(missing["bun-test"], false);
+  writeFileSync(
+    join(repo, "package.json"),
+    JSON.stringify({ packageManager: "bun@" + facts.revision.split("+")[0] }),
+  );
+  assert.equal(survey(path).pinMatches, true);
+  unlinkSync(join(repo, "package.json"));
+  symlinkSync("README.md", join(repo, "package.json"));
+  assert.deepEqual(survey(path), { fallback: true });
+  assert.deepEqual(survey(repo), { fallback: true });
+});
 
 test("probe uses worker PATH, checks runtime and native features independently and hides output", () => {
   using directory = mkdtempDisposableSync(join(tmpdir(), "worker-"));
@@ -143,8 +213,8 @@ for (const [outside, condition, other] of [
         ),
       );
       assert.deepEqual(
-        roles().filter((role) => role === "verify" || role === "compare"),
-        ["verify", "compare"],
+        roles().filter((role) => role === "verify"),
+        ["verify"],
       );
     },
   );
@@ -186,7 +256,8 @@ test("a verification retry counts only new calls and rechecks the blocked role f
         },
         reply: {
           session_id: "next",
-          result: '{"expected":"ready","findings":[]}',
+          result:
+            '{"expected":"ready","conditions":[{"clause":"ready","method":"test"}],"findings":[]}',
           total_cost_usd: 0.125,
         },
       },
@@ -203,7 +274,7 @@ test("a verification retry counts only new calls and rechecks the blocked role f
   const prompt = (name: string) =>
     readFileSync(join(f.logs, name + "-stdin"), "utf8");
   assert.match(prompt("verify-1"), /previously blocked feature/);
-  assert.doesNotMatch(prompt("compare-0"), /previously blocked/);
+  assert.doesNotMatch(prompt("implement-0"), /previously blocked/);
 });
 
 test("a required repository check runs after joining, without requiring CI for local work", () => {
@@ -218,6 +289,7 @@ test("a required repository check runs after joining, without requiring CI for l
   const assignment = (name: string) => {
     const prompt = readFileSync(join(f.logs, name + "-0-stdin"), "utf8");
     assert.ok(prompt.includes("check:feedback"));
+    assert.ok(prompt.includes("survey " + launchRecord(worktree).base));
     const line = prompt
       .split("\n")
       .find((line) => line.startsWith("CHECK_PLAN "));
@@ -231,7 +303,7 @@ test("a required repository check runs after joining, without requiring CI for l
   };
   assert.equal(assignment("implement"), "implementation-tests");
   assert.equal(assignment("verify"), "base-acceptance");
-  assert.equal(assignment("compare"), "assess-base-tests");
+
   const record = launchRecord(worktree);
   assert.equal(record.check_required, true);
   assert.ok(

@@ -63,23 +63,20 @@ async function prepare() {
     issue_digest: p.launch.issue_digest,
   };
   writeLaunch(p.launchPath, p.stored);
-  let requests = 0;
   const result = await verify(p, body, async (dir) => {
-    if (++requests === 1) {
-      writeFileSync(
-        join(dir, "independent.test.ts"),
-        `import {test,expect} from "bun:test";
+    writeFileSync(
+      join(dir, "independent.test.ts"),
+      `import {test,expect} from "bun:test";
  import {duringTest} from ${JSON.stringify(driver)};
  test("fixture content",()=>{expect(1+1).toBe(2);duringTest()});`,
-      );
-      return {
-        session_id: "measurement-verifier",
-        result: JSON.stringify({ expected: "fixture executes", findings: [] }),
-      };
-    }
+    );
     return {
-      session_id: "measurement-comparator",
-      result: JSON.stringify({ reason: "fixture assertion", findings: [] }),
+      session_id: "measurement-verifier",
+      result: JSON.stringify({
+        expected: "fixture executes",
+        conditions: [{ clause: "fixture", method: "test" }],
+        findings: [],
+      }),
     };
   });
   assert.equal(result, null);
@@ -103,23 +100,32 @@ async function integrate() {
   const problem = await integrateCopy(
     p,
     "measurement-implementer",
-    async () => ({
-      session_id: "measurement-mapper",
-      result: JSON.stringify({
-        effective: true,
-        evidence: "fixture content assertion executed",
-        targets: [
-          {
-            path: "independent.test.ts",
-            name: "fixture content",
-            clause: "fixture content",
-            input: "1+1",
-            expected: "2",
-          },
-        ],
-        findings: [],
-      }),
-    }),
+    async (_, prompt) => {
+      const data = JSON.parse(prompt.split("\n").at(-1)!);
+      return {
+        session_id: "measurement-mapper",
+        result: JSON.stringify({
+          conditions: [
+            {
+              id: 0,
+              verdict: "test",
+              caseIds: data.files.flatMap(
+                ([, rows]: [string, [number, ...unknown[]][]]) =>
+                  rows.map(([id]) => id),
+              ),
+              evidence: "fixture",
+            },
+          ],
+          changes: data.changes.map((_: unknown, id: number) => ({
+            id,
+            verdict: "preserved",
+            evidence: "fixture",
+          })),
+          failures: [],
+          evidence: "fixture",
+        }),
+      };
+    },
     () => null,
   );
   if (!drift) return assert.equal(problem, null);

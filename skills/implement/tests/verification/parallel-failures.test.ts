@@ -19,7 +19,7 @@ import {
   useLaunchFixture,
   roundWorker,
 } from "../fixtures/_launch-fixture.ts";
-import { comparison, draft, finding, rechecked } from "./_replies.ts";
+import { draft, finding } from "./_replies.ts";
 import { setup } from "./_verification.ts";
 
 useLaunchFixture();
@@ -42,12 +42,8 @@ for (const first of ["implement", "verify"]) {
         ...(conflict
           ? {
               verify: [
-                { reply: draft("v", "no repair", [question]) },
+                { files, reply: draft("v", "no repair", [question]) },
                 { reply: draft("v2", "no repair", [question]) },
-              ],
-              compare: [
-                comparison("c", question),
-                rechecked("c2", 2, question),
               ],
             }
           : {
@@ -126,7 +122,7 @@ if (process.env.TEST_CHILD_LIMITS && index === 0 && ["implement","verify"].inclu
       );
       assert.equal(
         roles().filter((role) => role === "verify").length,
-        proof || conflict ? 2 : 1,
+        proof ? 2 : 1,
       );
       const history = launchRecord(worktree).parallel_runs as typeof runs;
       assert.deepEqual(history[0], runs[0]);
@@ -162,28 +158,16 @@ test("an empty answer leaves partial work unsubmitted and protects later edits",
   assert.equal(roles().filter((role) => role === "implement").length, 1);
 });
 
-test("an unanswered comparison resumes after the draft and differs from a rejected answer", () => {
-  const { start, worktree, resume, roles } = setup({
-    compare: [
-      { exit: 7 },
-      { reply: { session_id: "invalid", result: "{}" } },
-      comparison("ok"),
-    ],
-  });
+test("resume after interrupted audit reuses the frozen draft", () => {
+  const { start, f, resume, roles, worktree } = setup({});
+  writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
   assertStopped(start(), "verification-failed");
-  assertStopped(resume(), "verification-failed");
-  const runs = launchRecord(worktree).parallel_runs as Array<{
-    verification: { stage: string; reason: string; checkpoint: string };
-  }>;
-  assert.equal(runs[0]!.verification.stage, "comparison");
-  assert.equal(runs[0]!.verification.checkpoint, "draft");
-  assert.equal(runs[0]!.verification.reason, "exit");
-  assert.equal(runs[1]!.verification.reason, "verification-failed");
+  const frozen = launchRecord(worktree).verification;
   assertSucceeded(resume());
-  assert.equal(roles().filter((role) => role === "verify").length, 1);
-  assert.equal(roles().filter((role) => role === "implement").length, 1);
+  assert.deepEqual(launchRecord(worktree).verification, frozen);
+  assert.equal(roles().filter((r) => r === "verify").length, 1);
+  assert.equal(roles().filter((r) => r === "implement").length, 1);
 });
-
 test("a late draft cannot replace a newer attempt on the same agreement and base", async () => {
   const { start, worktree, f } = setup({ verify: [{ exit: 1 }] });
   assertStopped(start(), "verification-failed");
@@ -229,12 +213,11 @@ for (const conflict of [false, true])
         ...(conflict
           ? {
               verify: [
-                { reply: draft("v", "no repair", [question]) },
+                {
+                  files: { "result.test.ts": sampleTest("retry") },
+                  reply: draft("v", "no repair", [question]),
+                },
                 { reply: draft("v2", "no repair", [question]) },
-              ],
-              compare: [
-                comparison("c", question),
-                rechecked("c2", 2, question),
               ],
             }
           : {}),
@@ -340,21 +323,13 @@ if (role === "implement" && index === 1) {
   },
 );
 
-for (const stage of ["draft", "comparison"])
-  test("saved absence for " + stage, () => {
-    const { start, worktree } = setup({
-      [stage === "draft" ? "verify" : "compare"]: [{ exit: 7 }],
-    });
-    assertStopped(start(), "verification-failed");
-    const record = launchRecord(worktree).verification as {
-      stop: { detail: string };
-    };
-    assert.deepEqual(JSON.parse(record.stop.detail).absence, {
-      reason: "exit",
-      code: 7,
-    });
+test("save draft absence", () => {
+  const { start, worktree } = setup({ verify: [{ exit: 7 }] });
+  assertStopped(start(), "verification-failed");
+  assert.partialDeepStrictEqual(launchRecord(worktree).verification, {
+    stop: { absence: { reason: "exit", code: 7 } },
   });
-
+});
 test("repaired environment files require confirmation before resuming the worker", () => {
   const result = JSON.stringify({
     outside: "preflight:feature",

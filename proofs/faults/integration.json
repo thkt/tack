@@ -1,16 +1,16 @@
 {
-  "module": "skills/implement/scripts/verification/integration.ts",
+  "module": "skills/implement/scripts/verification/audit.ts",
   "test": "skills/implement/tests/verification/state.test.ts",
   "faults": [
     {
-      "from": "match.count === 1 && match.executed",
-      "to": "match.count >= 1 && match.executed",
-      "filter": "mapping invariant"
+      "from": "!remaining.delete(row.id)",
+      "to": "!ids.includes(row.id)",
+      "filter": "incomplete, duplicate"
     },
     {
-      "from": "!item.skipped && !item.error;",
-      "to": "!item.skipped;",
-      "filter": "mapping invariant"
+      "from": "conditions[check.id]?.method !== \"code\"",
+      "to": "false",
+      "filter": "incomplete, duplicate"
     }
   ]
 }

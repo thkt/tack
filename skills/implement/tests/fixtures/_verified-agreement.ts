@@ -3,9 +3,15 @@ export function verifiedAgreement(base: string, issue_digest: string) {
   const body = "body",
     patch = "tests";
   const history = {
-    phase: "compared",
-    original: { patch, paths: ["file.test.ts"], findings: [] },
-    comparison: { findings: [] },
+    phase: "frozen",
+    original: {
+      expected: "test",
+      session_id: "verifier",
+      conditions: [{ clause: "test", method: "test" }],
+      patch,
+      paths: ["file.test.ts"],
+      findings: [],
+    },
   };
   return {
     base,

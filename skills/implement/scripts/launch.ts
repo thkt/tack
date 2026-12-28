@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 import { exactRoot, workspaceOf, sourceOf } from "./workspace.ts";
 import { timeWorkflow } from "./stage-timing.ts";
 import { warningOf } from "./usage.ts";
@@ -363,12 +362,11 @@ const holderStopped = (
   { reason, detail, holder }: HolderStop,
 ): Result => {
   const extra = action === "run" ? runFields(call) : {};
-  const next =
-    reason === "busy"
-      ? guide("retry", "holder-exit")
-      : reason === "holder-write-failed"
-        ? guide("retry", "record-permissions")
-        : guide("ask", "holder-cleanup");
+  let next;
+  if (reason === "busy") next = guide("retry", "holder-exit");
+  else if (reason === "holder-write-failed")
+    next = guide("retry", "record-permissions");
+  else next = guide("ask", "holder-cleanup");
   return stopped(
     action,
     { reason, detail, next },
@@ -709,11 +707,10 @@ const resume = async ([
       mode === "--agree"
         ? { preparation_ms: performance.now() - preparing }
         : {};
-    const result: Result = local
-      ? { action: "inspect", ok: true }
-      : mode === "--inspect"
-        ? await advance()
-        : await timeWorkflow(dir, mode, advance);
+    let result: Result;
+    if (local) result = { action: "inspect", ok: true };
+    else if (mode === "--inspect") result = await advance();
+    else result = await timeWorkflow(dir, mode, advance);
     if (mode === "--verify") return result;
     const detailed = local || mode === "--inspect";
     const summary =

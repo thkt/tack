@@ -1,13 +1,7 @@
 import { realGit } from "../../../../_lib/tests/_real-git.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  readFileSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
@@ -18,8 +12,6 @@ import {
   candidates,
   compareObservations,
 } from "../../../scripts/verification/compare-tests.ts";
-import { correctionScope } from "../../../scripts/verification/verify.ts";
-
 function fixture(
   run: (
     root: string,
@@ -246,7 +238,7 @@ function intercepted(
   tree: string,
   paths: string[],
   mode: string,
-  compare: boolean | "correction" = false,
+  compare: boolean = false,
 ) {
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
@@ -292,11 +284,7 @@ if (args[0] !== "cat-file") {
     import.meta.dirname,
     "../../../scripts/verification/compare-tests.ts",
   );
-  const script =
-    compare === "correction"
-      ? `import { correctionScope } from ${JSON.stringify(join(import.meta.dirname, "../../../scripts/verification/verify.ts"))};
-console.log(JSON.stringify(correctionScope(${JSON.stringify(root)}, "HEAD", ${JSON.stringify(tree)},new Map(${JSON.stringify(paths)}.map(path=>[path,path+"\\n"])))));`
-      : `import { candidates, compareTests } from ${JSON.stringify(api)};
+  const script = `import { candidates, compareTests } from ${JSON.stringify(api)};
 const result = ${compare ? "await compareTests" : "candidates"}(${JSON.stringify(root)}, "HEAD", ${JSON.stringify(tree)}, ${JSON.stringify(paths)});
 console.log(JSON.stringify(result));`;
   const output = execFileSync(process.execPath, ["-e", script], {
@@ -386,71 +374,6 @@ for (const mode of [
     });
   });
 }
-
-test("correction scope checks approved changes against Git and rejects deletions, links and directory replacements", () => {
-  fixture((root, git, write) => {
-    const path = "日本語/line\n:one.test.ts";
-    const other = "new file.test.ts";
-    write(path, "original\n");
-    git("add", ".");
-    const before = git("write-tree");
-    const approved = new Map([
-      [path, "original\n追加\n"],
-      [other, "original\n追加\n"],
-    ]);
-    const scope = () => {
-      git("add", "-A");
-      return correctionScope(root, before, git("write-tree"), approved);
-    };
-    write(path, "original\n追加\n");
-    write(other, "original\n追加\n");
-    git("add", "-A");
-    const tree = git("write-tree");
-    write(path, "working copy differs\n");
-    assert.deepEqual(correctionScope(root, before, tree, approved), {
-      kept: [other, path],
-      hasOriginal: true,
-    });
-    const assertInvalidScope = () => {
-      const result = scope();
-      assert.ok(typeof result === "string");
-      assert.match(result, /^Invalid correction scope/);
-    };
-    assertInvalidScope();
-    unlinkSync(join(root, path));
-    assertInvalidScope();
-    symlinkSync(other, join(root, path));
-    assertInvalidScope();
-    unlinkSync(join(root, path));
-    write(path + "/nested.test.ts", "added\n");
-    assertInvalidScope();
-  });
-});
-
-test("correction scope batches added tests and rejects incomplete batch output", () => {
-  fixture((root, git, write) => {
-    const paths = Array.from({ length: 10 }, (_, i) => i + ".test.ts");
-    for (const path of paths) write(path, path + "\n");
-    git("add", ".");
-    const tree = git("write-tree");
-    const { result, calls } = intercepted(
-      root,
-      tree,
-      paths,
-      "ok",
-      "correction",
-    );
-    assert.deepEqual(result, { kept: paths, hasOriginal: false });
-    assert.deepEqual(
-      calls.map((args) => args[0]),
-      ["diff", "cat-file"],
-    );
-    assert.equal(
-      intercepted(root, tree, paths, "body", "correction").result,
-      "Cannot inspect correction.",
-    );
-  });
-});
 
 test("multiple pairs without a lockfile retain their skip reasons without cloning", () => {
   fixture((root, git, write) => {

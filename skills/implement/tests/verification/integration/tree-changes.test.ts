@@ -1,3 +1,4 @@
+import { auditChanges } from "../../../scripts/verification/audit.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -78,4 +79,44 @@ test("restored files only accept additions including a newly terminated last lin
       preservesRestoredTests(root, before, "unknown-tree", paths),
       false,
     );
+  }));
+
+test("audit retains equal-count replacements, deletions, earlier candidates and non-test changes", () =>
+  withTempRepo((root) => {
+    const file = join(root, "same.test.ts");
+    const removed = join(root, "removed.test.ts");
+    const helper = join(root, "helper");
+    writeFileSync(file, "expect(value).toBe(10)");
+    writeFileSync(helper, "original");
+    writeFileSync(removed, "old test");
+    const base = save(root);
+    writeFileSync(file, "expect(value).toBe(11)");
+    const previous = save(root);
+    writeFileSync(file, "expect(value).toBe(12)");
+    unlinkSync(removed);
+    unlinkSync(helper);
+    const merged = save(root);
+    const ref = (tree: string) => ({
+      tree,
+      file: join(root, ".git", "runs.json"),
+    });
+    const both = auditChanges(base, merged, root, {
+      independent: ref(merged),
+      implementation: ref(merged),
+      previous: ref(previous),
+    });
+    assert.deepEqual(both.other, ["helper"]);
+    assert.deepEqual(
+      both.versions.map((v) => [v.path, v.from]),
+      [
+        ["removed.test.ts", "base"],
+        ["same.test.ts", "base"],
+        ["same.test.ts", "previous"],
+      ],
+    );
+    const different = auditChanges(base, merged, root, {
+      independent: ref(previous),
+      implementation: ref(previous),
+    });
+    assert.equal(different.versions.length, 3);
   }));

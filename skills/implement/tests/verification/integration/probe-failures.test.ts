@@ -1,301 +1,75 @@
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  readFileSync,
-  writeFileSync,
-  readdirSync,
-  renameSync,
-} from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
-import { preparedAt } from "../../../scripts/launch-state.ts";
 import {
   assertStopped,
+  assertNoReview,
   assertSucceeded,
   IMPLEMENTED,
-  launchRecord,
-  roundCalls,
-  run,
-  sampleTest,
+  ISSUE_REPLY,
   useLaunchFixture,
-  replayFixture,
-  worktreeOf,
+  roundWorker,
 } from "../../fixtures/_launch-fixture.ts";
-
-import { launch, readLog } from "../_workers.ts";
-import {
-  handoff,
-  disposition,
-  limitProbe,
-  supplyMeasurement,
-} from "../_probe.ts";
+import { setup } from "../_verification.ts";
+import { readLog } from "../_workers.ts";
 useLaunchFixture();
-const limitRun = (ordinary: boolean, correct: boolean, variant = "") => {
+test("a confirmed code defect alone goes to repair alongside a shared failure", () => {
   const implementation = (limit: number) => ({
     ...IMPLEMENTED,
-    files: {
-      "value.ts": "export const limit = " + limit + ";",
-      ...((variant === "noisy" || variant === "lost") && {
-        "noisy.test.ts":
-          sampleTest("always") +
-          'console.log("x".repeat(300000));' +
-          (variant === "lost"
-            ? 'if (!require("node:fs").existsSync(".git/implementation.patch")) test("lost",()=>{});'
-            : ""),
-      }),
-      ...(variant === "npm" && { "package-lock.json": "{}" }),
-      ...(variant === "overflow" && { "large.txt": "x".repeat(50000) }),
-    },
+    files: { "value.ts": "export const limit = " + limit + ";" },
   });
-  const script = handoff([
+  const { f, start, resume, roles } = setup(
     {
-      ...disposition,
-      clause: "limit is ten",
-      expected: "10",
-      checks: [
-        {
-          owner: "mapping",
-          requires: "new export",
-          observation: "limit is ten",
-        },
-      ],
+      implement: [implementation(9)],
+      continue: [implementation(10)],
     },
-  ]);
-  script.verify![0].files = {
-    "limit.test.ts": ordinary
-      ? limitProbe.replace("../value", "./value")
-      : sampleTest("loads") +
-        (variant === "skip"
-          ? 'test.skip("later",()=>{});'
-          : variant === "timestamp"
-            ? "console.log(Date.now());"
-            : ""),
-  };
-  const run = launch({
-    ...script,
-    implement: [implementation(correct ? 10 : 9)],
-    continue: [implementation(10)],
+    false,
+    ISSUE_REPLY.body,
+    {
+      "outside.test.ts":
+        'import {test,expect} from "bun:test"; test("unrelated",()=>expect(process.env.JOIN_READY).toBe("yes"));',
+    },
+  );
+  roundWorker(f, {
+    mapping: `
+  if (fs.readFileSync("value.ts","utf8").includes("= 9")) {
+    const conditions=[{id:0,verdict:"implementation",caseIds:cases.filter(c=>c.required).map(c=>c.id),evidence:"exported nine instead of ten"}];
+    const changes=data.changes.map((_,id)=>({id,verdict:"preserved",evidence:"source"}));
+    const failures=cases.filter(c=>c.status==="FFF").map(c=>({id:c.id,verdict:"shared",evidence:"unrelated environment"}));
+    process.stdout.write(JSON.stringify({type:"result",session_id:"mapper",result:JSON.stringify({conditions,changes,failures,evidence:"confirmed"})}));
+    process.exit(0);
+  }
+  if(!data.conditions.some(c=>c.clause.includes("exported nine instead of ten")))process.exit(1);
+  `,
   });
-  if (variant === "npm")
-    writeFileSync(
-      join(run.f.bin, "npm"),
-      '#!/bin/sh\nif [ "$1" = test ]; then shift 2; echo "$PWD"; exec bun test "$@"; fi\n',
-      { mode: 0o755 },
-    );
-  supplyMeasurement(
-    run.f,
-    correct ? limitProbe.replace("toBe(10)", "toBe(9)") : limitProbe,
+  const stop = assertStopped(
+    start({ JOIN_READY: "no" }),
+    "verification-technical",
+    "retry",
   );
-  return run;
-};
+  assert.equal(roles().filter((role) => role === "continue").length, 1);
+  const prompt = readLog(f, "continue-0-stdin");
+  assert.match(prompt, /exported nine instead of ten/);
+  assert.doesNotMatch(prompt, /outside.test.ts/);
+  assert.match(String(stop.detail), /outside.test.ts/);
+  assertNoReview(roles());
+  assertSucceeded(resume({ JOIN_READY: "yes" }));
+  assert.equal(roles().filter((role) => role === "continue").length, 1);
+});
 
-for (const variant of ["noisy", "lost"]) {
-  test("bounded integration stop with full original logs: " + variant, () => {
-    const { start, f } = limitRun(false, true, variant);
-    const result = start();
-    const { detail } = assertStopped(result, "verification-technical");
-    const archive = join(String(detail).split(": ")[0], ".git");
-    assert.ok(result.stdout.length < 20000, String(result.stdout.length));
-    const summary = JSON.parse(
-      String(detail).slice(String(detail).indexOf("{")),
-    );
-    assert.equal(summary.references.joined.file, join(archive, "runs.json"));
-    const files = JSON.parse(
-      readFileSync(summary.references.joined.file, "utf8"),
-    );
-    assert.ok(
-      files
-        .find((file: { path: string }) => file.path === "noisy.test.ts")
-        .output.includes("x".repeat(300000)),
-    );
-    const record = JSON.parse(readFileSync(summary.record, "utf8"));
-    if (variant === "lost") {
-      assert.match(
-        String(detail),
-        /Missing, duplicate or unexecuted original cases/,
-      );
-      assert.match(summary.issue, /implementation.*noisy.test.ts.*lost/);
-      assert.equal(record.issue, summary.issue);
-      const branch = JSON.parse(
-        readFileSync(summary.references.implementation.file, "utf8"),
-      );
-      assert.ok(
-        branch.some((file: { output: string }) =>
-          file.output.includes("x".repeat(300000)),
-        ),
-      );
-    } else {
-      assert.match(readLog(f, "judgments"), /toBe/);
-      assert.equal(summary.outcome, "unexecuted");
-      assert.equal(summary.record, join(archive, "integration.json"));
-      assert.equal(record.measurements[0].failed, true);
-      assert.equal(summary.ticket, record.measurements[0].ticket);
-    }
+test("fresh measurement replaces a failed observation after environment repair", () => {
+  const { start, resume, roles, f } = setup({}, false, ISSUE_REPLY.body, {
+    "outside.test.ts":
+      'import {test,expect} from "bun:test";test("environment",()=>expect(process.env.EXPECTED_LIMIT).toBe("10"));',
   });
-}
-
-for (const ordinary of [true, false]) {
-  test(
-    "repair and measure a new tree when " +
-      (ordinary ? "both checks fail" : "only the probe detects the defect"),
-    () => {
-      const { f, root, start, roles } = limitRun(ordinary, false);
-      writeFileSync(
-        join(f.logs, "judgment"),
-        JSON.stringify({
-          verdict: "implementation",
-          evidence: "exported nine instead of ten",
-        }),
-      );
-      writeFileSync(join(f.logs, "interrupt-mapping"), "continue");
-      assertStopped(start(), "verification-failed");
-      const first = launchRecord(root).integration as {
-        outcome: string;
-        measurements: { passed: boolean }[];
-      };
-      assert.equal(first.outcome, "repair");
-      assert.equal(first.measurements[0].passed, false);
-      assert.equal(existsSync(join(f.logs, "judgments")), !ordinary);
-      if (!ordinary)
-        assert.match(
-          readLog(f, "continue-0-stdin"),
-          /exported nine instead of ten/,
-        );
-      assertSucceeded(run(f, ["resume", root]));
-      assert.equal(new Set(readLog(f, "tickets").trim().split("\n")).size, 2);
-      assert.equal(
-        (
-          launchRecord(root).integration as {
-            measurements: { passed: boolean }[];
-          }
-        ).measurements[0].passed,
-        true,
-      );
-      assert.deepEqual(roles().sort(), [
-        "compare",
-        "continue",
-        "implement",
-        "independent",
-        "self",
-        "verify",
-      ]);
-    },
+  assertStopped(
+    start({ EXPECTED_LIMIT: "9" }),
+    "verification-technical",
+    "retry",
   );
-}
-
-function failedProbe(variant: string) {
-  const { f, start } = limitRun(false, true, variant);
-  assertStopped(start(), "verification-technical");
-  return f;
-}
-const pendingProbe = replayFixture(() => failedProbe("correct"));
-
-function mappingFile(root: string) {
-  const { dir } = preparedAt(root)!.gate;
-  const saved = readdirSync(dir).filter((name) =>
-    name.startsWith("probe-mapping-"),
-  );
-  assert.equal(saved.length, 1);
-  return join(dir, saved[0]);
-}
-
-for (const mode of [
-  "correct",
-  "wrong",
-  "unsupported",
-  "stale",
-  "skip",
-  "npm",
-  "timestamp",
-  "overflow",
-  "tamper",
-  "unreadable",
-]) {
-  test(
-    "probe-only failure requires one evidenced judgment and a measured replacement: " +
-      mode,
-    () => {
-      const f = [
-        "correct",
-        "wrong",
-        "unsupported",
-        "stale",
-        "tamper",
-        "unreadable",
-      ].includes(mode)
-        ? pendingProbe()
-        : failedProbe(mode);
-      const root = worktreeOf(f);
-      const roles = () => roundCalls(f).map((c) => c.role);
-      assert.match(readLog(f, "judgments"), /toBe/);
-      const judge = (evidence = "expected nine instead of ten") =>
-        writeFileSync(
-          join(f.logs, "judgment"),
-          JSON.stringify({
-            ...(mode === "stale" && { ticket: "previous version" }),
-            verdict: "probe",
-            evidence,
-            source:
-              mode === "wrong"
-                ? limitProbe.replace("toBe(10)", "toBe(8)")
-                : limitProbe,
-          }),
-        );
-      judge(mode === "unsupported" ? "" : undefined);
-      if (mode === "tamper" || mode === "unreadable") {
-        if (mode === "tamper") {
-          const { references } = JSON.parse(readLog(f, "mapping-input"));
-          writeFileSync(references.joined.file, "[]");
-        } else {
-          writeFileSync(mappingFile(root), "{");
-        }
-        const { detail } = assertStopped(
-          run(f, ["resume", root]),
-          "verification-technical",
-        );
-        assert.match(String(detail), /changed mapping evidence/);
-        return;
-      }
-      if (mode === "overflow")
-        assert.equal(roles().filter((role) => role === "compare").length, 1);
-      const resumed = run(f, ["resume", root]);
-      if (["correct", "skip", "npm", "timestamp", "overflow"].includes(mode)) {
-        assertSucceeded(resumed);
-        assert.deepEqual(roles().sort(), [
-          "compare",
-          "implement",
-          "independent",
-          "self",
-          "verify",
-        ]);
-      } else {
-        assertStopped(resumed, "verification-technical");
-        assertStopped(run(f, ["resume", root]), "verification-technical");
-        assert.deepEqual(roles().sort(), ["compare", "implement", "verify"]);
-      }
-      if (mode === "overflow") {
-        const { omittedInput } = JSON.parse(readLog(f, "mapping-input"));
-        const receipt = launchRecord(root).integration as {
-          dir: string;
-          overflow: string;
-        };
-        assert.ok(readFileSync(omittedInput, "utf8").length > 48000);
-        assert.equal(receipt.overflow, omittedInput);
-        assert.equal(
-          existsSync(join(receipt.dir, ".git", "mapping-input.json")),
-          false,
-        );
-      }
-      const judgments = readLog(f, "judgments").trim().split("\n");
-      assert.deepEqual(judgments, [judgments[0], judgments[0]]);
-      assert.equal(readLog(f, "tickets").trim().split("\n").length, 1);
-      if (mode === "unsupported") {
-        const file = mappingFile(root);
-        renameSync(file, file + ".old");
-        judge();
-        assertSucceeded(run(f, ["resume", root]));
-        assert.equal(readLog(f, "judgments").trim().split("\n").length, 3);
-      }
-    },
-  );
-}
+  const before = JSON.parse(readLog(f, "mapping-runs"));
+  assertSucceeded(resume({ EXPECTED_LIMIT: "10" }));
+  const after = JSON.parse(readLog(f, "mapping-runs"));
+  for (const side of ["independent", "implementation", "joined"])
+    assert.notEqual(after[side], before[side]);
+  assert.ok(!roles().includes("continue"));
+});

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  editId,
-  replayFixture,
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
@@ -10,8 +8,8 @@ import {
   useLaunchFixture,
   assertNoReview,
 } from "../fixtures/_launch-fixture.ts";
-import { verified, finding, draft, comparison } from "./_replies.ts";
-import { limitRecheck, limitEvidence, setup } from "./_verification.ts";
+import { verified } from "./_replies.ts";
+import { setup } from "./_verification.ts";
 
 const bunExpect = {
   style: "expect",
@@ -79,9 +77,6 @@ export function reachability(scenarios: [string, typeof standard, Scenario][]) {
         const broken = breakOrdinary
           ? product('n===9 ? (()=>{throw Error("bug")})() : n<=10', "Number")
           : product("n<=10", '()=>{throw Error("empty")}');
-        const before = boundary
-          ? equal("value.allowed(10)", "false")
-          : equal('value.parse("1")', "2");
         const after = boundary
           ? equal("value.allowed(10)", "true")
           : equal('value.parse("")', "0");
@@ -89,45 +84,13 @@ export function reachability(scenarios: [string, typeof standard, Scenario][]) {
 test("ordinary",()=>${equal("value.allowed(9)", "true")});\n`;
         const check = (expr: string) =>
           `test("target",()=>{if(value.allowed(11))return;${expr};});\n`;
-        const original = header + (addition ? "" : check(before));
         const suite = partial
           ? `describe("new",()=>{const limit=value.limit();test("limit",()=>${equal("limit", "10")});});`
           : "";
         const corrected = header + check(after) + suite;
-        const findings = [];
-        if (!addition)
-          findings.push({
-            ...finding("test", "target", [path]),
-            targets: [
-              { path, name: "target", id: editId(path, original, before) },
-            ],
-          });
-        if (partial) findings.push(finding("coverage", "limit", [path]));
-        const { f, start, resume, roles } = setup(
+        const { f, start, roles } = setup(
           {
-            verify: [
-              { files: { [path]: original }, reply: verified },
-              {
-                reply: draft("v2", "corrected", [], {
-                  [path]: {
-                    replace: addition ? undefined : [after],
-                    append: addition
-                      ? check(after) + suite
-                      : suite || undefined,
-                  },
-                }),
-              },
-            ],
-            compare: [
-              comparison("c", ...findings),
-              limitRecheck(
-                path,
-                "base",
-                "base lacks agreed behavior",
-                findings.length,
-                partial ? limitEvidence(path) : [],
-              ),
-            ],
+            verify: [{ files: { [path]: corrected }, reply: verified }],
             implement: [
               {
                 ...IMPLEMENTED,
@@ -148,33 +111,33 @@ test("ordinary",()=>${equal("value.allowed(9)", "true")});\n`;
           ISSUE_REPLY.body,
           { "value.ts": base },
         );
-        const first = start();
-        if (partial) assertStopped(first, "verification-technical");
-        return { ...f, first, resume, roles };
+        return { f, start, roles };
       };
-      const arrange = conflict ? replayFixture(prepare) : prepare;
       for (const early of conflict ? [false, true] : [false]) {
-        const name = early ? label + " returns" : label;
-        test(`joined assertion reachability ${name} ${style}`, () => {
-          const { first, resume, roles } = arrange();
-          const result = partial
-            ? resume({ TACK_TEST_RETURN_EARLY: early ? "1" : "" })
-            : first;
-          if (skipped || early) {
-            assert.match(
-              String(assertStopped(result, "verification-technical").detail),
-              /Missing, duplicate or unexecuted/,
+        test(
+          "joined assertion reachability " +
+            label +
+            (early ? " returns " : " ") +
+            style,
+          () => {
+            const { start, roles } = prepare();
+            const result = start({ TACK_TEST_RETURN_EARLY: early ? "1" : "" });
+            if (skipped || early) {
+              assert.match(
+                String(assertStopped(result, "verification-technical").detail),
+                /lost |Unexecuted|Missing required tests/,
+              );
+              assertNoReview(roles());
+            } else {
+              assertSucceeded(result);
+              assert.ok(roles().includes("self"));
+            }
+            assert.equal(
+              roles().filter((role) => role === "continue").length,
+              repair ? 1 : 0,
             );
-            assertNoReview(roles());
-          } else {
-            assertSucceeded(result);
-            assert.ok(roles().includes("self"));
-          }
-          assert.equal(
-            roles().filter((role) => role === "continue").length,
-            repair ? 1 : 0,
-          );
-        });
+          },
+        );
       }
     }
   }

@@ -622,34 +622,6 @@ theorem consumes_iff (b s : Bool) :
     missingReply b s = "received" ↔ b ∧ s := by
   cases b <;> cases s <;> decide
 
-def correction (stale violation : Bool) : String :=
-  if stale then "retry" else if violation then "reject" else "recheck"
-
-theorem terminal_correction_iff (s v : Bool) :
-    correction s v = "reject" ↔ ¬s ∧ v := by
-  cases s <;> cases v <;> decide
-
-def unexecuted (fresh nonzero empty repeated : Bool) : String :=
-  if fresh && nonzero && empty then
-    if repeated then "recheck" else "retry"
-  else "ordinary"
-
-theorem recheck_iff (f n e r : Bool) :
-    unexecuted f n e r = "recheck" ↔ f ∧ n ∧ e ∧ r := by
-  cases f <;> cases n <;> cases e <;> cases r <;> decide
-
-def resolve (doubts objections reconsidered tests : Bool) : String :=
-  if doubts || objections then
-    if reconsidered then "stop" else "reconsider"
-  else if tests then "accept" else if reconsidered then "missing" else "reconsider"
-
-theorem accept_iff (d o r t : Bool) :
-    resolve d o r t = "accept" ↔ ¬d ∧ ¬o ∧ t := by
-  cases d <;> cases o <;> cases r <;> cases t <;> decide
-
-theorem bounded (d o t : Bool) : resolve d o true t ≠ "reconsider" := by
-  cases d <;> cases o <;> cases t <;> decide
-
 def joinTests (current testsOnly present applicable : Bool) : String :=
   if !testsOnly then "reject" else if !current then "stale" else if present then "joined" else if applicable then "apply" else "conflict"
 
@@ -670,16 +642,16 @@ theorem late_work_rejected (base agreement verification : Bool) :
     matchingWork base agreement false verification = false := by
   simp [matchingWork]
 
-def joinedOutcome (fresh covered executed passed confirmed defect : Bool) : String :=
-  if !fresh then "stale" else if !covered then "verification" else if !executed then "unexecuted" else if !passed || defect then "repair" else if confirmed then "review" else "unexecuted"
+def auditOutcome (verification defect unknown shared : Bool) : String :=
+  if verification then "verification" else if defect then "repair" else if unknown then "unknown" else if shared then "shared" else "review"
 
-theorem review_iff (fresh covered executed passed confirmed defect : Bool) :
-    joinedOutcome fresh covered executed passed confirmed defect = "review" ↔ fresh ∧ covered ∧ executed ∧ passed ∧ confirmed ∧ ¬defect := by
-  cases fresh <;> cases covered <;> cases executed <;> cases passed <;> cases confirmed <;> cases defect <;> decide
+theorem review_iff (v d u s : Bool) :
+    auditOutcome v d u s = "review" ↔ ¬v ∧ ¬d ∧ ¬u ∧ ¬s := by
+  cases v <;> cases d <;> cases u <;> cases s <;> decide
 
-theorem repair_iff (fresh covered executed passed confirmed defect : Bool) :
-    joinedOutcome fresh covered executed passed confirmed defect = "repair" ↔ fresh ∧ covered ∧ executed ∧ (¬passed ∨ defect) := by
-  cases fresh <;> cases covered <;> cases executed <;> cases passed <;> cases confirmed <;> cases defect <;> decide
+theorem repair_iff (v d u s : Bool) :
+    auditOutcome v d u s = "repair" ↔ ¬v ∧ d := by
+  cases v <;> cases d <;> cases u <;> cases s <;> decide
 
 def projectCheck (joined passed zero same isolated : Bool) : Bool :=
   !joined && passed && zero && same && isolated
@@ -714,21 +686,12 @@ def main (models : List String) : IO Unit := do
     IO.println "[projectCheck]"
     for mask in [:32] do
       IO.println (Verification.projectCheck (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3) (mask.testBit 4))
-    IO.println "[joined]"
-    for mask in [:64] do
-      IO.println (Verification.joinedOutcome (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3) (mask.testBit 4) (mask.testBit 5))
+    IO.println "[audit]"
+    for mask in [:16] do
+      IO.println (Verification.auditOutcome (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
     IO.println "[missingReply]"
     for mask in [:4] do
       IO.println (Verification.missingReply (mask.testBit 0) (mask.testBit 1))
-    IO.println "[correction]"
-    for mask in [:4] do
-      IO.println (Verification.correction (mask.testBit 0) (mask.testBit 1))
-    IO.println "[unexecuted]"
-    for mask in [:16] do
-      IO.println (Verification.unexecuted (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
-    IO.println "[resolution]"
-    for mask in [:16] do
-      IO.println (Verification.resolve (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
   if enabled "convergence" then
     IO.println "[review-order]"
     let mut histories : List (List Nat) := [[]]

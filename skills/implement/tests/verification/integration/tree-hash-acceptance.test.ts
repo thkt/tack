@@ -147,8 +147,6 @@ const copyEditFixture = reused(() => {
     "package.json": JSON.stringify({ name: "copy-edit", private: true }),
     "package-lock.json": "{}\n",
     "watched.txt": "safe0000\n",
-    "branch.test.ts":
-      'import {test,expect} from "bun:test";test("branch content",()=>expect(2+2).toBe(4));\n',
   });
   assertSucceeded(prepare(f));
   return f;
@@ -204,14 +202,11 @@ import {integrateCopy} from ${JSON.stringify(join(scripts, "verification/integra
 import {git,treeHash} from ${JSON.stringify(join(import.meta.dirname, "../../../../_lib/gate_record.ts"))};
 const p=preparedAt(${JSON.stringify(root)});
 p.stored.verification={base:p.launch.base,body:"copy content",issue_digest:p.launch.issue_digest};writeLaunch(p.launchPath,p.stored);
-let request=0;
 assert.equal(await verify(p,"copy content",async dir=>{
-if(++request===1){
 writeFileSync(join(dir,"independent.test.ts"),'import {test,expect} from "bun:test";test("independent content",()=>expect(1+1).toBe(2));\\n');
-return {session_id:"copy-verifier",result:JSON.stringify({expected:"content assertions execute",findings:[]})};
-}
-return {session_id:"copy-comparator",result:JSON.stringify({reason:"independent assertion",findings:[]})};
+return {session_id:"copy-verifier",result:JSON.stringify({expected:"content assertions execute",conditions:[{clause:"content",method:"test"}],findings:[]})};
 }),null);
+writeFileSync(join(p.gate.root,"branch.test.ts"),'import {test,expect} from "bun:test";test("branch content",()=>expect(2+2).toBe(4));\\n');
 const before=treeHash(p.gate.root),head=git(["rev-parse","HEAD"],p.gate.root);
 const index=git(["rev-parse","--path-format=absolute","--git-path","index"],p.gate.root),bytes=readFileSync(index);
 writeFileSync(${JSON.stringify(active)},"yes");

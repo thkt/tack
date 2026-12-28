@@ -75,7 +75,7 @@ if (!leanOnly && enabled("relations")) {
     "transitions agree with independent dependency traversal, live and replayed",
   );
 }
-const lean = "+leanprover/lean4:v4.36.0";
+const lean = "+leanprover/lean4:v4.37.1";
 if (enabled("boundaries") || enabled("holders")) {
   execFileSync("lean", [lean, "proofs/Boundaries.lean"], { stdio: "inherit" });
 }

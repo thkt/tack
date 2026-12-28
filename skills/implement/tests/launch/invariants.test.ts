@@ -183,7 +183,7 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
     process.env.TACK_PROOFS === "1"
       ? execFileSync(
           "lean",
-          ["+leanprover/lean4:v4.36.0", "--run", "proofs/Review.lean"],
+          ["+leanprover/lean4:v4.37.1", "--run", "proofs/Review.lean"],
           { encoding: "utf8" },
         )
           .trim()

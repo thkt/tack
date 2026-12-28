@@ -31,11 +31,10 @@
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.4",
-    "@mizchi/mutator": "0.5.14",
+    "@mizchi/mutator": "0.5.15",
     "@types/bun": "1.5.0",
-    "@types/node": "26.6.12",
     "fast-check": "5.0.1",
-    "tla": "0.0.24"
+    "tla": "0.0.33"
   },
   "dependencies": {
     "playwright": "1.66.1"

@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ESNext",
-    "types": ["node", "bun"],
+    "types": ["bun"],
     "lib": ["ES2026", "DOM", "DOM.Iterable", "DOM.AsyncIterable", "ScriptHost"],
     "verbatimModuleSyntax": true,
     "noUnusedParameters": true,

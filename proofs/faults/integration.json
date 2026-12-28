@@ -1,6 +1,6 @@
 {
-  "module": "skills/implement/scripts/integration.ts",
-  "test": "skills/implement/tests/verification-state.test.ts",
+  "module": "skills/implement/scripts/verification/integration.ts",
+  "test": "skills/implement/tests/verification/state.test.ts",
   "faults": [
     {
       "from": "match.count === 1 && match.executed",

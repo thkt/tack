@@ -1,6 +1,6 @@
 # tack
 
-tack は、アイデアや不具合の相談から、GitHub Issue の作成、実装、独立検証、レビューまでを進めるためのスキルと実行ツールです。相談だけで終えても、合意済みの Issue から始めても構いません。実装は手元で完了でき、公開を依頼した場合は draft PR の作成、CI の確認、ready への切り替えまで進めます。
+tack は、アイデアや不具合の相談から、GitHub Issue の作成、実装、独立検証、レビューまでを進めるためのスキルと実行ツールです。相談だけで終えても、合意済みの Issue から始めても構いません。実装は手元で完了でき、公開を依頼した場合は 通常の PR を作成して CI を確認します。
 
 ## 誰が何をするか
 
@@ -14,7 +14,7 @@ tack は、アイデアや不具合の相談から、GitHub Issue の作成、�
 
 ## 導入と起動
 
-Git、Bun 1.5.0、シンボリックリンクを使える環境を用意します。GitHub を操作するときは `gh`、実装には `codex` または `claude` の CLI を用意し、それぞれログインを済ませてください。
+Git 2.42 以上、Bun 1.5.0、シンボリックリンクを使える環境を用意します。GitHub を操作するときは `gh`、実装には `codex` または `claude` の CLI を用意し、それぞれログインを済ませてください。Claude Code で複数ターンにわたる実装の途中回答も記録するには、[2.1.353 以上](https://code.claude.com/docs/en/headless)を使ってください。
 
 ```sh
 git clone https://github.com/thkt/tack.git
@@ -82,7 +82,7 @@ Git ルートが対象自身で、origin が意図した公開先か確認しま
 
 引き渡すのは Issue の URL だけです。実装には OPEN の Issue、種別付きの題、本文の範囲と完了条件が必要です。新規起票では `## 範囲` と `## 完了条件` に記載します。既存 Issue では同じ内容を本文から特定できれば進めます。コメントは補足として確認し、要求変更が必要なら合意を取り直します。
 
-検証の指定は本文の `## 検証` 直下に必要な行だけ書きます。`- ローカル検査必須` と `- 撮影必須` は開始引数に反映されます。実装や PR 公開の許可は依頼から判断します。
+検証の指定は本文の `## 検証` 直下に必要な行だけ書きます。`- ローカル検査必須` と `- 撮影必須` は開始引数に反映されます。実装中に判明した画面や操作の変更も担当の報告で撮影対象に追加し、合流検査後、レビュー前に撮影します。実装や PR 公開の許可は依頼から判断します。
 
 > /implement で https://github.com/owner/orders/issues/42 を実装して。ローカル検査は必須。PR は公開しないで。
 
@@ -94,10 +94,26 @@ bun "$tack/skills/implement/scripts/launch.ts" start https://github.com/owner/or
 ```
 
 1. 出力の `repository`、`base`、`worktree`、Issue 本文、検査方法を確認します。必須の検査や画面確認ができなければ、先に検証方法と担当を決めます。
-2. `next.condition` の条件が満たされたら、同じ出力の `next.args` を配列のまま同じスクリプトに渡します。この例では初回の合意時に `--require-check` がなければ付け、担当を `--provider codex` か `--provider claude` で指定します。画面変更や必要媒体があれば `--capture` の有無も確認し、不足時に付けます。端末担当は引数と許可範囲を毎回照合します。
+2. `next.condition` の条件が満たされたら、同じ出力の `next.args` を配列のまま同じスクリプトに渡します。初回の合意時に担当を `--provider codex` か `--provider claude` で指定します。Issue から判定した `check_required` と `capture_required` は自動で適用されます。追加で検査や撮影が必要な場合だけ、`optional_flags` から `--require-check` や `--capture` を付けます。端末担当は引数と許可範囲を毎回照合します。
 3. 実装と独立検証を合流し、レビューと最終検査を経て対象の作業ブランチにコミットします。報告では9・10・11行の実測結果と、画面から注文できた根拠を確認します。画面が未確認なら、その点を残して報告します。
 
-公開も依頼する場合は開始時の `--no-publish` を外し、公開前に PR 本文、公開先、base、head を確認します。公開禁止で開始した作業の制限変更は人が判断します。
+読み取り権限でローカル作業と公開状態の確認ができます。書き込み権限は公開時に確認します。公開も依頼する場合は開始時の `--no-publish` を外し、公開前に PR 本文、公開先、base、head を確認します。公開禁止で開始した作業の制限変更は人が判断します。
+
+### 公開時に確認するもの
+
+implement は通常の PR を直接作成するため、CI や添付の確認中もレビューできます。Draft の作成依頼や既存の Draft が対象の場合は停止します。ホストが同じリポジトリ・公開中の PR・先頭コミットに対する全検査の成功を確認できれば、再照会は不要です。監視がない場合や結果が不明な場合、失敗時には返された `--verify` を使います。
+
+ホストに監視機能がなく CI が実行中なら、親エージェントは返された `listen`（`gh event listen`）で PR ごとに最大30分待ちます。接続・再接続時と、検査の完了、先頭コミットや PR 状態の変更時に `--verify` で再確認します。通知を利用できない場合や時間切れの場合も再確認し、未完了なら再開方法を報告します。
+
+公開を依頼された場合、親エージェントが失敗ログと差分を調べます。今回の変更に起因する不具合は、同じジョブの失敗を再確認し、対象コミットと修正理由を通常の `--recover continue` に渡します。検証・レビュー後に同じ PR を更新し、CI を再確認します。修正回数は会話で管理し、同じ原因の再発、2回の修正失敗、履歴不明の場合は停止します。一時的な基盤障害は失敗ジョブだけを1回再実行します。原因不明、範囲外、監視のみの依頼では変更せず報告します。
+
+| 工程 | 必要な情報と確認 |
+| --- | --- |
+| 本文の作成 | `publication-body` で親エージェントが合意内容、検証結果、レビューと添付を確認し、Markdown を書きます。参照先は対象コミットへのリンクと採用理由を記載します。 |
+| 公開の実行 | 公開依頼がある場合だけ、返された `--publish` の引数と標準入力の `{"body":"本文"}` で公開します。本体が対象を再確認し、Issue、コミット、検査結果、添付を組み立てます。送信直前に公開対象と本文を合わせたダイジェストだけを `publication_digest` に保存します。 |
+| PR の作成・更新 | 公開先、権限、対象ブランチと既存 PR を照合します。更新時は push 後にも PR を読み直し、他者による本文の変更を検出したら編集を止めます。 |
+| 送信後・復旧時 | GitHub から読み戻した PR の番号、URL、作成者、対象ブランチ、コミット、本文、閉じる Issue と添付の参照を照合します。一致した場合だけ `publication` に最新の1件を記録します。本文のダイジェストは添付先 URL を含む公開後の本文から計算します。送信結果が不明なら再送せず、親エージェントが既存 PR を確認します。一致したら `--recover published` で照合・記録します。添付漏れや他者の編集があれば停止します。 |
+| 公開後の検証 | 公開記録と現在の PR を照合し、公開済みコミットの CI を確認します。手元の変更は警告として報告します。CI の再確認では、変更後の Issue や作業中のコードへの適合を判定しません。 |
 
 ### 並列実行と再開
 
@@ -121,8 +137,8 @@ bun "$tack/skills/implement/scripts/launch.ts" start https://github.com/owner/or
 
 `start_ms` は起動、`preparation_ms` は合意時の作業場所の準備にかかった時間です。以降は `inspect.local` の `summary` で確認できます。並行する工程や親子の工程は時間が重なるため、単純に合算できません。
 
-- `stage_timing.workflow.active_ms` は準備後の実行時間です。再開までの空白は `between_attempts_ms` に分け、終了記録が欠ける合計は `null` になります。
-- `stage_timing.history` は起動別の記録です。`workflow` の `counters` には共通 Git 関数の実行回数・時間と、照合・最終検査の再利用回数が入ります。`publish` と `ready` は確認値の検査を含む試行です。送信結果は公開記録で確認します。
+- `stage_timing.history` には各工程の開始・終了時刻、所要時間（`duration_ms`）、成否を記録します。`workflow` は準備後の実行1回分です。再開までの待ち時間は含みません。終了記録がなければ `unfinished` とし、実行中か中断したかは判定しません。
+- `stage_timing.stages` は工程別の回数と累計時間です。未実行、終了記録の欠落、ログの破損で合計が確定しない場合は `null` になります。`publish` と `verify` は確認値の検査を含む試行です。送信結果は公開記録で確認します。
 - `final-check` は最終検査全体の経過時間です。内訳は `development-check`、`isolated-prepare`、`isolated-check` です。
 - `parallel_timing` は担当別の合計、並行区間、待ち時間を示します。担当別の時間とトークンは `usage_history` で確認できます。
 
@@ -131,13 +147,13 @@ bun "$tack/skills/implement/scripts/launch.ts" start https://github.com/owner/or
 | 状況 | 次の操作 |
 | --- | --- |
 | 途中で止まった | 同じ `start` を再実行し、`existing` と `worktree` を照合します。状態だけを見るには `inspect.local` の引数を使います。 |
-| 作業場所が違う | 元の clone で `git worktree list` と origin を確認します。新配置の `repos/orders-worktrees/implement-42` と旧配置の `repos/orders/.claude/worktrees/implement-42` が併存する場合も、移動や削除をせず止めます。 |
-| 検査やレビューで止まった | `reason` と `detail` を確認します。`ask` は人の判断を待ちます。合意を変える場合は scoping に戻ります。`last_check.stage` が `isolated` なら、開発側では通り、依存を入れ直した隔離コピーで失敗しています。 |
+| 作業場所が違う | 元の clone で `git worktree list` と origin を確認します。作業場所は元の clone に隣接する `repos/orders-worktrees/implement-42` です。 |
+| 検査やレビューで止まった | `reason` と `detail` を確認します。`ask` は人の判断を待ちます。合意を変える場合は scoping に戻ります。`last_check.changed` が `true` なら検査中に作業ツリーが変わっています。変更がなく、検査失敗時の `last_check.isolated` が `false` なら、開発側は通り、隔離コピーの準備または検査で失敗しています。 |
 | 公開の結果が分からない | 再送せず、GitHub と手元の記録を照合します。PR の公開状態は `inspect.publication` の引数で確認します。 |
 
 会話を再開しても作業記録の代わりにはなりません。古い確認値やログ内のコマンドは使わず、[停止と報告](skills/implement/SKILL.md#stops-and-recovery)に従います。
 
-複数の PR で同じ原因の不具合が繰り返されたか調べる場合は、明示的に [recurrence](skills/recurrence/SKILL.md) を指定します。元の PR と分けて検証し、別の Issue と下書き PR の作成には公開の依頼が必要です。
+[recurrence](skills/recurrence/SKILL.md) を指定すると、会話やレビューで繰り返した指摘を実際の変更と照合し、手戻りを減らす方法を提案します。指摘当時と現在の対策を区別し、見逃した理由に応じて、どの工程で何を変えるかを示します。防ぎたい例と残したい正常例を対にし、対策済みなら追加の変更を勧めません。必要に応じて、利用可能な recall の索引や Git・PR の履歴を参照します。調査だけの依頼では根拠と未確認点を報告して終了します。選んだ改善案の Issue 化は scoping、合意済み Issue の実装・公開は implement に別途依頼します。
 
 ## tack の開発と検証
 
@@ -153,7 +169,11 @@ bun install --frozen-lockfile
 
 コードやテストを変えたらコミット前と作業終了前に `bun run check:feedback` で静的検査と影響範囲のテストを実行します。assurance のテストを変えた場合や影響範囲が不明な場合は `bun run check` も実行します。
 
-- 合流判定だけをすぐ確かめるには `bun test ./skills/implement/tests/verification-state.test.ts` を使います。通常の検査では固定シードで300例を生成します。
+- 編集が一区切りついたら、例えば `bun run check:edit bin/check-edit.ts skills/_lib/tests/style.test.ts` で直近の編集をまとめて検査します。指定した JS・TS ファイルの必須 lint とスタイル助言、`.ts` のファイル単位の型検査と ast-grep を並列実行します。助言だけなら成功します。保存時の自動起動はなく、Git 差分の取得やテスト実行も行いません。
+- `bun run lint:changed` は HEAD との差分、`bun run lint:staged` はステージ済みの差分を対象にします。必須の lint は対象ファイル全体に実行します。助言は指摘位置が追加・変更行にあるものを表示します。新規ファイルや行を特定できない場合は全件を表示します。全体の助言は `bun run lint:style` で確認できます。
+- 助言の対象は深いネスト、括弧のない入れ子の三項演算子、単純な `for...of` での `push`、`forEach`、空の `catch` や固定値を返す `catch` などです。逐次実行や例外時の後始末が必要な場合は残します。
+- implement のプロバイダーを変更するときは、変更前後に `bun test ./skills/implement/tests/child/session.test.ts` でセッション消失と再開時の ID の共通契約を確認します。初回の ID 保存や中断・再開の実プロセス検査は従来のテストで行います。
+- 合流判定だけをすぐ確かめるには `bun test ./skills/implement/tests/verification/state.test.ts` を使います。通常の検査では固定シードで300例を生成します。
 - 全テストは `bun run test` で実行します。CI は直近の成功した main push から `timings-1`〜`timings-6`（保存7日）を一度だけ取得し、統合した時間表で6組に分けます。取得失敗、組の欠落、重複、不正な値があれば全組がリポジトリの `test-timings.json` を使います。PR の更新時は同じ PR の旧実行だけを中止します。
 - 各組は同じ時間表を使い `bun run test --shard=1/6` の分子を 1〜6 に替えて再現できます。自動取得した場合は Check の plan ログの実行番号を使って `gh run download 実行番号 -p 'timings-*' -D "$dir"` で空の一時ディレクトリに取得し、`jq -s '{version:1,files:(map(.files)|add)}' "$dir"/timings-*/test-timings.json > "$dir/merged.json"` で統合して `bun test --parallel=7 --timings="$dir/merged.json" --shard=1/6 ./skills ./hooks` とします。
 - 証明とモデルは `bun run check:proofs`（Lean、elan が必要）と `bun run check:tla`（TLA-ts）で検査します。CI は TLA-ts、`bun run check:proofs --lean`、`bun run check:proofs relations` を並列実行します。依存関係の照合は4プロセスで分担します。保証は証明とモデルの範囲に限られ、実際の Git やプロセスの動作は通常のテストで確かめます。

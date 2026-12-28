@@ -1,4 +1,4 @@
-import type { ChildRun, ChildTurn } from "./child.ts";
+import type { ChildRun, ChildTurn } from "./child/session.ts";
 import { readJson } from "../../_lib/gate_record.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
@@ -17,24 +17,19 @@ import {
   writeLaunch,
   isProvider,
   listOf,
+  logRows,
   type Provider,
   type Side,
   objectOf,
   parseObject,
 } from "./launch-state.ts";
 
-const USAGE_KEYS = [
-  "input_tokens",
-  "cached_input_tokens",
-  "output_tokens",
-] as const;
-
-export type Usage = Record<(typeof USAGE_KEYS)[number], number>;
+export type Usage = typeof NO_USAGE;
 
 export const countOf = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) ? value : 0;
 
-export const NO_USAGE: Usage = {
+export const NO_USAGE = {
   input_tokens: 0,
   cached_input_tokens: 0,
   output_tokens: 0,
@@ -46,12 +41,13 @@ const combineUsage = (
   combine: (prior: number, current: number) => number,
 ): Usage => {
   const usage = objectOf(value);
-  return Object.fromEntries(
-    USAGE_KEYS.map((key) => [
-      key,
-      combine(baseline[key], countOf(usage?.[key])),
-    ]),
-  ) as Usage;
+  const tokens = (key: keyof Usage) =>
+    combine(baseline[key], countOf(usage?.[key]));
+  return {
+    input_tokens: tokens("input_tokens"),
+    cached_input_tokens: tokens("cached_input_tokens"),
+    output_tokens: tokens("output_tokens"),
+  };
 };
 
 export const addUsage = (sum: Usage, value: unknown) =>
@@ -70,13 +66,7 @@ const fileOf = (root: string) => join(root, "usage.jsonl");
 
 export interface Phase {
   action:
-    | "body"
-    | "verification"
-    | "implement"
-    | "review"
-    | "repair"
-    | "continue"
-    | "reread";
+    "verification" | "implement" | "review" | "repair" | "continue" | "reread";
   round: number;
   side?: Side;
   role?: string;
@@ -113,9 +103,7 @@ function accumulate(
 ) {
   const { sessions } = state;
   const usage_history = [];
-  for (const line of text.split("\n")) {
-    if (!line) continue;
-    const row = parseObject(line);
+  for (const row of logRows(text)) {
     if (!row) continue;
     const { provider, action, round, side, session_id, duration_ms, cost_usd } =
       row;
@@ -174,8 +162,8 @@ export function reviewTotalReader() {
   };
 }
 
-export const warningOf = (total: number | null) =>
-  total !== null && total >= LIMIT
+export const warningOf = (total: unknown) =>
+  typeof total === "number" && total >= LIMIT
     ? `警告 初回レビュー以降の出力が暫定目安の ${LIMIT} トークンに達しました（取得分 ${total}）。`
     : null;
 
@@ -223,16 +211,12 @@ export const recordUsage = (
 export type Charges = { usage?: Usage; cost_usd?: number };
 export function chargesFor(
   action: string,
-  parallel: boolean,
   reported: Record<string, unknown>,
   measured: Charges,
 ) {
   if (action === "review") return reported;
-  if (action === "implement" && parallel) {
-    const { usage: _, cost_usd: __, ...fields } = reported;
-    return { ...fields, ...measured };
-  }
-  return { ...reported, ...measured };
+  const { usage: _, cost_usd: __, ...fields } = reported;
+  return { ...fields, ...measured };
 }
 
 export function totalsAfter(progress: Charges, step: Record<string, unknown>) {
@@ -363,20 +347,19 @@ export const runsOf = (root: string, runId?: string) => {
     )
     .map((entry) => entry.name)
     .sort();
-  const runs = [];
-  for (const id of ids) {
+  const runs = ids.flatMap((id) => {
     const result = objectOf(readJson(join(root, id, "result.json")));
     if (
       result?.action !== "run" ||
       !isProvider(result.provider) ||
       !listOf(result, "steps").length
     )
-      continue;
+      return [];
     const { provider, usage, cost_usd } = result;
-    runs.push(
+    return [
       countsTokens(provider) ? { provider, usage } : { provider, cost_usd },
-    );
-  }
+    ];
+  });
   const latest = ids.at(-1);
   return {
     latest_run: latest ? join(root, latest) : null,

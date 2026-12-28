@@ -9,6 +9,9 @@
     "unicorn/no-unnecessary-slice-end": "error",
     "unicorn/no-unnecessary-array-flat-depth": "error",
     "unicorn/no-useless-iterator-to-array": "error",
+    "no-dupe-else-if": "error",
+    "no-useless-catch": "error",
+    "unicorn/no-useless-promise-resolve-reject": "error",
     "no-useless-call": "error",
     "no-useless-assignment": "error",
     "no-lonely-if": "error",
@@ -30,9 +33,13 @@
   },
   "overrides": [
     {
+      "files": ["bin/**/*.ts", "hooks/**/*.ts", "proofs/**/*.ts", "skills/**/*.ts"],
+      "excludeFiles": ["**/tests/**"],
+      "rules": { "typescript/no-unnecessary-type-assertion": "error" }
+    },
+    {
       "files": ["skills/implement/scripts/**/*.ts"],
       "rules": {
-        "typescript/no-unnecessary-type-assertion": "error",
         "typescript/prefer-optional-chain": "error",
         "unicorn/prefer-number-properties": "error",
         "unicorn/prefer-spread": "error"

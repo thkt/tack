@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import {
   createTempDir,
+  trackNewDirectory,
   removeTempDir,
   sweepAgeOf,
   sweepPlacesOf,
@@ -101,6 +102,35 @@ test("a replacement directory, symlink, or invalid completion record is left alo
   });
 });
 
+test("only the new directory observed after installation is removed", () => {
+  withPlace((place) => {
+    const existing = join(place, "existing");
+    const linked = join(place, "linked");
+    const replaced = join(place, "replaced");
+    const created = join(place, "created");
+    mkdirSync(existing);
+    {
+      using scope = new DisposableStack();
+      trackNewDirectory(scope, existing)?.();
+      const link = trackNewDirectory(scope, linked);
+      symlinkSync(existing, linked);
+      link?.();
+      for (const path of [created, replaced]) {
+        const installed = trackNewDirectory(scope, path);
+        mkdirSync(path);
+        installed?.();
+      }
+      renameSync(replaced, join(place, "moved"));
+      mkdirSync(replaced);
+      assert.ok(existsSync(created));
+    }
+    assert.ok(!existsSync(created));
+    assert.ok(existsSync(existing));
+    assert.ok(existsSync(linked));
+    assert.ok(existsSync(replaced));
+  });
+});
+
 test("immediate cleanup ignores unregistered paths and replaced scratch directories", () => {
   withPlace((place) => {
     const dir = createTempDir("launch-proof-", place);
@@ -117,12 +147,17 @@ test("immediate cleanup ignores unregistered paths and replaced scratch director
 test("a symlink or shared directory cannot serve as the private tack root", () => {
   withPlace((place) => {
     const root = join(place, `.tack-${userInfo().uid}`);
+    const create = () => createTempDir("launch-proof-", place);
     symlinkSync(place, root);
-    assert.throws(() => createTempDir("launch-proof-", place));
+    assert.throws(create, /Not a private tack directory/);
     rmSync(root);
     mkdirSync(root);
     chmodSync(root, 0o755);
-    assert.throws(() => createTempDir("launch-proof-", place));
+    assert.throws(create, /Not a private tack directory/);
+    chmodSync(root, 0o700);
+    const dir = create();
+    assert.equal(dirname(dir), root);
+    removeTempDir(dir);
   });
 });
 

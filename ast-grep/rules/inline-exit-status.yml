@@ -1,0 +1,7 @@
+id: inline-exit-status
+language: TypeScript
+severity: warning
+files: [skills/**/tests/**/*.ts, hooks/tests/*.ts]
+message: Check the failure reason and distinguish a signal from a nonzero exit.
+rule:
+  pattern: assert.notEqual($RUN($$$ARGS).status, 0)

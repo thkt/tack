@@ -1,6 +1,6 @@
 {
   "module": "skills/implement/scripts/check.ts",
-  "test": "skills/implement/tests/isolated-final-check.test.ts",
+  "test": "skills/implement/tests/check/isolated-final.test.ts",
   "faults": [
     {
       "from": "REIN_FULL: \"1\", REIN_BASE: \"HEAD\"",

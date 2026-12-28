@@ -1,11 +1,11 @@
 import { realGit } from "./_real-git.ts";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 import {
   chmodSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempDisposableSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { sameIndexEntries } from "../git-index.ts";
-import { git, treeHash } from "../gate_record.ts";
+import { git, treeHash, treeMatches } from "../gate_record.ts";
 import { referenceTree } from "./_reference-tree.ts";
 import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
 
@@ -65,6 +65,9 @@ test("tree paths match recursive Git inventory including ignored tracked and unt
     const tree = treeHash(root, paths);
     assert.ok(tree);
     const listed = checkedGit(root, "ls-tree", "-rz", "--name-only", tree);
+    const compared: string[] = [];
+    assert.ok(treeMatches(root, tree, compared));
+    assert.deepEqual(compared, paths);
     assert.deepEqual(paths, listed.split("\0").filter(Boolean));
     assert.ok(paths.includes("tracked.test.ts"));
     assert.ok(!paths.includes("ignored.test.ts"));
@@ -119,7 +122,10 @@ test("fresh and tree-seeded indexes agree across working tree transitions withou
       assert.ok(expected);
       assert.equal(treeHash(root), expected);
       assert.equal(referenceTree(root, previous), expected);
-      if (previous) assert.equal(expected !== previous, changed);
+      if (previous) {
+        assert.equal(expected !== previous, changed);
+        assert.equal(treeMatches(root, previous), !changed);
+      }
       assert.deepEqual(userIndex(root), original);
       previous = expected;
     };
@@ -237,42 +243,30 @@ test("Git failures never reuse a previous successful tree", () => {
 });
 
 test("separate processes do not share temporary indexes", async () => {
-  const root = mkdtempSync(join(tmpdir(), "tree-hash-concurrent-"));
-  try {
-    checkedGit(root, "init", "-q");
-    writeFileSync(join(root, "file"), "content");
-    checkedGit(root, "add", ".");
-    const index = userIndex(root);
-    const expected = treeHash(root);
-    const script = `import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(treeHash(process.argv[1]));`;
-    const children = Array.from({ length: 4 }, () =>
-      spawn(process.execPath, ["-e", script, root], {
-        stdio: ["ignore", "pipe", "pipe"],
-      }),
-    );
-    const outputs = await Promise.all(
-      children.map(async (child) => {
-        let output = "";
-        child.stdout.on("data", (data) => {
-          output += String(data);
-        });
-        const [code] = await once(child, "close");
-        assert.equal(code, 0);
-        return output.trim();
-      }),
-    );
-    assert.deepEqual(outputs, Array(4).fill(expected));
-    assert.deepEqual(userIndex(root), index);
-    const changed = spawnSync(process.execPath, [
-      "-e",
-      `require('node:fs').writeFileSync(process.argv[1], 'changed')`,
-      join(root, "file"),
-    ]);
-    assert.equal(changed.status, 0);
-    assert.notEqual(treeHash(root), expected);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  using directory = mkdtempDisposableSync(
+    join(tmpdir(), "tree-hash-concurrent-"),
+  );
+  const root = directory.path;
+  checkedGit(root, "init", "-q");
+  writeFileSync(join(root, "file"), "content");
+  checkedGit(root, "add", ".");
+  const index = userIndex(root);
+  const expected = treeHash(root);
+  const script = `import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(treeHash(process.argv[1]));`;
+  const results = await Promise.all(
+    Array.from({ length: 4 }, () =>
+      promisify(execFile)(process.execPath, ["-e", script, root]),
+    ),
+  );
+  for (const { stdout } of results) assert.equal(stdout.trim(), expected);
+  assert.deepEqual(userIndex(root), index);
+  const changed = spawnSync(process.execPath, [
+    "-e",
+    `require('node:fs').writeFileSync(process.argv[1], 'changed')`,
+    join(root, "file"),
+  ]);
+  assert.equal(changed.status, 0);
+  assert.notEqual(treeHash(root), expected);
 });
 
 test(

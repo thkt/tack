@@ -1,8 +1,8 @@
+import { stripANSI, which } from "bun";
 import type { Launch } from "./launch-state.ts";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { stripVTControlCharacters } from "node:util";
 
 const conditions = [
   "executable",
@@ -14,7 +14,7 @@ const conditions = [
   "feature",
 ] as const;
 export type Condition = (typeof conditions)[number];
-type Worker = "implement" | "draft" | "correction" | "comparison" | "recheck";
+type Worker = "implement" | "draft" | "comparison" | "recheck";
 type Recovery = { kind: "initial" } | { kind: "recheck"; condition: Condition };
 
 export function recoveryFor(
@@ -44,7 +44,10 @@ export const tackCommand = (script: string) =>
     .map((path) => "'" + path.replaceAll("'", "'\\''") + "'")
     .join(" ");
 
-export const checkPlan = (role: Worker | "mapping", launch: Launch) => {
+export const checkPlan = (
+  role: Worker | "mapping" | "correction",
+  launch: Launch,
+) => {
   const plan = {
     task: {
       implement: "implementation-tests",
@@ -101,9 +104,7 @@ const output = (command: string, args: string[], cwd?: string) => {
 export function available(kind: string, value: string) {
   switch (kind) {
     case "executable":
-      return (
-        !!value && !!output("sh", ["-c", 'command -v "$1"', "probe", value])
-      );
+      return !!value && which(value) !== null;
     case "baseline":
       return (
         !!value &&
@@ -133,7 +134,7 @@ export function available(kind: string, value: string) {
       const binary = output("bun", ["-e", "console.log(process.execPath)"]);
       return (
         binary.startsWith("/") &&
-        stripVTControlCharacters(
+        stripANSI(
           output(binary, [command, "--no-script", "--help"], "/"),
         ).startsWith("Usage: bun " + command + " ")
       );

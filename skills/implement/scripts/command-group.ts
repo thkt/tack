@@ -3,7 +3,7 @@ import { holding } from "./launch-state.ts";
 
 const KILL_DELAY_MS = 2_000;
 
-export interface CommandResult {
+interface CommandResult {
   code: number | null;
   signal: NodeJS.Signals | null;
   timedOut: boolean;
@@ -91,10 +91,12 @@ export function spawnGroup(
 
 export const ISOLATION_READY = "\x06";
 
+type Finish = (status: "passed" | "failed") => void;
+
 export interface DevelopmentGate {
   passed: Promise<boolean>;
-  prepared: () => void;
-  released: () => void;
+  prepared: Finish;
+  released: () => Finish;
 }
 
 export const runInGroup = (
@@ -131,8 +133,12 @@ export const runInGroup = (
       child.stdout.on("data", (chunk) => {
         stdout += chunk;
       });
+    const startFailed = (error: string) => {
+      development?.prepared("failed");
+      done({ error });
+    };
     child.on("error", (error) => {
-      if (!pid) done({ error: error.message });
+      if (!pid) startFailed(error.message);
     });
     if (!pid) return;
     try {
@@ -141,8 +147,9 @@ export const runInGroup = (
       else if (holding) child.stdin.write("go\n");
     } catch (error) {
       endGroup(pid, "SIGKILL");
-      return done({ error: String(error) });
+      return startFailed(String(error));
     }
+    let phase: "preparing" | "waiting" | { finish: Finish } = "preparing";
     let interrupted = false;
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
       if (!runningGroups.delete(pid)) return;
@@ -150,7 +157,18 @@ export const runInGroup = (
       child.stdout.destroy();
       child.stderr.destroy();
       holding?.ended();
-      if (!interrupted) done({ code, signal, timedOut, output, stdout });
+      if (interrupted) return;
+      const success = code === 0 && !timedOut;
+      if (typeof phase === "object")
+        phase.finish(success ? "passed" : "failed");
+      else if (development) {
+        if (phase === "preparing") development.prepared("failed");
+        if (success) {
+          code = null;
+          output = "Missing isolated verification.";
+        }
+      }
+      done({ code, signal, timedOut, output, stdout });
     };
     let stopping = false;
     const terminate = () => {
@@ -185,7 +203,8 @@ export const runInGroup = (
         if (stopping) return;
         if (chunk !== ISOLATION_READY) return terminate();
         child.stdout.on("data", collect);
-        development.prepared();
+        phase = "waiting";
+        development.prepared("passed");
         if (!allowed) {
           clearTimeout(timer);
           const remaining = timeoutMs - (performance.now() - started);
@@ -197,7 +216,7 @@ export const runInGroup = (
             return;
           timer = setTimeout(timeout, Math.max(0, remaining));
         }
-        development.released();
+        phase = { finish: development.released() };
         child.stdin.end("go\n");
       });
     }

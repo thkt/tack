@@ -16,8 +16,7 @@ export function validateIssue(
 ) {
   const value = objectOf(issue);
   if (
-    !value ||
-    typeof value.url !== "string" ||
+    typeof value?.url !== "string" ||
     typeof value.title !== "string" ||
     typeof value.body !== "string" ||
     (value.state !== "OPEN" && value.state !== "CLOSED")
@@ -75,12 +74,14 @@ export function searchSummary(snapshot: {
     .replaceAll('"', "")
     .split(/\s+/)
     .filter(Boolean)
-    .sort((a, b) => b.length - a.length);
+    .sort((a, b) => b.length - a.length)
+    .map((term) => term.toLowerCase());
   const issues = snapshot.issues.map(({ url, state, title, body }) => {
     if (body.length <= 240) return { url, state, title, body };
     const text = body.toLowerCase();
     const match = terms
-      .map((term) => text.indexOf(term.toLowerCase()))
+      .values()
+      .map((term) => text.indexOf(term))
       .find((index) => index >= 0);
     const start = Math.max(0, (match ?? 0) - 90);
     return {

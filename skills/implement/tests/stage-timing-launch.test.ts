@@ -10,8 +10,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { assessments } from "./_verification-replies.ts";
-import { limitEvidence } from "./_verification.ts";
+import { assessments, draft } from "./verification/_replies.ts";
+import { limitEvidence } from "./verification/_verification.ts";
 import { gateLocation } from "../../_lib/gate_record.ts";
 import { stageTimingOf } from "../scripts/stage-timing.ts";
 import {
@@ -44,7 +44,7 @@ import {
   planFor,
   waitFor,
   worktreeOf,
-} from "./_launch-fixture.ts";
+} from "./fixtures/_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -158,9 +158,6 @@ for (const unavailable of [false, true]) {
       timing.stages.find((row) => row.stage === "remeasure")!.status,
       "not-run",
     );
-    assert.ok(timing.active_ms! > 0);
-    assert.ok(timing.between_invocations_ms! > 0);
-    assert.ok(timing.between_attempts_ms! >= timing.between_invocations_ms!);
     assert.ok(timing.history.every((row) => row.duration_ms! > 0));
     assert.deepEqual(inspected.stage_timing, timing);
     const workflows = timing.history.filter((row) => row.stage === "workflow");
@@ -168,17 +165,7 @@ for (const unavailable of [false, true]) {
       workflows.map((row) => row.status),
       ["failed", "passed"],
     );
-    assert.ok(
-      workflows.every(
-        (row) => row.counters!.git_count > 0 && row.counters!.git_ms > 0,
-      ),
-    );
-    assert.ok(timing.workflow!.active_ms! >= timing.active_ms!);
-    assert.ok(timing.workflow!.between_invocations_ms! > 0);
-    assert.equal(
-      timing.stages.find((row) => row.stage === "integration")!.later_count,
-      1,
-    );
+    assert.notEqual(workflows[0].attempt, workflows[1].attempt);
     assert.equal(
       timing.stages.find((row) => row.stage === "step-review")!.passed,
       1,
@@ -237,8 +224,9 @@ esac
         "-e",
         `
     import {checkTurn} from ${JSON.stringify(new URL("../scripts/check.ts", import.meta.url).pathname)};
+    import { treeHash } from ${JSON.stringify(new URL("../../_lib/gate_record.ts", import.meta.url).pathname)};
     const root=process.cwd();
-    console.log(JSON.stringify(await checkTurn(root,root,{},false,process.env.LOGS)));
+    console.log(JSON.stringify(await checkTurn({gate:{root,dir:process.env.LOGS},stored:{}},treeHash(root))));
     `,
       ],
       { cwd: f.repo, env: launchEnv(f), encoding: "utf8" },
@@ -300,7 +288,7 @@ exit 0
 `,
     { mode: 0o755 },
   );
-  assert.equal(prepare(f).status, 0);
+  assertSucceeded(prepare(f));
   const root = worktreeOf(f);
   const module = new URL("../scripts/check.ts", import.meta.url).pathname;
   const child = spawnSync(
@@ -309,16 +297,12 @@ exit 0
       "-e",
       `
 import { checkTurn } from ${JSON.stringify(module)};
-import {timeWorkflow} from ${JSON.stringify(new URL("../scripts/stage-timing.ts", import.meta.url).pathname)};
+import { treeHash } from ${JSON.stringify(new URL("../../_lib/gate_record.ts", import.meta.url).pathname)};
 const root = process.argv[1];
-const check = stored => checkTurn(root, root, stored, false, process.argv[2]);
+const check = stored => checkTurn({gate:{root,dir:process.argv[2]},stored},treeHash(root));
 const first = await check({});
 const second = await check({ checks: [first] });
-let cached;
-await timeWorkflow(process.argv[2],undefined,async()=>{
- cached = await check({ checks: [first, second] });
- return {ok:true};
-});
+const cached = await check({ checks: [first, second] });
 console.log(JSON.stringify([first, second, cached]));
 `,
       root,
@@ -344,7 +328,6 @@ console.log(JSON.stringify([first, second, cached]));
       ["final-check", "passed"],
       ["development-check", "passed"],
       ["isolated-check", "passed"],
-      ["workflow", "passed"],
     ],
   );
   const setups = timing.history.filter(
@@ -352,15 +335,11 @@ console.log(JSON.stringify([first, second, cached]));
   );
   assert.equal(setups.length, 2);
   assert.equal(setups[1].status, "passed");
-  assert.equal(timing.between_invocations_ms, 0);
   assert.ok(
     timing.history
-      .filter(
-        (row) => row.stage !== "workflow" && row.stage !== "isolated-prepare",
-      )
+      .filter((row) => row.stage !== "isolated-prepare")
       .every((row) => row.duration_ms! >= 180),
   );
-  assert.equal(timing.history.at(-1)?.counters?.check_reused, 1);
 });
 
 test("deferred tests after conflict resolution record the additional measurement separately", () => {
@@ -384,15 +363,11 @@ test("deferred tests after conflict resolution record the additional measurement
     ...ISSUE_REPLY,
     body: "Add a named export limit to value.ts with numeric value 10.",
   });
-  const draft = (session_id: string) => ({
-    session_id,
-    result: JSON.stringify({ expected: "limit", findings: [] }),
-  });
   fakeRounds(f, {
     ...CLEAN_REVIEWS,
     verify: [
-      { files: { [path]: keep }, reply: draft("v") },
-      { files: { [path]: keep + "\n" + extra }, reply: draft("v2") },
+      { files: { [path]: keep }, reply: draft("v", "limit") },
+      { reply: draft("v2", "limit", [], { [path]: { append: "\n" + extra } }) },
     ],
     compare: [
       {
@@ -629,7 +604,7 @@ test("live local inspection leaves the running launch and its exclusive lock int
   const current = timing(live);
   for (const stage of ["integration", "mapping"]) {
     const row = current.history.find((entry) => entry.stage === stage)!;
-    assert.equal(row.status, "running");
+    assert.equal(row.status, "unfinished");
     assert.equal(row.duration_ms, null);
     assert.equal(
       completed.history.find(

@@ -1,3 +1,5 @@
+import { passedIntegration } from "./verification/verify.ts";
+import { reviewedAt } from "./review/decisions.ts";
 import { StageTiming } from "./stage-timing.ts";
 import { appendFileSync } from "node:fs";
 
@@ -5,19 +7,15 @@ import {
   SIDES,
   type Provider,
   type Prepared,
-  type DesignInspection,
   type WorktreeState,
   type SavedWork,
   notPrepared,
-  failedStep,
   unverifiedCheck,
   lastOf,
-  listOf,
   objectOf,
   implementStateOf,
   pendingWork,
   finishedSessionOf,
-  passedIntegration,
   worktreeStateOf,
   recoverWith,
   resumeWith,
@@ -26,7 +24,6 @@ import {
   type Problem,
   type WorktreeCall,
   guide,
-  preparedAt,
   writeLaunch,
   providerOf,
   stopped,
@@ -42,18 +39,25 @@ import {
   warningOf,
 } from "./usage.ts";
 import {
+  type CurrentReview,
   reviewPlan,
   convergenceStop,
   recordProblem,
-} from "./review-history.ts";
+} from "./review/history.ts";
 import { treeHash } from "../../_lib/gate_record.ts";
-import { pendingProblem } from "./decisions.ts";
-import { capture, captureStateOf } from "./capture.ts";
+import type { IssueText } from "./prompts.ts";
+import {
+  capture,
+  captureStateOf,
+  invalidCapture,
+  type ReusedCapture,
+} from "./capture/capture.ts";
 import {
   checkCommandOf,
   checkFailure,
   failedCheckOf,
   passedCheckFor,
+  needsIsolation,
 } from "./check.ts";
 import {
   runFields,
@@ -63,7 +67,7 @@ import {
   reread,
   continueWork,
   rejoin,
-  issueChange,
+  agreedTextOf,
   needsReread,
 } from "./turns.ts";
 const resumedFields = ["round", "changed", "cost_usd", "usage", "duration_ms"];
@@ -77,7 +81,7 @@ const stepsByAction = {
   repair: { run: repair, fields: resumedFields },
   review: {
     run: review,
-    fields: ["round", "verdict", "required_keys", "cost_usd", "usage"],
+    fields: ["round", "verdict", "cost_usd", "usage"],
   },
   continue: {
     run: (call: WorktreeCall) => continueWork(call, "run"),
@@ -93,14 +97,8 @@ type StepAction = keyof typeof stepsByAction;
 interface Stop extends Problem {
   kind: "stop";
 }
-export type Next =
-  { kind: "call"; action: StepAction } | { kind: "done" } | Stop;
-
-const requiredKeysOf = (record: unknown): unknown[] => {
-  return listOf(objectOf(record) ?? {}, "required").map(
-    (entry) => objectOf(entry)?.key,
-  );
-};
+type Action = { kind: "call"; action: StepAction } | Stop;
+export type Next = Action | { kind: "done" };
 
 const reviewOrContinue = (
   worktree: string,
@@ -108,7 +106,7 @@ const reviewOrContinue = (
   tree: string | null,
   state: WorktreeState,
   capture?: ReturnType<typeof captureStateOf>,
-): Next => {
+): Action => {
   const last = lastOf(prepared.stored, "continues");
   if (!state.done) {
     if (state.unreadable)
@@ -125,42 +123,36 @@ const reviewOrContinue = (
   }
   const plan =
     capture ?? (tree === null ? null : captureStateOf(prepared, tree));
-  if (plan?.decision !== "execute") return { kind: "call", action: "review" };
-  const { failed } = plan;
-  if (failed === null) return { kind: "call", action: "capture" };
-  if (last?.capture === failed.n) {
-    return {
-      kind: "stop",
-      ...failedStep(
-        worktree,
-        `Capture ${String(failed.n)} failed on the working tree ${String(failed.tree)}, and the implementing session changed nothing after it (last_capture.log_tail).`,
-        "capture-failed",
-        "capture",
-      ),
-    };
-  }
-  return { kind: "call", action: "continue" };
+  return {
+    kind: "call",
+    action: plan?.decision === "execute" ? "capture" : "review",
+  };
 };
 
-export function resumePlan(prepared: SavedWork): Next | null {
+export function resumePlan(prepared: SavedWork): Action | null {
   const { stored } = prepared;
   if (implementStateOf(stored) !== "finished")
     return { kind: "call", action: "implement" };
   if (needsReread(prepared)) return { kind: "call", action: "reread" };
-  const disputed = objectOf(objectOf(stored.trial)?.pending);
-  if (disputed) return { kind: "stop", ...pendingProblem([disputed])! };
-  if (stored.trial) return { kind: "call", action: "repair" };
   const turn = pendingWork(prepared).turn?.round;
   if (turn) return { kind: "call", action: turn.action };
   return null;
+}
+
+interface Accepted {
+  kind: "done";
+  review: CurrentReview;
+  state: WorktreeState;
+  shot: ReusedCapture | null;
+  agreement: IssueText;
 }
 
 export const nextOf = (
   worktree: string,
   prepared: Prepared | null,
   running = false,
-  inspect: boolean | DesignInspection = !running,
-): Next => {
+  purpose: PublicationPurpose | undefined = running ? undefined : "inspect",
+): Action | Accepted => {
   if (prepared === null) return { kind: "stop", ...notPrepared(worktree) };
   const { gate, stored, launch } = prepared;
   const problem = recordProblem(gate.root, stored);
@@ -171,7 +163,7 @@ export const nextOf = (
   if (failed !== null) {
     if (
       running &&
-      (failed.timed_out ||
+      ((!failed.joined && failed.timed_out) ||
         failed.action === "continue" ||
         (!failed.joined && checkCommandOf(worktree) === null))
     ) {
@@ -179,22 +171,25 @@ export const nextOf = (
     }
     return { kind: "call", action: "continue" };
   }
+  const lastCheck = lastOf(stored, "checks");
+  if (needsIsolation(lastCheck)) {
+    if (
+      running &&
+      typeof lastCheck?.tree === "string" &&
+      checkCommandOf(worktree) &&
+      treeHash(gate.root) === lastCheck.tree
+    )
+      return { kind: "call", action: "integrate" };
+    return {
+      kind: "stop",
+      ...unverifiedCheck("No isolated check for the reviewed tree."),
+    };
+  }
   const tree = treeHash(gate.root);
-  const state = stored.verification
-    ? worktreeStateOf(worktree, stored, launch)
-    : undefined;
+  const state = worktreeStateOf(worktree, stored, launch);
   const nextReview = (capture?: ReturnType<typeof captureStateOf>) =>
-    reviewOrContinue(
-      worktree,
-      prepared,
-      tree,
-      state ?? worktreeStateOf(worktree, stored, launch),
-      capture,
-    );
-  if (
-    state?.done &&
-    !passedIntegration(stored, finishedSessionOf(stored), tree)
-  )
+    reviewOrContinue(worktree, prepared, tree, state, capture);
+  if (state.done && !passedIntegration(stored, finishedSessionOf(stored), tree))
     return { kind: "call", action: "integrate" };
   const plan = reviewPlan(stored, launch.issue_digest, tree);
   switch (plan.kind) {
@@ -212,41 +207,44 @@ export const nextOf = (
       return nextReview();
     case "repair":
       return (
-        (plan.current.repairable.length
-          ? convergenceStop(worktree, stored, plan.current)
-          : null) ?? { kind: "call", action: "repair" }
+        convergenceStop(worktree, stored, plan.status) ?? {
+          kind: "call",
+          action: "repair",
+        }
       );
   }
   const { current } = plan;
-  const capture = captureStateOf(prepared, plan.tree);
-  if (!running && capture.decision === "execute" && capture.invalid)
-    return {
-      kind: "stop",
-      reason: "invalid-capture",
-      next: resumeWith(worktree, "media-recapture"),
-      detail: capture.invalid,
-    };
-  if (
-    capture.decision === "execute" ||
-    (capture.decision === "reused" && capture.n !== current.capture)
-  )
+  const capture = captureStateOf(
+    prepared,
+    plan.tree,
+    purpose === "publish" ? "publish" : "review",
+  );
+  if (capture.decision === "execute") {
+    if (!running && capture.invalid)
+      return { kind: "stop", ...invalidCapture(worktree, capture.invalid) };
     return nextReview(capture);
-  const changed = issueChange(
+  }
+  const shot = capture.decision === "reused" ? capture : null;
+  if (shot && shot.n !== current.capture) return nextReview(capture);
+  const agreement = agreedTextOf(
     launch,
     worktree,
-    typeof inspect === "object" ? inspect : inspect ? "inspect" : undefined,
+    purpose === "inspect" ? "inspect" : undefined,
   );
-  if (changed) return { kind: "stop", ...changed };
-  if (
-    launch.check_required &&
-    !passedCheckFor(lastOf(stored, "checks"), plan.tree)
-  ) {
+  if ("reason" in agreement) return { kind: "stop", ...agreement };
+  if (launch.check_required && !passedCheckFor(lastCheck, plan.tree)) {
     return {
       kind: "stop",
       ...unverifiedCheck("No passing local check for the reviewed tree."),
     };
   }
-  return { kind: "done" };
+  return {
+    kind: "done",
+    review: current,
+    state,
+    shot,
+    agreement,
+  };
 };
 
 const stepOf = (
@@ -254,37 +252,33 @@ const stepOf = (
   action: StepAction,
   result: Result,
 ): Record<string, unknown> => {
-  const reviews = objectOf(result.reviews);
-  const fields: Record<string, unknown> =
-    action === "review"
-      ? {
-          ...result,
-          required_keys: Array.isArray(result.required)
-            ? requiredKeysOf(result)
-            : undefined,
-          ...(reviews === null
-            ? {}
-            : combinedCharges(
-                provider,
-                ...SIDES.map((side) => objectOf(reviews[side])),
-              )),
-        }
-      : result;
   const names = ["action", "ok", ...stepsByAction[action].fields, "reason"];
-  return Object.fromEntries(
+  const step = Object.fromEntries(
     names
-      .filter((name) => fields[name] !== undefined)
-      .map((name) => [name, fields[name]]),
+      .filter((name) => result[name] !== undefined)
+      .map((name) => [name, result[name]]),
   );
+  if (action !== "review") return step;
+  if (Array.isArray(result.required))
+    step.required_keys = result.required.map(
+      (entry: unknown) => objectOf(entry)?.key,
+    );
+  const reviews = objectOf(result.reviews);
+  if (!reviews) return step;
+  const charges = combinedCharges(
+    provider,
+    ...SIDES.map((side) => objectOf(reviews[side])),
+  );
+  return { ...step, ...charges };
 };
 
 const MAX_STEPS = 20;
 
-export const boundedNext = (
-  next: Next,
+export const boundedNext = <T extends Next>(
+  next: T,
   steps: readonly Record<string, unknown>[],
   worktree: string,
-): Next => {
+): T | Stop => {
   if (next.kind !== "call") return next;
   if (steps.length >= MAX_STEPS) {
     return {
@@ -316,9 +310,7 @@ function afterStep(
         return "blocked";
       return result.reason === "nothing-to-continue" ? "advance" : "stop";
     case "capture":
-      return result.reason === "capture-failed" || result.reason === "not-done"
-        ? "advance"
-        : "stop";
+      return result.reason === "not-done" ? "advance" : "stop";
     case "review":
       return "stop";
     case "implement":
@@ -329,12 +321,67 @@ function afterStep(
   }
 }
 
+export type PublicationPurpose = "inspect" | "publish" | "recover" | "repair";
+export interface ReviewedChange {
+  prepared: Prepared;
+  head: string;
+  tree: string;
+  review: Accepted["review"];
+  shot: Accepted["shot"];
+  agreement: Accepted["agreement"];
+}
+export const publicationDisabled = (): Problem => ({
+  reason: "no-publish",
+  detail: "Publication disabled for this worktree.",
+  next: guide("report", "local-only"),
+});
+
+export const reviewedChangeOf = (
+  worktree: string,
+  purpose: PublicationPurpose,
+): ReviewedChange | Problem => {
+  const prepared = reviewedAt(worktree);
+  if (prepared === null) return notPrepared(worktree);
+  if (prepared.launch.no_publish) return publicationDisabled();
+  const next = nextOf(worktree, prepared, false, purpose);
+  if (next.kind === "stop") return next;
+  if (next.kind === "call") {
+    const detail = `run would call ${next.action} next for ${worktree}, so the current working tree has no accepted review against the agreed Issue.`;
+    return { reason: "not-accepted", next: resumeWith(worktree), detail };
+  }
+  return publicationTarget(worktree, prepared, next);
+};
+
+function publicationTarget(
+  worktree: string,
+  prepared: Prepared,
+  next: Accepted,
+): ReviewedChange | Problem {
+  const { state, review, shot, agreement } = next;
+  if (!state.done) return { reason: "not-done", detail: state.detail };
+  const { head, tree } = state;
+
+  if (tree !== review.tree) {
+    const detail = `Commit ${head} in ${worktree} does not match the reviewed tree ${String(review.tree)}.`;
+    return { reason: "commit-mismatch", detail };
+  }
+  if (!shot && review.capture !== undefined)
+    return {
+      reason: "not-captured",
+      next: resumeWith(worktree),
+      detail: "The reviewed capture is missing.",
+    };
+  return { prepared, head, tree, review, shot, agreement };
+}
+
+export type RoundResult = Result & { target?: ReviewedChange | Problem };
+
 export const runRounds = async (
   call: WorktreeCall,
   progressPath?: string,
-): Promise<Result> => {
+): Promise<RoundResult> => {
   const { worktree, model, effort } = call;
-  let prepared = preparedAt(worktree);
+  let prepared = reviewedAt(worktree);
   if (
     prepared &&
     Object.entries(call.restrictions ?? {}).some(
@@ -346,7 +393,7 @@ export const runRounds = async (
       ...prepared.stored,
       ...call.restrictions,
     });
-    prepared = preparedAt(worktree);
+    prepared = reviewedAt(worktree);
   }
   const provider = providerOf(call, prepared?.stored ?? {});
   if (typeof provider !== "string")
@@ -366,7 +413,14 @@ export const runRounds = async (
       progress.steps,
       worktree,
     );
-    if (next.kind === "done") return finish();
+    if (next.kind === "done")
+      return {
+        ...finish(),
+        target:
+          prepared && !prepared.launch.no_publish
+            ? publicationTarget(worktree, prepared, next)
+            : undefined,
+      };
     if (next.kind === "stop") return finish(next);
     const { run } = stepsByAction[next.action];
     const measured: Charges = {};
@@ -399,7 +453,7 @@ export const runRounds = async (
           : execute(),
       )
       .finally(() => process.off("exit", interrupted));
-    prepared = preparedAt(worktree);
+    prepared = reviewedAt(worktree);
     const failure = () =>
       finish({
         reason: String(result.reason),
@@ -411,7 +465,6 @@ export const runRounds = async (
 
     const step = chargesFor(
       next.action,
-      prepared?.stored.verification !== undefined,
       stepOf(provider, next.action, result),
       measured,
     );

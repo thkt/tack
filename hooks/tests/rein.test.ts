@@ -147,9 +147,9 @@ test(
       const source = `
       import { checkTurn } from "./skills/implement/scripts/check.ts";
       import { commitAll } from "./skills/implement/scripts/launch-state.ts";
-      import { git } from "./skills/_lib/gate_record.ts";
+      import { git, treeHash } from "./skills/_lib/gate_record.ts";
       const app = process.argv[1];
-      const check = await checkTurn(app, app, {});
+      const check = await checkTurn({ gate: { root: app, dir: app + "/.git" }, stored: {} }, treeHash(app));
       if (check?.outcome !== "passed" || !check.isolated || check.development.outcome !== "passed") throw Error(JSON.stringify(check));
       const problem = commitAll(app, git(["rev-parse", "HEAD"], app), "joined", check.tree);
       if (problem) throw Error(JSON.stringify(problem));

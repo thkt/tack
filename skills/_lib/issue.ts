@@ -88,11 +88,10 @@ export const requirementsOf = (body: string) => {
   const checks: { check_required?: true; capture_required?: true } = {};
   let verification = false;
   let comment = false;
-  let required = "";
   const lines = body.split(/\r\n?|\n/);
   const cited: string[] = [];
   let fence: RegExp | null = null;
-  let section: number | null = null;
+  let section: { level: number; required: string } | null = null;
   lines.forEach((line, index) => {
     if (!fence && (comment || line.includes("<!--"))) {
       const hidden = comment || line.trimStart().startsWith("<!--");
@@ -111,13 +110,11 @@ export const requirementsOf = (body: string) => {
     const heading = fence === null ? HEADING.exec(line) : null;
     if (heading !== null) {
       const level = heading[1].length;
-      if (section !== null && level <= section) section = null;
-      verification = level === 2 && heading[2].trim() === "検証";
-      const name = citedHeading(heading[2].trim());
-      if (section === null && name) {
-        section = level;
-        required = level === 2 ? name : "";
-      }
+      const title = heading[2].trim();
+      verification = level === 2 && title === "検証";
+      if (section && level > section.level) return;
+      const name = citedHeading(title);
+      section = name ? { level, required: level === 2 ? name : "" } : null;
       return;
     }
     if (verification && !fence) {
@@ -131,7 +128,7 @@ export const requirementsOf = (body: string) => {
       isTableSeparator(lines[index + 1] ?? "")
     )
       return;
-    if (citedTextOf(line)) missing.delete(required);
+    if (citedTextOf(line)) missing.delete(section.required);
     cited.push(line);
   });
   return { ...checks, citable_lines: cited, missing_sections: [...missing] };
@@ -181,11 +178,7 @@ export const viewIssue = (
     cwd,
   );
   const found = viewed.status === 0 ? parseObject(viewed.stdout) : null;
-  if (
-    !found ||
-    typeof found.title !== "string" ||
-    typeof found.state !== "string"
-  ) {
+  if (typeof found?.title !== "string" || typeof found.state !== "string") {
     return `gh could not read Issue #${issue} of ${repository}: ${outputOf(viewed)}`;
   }
   const expected = `https://github.com/${repository}/issues/${issue}`;

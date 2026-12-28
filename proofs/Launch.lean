@@ -12,14 +12,14 @@ inductive Verdict where
 
 def conflicts (verdict : Verdict) (required : Nat) :=
   match verdict with
-  | .missing => false
+  | .missing => true
   | .accepted => required != 0
   | .rejected => required == 0
   | .invalid => true
 
 theorem inconsistent_iff (verdict : Verdict) (n : Nat) :
     conflicts verdict n = true ↔
-      verdict = .invalid ∨ (verdict = .accepted ∧ 0 < n) ∨ (verdict = .rejected ∧ n = 0) := by
+      verdict = .missing ∨ verdict = .invalid ∨ (verdict = .accepted ∧ 0 < n) ∨ (verdict = .rejected ∧ n = 0) := by
   cases verdict <;> simp [conflicts] <;> omega
 
 def next (conflict finished read failed running retried command current required stalled media agreed checkRequired passed : Bool) : Step :=
@@ -101,7 +101,7 @@ theorem alternating_counterexample (n : Nat) :
 def checksPass (success : Bool) (buckets : List Bool) :=
   success && !buckets.isEmpty && buckets.all id
 
-theorem ready_requires_all (success : Bool) (bs : List Bool) :
+theorem passing_checks_require_all (success : Bool) (bs : List Bool) :
     checksPass success bs = true ↔ success ∧ bs ≠ [] ∧ ∀ b ∈ bs, b = true := by
   simp [checksPass, and_assoc]
 
@@ -420,36 +420,34 @@ inductive Plan where
   deriving DecidableEq
 
 inductive Action where
-  | done | review | capture | resumeWork | damaged | unfinished | stuck
+  | done | review | capture | resumeWork | damaged | unfinished
   deriving DecidableEq
 
-def route (plan : Plan) (current running clean unreadable unchanged retried : Bool) : Action :=
+def route (plan : Plan) (current running clean unreadable unchanged : Bool) : Action :=
   if current && (plan == .skip || plan == .same) then .done
   else if current && !running && plan == .invalid then .damaged
   else if !clean then if unreadable || unchanged then .unfinished else .resumeWork
   else match plan with
     | .skip | .same | .different => .review
-    | .missing | .invalid => .capture
-    | .failed => if retried then .stuck else .resumeWork
+    | .missing | .invalid | .failed => .capture
 
-theorem complete_iff (p : Plan) (c r d u s t : Bool) :
-    route p c r d u s t = .done ↔ c ∧ (p = .skip ∨ p = .same) := by
+theorem complete_iff (p : Plan) (c r d u s : Bool) :
+    route p c r d u s = .done ↔ c ∧ (p = .skip ∨ p = .same) := by
   cases p <;> decide +revert
 
-theorem failed_once (c r u s t : Bool) :
-    route .failed c r true u s t = if t then .stuck else .resumeWork := by
-  cases t <;> decide +revert
+theorem failed_requires_recapture (c r u s : Bool) :
+    route .failed c r true u s = .capture := by decide +revert
 
-theorem invalid_blocks (d u s t : Bool) :
-    route .invalid true false d u s t = .damaged := by rfl
+theorem invalid_blocks (d u s : Bool) :
+    route .invalid true false d u s = .damaged := by rfl
 
-theorem different_requires_review (c r u s t : Bool) :
-    route .different c r true u s t = .review := by decide +revert
+theorem different_requires_review (c r u s : Bool) :
+    route .different c r true u s = .review := by decide +revert
 
 theorem recapture_requires_review (shots reviews : List Nat) (limit old : Nat)
-    (space : (shots ++ reviews).length < limit) (reviewed : old ∈ reviews) (c r u s t : Bool) :
+    (space : (shots ++ reviews).length < limit) (reviewed : old ∈ reviews) (c r u s : Bool) :
     let n := allocate (shots ++ reviews) limit
-    route (if n = old then .same else .different) c r true u s t = .review := by
+    route (if n = old then .same else .different) c r true u s = .review := by
   have notUsed := (fresh _ _ space).2.2
   have ne : allocate (shots ++ reviews) limit ≠ old := by
     intro eq
@@ -625,10 +623,10 @@ theorem consumes_iff (b s : Bool) :
   cases b <;> cases s <;> decide
 
 def correction (stale violation : Bool) : String :=
-  if stale then "retry" else if violation then "correction-failed" else "rechecking"
+  if stale then "retry" else if violation then "reject" else "recheck"
 
 theorem terminal_correction_iff (s v : Bool) :
-    correction s v = "correction-failed" ↔ ¬s ∧ v := by
+    correction s v = "reject" ↔ ¬s ∧ v := by
   cases s <;> cases v <;> decide
 
 def unexecuted (fresh nonzero empty repeated : Bool) : String :=
@@ -804,17 +802,16 @@ def main (models : List String) : IO Unit := do
   if enabled "capture" then
     IO.println "[route]"
     for plan in [Capture.Plan.skip, .same, .different, .missing, .invalid, .failed] do
-      for mask in [:256] do
+      for mask in [:128] do
         let b := Nat.testBit mask
         let current := b 0 && b 1 && !b 2
-        IO.println (match Capture.route plan current (b 3) (b 4) (b 5) (b 6) (b 7) with
+        IO.println (match Capture.route plan current (b 3) (b 4) (b 5) (b 6) with
           | .done => "done"
           | .review => "review"
           | .capture => "capture"
           | .resumeWork => "continue"
           | .damaged => "invalid-capture"
-          | .unfinished => "not-done"
-          | .stuck => "capture-failed")
+          | .unfinished => "not-done")
   if enabled "capture" then
     IO.println "[reuse]"
     for mask in [:512] do

@@ -4,21 +4,19 @@ import {
   relationsOf,
   project,
   tracked,
-} from "../skills/implement/scripts/decisions.ts";
+} from "../skills/implement/scripts/review/decisions.ts";
 import {
-  exchangeNeeded,
   tokenFor,
-  type Stage,
   type Report,
   type Vote,
-} from "../skills/implement/scripts/evidence.ts";
-import { answer, emptyProof } from "../skills/implement/tests/_panel.ts";
+} from "../skills/implement/scripts/review/evidence.ts";
+import { answer, emptyProof } from "../skills/implement/tests/review/_panel.ts";
 import {
   finding,
   missing,
   optional,
   required,
-} from "../skills/implement/tests/_evidence.ts";
+} from "../skills/implement/tests/review/_evidence.ts";
 
 const keys = ["1-self-1", "1-self-2", "1-self-3"];
 const partitions = ["012", "002", "010", "011", "000"];
@@ -62,15 +60,18 @@ function panelOf(
   choices: Partial<Vote>[],
   monitored: Report[],
 ) {
-  function stage(phase: Stage["phase"]) {
-    const votes = cases.map((c, i) =>
-      answer({ ...c, token: tokenFor("d", phase, c) }, choices[i]),
-    );
-    return { phase, cases, votes: { self: votes, independent: votes } };
-  }
-  const stages = [stage("initial")];
-  if (exchangeNeeded(stages)) stages.push(stage("reconsider"));
-  return { context: "d", lines: [finding.quote], scope: {}, stages, monitored };
+  const phase = "initial" as const;
+  const votes = cases.map((c, i) =>
+    answer({ ...c, token: tokenFor("d", phase, c) }, choices[i]),
+  );
+  const stages = [{ phase, cases, votes: { self: votes, independent: votes } }];
+  return {
+    context: "d",
+    lines: [finding.quote],
+    scope: {},
+    stages,
+    monitored,
+  };
 }
 
 interface Scenario {
@@ -115,7 +116,7 @@ function start(
   const first = { ...source, panel, ...project(panel, [], source) };
   const history: Record<string, unknown>[] = [first];
   function advance(groups: string, settle: boolean) {
-    const reports = tracked(history.at(-1)!, "d", history).map((c, i) => ({
+    const reports = tracked(history.at(-1)!, "d").map((c, i) => ({
       ...c,
       check: (mask >> i) & 1 ? none : settle ? good : bad,
     }));
@@ -147,7 +148,7 @@ function start(
   return {
     history,
     replay: JSON.parse(JSON.stringify(history)) as typeof history,
-    next: tracked(history.at(-1)!, "d", history),
+    next: tracked(history.at(-1)!, "d"),
   };
 }
 

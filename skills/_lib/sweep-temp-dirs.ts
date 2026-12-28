@@ -40,6 +40,22 @@ function identity(path: string) {
     : null;
 }
 
+export function trackNewDirectory(scope: DisposableStack, path: string) {
+  if (lstatSync(path, { throwIfNoEntry: false })) return;
+  return () => {
+    const id = identity(path);
+    if (!id) return;
+    scope.defer(() => {
+      try {
+        if (identity(path) === id)
+          rmSync(path, { recursive: true, force: true });
+      } catch (error) {
+        console.warn("Cannot clean temporary directory:", error);
+      }
+    });
+  };
+}
+
 export function createTempDir(prefix: string, parent = tmpdir()) {
   const managed = places().some((place) => {
     try {
@@ -79,37 +95,41 @@ export function cleanupOnExit() {
   }
 }
 
+function sweepFinished(
+  root: string,
+  name: string,
+  uid: number,
+  cutoff: number,
+) {
+  if (!name.endsWith(FINISHED)) return;
+  const dir = name.slice(0, -FINISHED.length);
+  if (!dir || dir === "." || dir === "..") return;
+  try {
+    const file = join(root, name);
+    const path = join(root, dir);
+
+    const record = lstatSync(file);
+    if (
+      !record.isFile() ||
+      record.uid !== uid ||
+      record.mtimeMs >= cutoff ||
+      lstatSync(path).uid !== uid ||
+      readFileSync(file, "utf8") !== identity(path)
+    )
+      return;
+    rmSync(path, { recursive: true, force: true });
+    unlinkSync(file);
+  } catch {}
+}
+
 export function sweepTempDirs() {
   const uid = userInfo().uid;
   const cutoff = Date.now() - sweepAgeOf(process.env.LAUNCH_SWEEP_AGE_MS);
   for (const place of places()) {
     try {
       const root = privateRoot(place, uid, false);
-      for (const name of readdirSync(root)) {
-        if (!name.endsWith(FINISHED)) continue;
-        const dir = name.slice(0, -FINISHED.length);
-        if (!dir || dir === "." || dir === "..") continue;
-        const file = join(root, name);
-        const path = join(root, dir);
-        try {
-          const record = lstatSync(file);
-          if (
-            !record.isFile() ||
-            record.uid !== uid ||
-            record.mtimeMs >= cutoff
-          )
-            continue;
-          if (
-            lstatSync(path).uid !== uid ||
-            readFileSync(file, "utf8") !== identity(path)
-          )
-            continue;
-          rmSync(path, { recursive: true, force: true });
-          unlinkSync(file);
-        } catch {
-          continue;
-        }
-      }
+      for (const name of readdirSync(root))
+        sweepFinished(root, name, uid, cutoff);
     } catch {
       continue;
     }

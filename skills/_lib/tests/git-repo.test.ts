@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempDisposableSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -46,13 +46,10 @@ test("the helper removes the repository even when the body throws", () => {
 });
 
 test("a repository without the helper inherits gc.auto", () => {
-  const repo = mkdtempSync(join(tmpdir(), "git-repo-control-"));
-  try {
-    assert.equal(git(["init", "-q"], repo), "");
-    assert.notEqual(git(["config", "gc.auto"], repo), "0");
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-  }
+  using directory = mkdtempDisposableSync(join(tmpdir(), "git-repo-control-"));
+  const repo = directory.path;
+  assert.equal(git(["init", "-q"], repo), "");
+  assert.notEqual(git(["config", "gc.auto"], repo), "0");
 });
 
 test("gate paths from a subdirectory preserve spaces and embedded newlines", () => {

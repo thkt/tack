@@ -19,6 +19,13 @@ import test, { type TestContext } from "node:test";
 
 const script = join(import.meta.dirname, "../scripts/inspect.ts");
 
+const gitOverrides = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_COMMON_DIR",
+];
+
 function setup(t: TestContext, name = "checkout") {
   const dir = mkdtempSync(join(tmpdir(), "sweep-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -29,13 +36,7 @@ function setup(t: TestContext, name = "checkout") {
     GIT_CONFIG_NOSYSTEM: "1",
     TMPDIR: root,
   };
-  for (const key of [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_NO_REPLACE_OBJECTS",
-  ])
+  for (const key of [...gitOverrides, "GIT_NO_REPLACE_OBJECTS"])
     delete env[key];
   const git = (...args: string[]) =>
     execFileSync(
@@ -45,33 +46,40 @@ function setup(t: TestContext, name = "checkout") {
     ).trimEnd();
   const write = (path: string, text: string) =>
     writeFileSync(join(root, path), text);
+  const commit = () => {
+    git("add", ".");
+    git("commit", "-qm", "fixture");
+  };
   mkdirSync(root);
   git("init", "-q");
   write("chosen", "before");
   write("other", "original");
-  git("add", ".");
-  git("commit", "-qm", "base");
+  commit();
+  const gitDir = join(root, ".git");
+  const gitState = () => ({
+    index: readFileSync(join(gitDir, "index")),
+    entries: readdirSync(gitDir),
+  });
   function run(args: string[], status = 0, cwd = root, overrides = {}) {
-    const index = join(root, ".git/index");
-    const before = readFileSync(index);
-    const entries = readdirSync(join(root, ".git"));
+    const before = gitState();
     const result = spawnSync(process.execPath, [script, ...args], {
       cwd,
       env: { ...env, ...overrides },
       encoding: "utf8",
     });
     assert.equal(result.status, status, result.stderr + result.stdout);
-    assert.deepEqual(readFileSync(index), before);
-    assert.deepEqual(readdirSync(join(root, ".git")), entries);
+    assert.deepEqual(gitState(), before);
     const reply = JSON.parse(result.stdout);
     assert.equal(reply.ok, status === 0);
+    if (status === 1) assert.equal(reply.reason, "inspect-failed");
+    if (status === 2) assert.match(reply.usage, /inspect\.ts/);
     return reply;
   }
   const inspect = (
     cwd = root,
   ): { path: string; index?: string; head?: string; flag?: string }[] =>
     run(["dead"], 0, cwd).excluded;
-  return { root, git, write, run, inspect };
+  return { root, git, write, commit, run, inspect };
 }
 
 test("reports both rename paths, staged and unstaged edits and untracked files from a subdirectory", (t) => {
@@ -85,19 +93,16 @@ test("reports both rename paths, staged and unstaged edits and untracked files f
   mkdirSync(join(root, "src"));
   write("src/private", "local");
   const rows = inspect(join(root, "src"));
-  assert.deepEqual(rows.map((row) => row.path).sort(), [
-    "chosen",
-    "other",
-    "src/private",
-    name,
-  ]);
+  assert.equal(rows.length, 4);
   assert.deepEqual(
-    rows.find((row) => row.path === "chosen"),
-    { path: "chosen", index: "MM", head: " M" },
+    new Set(rows),
+    new Set([
+      { path: "chosen", index: "MM", head: " M" },
+      { path: "other", index: "D ", head: " D" },
+      { path: name, index: "A ", head: "??" },
+      { path: "src/private", index: "??", head: "??" },
+    ]),
   );
-  assert.equal(rows.find((row) => row.path === name)?.index, "A ");
-  assert.equal(rows.find((row) => row.path === "other")?.index, "D ");
-  assert.equal(rows.find((row) => row.path === "src/private")?.index, "??");
 });
 
 test("reports hidden edits and unchanged flagged paths without trusting cached timestamps", (t) => {
@@ -184,7 +189,7 @@ test("checks ignored submodules, hidden edits and files in a deinitialized check
     writeFileSync(config, "[broken");
     assert.deepEqual(run(["tests", "chosen"]).files, ["chosen"]);
     assert.deepEqual(inspect(), [{ path: "nested", flag: "submodule" }]);
-    assert.equal(run(["tests", "nested"], 1).reason, "inspect-failed");
+    assert.match(run(["tests", "nested"], 1).detail, /nested\/config/);
   } finally {
     writeFileSync(config, saved);
   }
@@ -223,37 +228,28 @@ test("rejects Git overrides and former commands without inspecting or changing t
   ]);
   assert.ok(readFileSync(trace, "utf8").length > 0);
   writeFileSync(trace, "");
-  for (const key of [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-  ]) {
+  for (const key of gitOverrides) {
     const reply = run(["dead"], 1, root, { ...env, [key]: root });
-    assert.equal(reply.reason, "inspect-failed");
-    assert.ok(reply.detail.includes(key), reply.detail);
+    assert.equal(reply.detail, `Error: git-override ${key}`);
   }
-  for (const command of ["start", "check", "tree", "publish"]) {
-    const reply = run([command], 2, root, env);
-    assert.match(reply.usage, /inspect[.]ts/);
-  }
+  for (const command of ["start", "check", "tree", "publish"])
+    run([command], 2, root, env);
   assert.equal(readFileSync(trace, "utf8"), "");
 });
 
 test("selects clean files in the requested scope and reports only relevant exclusions", (t) => {
-  const { root, git, write, run } = setup(t);
-  mkdirSync(join(root, "src"));
+  const { root, git, write, commit, run } = setup(t);
+  const src = join(root, "src");
+  mkdirSync(src);
   write("src/a\nb", "tracked");
   write("src/hidden", "tracked");
   write("src2", "outside");
   symlinkSync("../other", join(root, "src/link"));
-  git("add", ".");
-  git("commit", "-qm", "sources");
+  commit();
   git("update-index", "--skip-worktree", "src/hidden");
   write("src/private", "local");
   write("chosen", "changed");
-  const read = (...args: string[]) =>
-    run(["tests", ...args], 0, join(root, "src"));
+  const read = (...args: string[]) => run(["tests", ...args], 0, src);
   const scoped = read(".");
   assert.equal(scoped.scope, "src");
   assert.equal(scoped.commit, git("rev-parse", "HEAD"));
@@ -271,13 +267,19 @@ test("selects clean files in the requested scope and reports only relevant exclu
   assert.deepEqual(read("hidden").excluded, [
     { path: "src/hidden", flag: "skip-worktree" },
   ]);
-  for (const path of ["missing", "../..", ""])
-    run(["tests", path], 1, join(root, "src"));
-  renameSync(join(root, "src"), join(root, "moved"));
-  symlinkSync("moved", join(root, "src"));
+  assert.equal(
+    run(["tests", "missing"], 1, src).detail,
+    "Error: no-matching-paths",
+  );
+  for (const path of ["../..", ""])
+    assert.equal(run(["tests", path], 1, src).detail, "Error: invalid-scope");
+  renameSync(src, join(root, "moved"));
+  symlinkSync("moved", src);
   const replaced = run(["tests", "src/a\nb"]);
   assert.deepEqual(replaced.files, []);
-  assert.ok(replaced.excluded.length);
+  assert.deepEqual(replaced.excluded, [
+    { path: "src/a\nb", index: " D", head: " D" },
+  ]);
 });
 
 test("a path matching a second lens requires explicit disambiguation", (t) => {
@@ -291,7 +293,6 @@ test("a path matching a second lens requires explicit disambiguation", (t) => {
   const conflict = run(["dead", "tests"], 2);
   assert.equal(conflict.path_hint, "./tests");
   assert.deepEqual(run(["dead", conflict.path_hint]).files, ["tests"]);
-  assert.equal(run([], 2).path_hint, undefined);
 });
 
 test("offers the supported lenses and rejects ambiguous input", (t) => {
@@ -308,7 +309,9 @@ test("offers the supported lenses and rejects ambiguous input", (t) => {
     "instructions",
     "simplify",
   ];
-  assert.deepEqual(run([], 2).lenses.sort(), lenses.sort());
+  const usage = run([], 2);
+  assert.equal(usage.path_hint, undefined);
+  assert.deepEqual(usage.lenses.sort(), lenses.sort());
   for (const args of [
     ["unknown"],
     ["constructor"],
@@ -316,7 +319,7 @@ test("offers the supported lenses and rejects ambiguous input", (t) => {
     ["tests", ".", "other"],
     ["tests", "--details"],
   ])
-    assert.equal(run(args, 2).ok, false);
+    run(args, 2);
   const result = run(["state", "chosen"]);
   assert.equal(result.lens, "state");
   assert.deepEqual(result.files, ["chosen"]);
@@ -363,7 +366,7 @@ test("sweep stops at the report and hands only selected findings to scoping", ()
 });
 
 test("instructions measures only clean documents in scope using filesystem bytes", (t) => {
-  const { root, git, write, run } = setup(t);
+  const { root, git, write, commit, run } = setup(t);
   mkdirSync(join(root, "app/.cursor/rules"), { recursive: true });
   mkdirSync(join(root, "app/skills/x"), { recursive: true });
   write("AGENTS.md", "outside");
@@ -375,8 +378,7 @@ test("instructions measures only clean documents in scope using filesystem bytes
   write("app/edited.md", "old");
   write("app/code.ts", "export {}");
   symlinkSync("../AGENTS.md", join(root, "app/link.md"));
-  git("add", ".");
-  git("commit", "-qm", "fixture");
+  commit();
   write("app/edited.md", "pending");
   write("app/local.md", "local");
   const before = git("status", "--porcelain");
@@ -395,7 +397,7 @@ test("instructions measures only clean documents in scope using filesystem bytes
 });
 
 test("simplify reports TypeScript module boundaries without executing sources or hiding parse failures", (t) => {
-  const { git, write, run } = setup(t);
+  const { commit, write, run } = setup(t);
   write(
     "api.ts",
     'import {view} from "./view"; export const render = view; throw Error("never execute")',
@@ -404,41 +406,38 @@ test("simplify reports TypeScript module boundaries without executing sources or
   write("view.tsx", "export const view = <div/>");
   write("empty.cts", "");
   write("pending.ts", "export const x = 1");
-  git("add", ".");
-  git("commit", "-qm", "fixture");
+  commit();
   write("pending.ts", "export const x = 2");
   const result = run(["simplify"]);
   assert.deepEqual(result.files, ["chosen", "other"]);
+  const api = { path: "api.ts", imports: ["./view"], exports: ["render"] };
   assert.deepEqual(result.modules, [
-    { path: "api.ts", imports: ["./view"], exports: ["render"] },
+    api,
     { path: "bad.mts", error: "parse-failed" },
     { path: "empty.cts", imports: [], exports: [] },
     { path: "view.tsx", imports: [], exports: ["view"] },
   ]);
   assert.equal(result.documents, undefined);
   assert.equal(run(["--focus", "simplify"]).modules, undefined);
-  assert.deepEqual(
-    run(["simplify", "api.ts"]).modules,
-    result.modules.slice(0, 1),
-  );
+  assert.deepEqual(run(["simplify", "api.ts"]).modules, [api]);
 });
 
 test("a large inventory defers parsing until details or a narrow path are requested", (t) => {
-  const { run, write, git, root } = setup(t);
+  const { run, write, commit, root } = setup(t);
   mkdirSync(join(root, "lib"));
-  for (let i = 0; i < 32; i++) write("lib/" + i + ".ts", "export const x=1");
+  const paths = Array.from({ length: 32 }, (_, i) => `lib/${i}.ts`).sort();
+  for (const path of paths) write(path, "export const x=1");
   write("bad.ts", "export const x=;");
-  git("add", ".");
-  git("commit", "-qm", "large");
+  commit();
   const summary = run(["simplify"]);
   assert.deepEqual(summary.module_counts, { ".": 1, lib: 32 });
   assert.equal(summary.modules, undefined);
-  assert.equal(summary.files.length, 35);
+  assert.deepEqual(summary.files, ["bad.ts", "chosen", ...paths, "other"]);
+  const modules = paths.map((path) => ({ path, imports: [], exports: ["x"] }));
+  const invalid = { path: "bad.ts", error: "parse-failed" };
   const details = run(["simplify", "--details"]);
-  assert.equal(details.modules.length, 33);
+  assert.deepEqual(details.modules, [invalid, ...modules]);
   assert.deepEqual(details.files, ["chosen", "other"]);
-  assert.deepEqual(run(["simplify", "bad.ts"]).modules, [
-    { path: "bad.ts", error: "parse-failed" },
-  ]);
-  assert.deepEqual(run(["simplify", "lib"]).modules, details.modules.slice(1));
+  assert.deepEqual(run(["simplify", "bad.ts"]).modules, [invalid]);
+  assert.deepEqual(run(["simplify", "lib"]).modules, modules);
 });

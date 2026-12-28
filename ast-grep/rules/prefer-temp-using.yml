@@ -1,0 +1,15 @@
+id: prefer-temp-using
+language: TypeScript
+severity: error
+message: Use using with mkdtempDisposableSync for a scope-owned temporary directory.
+files: [skills/**/tests/**/*.ts]
+rule:
+  pattern: 'try { $$$BODY } finally { rmSync($DIR, { recursive: true, force: true }); }'
+  follows:
+    pattern: const $DIR = mkdtempSync($PREFIX);
+  not:
+    precedes:
+      pattern: $NEXT
+constraints:
+  DIR:
+    kind: identifier

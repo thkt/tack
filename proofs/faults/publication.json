@@ -1,6 +1,6 @@
 {
-  "module": "skills/implement/scripts/publish.ts",
-  "test": "skills/implement/tests/launch-publish.test.ts",
+  "module": "skills/implement/scripts/publish/pulls.ts",
+  "test": "skills/implement/tests/publish/publish.test.ts",
   "faults": [
     {
       "from": "if (found === undefined) return null;",

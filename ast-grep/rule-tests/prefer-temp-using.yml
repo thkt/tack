@@ -1,0 +1,8 @@
+id: prefer-temp-using
+valid:
+  - 'using dir = mkdtempDisposableSync(prefix); work(dir.path)'
+  - 'try { work(dir) } finally { rmSync(dir, { recursive: true, force: true }); }'
+  - 'const dir = mkdtempSync(p); try { work(dir) } finally { stop(); rmSync(dir, { recursive: true, force: true }); }'
+  - 'const dir = mkdtempSync(p); try { work(dir) } finally { rmSync(dir, { recursive: true, force: true }); } check()'
+invalid:
+  - 'const dir = mkdtempSync(p); try { work(dir) } finally { rmSync(dir, { recursive: true, force: true }); }'

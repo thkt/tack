@@ -131,6 +131,22 @@ const detailOf = (
   return `launch.ts ${action} (pid ${pid}, started ${at}) ended and left ${name} running on ${worktree}. Process group ids still running: ${ids}. A ${name} that launch.ts ended on a signal is gone within a second, so call again first. If the groups stay, list their processes with \`ps -axo pid,pgid,command\`, run outside any sandbox, end each group that is ${name} with \`kill -TERM -- -<id>\`, and call again. Its record is ${file}. Delete the record only when ps shows that no process in those groups is ${name}.`;
 };
 
+function competingHolder(dir: string, own: string) {
+  let first: Judged | null = null;
+  for (const name of readdirSync(dir)) {
+    if (!RECORD_NAME.test(name) || name === own) continue;
+    const entry = judge(dir, name);
+    if (entry === null) continue;
+    if (
+      first === null ||
+      STOP_ORDER.indexOf(entry.kind) < STOP_ORDER.indexOf(first.kind) ||
+      (entry.kind === first.kind && entry.n < first.n)
+    )
+      first = entry;
+  }
+  return first;
+}
+
 export const hold = (
   gateDir: string,
   action: string,
@@ -146,12 +162,12 @@ export const hold = (
     detail: detailOf(entry, worktree, gateDir),
     holder: entry.holder,
   });
-  let active = false;
-  let children: number[] = [];
+  let children: number[] | undefined;
   const release = () => {
-    if (!active) return;
-    active = false;
-    if (children.some(groupRunning)) {
+    if (!children) return;
+    const registered = children;
+    children = undefined;
+    if (registered.some(groupRunning)) {
       placeJson(recordFile, { ...owner, released: true });
       return;
     }
@@ -166,7 +182,7 @@ export const hold = (
     if (Array.isArray(reservation) && !reservation.length)
       removeFile(childrenFile);
     writeFileSync(childrenFile, "[]\n", { flag: "wx" });
-    active = true;
+    children = [];
     placeJson(recordFile, owner);
   } catch (error) {
     release();
@@ -175,24 +191,13 @@ export const hold = (
       detail: `launch.ts could not write its record under ${dir}: ${errorMessage(error)}`,
     };
   }
-  let first: Judged | null = null;
-  for (const name of readdirSync(dir)) {
-    if (!RECORD_NAME.test(name) || name === own) continue;
-    const entry = judge(dir, name);
-    if (entry === null) continue;
-    if (
-      first === null ||
-      STOP_ORDER.indexOf(entry.kind) < STOP_ORDER.indexOf(first.kind) ||
-      (entry.kind === first.kind && entry.n < first.n)
-    )
-      first = entry;
-  }
+  const first = competingHolder(dir, own);
   if (first !== null) {
     release();
     return stop(first);
   }
   const ended = () => {
-    if (!active) return;
+    if (!children) return;
     children = children.filter(groupRunning);
     try {
       placeJson(childrenFile, children);
@@ -200,7 +205,7 @@ export const hold = (
   };
   return {
     started: (pid, command) => {
-      if (!active) return;
+      if (!children) return;
       children.push(pid);
       placeJson(childrenFile, children);
       if (command) placeJson(recordFile, { ...owner, command: pid });

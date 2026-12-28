@@ -13,13 +13,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import * as fc from "fast-check";
-import { panelContext } from "../scripts/decisions.ts";
+import { launchStorage } from "../scripts/launch-state.ts";
+import { panelContext } from "../scripts/review/decisions.ts";
 import {
   interceptGit,
   planFor,
+  fakeRounds,
+  CLEAN_RUN,
   type Fixture,
   bunCommand,
   executable,
@@ -45,8 +48,9 @@ import {
   withMedia,
   worktreeOf,
   useLaunchFixture,
-  storedLaunch,
-} from "./_launch-fixture.ts";
+  launchRecord,
+  type Stored,
+} from "./fixtures/_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -106,7 +110,7 @@ for (const [label, arrange] of ARRANGEMENTS) {
         readFileSync(join(worktreeOf(copy), "README.md"), "utf8"),
         readme,
       );
-      const stored = storedLaunch(copy);
+      const stored = launchRecord(worktreeOf(copy)) as Stored;
       for (const review of stored.reviews ?? []) {
         assert.equal(
           review.empty_seal,
@@ -115,7 +119,12 @@ for (const [label, arrange] of ARRANGEMENTS) {
         review.empty_seal = panelContext(worktreeOf(first), stored, review);
       }
       assert.deepEqual(
-        JSON.parse(JSON.stringify(stored).replaceAll(copy.root, first.root)),
+        JSON.parse(
+          JSON.stringify(launchStorage(stored)).replaceAll(
+            copy.root,
+            first.root,
+          ),
+        ),
         JSON.parse(launch),
       );
     }
@@ -169,7 +178,7 @@ test("implementation is shared across copies even with distinct capture commands
 });
 
 test("copied commands keep separate scripts when switching between Bun and shell", () => {
-  const copy = reused("command-copy", () => {
+  const copy = reused(() => {
     const f = fixture();
     bunCommand(f, "example", "console.log(args[0])");
     return f;
@@ -205,10 +214,19 @@ test("fixture() called twice writes the same fake git and fake gh scripts", () =
 
 test("resume uses the fake remote only for remote -v", () => {
   const f = fixture();
+  fakeRounds(f, CLEAN_RUN);
   const args = planFor(f);
-  interceptGit(f, '[ "$3 $4" = "remote -v" ] || exit 1', "remote/git");
+  interceptGit(
+    f,
+    '[ "$3 $4" = "remote -v" ] || exit 1\ntouch "$LOGS/used-remote"',
+    "remote/git",
+  );
   const result = assertSucceeded(run(f, [...args, "--capture"]));
-  assert.equal(typeof result.capture_script, "string");
+  assert.ok(existsSync(join(f.logs, "used-remote")));
+  assert.equal(
+    result.capture_script,
+    join(dirname(launchPathOf(f)), "capture.ts"),
+  );
 });
 
 test("a copy replaces every root and preserves arbitrary bytes between roots", async () => {
@@ -218,7 +236,7 @@ test("a copy replaces every root and preserves arbitrary bytes between roots", a
   });
   const render = (root: string) =>
     Buffer.concat(chunks.flatMap((chunk) => [chunk, Buffer.from(root)]));
-  const arrange = reused("binary", () => {
+  const arrange = reused(() => {
     const f = fixture();
     writeFileSync(join(f.logs, "binary"), render(f.root));
     return f;

@@ -2,8 +2,11 @@ id: implement-provider-errors
 language: TypeScript
 severity: error
 message: Decode CLI diagnostics in the provider adapter and use sessionLost elsewhere.
-files: [skills/implement/scripts/*.ts]
-ignores: [skills/implement/scripts/*-child.ts]
+files: [skills/implement/scripts/**/*.ts]
+ignores:
+  - skills/implement/scripts/child/agy.ts
+  - skills/implement/scripts/child/claude.ts
+  - skills/implement/scripts/child/codex.ts
 rule:
   any:
     - kind: string_fragment

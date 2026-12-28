@@ -6,7 +6,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempDisposableSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { treeHash } from "../gate_record.ts";
+import { treeHash, treeMatches } from "../gate_record.ts";
 import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
 
 function git(root: string, args: string[], input?: string): string {
@@ -165,13 +165,10 @@ test("treeHash includes tracked files later ignored, unstaged portions and delet
   });
 });
 
-test("a corrupted temporary Git index cannot produce a successful wrong tree", (context) => {
+test("a corrupted temporary Git index cannot produce a successful wrong tree", () => {
   withTempRepo((root) => {
     writeFileSync(join(root, "tracked"), "old\n");
     git(root, ["add", "."]);
-    const expected = expectedTree(root, [
-      { name: "tracked", content: "new\n" },
-    ]);
     const bin = join(root, ".git", "corrupting-bin");
     const marker = join(root, ".git", "corruption-observed");
     mkdirSync(bin);
@@ -197,8 +194,7 @@ exec "$TREE_HASH_REAL_GIT" "$@"
       treeHash(root);
       writeFileSync(root + "/tracked", "new\\n");
       process.env.PATH = ${JSON.stringify(bin)} + ":" + process.env.PATH;
-      try { console.log(JSON.stringify({ tree: treeHash(root) })); }
-      catch { console.log(JSON.stringify({ rejected: true })); }
+      console.log(JSON.stringify(treeHash(root)));
     `;
     const index = readFileSync(join(root, ".git", "index"));
     const result = JSON.parse(
@@ -211,21 +207,11 @@ exec "$TREE_HASH_REAL_GIT" "$@"
           TREE_HASH_MARKER: marker,
         },
       }).trim(),
-    ) as { tree?: string | null; rejected?: boolean };
+    );
     assert.deepEqual(readFileSync(join(root, ".git", "index")), index);
     assert.equal(readFileSync(join(root, "tracked"), "utf8"), "new\n");
-    if (!existsSync(marker)) {
-      context.skip(
-        "No temporary GIT_INDEX_FILE reached write-tree; corruption was not exercised",
-      );
-      return;
-    }
-    assert.ok(
-      result.rejected === true ||
-        result.tree === null ||
-        result.tree === expected,
-      JSON.stringify(result),
-    );
+    assert.equal(readFileSync(marker, "utf8"), "injected");
+    assert.equal(result, null);
   });
 });
 
@@ -276,43 +262,41 @@ test("treeHash records the checked out submodule commit and preserves both index
     git(child, ["add", "."]);
     git(child, ["commit", "-qm", "two"]);
     const before = snapshot(child, ["value"]);
+    git(root, ["config", "diff.ignoreSubmodules", "all"]);
+    assert.equal(treeMatches(root, expectedTree(root, entries(first))), false);
     verify(root, entries(git(child, ["rev-parse", "HEAD"])));
     assert.deepEqual(snapshot(child, ["value"]), before);
   });
 });
 
 test("simultaneous treeHash processes return the current tree without changing the index", async () => {
-  const root = mkdtempSync(join(tmpdir(), "tree-hash-concurrent-"));
-  try {
-    git(root, ["init", "-q"]);
-    writeFileSync(join(root, "tracked"), "old\n");
-    git(root, ["add", "."]);
-    verify(root, [{ name: "tracked", content: "old\n" }]);
-    writeFileSync(join(root, "tracked"), "current\n");
-    const expected = expectedTree(root, [
-      { name: "tracked", content: "current\n" },
-    ]);
-    const before = snapshot(root, ["tracked"]);
-    const source = `import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(treeHash(${JSON.stringify(root)}));`;
-    const results = await Promise.all(
-      Array.from({ length: 4 }, () =>
-        promisify(execFile)(process.execPath, ["-e", source]),
-      ),
-    );
-    for (const { stdout } of results) assert.equal(stdout.trim(), expected);
-    assert.deepEqual(snapshot(root, ["tracked"]), before);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  using directory = mkdtempDisposableSync(
+    join(tmpdir(), "tree-hash-concurrent-"),
+  );
+  const root = directory.path;
+  git(root, ["init", "-q"]);
+  writeFileSync(join(root, "tracked"), "old\n");
+  git(root, ["add", "."]);
+  verify(root, [{ name: "tracked", content: "old\n" }]);
+  writeFileSync(join(root, "tracked"), "current\n");
+  const expected = expectedTree(root, [
+    { name: "tracked", content: "current\n" },
+  ]);
+  const before = snapshot(root, ["tracked"]);
+  const source = `import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(treeHash(${JSON.stringify(root)}));`;
+  const results = await Promise.all(
+    Array.from({ length: 4 }, () =>
+      promisify(execFile)(process.execPath, ["-e", source]),
+    ),
+  );
+  for (const { stdout } of results) assert.equal(stdout.trim(), expected);
+  assert.deepEqual(snapshot(root, ["tracked"]), before);
 });
 
 test("treeHash cannot return a warmed old tree when Git fails after a content change", () => {
   withTempRepo((root) => {
     writeFileSync(join(root, "tracked"), "old\n");
     git(root, ["add", "."]);
-    const expected = expectedTree(root, [
-      { name: "tracked", content: "new\n" },
-    ]);
     const bin = join(root, ".git", "failing-bin");
     mkdirSync(bin);
     writeFileSync(join(bin, "git"), "#!/bin/sh\nexit 73\n", { mode: 0o755 });
@@ -323,21 +307,15 @@ test("treeHash cannot return a warmed old tree when Git fails after a content ch
       treeHash(root);
       writeFileSync(root + "/tracked", "new\\n");
       process.env.PATH = ${JSON.stringify(bin)};
-      try { console.log(JSON.stringify({ tree: treeHash(root) })); }
-      catch { console.log(JSON.stringify({ rejected: true })); }
+      console.log(JSON.stringify(treeHash(root)));
     `;
     const index = readFileSync(join(root, ".git", "index"));
     const result = JSON.parse(
       execFileSync(process.execPath, ["-e", source], {
         encoding: "utf8",
       }).trim(),
-    ) as { tree?: string | null; rejected?: boolean };
-    assert.ok(
-      result.rejected === true ||
-        result.tree === null ||
-        result.tree === expected,
-      JSON.stringify(result),
     );
+    assert.equal(result, null);
     assert.deepEqual(readFileSync(join(root, ".git", "index")), index);
     assert.equal(readFileSync(join(root, "tracked"), "utf8"), "new\n");
   });
@@ -357,14 +335,7 @@ test("treeHash preserves an existing user index lock and never reports an old tr
       join(root, ".git", "index.lock"),
       "another process owns this lock\n",
     );
-    let returned: string | null | undefined;
-    let rejected = false;
-    try {
-      returned = treeHash(root);
-    } catch {
-      rejected = true;
-    }
-    assert.ok(rejected || returned === null || returned === expected);
+    assert.equal(treeHash(root), expected);
     assert.deepEqual(snapshot(root, ["tracked"]), before);
     assert.equal(
       readFileSync(join(root, ".git", "index.lock"), "utf8"),
@@ -381,10 +352,6 @@ for (const operation of ["add", "update-index"] as const) {
       verify(root, [{ name: "tracked", content: "old\n" }]);
       writeFileSync(join(root, "tracked"), "new\n");
       writeFileSync(join(root, ".gitignore"), "tracked\n");
-      const expected = expectedTree(root, [
-        { name: "tracked", content: "new\n" },
-        { name: ".gitignore", content: "tracked\n" },
-      ]);
       const before = snapshot(root, ["tracked", ".gitignore"]);
       const bin = join(root, ".git", "selective-bin");
       const marker = join(root, ".git", "selective-operations");
@@ -402,8 +369,7 @@ exec "$TREE_HASH_REAL_GIT" "$@"
         { mode: 0o755 },
       );
       const source = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))};
-try {console.log(JSON.stringify({tree:treeHash(${JSON.stringify(root)})}));}
-catch {console.log(JSON.stringify({rejected:true}));}`;
+console.log(JSON.stringify(treeHash(${JSON.stringify(root)})));`;
       const result = JSON.parse(
         execFileSync(process.execPath, ["-e", source], {
           encoding: "utf8",
@@ -415,23 +381,9 @@ catch {console.log(JSON.stringify({rejected:true}));}`;
             TREE_HASH_REAL_GIT: realGit,
           },
         }).trim(),
-      ) as { tree?: string | null; rejected?: boolean };
-      const operations = existsSync(marker)
-        ? readFileSync(marker, "utf8").trim().split("\n")
-        : [];
-      if (!operations.includes(operation))
-        assert.equal(
-          result.tree,
-          expected,
-          "an unused Git operation must still yield the current tree",
-        );
-      console.log(
-        JSON.stringify({ selectiveFailure: operation, operations, result }),
       );
-      assert.ok(
-        result.rejected || result.tree === null || result.tree === expected,
-        JSON.stringify(result),
-      );
+      assert.ok(readFileSync(marker, "utf8").split("\n").includes(operation));
+      assert.equal(result, null);
       assert.deepEqual(snapshot(root, ["tracked", ".gitignore"]), before);
     });
   });

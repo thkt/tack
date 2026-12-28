@@ -1,0 +1,6 @@
+id: inline-exit-status
+valid:
+  - 'assert.equal(run().status, 1)'
+  - 'assert.notEqual(result.status, 0); assert.match(result.stderr, /missing/)'
+invalid:
+  - 'assert.notEqual(run(sha).status, 0)'

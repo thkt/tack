@@ -51,7 +51,7 @@ function checkFiles(worktree: string, base: string) {
     worktree,
   );
   if (listed === null) throw new Error(`Cannot list files of ${base}.`);
-  return listed.split("\0");
+  return new Set(listed.split("\0"));
 }
 
 export const runnerOf = (
@@ -59,8 +59,8 @@ export const runnerOf = (
   base?: string,
 ): { file: string; install: string[] } | null => {
   const files = base ? checkFiles(worktree, base) : undefined;
-  return runnerFor((lockfile) =>
-    files ? files.includes(lockfile) : existsSync(join(worktree, lockfile)),
+  return runnerFor(
+    (lockfile) => files?.has(lockfile) ?? existsSync(join(worktree, lockfile)),
   );
 };
 
@@ -72,12 +72,19 @@ export const objectOf = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
-export const parseObject = (text: string): Record<string, unknown> | null => {
+function parseJson(text: string): unknown {
   try {
-    return objectOf(JSON.parse(text));
+    return JSON.parse(text);
   } catch {
     return null;
   }
+}
+
+export const parseObject = (text: string) => objectOf(parseJson(text));
+
+export const parseArray = (text: string): unknown[] | null => {
+  const value = parseJson(text);
+  return Array.isArray(value) ? value : null;
 };
 
 const REMOTE_LINE = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/;
@@ -89,22 +96,20 @@ export const REMOTE = "origin";
 
 const remoteRepositoryOf = (repo: string): string | null => {
   const listed = runQuiet("git", ["-C", repo, "remote", "-v"], repo);
-  const lines = (listed.status === 0 ? listed.stdout : "")
-    .split("\n")
-    .map((line) => REMOTE_LINE.exec(line.trim()))
-    .filter(
-      (match): match is RegExpExecArray =>
-        match !== null && match[1] === REMOTE,
-    );
-  const kinds = new Set(lines.map((match) => match[3]));
-  const names = new Set(lines.map((match) => GITHUB_URL.exec(match[2])?.[1]));
-  const [name] = names;
-  return kinds.has("fetch") &&
-    kinds.has("push") &&
-    names.size === 1 &&
-    name !== undefined
-    ? name
-    : null;
+  if (listed.status !== 0) return null;
+  const kinds = new Set<string>();
+  const names = new Set<string>();
+  for (const line of listed.stdout.split("\n")) {
+    const match = REMOTE_LINE.exec(line.trim());
+    if (match?.[1] !== REMOTE) continue;
+    const name = GITHUB_URL.exec(match[2])?.[1];
+    if (!name) return null;
+    names.add(name);
+    kinds.add(match[3]);
+  }
+  if (names.size !== 1 || !kinds.has("fetch") || !kinds.has("push"))
+    return null;
+  return names.values().next().value ?? null;
 };
 
 export const fixAccess = {
@@ -131,8 +136,11 @@ export const remoteRepository = (
   }
   const repository = remoteRepositoryOf(repo);
   if (repository !== null) return { repository };
-  const detail = `The fetch and push URLs of remote ${REMOTE} in ${repo} do not all point at one repository on github.com. Fix the remote.`;
-  return { reason: "remote-mismatch", next: fixAccess, detail };
+  return {
+    reason: "remote-mismatch",
+    next: fixAccess,
+    detail: `The fetch and push URLs of remote ${REMOTE} in ${repo} do not all point at one repository on github.com. Fix the remote.`,
+  };
 };
 
 export const remoteProblem = (
@@ -142,8 +150,11 @@ export const remoteProblem = (
   const found = remoteRepository(repo);
   if ("reason" in found) return found;
   if (found.repository === repository) return null;
-  const detail = `The fetch and push URLs of remote ${REMOTE} in ${repo} point at ${found.repository}, not at ${repository} on github.com. Fix the remote.`;
-  return { reason: "remote-mismatch", next: fixAccess, detail };
+  return {
+    reason: "remote-mismatch",
+    next: fixAccess,
+    detail: `The fetch and push URLs of remote ${REMOTE} in ${repo} point at ${found.repository}, not at ${repository} on github.com. Fix the remote.`,
+  };
 };
 
 export const repositoryInfoOf = (
@@ -164,7 +175,7 @@ export const repositoryInfoOf = (
     repo,
   );
   const found = viewed.status === 0 ? parseObject(viewed.stdout) : null;
-  if (!found || typeof found.nameWithOwner !== "string") {
+  if (typeof found?.nameWithOwner !== "string") {
     return {
       reason: "repo-unreadable",
       next: fixAccess,
@@ -173,8 +184,11 @@ export const repositoryInfoOf = (
   }
   const { nameWithOwner, viewerPermission } = found;
   if (nameWithOwner !== repository) {
-    const detail = `GitHub names the repository ${nameWithOwner}, which differs from ${repository}, the repository that remote ${REMOTE} points at.`;
-    return { reason: "repository-mismatch", next: fixAccess, detail };
+    return {
+      reason: "repository-mismatch",
+      next: fixAccess,
+      detail: `GitHub names the repository ${nameWithOwner}, which differs from ${repository}, the repository that remote ${REMOTE} points at.`,
+    };
   }
   return {
     viewerPermission,
@@ -188,12 +202,11 @@ export const CHECK_SCRIPT = "check:feedback";
 export const checkDetailsOf = (worktree: string, base?: string) => {
   if (base) {
     const files = checkFiles(worktree, base);
-    const manifest = files.includes("package.json")
-      ? git(["show", `${base}:package.json`], worktree)
-      : null;
-    return checkDetails(
-      runnerFor((name) => files.includes(name)),
-      parseObject(manifest ?? ""),
+    return checkDetailsFromTree(
+      files,
+      files.has("package.json")
+        ? git(["show", `${base}:package.json`], worktree)
+        : null,
     );
   }
   const runner = runnerOf(worktree);
@@ -204,12 +217,12 @@ export const checkDetailsOf = (worktree: string, base?: string) => {
 };
 
 export function checkDetailsFromTree(
-  files: ReadonlyMap<string, string>,
-  manifest: string | undefined,
+  files: Pick<ReadonlySet<string>, "has">,
+  manifest: string | null | undefined,
 ) {
   return checkDetails(
     runnerFor((name) => files.has(name)),
-    parseObject(manifest ?? ""),
+    manifest ? parseObject(manifest) : null,
   );
 }
 
@@ -218,12 +231,10 @@ function checkDetails(
   manifest: Record<string, unknown> | null,
 ) {
   const script = objectOf(manifest?.scripts)?.[CHECK_SCRIPT];
+  if (typeof script !== "string") return { command: null, script: null };
   return {
-    command:
-      runner && typeof script === "string"
-        ? [runner.file, "run", CHECK_SCRIPT]
-        : null,
-    script: typeof script === "string" ? script : null,
+    command: runner ? [runner.file, "run", CHECK_SCRIPT] : null,
+    script,
   };
 }
 

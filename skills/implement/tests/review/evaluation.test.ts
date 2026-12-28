@@ -1,0 +1,505 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { createTempDir, removeTempDir } from "../../../_lib/sweep-temp-dirs.ts";
+import { prepareEvaluation } from "../../scripts/review/evaluation.ts";
+import { evaluationPrompt } from "../../scripts/prompts.ts";
+import {
+  checkAssessment,
+  tokenFor,
+  checkVotes,
+  consensus,
+} from "../../scripts/review/evidence.ts";
+import { finding, required, failed } from "./_evidence.ts";
+import { answer } from "./_panel.ts";
+import { readEvaluation } from "./_evaluation.ts";
+
+const sample = (count: number, size: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    key: "17-self-" + i,
+    log:
+      Array.from({ length: size }, (_, j) => i + "/" + j + "🌳").join("") +
+      " decisive " +
+      i,
+  }));
+for (const [count, size] of [
+  [1, 160000],
+  [300, 600],
+])
+  test(
+    "both readers recover every tail from " +
+      count +
+      " oversized evaluation inputs",
+    () => {
+      const original = sample(count, size);
+      const cases = original.map((item, i) => ({
+        ...item,
+        measurement: "tested",
+        token: "case-" + i,
+      }));
+      assert.ok(JSON.stringify(cases).length > 1048576);
+      for (const side of ["self", "independent"] as const) {
+        const dir = createTempDir("evaluation-");
+        try {
+          const input = {
+            phase: "initial",
+            cases,
+            tree: "t",
+            base: "b",
+            previous: [side],
+          };
+          const prepared = prepareEvaluation(
+            dir,
+            side,
+            "context",
+            17,
+            0,
+            input,
+          );
+          assert.ok(evaluationPrompt(side, prepared.reference).length < 10000);
+          const restored = readEvaluation(prepared.reference);
+          const answers = restored.cases.map(({ key, token }) => ({
+            key,
+            token,
+          }));
+          assert.deepEqual(
+            prepared.answers({ votes: answers, read_error: "" }),
+            cases.map(({ key, token }) => ({ key, token })),
+          );
+          assert.deepEqual(
+            restored.cases.map(({ log }: { log: string }) => log),
+            original.map((item) => item.log),
+          );
+        } finally {
+          removeTempDir(dir);
+        }
+      }
+    },
+  );
+
+for (const side of ["self", "independent"] as const) {
+  test(
+    side +
+      " restores corrected and unchanged reports without sharing reviewer answers",
+    () => {
+      const dir = createTempDir("evaluation-");
+      try {
+        const original = sample(2, 2);
+        const previous = [side];
+        const shared = {
+          issue: "agreement",
+          tree: "target",
+          base: "base",
+          previous,
+        };
+        let priorIndex = "";
+        for (const [stage, phase] of ["initial", "verification"].entries()) {
+          const cases = original.map((item, i) => ({
+            ...item,
+            log: stage === 1 && i === 1 ? "corrected" : item.log,
+            measurement: ["notes"],
+            token: phase + i,
+          }));
+          const input = {
+            ...shared,
+            phase,
+            cases,
+            ...(stage ? { original } : {}),
+          };
+          const view = prepareEvaluation(
+            dir,
+            side,
+            "context",
+            18,
+            stage,
+            input,
+          );
+          const restored = readEvaluation(view.reference);
+          const votes = restored.cases.map(({ key, token }) => ({
+            key,
+            token,
+          }));
+          const normalized = view.answers({ votes, read_error: "" });
+          assert.deepEqual(
+            {
+              ...restored,
+              cases: restored.cases.map((item, i) => ({
+                ...item,
+                token: normalized[i].token,
+              })),
+            },
+            input,
+          );
+          const rows = readFileSync(join(dir, view.reference.index), "utf8")
+            .split("\n")
+            .map((line) => JSON.parse(line));
+          if (stage) {
+            assert.equal(rows[0].before, rows[0].evidence);
+            assert.notEqual(rows[1].before, rows[1].evidence);
+          }
+          if (stage === 0) priorIndex = join(dir, view.reference.index);
+          else assert.equal(existsSync(priorIndex), false);
+        }
+      } finally {
+        removeTempDir(dir);
+      }
+    },
+  );
+
+  test(
+    side +
+      " rejects mismatched answers, inaccessible evidence and stale bindings",
+    () => {
+      const dir = createTempDir("evaluation-");
+      try {
+        const cases = sample(5, 2).map((item) => ({
+          ...item,
+          token: item.key,
+          measurement: "tested",
+        }));
+        const input = {
+          phase: "initial",
+          cases,
+          tree: "tree",
+          base: "base",
+          issue: "contract",
+        };
+        const view = prepareEvaluation(dir, side, "ctx", 17, 0, input);
+        const [a, b, ...rest] = readEvaluation(view.reference).cases;
+        for (const votes of [
+          [a],
+          [a, a],
+          [a, b, b],
+          [b, a],
+          [a, { ...b, token: a.token }],
+        ])
+          assert.throws(
+            () => view.answers({ votes: [...votes, ...rest], read_error: "" }),
+            /votes|stale evidence/,
+          );
+        const reply = { votes: [a, b, ...rest], read_error: "" };
+        assert.throws(
+          () =>
+            view.answers({ ...reply, read_error: "case B line 8 truncated" }),
+          /case B line 8 truncated/,
+        );
+        for (const change of [
+          { issue: "new" },
+          { base: "new" },
+          { tree: "new" },
+          { phase: "verification" },
+          { cases: cases.with(1, { ...cases[1], log: "other" }) },
+        ]) {
+          const next = prepareEvaluation(dir, side, "ctx", 17, 0, {
+            ...input,
+            ...change,
+          });
+          assert.throws(() => next.answers(reply), /stale evidence/);
+        }
+        const other = side === "self" ? "independent" : "self";
+        for (const [role, round, stage] of [
+          [side, 18, 0],
+          [side, 17, 1],
+          [other, 17, 0],
+        ] as const) {
+          const next = prepareEvaluation(dir, role, "ctx", round, stage, input);
+          assert.throws(() => next.answers(reply), /stale evidence/);
+        }
+        assert.throws(
+          () =>
+            prepareEvaluation(dir, side, "ctx", 17, 0, {
+              ...input,
+              exchange: {},
+            }),
+          /unexpected exchange/,
+        );
+        const rebuilt = prepareEvaluation(dir, side, "ctx", 17, 0, input);
+        assert.equal(rebuilt.reference.index, view.reference.index);
+        const index = join(dir, rebuilt.reference.index);
+        const rows = readFileSync(index, "utf8")
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        const file = join(dir, rows[0].evidence);
+        assert.equal(statSync(file).mode & 0o222, 0);
+        unlinkSync(index);
+        assert.throws(
+          () => rebuilt.answers(reply),
+          /index: missing or altered/,
+        );
+        const recovered = prepareEvaluation(dir, side, "ctx", 17, 0, input);
+        assert.equal(recovered.reference.index, view.reference.index);
+        assert.equal(recovered.answers(reply).length, 5);
+        chmodSync(file, 0o600);
+        writeFileSync(file, readFileSync(join(dir, rows[1].evidence)));
+        chmodSync(file, 0o400);
+        assert.throws(
+          () => recovered.answers(reply),
+          /17-self-0: missing or altered/,
+        );
+        assert.throws(
+          () => prepareEvaluation(dir, side, "ctx", 17, 0, input),
+          /altered evidence/,
+        );
+      } finally {
+        removeTempDir(dir);
+      }
+    },
+  );
+}
+
+test(
+  "rounds 17 and 18 fit by reference even with distinct scope lines or repeated originals",
+  { timeout: 60000 },
+  () => {
+    const limit = 1_048_576;
+    for (const round of [17, 18]) {
+      const scope =
+        round === 17
+          ? Array.from({ length: 150000 }, (_, i) => ({
+              file: "price-" + i,
+              line: i,
+              end_line: i + 1,
+              text: "retail(" + i + ")",
+            }))
+          : [];
+      const original = sample(round === 17 ? 9 : 11, round === 17 ? 1 : 6200);
+      const cases = original.map((report, i) => ({
+        ...report,
+        token: "initial" + i,
+        measurement: "checked",
+      }));
+      const initial = { phase: "initial", scope, cases };
+      assert.equal(JSON.stringify(initial).length > limit, round === 17);
+      for (const side of ["self", "independent"] as const) {
+        const dir = createTempDir("evaluation-");
+        try {
+          const input =
+            round === 17
+              ? initial
+              : {
+                  ...initial,
+                  phase: "verification",
+                  original,
+                };
+          assert.ok(JSON.stringify(input).length > limit);
+          const view = prepareEvaluation(dir, side, "ctx", round, 0, input);
+          assert.ok(evaluationPrompt(side, view.reference).length < limit);
+          const read = readEvaluation(view.reference);
+          const answers = view.answers({ votes: read.cases, read_error: "" });
+          assert.deepEqual({ ...read, cases: answers }, input);
+        } finally {
+          removeTempDir(dir);
+        }
+      }
+    }
+  },
+);
+
+test("five rows identify the first broken reference without replacing it", () => {
+  const dir = createTempDir("evaluation-");
+  try {
+    const cases = sample(5, 2).map((item) => ({
+      ...item,
+      measurement: "tested",
+      token: item.key,
+    }));
+    const view = prepareEvaluation(dir, "self", "ctx", 17, 0, {
+      phase: "initial",
+      cases,
+    });
+    const votes = readEvaluation(view.reference).cases;
+    const check = (votes: unknown[]) => view.answers({ votes, read_error: "" });
+    assert.throws(() => check(votes.toReversed()), /order.*17-self-0/);
+    assert.throws(() => check(votes.toSpliced(2, 1)), /missing.*17-self-2/);
+    assert.throws(() => check([...votes, votes[4]]), /duplicate.*17-self-4/);
+    assert.throws(
+      () => check(votes.toSpliced(4, 1, { ...votes[4], token: "old" })),
+      /token.*17-self-4/,
+    );
+    assert.equal(check(votes).length, 5);
+  } finally {
+    removeTempDir(dir);
+  }
+});
+
+test("required assessments explain the missing evidence and retain supported judgments", () => {
+  const report = {
+    key: "1-self-1",
+    origin: "required" as const,
+    side: "self" as const,
+    finding,
+    check: {
+      treatment: "quoted" as const,
+      quote_valid: true,
+      current: failed,
+      base: failed,
+    },
+  };
+  const validate = (
+    choice: Partial<ReturnType<typeof answer>>,
+    confirmed = false,
+    side: "self" | "independent" = "self",
+  ) => {
+    const vote = answer(
+      { ...report, token: tokenFor("ctx", "initial", report) },
+      { ...required, ...choice },
+    );
+    return checkAssessment(
+      side,
+      [vote],
+      { cases: [report], phase: "initial" },
+      "ctx",
+      [finding.quote],
+      [],
+      confirmed ? [{ key: report.key, round: 1 }] : [],
+    );
+  };
+  const independent = (choice: Partial<ReturnType<typeof answer>>) =>
+    validate(choice, false, "independent");
+  assert.deepEqual(independent({}), []);
+  assert.throws(
+    () => independent({ key: "other" }),
+    /independent 1-self-1: stale evidence/,
+  );
+  assert.throws(
+    () => independent({ current: "passes" }),
+    /independent 1-self-1: current verdict mismatch/,
+  );
+  assert.throws(
+    () =>
+      independent({
+        waivers: [
+          { round: 1, key: "1-self-1", applies: true, reason: "invented" },
+        ],
+      }),
+    /independent 1-self-1: missing or invalid waiver reference/,
+  );
+  assert.throws(
+    () => validate({ quote: "" }),
+    /1-self-1.*missing agreement quote/,
+  );
+  assert.throws(
+    () => validate({ missing: ["unknown"] }),
+    /1-self-1.*missing evidence/,
+  );
+  assert.throws(
+    () => validate({ support: "regression" }),
+    /1-self-1.*base.*current/,
+  );
+  for (const field of ["base", "current"]) {
+    const comparison = {
+      method: "execution-path" as const,
+      base: "passes",
+      current: "fails",
+      [field]: "",
+    };
+    assert.throws(
+      () => validate({ support: "regression", comparison }),
+      new RegExp("1-self-1.*missing " + field),
+    );
+  }
+  assert.deepEqual(validate({ quote: "" }, true), []);
+  Object.assign(report.check, { base: { verdict: "passes", output: "ok" } });
+  assert.deepEqual(validate({ support: "regression" }), []);
+});
+
+test("dependencies may point forward but duplicates must refer to earlier cases", () => {
+  const cases = ["first", "second"].map((key) => ({
+    key,
+    origin: "required" as const,
+    side: "self" as const,
+    finding,
+    check: {
+      treatment: "quoted" as const,
+      quote_valid: true,
+      current: failed,
+      base: failed,
+    },
+  }));
+  const votes = cases.map((report) =>
+    answer({ ...report, token: tokenFor("ctx", "initial", report) }, required),
+  );
+  const validate = () =>
+    checkAssessment(
+      "self",
+      votes,
+      { cases, phase: "initial" },
+      "ctx",
+      [finding.quote],
+      [],
+      [],
+    );
+  votes[0].depends_on = ["second"];
+  votes[1].duplicate = "first";
+  assert.deepEqual(validate(), []);
+  votes[0].duplicate = "second";
+  assert.throws(validate, /unknown duplicate/);
+  votes[0].duplicate = "first";
+  assert.throws(validate, /unknown duplicate/);
+  votes[0].duplicate = "";
+  votes[0].depends_on = ["missing"];
+  assert.throws(validate, /unknown dependency/);
+});
+
+test("only one agreed waiver with unchanged measured verdicts may carry", () => {
+  const report = {
+    key: "3-self-1",
+    origin: "new" as const,
+    side: "self" as const,
+    finding,
+    check: {
+      treatment: "quoted" as const,
+      quote_valid: true,
+      current: failed,
+      base: failed,
+    },
+  };
+  const token = tokenFor("ctx", "initial", report);
+  const refs = [1, 2].map((round) => ({
+    key: "1-self-1",
+    round,
+    target: {
+      current: { ...failed, verdict: "fails" },
+      base: failed,
+    },
+  }));
+  const choices = refs.map(({ round, key }) => ({
+    round,
+    key,
+    reason: "same counterexample",
+  }));
+  const stage = {
+    phase: "initial" as const,
+    cases: [report],
+    votes: {
+      self: [answer({ ...report, token })],
+      independent: [answer({ ...report, token })],
+    },
+  };
+  const check = () => checkVotes(stage, "ctx", [finding.quote], refs);
+  check();
+  for (const side of ["self", "independent"] as const)
+    stage.votes[side][0].waivers = [choices[0]];
+  check();
+  assert.deepEqual(consensus(stage)[0].inherited, {
+    round: 1,
+    key: "1-self-1",
+  });
+  stage.votes.independent[0].waivers = [choices[1]];
+  check();
+  assert.equal(consensus(stage)[0].inherited, undefined);
+  assert.equal(consensus(stage)[0].priority, "pending");
+  stage.votes.independent[0].waivers = choices;
+  assert.throws(check, /waiver/);
+  stage.votes.independent[0].waivers = [choices[0]];
+  refs[0].target.current = { verdict: "passes", output: "ok" };
+  assert.throws(check, /waiver/);
+});

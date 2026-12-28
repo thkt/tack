@@ -16,50 +16,34 @@ function location(directory: string) {
 export const exactRoot = (directory: string) =>
   location(directory)?.root ?? null;
 
-function occupied(path: string) {
-  try {
-    return !!lstatSync(path, { throwIfNoEntry: false });
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ENOTDIR";
-  }
-}
-
-function newWorkspace(path: string) {
-  const parent = dirname(path);
-  try {
-    const stat = lstatSync(parent, { throwIfNoEntry: false });
-    return stat && realpathSync(parent) !== parent ? null : path;
-  } catch {
-    return null;
-  }
-}
-
-export const workspacePaths = (repo: string, issue: number) => [
-  join(dirname(repo), `${basename(repo)}-worktrees`, `implement-${issue}`),
-  join(repo, ".claude", "worktrees", `implement-${issue}`),
-];
-
 export const workspaceOf = (
   repo: string,
   issue: number,
   mode: "prepare" | "resume" = "prepare",
 ): string | null => {
-  const paths = workspacePaths(repo, issue);
-  const existing = paths.filter(occupied);
-  if (!existing.length)
-    return mode === "prepare" ? newWorkspace(paths[0]) : null;
-  if (existing.length > 1) return null;
-
+  const path = join(
+    dirname(repo),
+    `${basename(repo)}-worktrees`,
+    `implement-${issue}`,
+  );
+  const parent = dirname(path);
+  try {
+    const stat = lstatSync(parent, { throwIfNoEntry: false });
+    if (stat && realpathSync(parent) !== parent) return null;
+    if (!stat?.isDirectory() || !lstatSync(path, { throwIfNoEntry: false }))
+      return mode === "prepare" ? path : null;
+  } catch {
+    return null;
+  }
   const source = location(repo);
   if (!source) return null;
-  const [path] = existing;
   const target = location(path);
   return target?.root === path && target.dir === source.dir ? path : null;
 };
 
-export const sourceOf = (worktree: string): string => {
+export const sourceOf = (worktree: string): string | null => {
   const parent = dirname(resolve(worktree));
   return basename(parent).endsWith("-worktrees")
     ? join(dirname(parent), basename(parent).slice(0, -"-worktrees".length))
-    : resolve(worktree, "../../..");
+    : null;
 };

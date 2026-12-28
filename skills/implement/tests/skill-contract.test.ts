@@ -13,7 +13,7 @@ const help = spawnSync(process.execPath, [cli], { encoding: "utf8" });
 test("the skill delegates changes and publication to the launcher", () => {
   assert.ok(skill.includes("`scripts/launch.ts`"));
   assert.match(skill, /outside (?:the )?sandbox/i);
-  assert.match(skill, /only .*request.*draft.*ready/i);
+  assert.match(skill, /only a publication request authorizes/i);
   assert.doesNotMatch(
     skill,
     /`jq |git [^`]*\b(?:add|commit|push)\b|gh pr (create|comment|edit|checks|ready)/,
@@ -66,7 +66,7 @@ test("only start and resume are public, even with valid former arguments", () =>
     "publishable",
     "publish",
     "published",
-    "ready",
+    "verify",
   ]) {
     const missing = join(dir, "nonexistent-worktree");
     const args =

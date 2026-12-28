@@ -1,3 +1,4 @@
+import { YAML } from "bun";
 import { promisify } from "node:util";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -12,8 +13,6 @@ import {
   remoteRepository,
   repositoryInfoOf,
 } from "../../_lib/repository.ts";
-
-declare const Bun: { YAML: { parse(input: string): unknown } };
 
 const git = (...args: string[]) =>
   execFileSync("git", args, { encoding: "utf8" }).trimEnd();
@@ -36,7 +35,7 @@ function defaultBase() {
 
 function triggersOf(content: string) {
   try {
-    const workflow = objectOf(Bun.YAML.parse(content.trimEnd()));
+    const workflow = objectOf(YAML.parse(content.trimEnd()));
     if (!workflow?.on) return { error: "missing-workflow-trigger" };
     const conditions: Record<string, unknown> = {};
     for (const [name, job] of Object.entries(objectOf(workflow.jobs) ?? {})) {
@@ -81,19 +80,29 @@ export function check(ref?: string) {
   const ids = new Set(workflows.map(([, id]) => id));
   if (manifest) ids.add(manifest);
   const blobs = readBlobs(process.cwd(), ids);
-  const triggers = Object.fromEntries(
-    workflows.map(([file, id]) => [file, triggersOf(blobs.get(id)!)]),
-  );
+
   return {
     base,
     inspected_at: new Date().toISOString(),
-    workflows: workflows.map(([file]) => file),
-    triggers,
+    triggers: Object.fromEntries(
+      workflows.map(([file, id]) => [file, triggersOf(blobs.get(id)!)]),
+    ),
     ...checkDetailsFromTree(files, manifest && blobs.get(manifest)),
   };
 }
 
 const execute = promisify(execFile);
+export async function ghJson(
+  args: string[],
+  options: { maxBuffer?: number } = {},
+) {
+  const { stdout } = await execute("gh", args, {
+    encoding: "utf8",
+    ...options,
+  });
+  return JSON.parse(stdout);
+}
+
 export async function batches<T, U>(
   items: T[],
   limit: number,
@@ -110,12 +119,9 @@ export async function trace(pairs: string[]) {
   const terms = new Map<string, string[]>();
   const queries = [];
   for (let i = 0; i < pairs.length; i += 2) {
-    const path = pairs[i],
-      term = pairs[i + 1];
-    const commit = paths.get(path) ?? introduction(path);
-    paths.set(path, commit);
-    const references = terms.get(term) ?? referencesOf(term);
-    terms.set(term, references);
+    const path = pairs[i];
+    const commit = paths.getOrInsertComputed(path, introduction);
+    const references = terms.getOrInsertComputed(pairs[i + 1], referencesOf);
     queries.push({
       commit: commit || null,
       references,
@@ -139,10 +145,7 @@ export async function trace(pairs: string[]) {
       ...history,
       commit,
       references,
-      gap:
-        [gap, "gap" in history ? history.gap : undefined]
-          .filter(Boolean)
-          .join(" ") || undefined,
+      gap: [gap, history.gap].filter(Boolean).join(" ") || undefined,
     };
   });
   return results.length === 1 ? results[0] : results;
@@ -187,6 +190,32 @@ function absenceGap(path: string) {
     return "unverified-empty-references";
   }
 }
+
+async function pullDetails(
+  repository: string,
+  { number, html_url, body }: Record<string, unknown>,
+) {
+  const pr = { number, url: html_url, body };
+  try {
+    if (!Number.isSafeInteger(number) || Number(number) < 1)
+      throw new Error("invalid-pr-number");
+    const reply = await ghJson([
+      "pr",
+      "view",
+      String(number),
+      "--repo",
+      repository,
+      "--json",
+      "closingIssuesReferences",
+    ]);
+    if (!Array.isArray(reply?.closingIssuesReferences))
+      throw new Error("missing-closing-issues");
+    return { ...pr, issues: reply.closingIssuesReferences };
+  } catch (error) {
+    return { ...pr, gap: String(error) };
+  }
+}
+
 async function historyOf(commit: string, limit: number) {
   const added = git(
     "diff-tree",
@@ -200,59 +229,31 @@ async function historyOf(commit: string, limit: number) {
   )
     .split("\0")
     .filter(Boolean);
-  const incomplete = (gap: string) => ({ added, gap });
   const source = remoteRepository(process.cwd());
-  if ("reason" in source) return incomplete(source.detail);
+  if ("reason" in source) return { added, gap: source.detail };
   try {
-    const { stdout } = await execute(
-      "gh",
+    const pages = await ghJson(
       [
         "api",
         `repos/${source.repository}/commits/${commit}/pulls`,
         "--paginate",
         "--slurp",
       ],
-      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+      { maxBuffer: 64 * 1024 * 1024 },
     );
-    const pages = JSON.parse(stdout);
     if (!Array.isArray(pages) || !pages.every(Array.isArray))
       throw new Error("invalid-pr-pages");
     const pulls = [
       ...new Map(pages.flat().map((pr) => [pr?.number, pr ?? {}])).values(),
     ];
-    const lookup = async ({
-      number,
-      html_url,
-      body,
-    }: Record<string, unknown>) => {
-      const pr = { number, url: html_url, body };
-      try {
-        if (!Number.isSafeInteger(number) || Number(number) < 1)
-          throw new Error("invalid-pr-number");
-        const { stdout } = await execute(
-          "gh",
-          [
-            "pr",
-            "view",
-            String(number),
-            "--repo",
-            source.repository,
-            "--json",
-            "closingIssuesReferences",
-          ],
-          { encoding: "utf8" },
-        );
-        const reply = JSON.parse(stdout);
-        if (!Array.isArray(reply?.closingIssuesReferences))
-          throw new Error("missing-closing-issues");
-        return { ...pr, issues: reply.closingIssuesReferences };
-      } catch (error) {
-        return { ...pr, gap: String(error) };
-      }
+    return {
+      added,
+      pulls: await batches(pulls, limit, (pr) =>
+        pullDetails(source.repository, pr),
+      ),
     };
-    return { added, pulls: await batches(pulls, limit, lookup) };
   } catch (error) {
-    return incomplete(String(error));
+    return { added, gap: String(error) };
   }
 }
 
@@ -269,10 +270,9 @@ export function packageInfo(name: string) {
   );
   if (data?.name !== name || typeof data.version !== "string")
     throw new Error("invalid-registry-response");
-  const installed = local?.name === name ? (local.version ?? null) : null;
   return {
     name,
-    installed,
+    installed: local?.name === name ? (local.version ?? null) : null,
     latest: data.version,
     license: data.license ?? null,
     released: data.time?.[data.version] ?? null,

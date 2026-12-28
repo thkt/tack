@@ -1,0 +1,24 @@
+{
+  "categories": { "correctness": "off" },
+  "rules": {
+    "unicorn/no-nested-ternary": "warn",
+    "max-depth": ["warn", 2],
+    "no-else-return": ["warn", { "allowElseIf": false }],
+    "prefer-const": "warn",
+    "no-restricted-syntax": [
+      "warn",
+      {
+        "selector": "ForOfStatement[await=false] > BlockStatement[body.length=1] > ExpressionStatement > CallExpression[callee.property.name=push], ForOfStatement[await=false] > ExpressionStatement > CallExpression[callee.property.name=push]",
+        "message": "変換や検索には map、filter、find などを優先してください。逐次実行や途中終了が必要ならループを残せます。"
+      },
+      {
+        "selector": "CallExpression[callee.type=MemberExpression][callee.computed=false][callee.property.name=forEach]",
+        "message": "結果の蓄積には map や読みやすい reduce を検討してください。副作用が目的なら残せます。"
+      },
+      {
+        "selector": "CatchClause > BlockStatement[body.length=0], CatchClause > BlockStatement[body.length=1] > ReturnStatement[argument.type=Literal]",
+        "message": "例外を無視するか固定値に置き換えるときは、想定外の失敗まで隠さないか確認してください。"
+      }
+    ]
+  }
+}

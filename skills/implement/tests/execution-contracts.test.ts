@@ -1,4 +1,5 @@
-import { reviewPlan } from "../scripts/review-history.ts";
+import { verifiedAgreement } from "./fixtures/_verified-agreement.ts";
+import { reviewPlan } from "../scripts/review/history.ts";
 import { resumePlan } from "../scripts/rounds.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -6,7 +7,7 @@ import * as fc from "fast-check";
 import { runBaselines, runFiles } from "../scripts/test-pool.ts";
 import { chargesFor, totalsAfter } from "../scripts/usage.ts";
 import { recoveryFor } from "../scripts/preflight.ts";
-import { mappingRuns } from "../scripts/integration.ts";
+import { mappingRuns } from "../scripts/verification/integration.ts";
 
 test("a blocked worker stops admission and waits for the outstanding report", async () => {
   const held = Promise.withResolvers<void>();
@@ -199,11 +200,8 @@ test("only a matching worker blocked by a recognized condition rechecks it", () 
 
 test("reused work is free and final review charges use only readable replies", async () => {
   const reported = { cost_usd: 10, ok: true };
-  assert.deepEqual(chargesFor("implement", true, reported, {}), { ok: true });
-  assert.deepEqual(
-    chargesFor("review", true, reported, { cost_usd: 12 }),
-    reported,
-  );
+  assert.deepEqual(chargesFor("implement", reported, {}), { ok: true });
+  assert.deepEqual(chargesFor("review", reported, { cost_usd: 12 }), reported);
   await fc.assert(
     fc.property(
       fc.nat(1000),
@@ -226,7 +224,6 @@ test("reused work is free and final review charges use only readable replies", a
         };
         const step = chargesFor(
           "implement",
-          true,
           { usage: { output_tokens: saved } },
           measured,
         );
@@ -243,7 +240,7 @@ test("reused work is free and final review charges use only readable replies", a
   );
 });
 
-test("unfinished work and changed agreements take precedence over interrupted trials", () => {
+test("unfinished work and changed agreements select implementation and reread", () => {
   const launch = {
     issue: 1,
     repository: "org/repo",
@@ -258,11 +255,10 @@ test("unfinished work and changed agreements take precedence over interrupted tr
     issue_digest: "new",
     agreement_generation: 2,
   };
-  const trial = { pending: { key: "question" } };
   const plan = (fields: object) =>
     resumePlan({
       launch,
-      stored: { implement, agreement_generation: 2, trial, ...fields },
+      stored: { implement, agreement_generation: 2, ...fields },
     });
   assert.deepEqual(plan({ pending_implementation: true }), {
     kind: "call",
@@ -274,10 +270,8 @@ test("unfinished work and changed agreements take precedence over interrupted tr
     { verification: {} },
   ])
     assert.deepEqual(plan(change), { kind: "call", action: "reread" });
-  const blocked = plan({});
-  assert.ok(blocked?.kind === "stop" && blocked.reason === "review-pending");
-  assert.deepEqual(plan({ trial: {} }), { kind: "call", action: "repair" });
-  assert.equal(plan({ trial: undefined }), null);
+  assert.deepEqual(plan({}), { kind: "call", action: "reread" });
+  assert.equal(plan(verifiedAgreement("base", "new")), null);
 });
 
 test("only a current independent review can advance to final checks", () => {

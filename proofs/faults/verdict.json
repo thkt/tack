@@ -1,6 +1,6 @@
 {
-  "module": "skills/implement/scripts/integration.ts",
-  "test": "skills/implement/tests/verification-integration.test.ts",
+  "module": "skills/implement/scripts/verification/integration.ts",
+  "test": "skills/implement/tests/verification/integration/join.test.ts",
   "faults": [
     {
       "from": "result?.effective !== true ||",

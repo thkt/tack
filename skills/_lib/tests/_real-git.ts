@@ -1,5 +1,5 @@
-declare const Bun: { which(command: string): string | null };
+import { which } from "bun";
 
-const git = Bun.which("git");
+const git = which("git");
 if (!git) throw new Error("git not found in PATH");
 export const realGit = git;

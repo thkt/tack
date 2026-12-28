@@ -14,7 +14,8 @@ export function decision(
   isolated: boolean,
 ) {
   if (failed) return running && (retried || !command) ? "stop" : "continue";
-  return agreed && (!required || (current && isolated)) ? "done" : "stop";
+  if (!isolated) return running && current && command ? "integrate" : "stop";
+  return agreed && (!required || current) ? "done" : "stop";
 }
 
 export const canJoin = (

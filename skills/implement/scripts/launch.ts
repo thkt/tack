@@ -4,7 +4,7 @@ import { timeWorkflow } from "./stage-timing.ts";
 import { warningOf } from "./usage.ts";
 import {
   existsSync,
-  lstatSync,
+  readFileSync,
   mkdirSync,
   mkdtempSync,
   statSync,
@@ -12,23 +12,17 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
-import { checkTurn, legacyPass, checkFailure } from "./check.ts";
-import {
-  gateLocation,
-  git,
-  treeHash,
-  LAUNCH_FILE,
-} from "../../_lib/gate_record.ts";
-import { endAll } from "./child.ts";
+import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate_record.ts";
+import { endAll } from "./child/session.ts";
 import { type HolderStop, hold } from "./holders.ts";
 import {
-  listOf,
   runShown,
   exitOf,
   fetchSubmodules,
   installDependencies,
   objectOf,
-  preparedAt,
+  parseObject,
+  nonEmpty,
   digestOf,
   gateAt,
   isDigest,
@@ -36,7 +30,8 @@ import {
   type Launch,
   type Restrictions,
   msFromEnv,
-  publishTargetOf,
+  repositoryTargetOf,
+  preparedAt,
   type Result,
   setHolding,
   guide,
@@ -47,11 +42,10 @@ import {
   stopped,
   openIssueOf,
   type WorktreeCall,
-  sha256,
+  confirmation,
+  mismatch,
   writeLaunch,
-  unverifiedCheck,
 } from "./launch-state.ts";
-import { capture } from "./capture.ts";
 import { endCommands } from "./command-group.ts";
 import {
   fetchBase,
@@ -59,29 +53,26 @@ import {
   remoteRepository,
 } from "../../_lib/repository.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
-import { decide } from "./decisions.ts";
-import { recordProblem, reviewOrderProblem } from "./review-history.ts";
+import { decide, reviewedAt } from "./review/decisions.ts";
+import { recordProblem, reviewOrderProblem } from "./review/history.ts";
 import {
   continueWork,
   implement,
   inspect,
   repair,
-  review,
   runFields,
 } from "./turns.ts";
+import { agree } from "./agreement.ts";
 import {
-  agree,
-  body,
-  publish,
   publishable,
-  published,
-  ready,
-} from "./publish.ts";
+  publishFactsOf,
+  recordedProblem,
+  selectedPullOf,
+} from "./publish/pulls.ts";
+import { body } from "./publish/body.ts";
+import { publish, published } from "./publish/publish.ts";
+import { verifyPublication } from "./publish/verify.ts";
 import { cleanupOnExit, sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
-
-const DESCRIPTION = /^[a-z0-9]+(-[a-z0-9]+){1,3}$/;
-
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 type Flags = Record<string, string>;
 
@@ -99,20 +90,11 @@ const readFlags = (
       continue;
     }
     const { value } = args.next();
-    if (!allowed.includes(name) || !value) return null;
+    if (!allowed.includes(name) || !value || value.startsWith("--"))
+      return null;
     flags[name] = value;
   }
   return flags;
-};
-
-const descriptionOf = (title: string): string | null => {
-  const words = (
-    title
-      .replace(/^\[\w+\]/, "")
-      .toLowerCase()
-      .match(/[a-z0-9]+/g) ?? []
-  ).slice(0, 4);
-  return words.length >= 2 ? words.join("-") : null;
 };
 
 const LIMITS = ["--no-publish", "--require-check"];
@@ -136,11 +118,11 @@ export interface PrepareCall {
   restrictions?: Restrictions;
   repo: string;
   issue: number;
-  description?: string;
   base?: string;
 }
 
 interface Plan {
+  body: string;
   repository: string;
   baseBranch: string;
   branch: string;
@@ -155,7 +137,7 @@ type OpenIssue = Exclude<ReturnType<typeof openIssueOf>, Problem>;
 type Agreement = { plan: Result; opened: OpenIssue };
 
 const planOf = (
-  { repo, issue, description }: PrepareCall,
+  { repo, issue }: PrepareCall,
   agreement?: Agreement,
 ): Plan | Result => {
   const source = remoteRepository(repo);
@@ -167,17 +149,9 @@ const planOf = (
   const opened = confirmed ?? openIssueOf(issue, repository, repo);
   if ("reason" in opened) return prepareStop(issue, opened);
   const { found, type } = opened;
-  const words = description ?? descriptionOf(found.title);
-  if (words === null) {
-    return prepareStop(issue, {
-      reason: "no-description",
-      next: guide("retry", "description"),
-      detail: `The title of Issue #${issue} has fewer than 2 English words.`,
-    });
-  }
-  const target = publishTargetOf(repository, repo);
+  const target = repositoryTargetOf(repository, repo);
   if ("reason" in target) return prepareStop(issue, target);
-  const branch = `${type}/${issue}-${words}`;
+  const branch = `${type}/${issue}`;
   const worktree = workspaceOf(repo, issue);
   if (!worktree) return mismatch();
   return {
@@ -185,6 +159,7 @@ const planOf = (
     baseBranch: target.defaultBranch,
     branch,
     worktree,
+    body: String(found.body),
     issueDigest: digestOf(found),
   };
 };
@@ -198,7 +173,7 @@ export const preflight = (directory: string): Result => {
     });
   const source = remoteRepository(repo);
   if ("reason" in source) return stopped("preflight", source);
-  const target = publishTargetOf(source.repository, repo);
+  const target = repositoryTargetOf(source.repository, repo);
   if ("reason" in target) return stopped("preflight", target);
   const base = fetchBase(repo, target.defaultBranch);
   if (typeof base !== "string")
@@ -330,7 +305,7 @@ export const prepareWorktree = (
   };
   writeLaunch(join(gate.dir, LAUNCH_FILE), {
     ...launch,
-    verification: agreement?.plan.verification,
+    verification: { body: plan.body, base },
   });
   return {
     action: "prepare",
@@ -350,18 +325,29 @@ const recovery: Record<
   (call: WorktreeCall) => Result | Promise<Result>
 > = {
   fresh: (call) => implement({ ...call, fresh: true }),
-  review,
   repair,
-  continue: continueWork,
-  capture,
+  continue(call) {
+    const input = process.stdin.isTTY ? "" : readFileSync(0, "utf8").trim();
+    if (!input) return continueWork(call);
+    const { commit, reason } = parseObject(input) ?? {};
+    if (!nonEmpty(reason) || !nonEmpty(commit)) return mismatch();
+    const facts = publishFactsOf(call.worktree, "repair");
+    if ("reason" in facts) return stopped("continue", facts);
+    const { last, head } = facts;
+    if (!last || last.commit !== head || head !== commit) return mismatch();
+    const live = selectedPullOf(facts.prepared, last.number);
+    const problem = recordedProblem(facts, last, live);
+    if (problem) return stopped("continue", problem);
+    return continueWork(call, { reason });
+  },
   published,
 };
 
 const USAGE =
   "usage: launch.ts start <issue> [--repo <path>] [--no-publish]\n" +
-  "       launch.ts resume <worktree> [--decide <id> <key> require|waive <reason> | --agree <id> | --publish <id> | --verify <id> | --ready <id> | --resume-partial <id> | --run-id <id> | --inspect local|publication | --recover " +
+  "       launch.ts resume <worktree> [--decide <id> <key> require|waive <reason> | --agree <id> | --publish <id> | --verify <number>@<commit> | --resume-partial <id> | --run-id <id> | --inspect local|publication | --recover " +
   Object.keys(recovery).join("|") +
-  "] [--capture] [--require-check] [--no-publish] [--allow-publish] [--description <words>] [--media-checked <id>] [--model <name>] [--effort <level>] [--provider claude|codex|agy]\n";
+  "] [--capture] [--require-check] [--no-publish] [--allow-publish] [--model <name>] [--effort <level>] [--provider claude|codex|agy]\n";
 
 export const gateDirOf = (worktree: string): string | null => {
   const gate = gateAt(worktree);
@@ -393,7 +379,7 @@ const holderStopped = (
 export const runLogged = async (
   call: WorktreeCall,
   gateDir: string,
-): Promise<Result> => {
+): Promise<import("./rounds.ts").RoundResult> => {
   const failed = (error: unknown) =>
     stopped("run", { reason: "log-failed", detail: String(error) });
   let dir: string;
@@ -416,9 +402,10 @@ export const runLogged = async (
   };
   process.once("exit", onExit);
   const { runRounds } = await import("./rounds.ts");
-  const result = await runRounds(call, join(dir, "progress.jsonl")).finally(
-    () => process.off("exit", onExit),
-  );
+  const { target, ...result } = await runRounds(
+    call,
+    join(dir, "progress.jsonl"),
+  ).finally(() => process.off("exit", onExit));
   try {
     writeFileSync(join(dir, "result.json"), `${JSON.stringify(result)}\n`, {
       flag: "wx",
@@ -426,18 +413,11 @@ export const runLogged = async (
   } catch (error) {
     return { ...result, ...failed(error) };
   }
-  return result;
+  return { ...result, target };
 };
 
-const confirmation = (...values: unknown[]) => sha256(JSON.stringify(values));
-const mismatch = () =>
-  stopped("resume", {
-    reason: "confirmation-mismatch",
-    detail: "The confirmed version no longer matches.",
-  });
-
 const currentWorktree = (worktree: string) => {
-  const prepared = preparedAt(worktree);
+  const prepared = reviewedAt(worktree);
   if (
     !prepared ||
     prepared.gate.root !== worktree ||
@@ -490,11 +470,8 @@ export const start = ([input, ...options]: string[]):
   const state = confirmation(existing?.stored);
   const id = confirmation(base, issue, issueDigest, comments, state, limits);
   const optional_flags: string[] = [];
-  const required: string[] = [];
-  for (const [key, flag] of verificationOptions) {
-    if (requirements[key]) required.push(flag);
-    else optional_flags.push(flag);
-  }
+  for (const [key, flag] of verificationOptions)
+    if (!requirements[key]) optional_flags.push(flag);
   if (existing?.launch.no_publish && !limits.length)
     optional_flags.push("--allow-publish");
   const plan = {
@@ -502,7 +479,6 @@ export const start = ([input, ...options]: string[]):
     ...requirements,
     action: "start",
     optional_flags,
-    required_flags: !existing && !descriptionOf(title) ? ["--description"] : [],
     verification: { body, base: existing?.launch.base ?? base.base },
     confirmation: id,
     state_digest: state,
@@ -521,91 +497,9 @@ export const start = ([input, ...options]: string[]):
         publication: ["resume", worktree, "--inspect", "publication"],
       },
     }),
-    next: resumeWith(
-      worktree,
-      "agreement",
-      "--agree",
-      id,
-      ...limits,
-      ...required,
-    ),
+    next: resumeWith(worktree, "agreement", "--agree", id, ...limits),
   };
   return { plan, opened };
-};
-
-const verifyDraft = async (
-  call: WorktreeCall,
-  switchNow = false,
-): Promise<Result> => {
-  const { worktree } = call;
-  const version = preparedAt(worktree)?.stored;
-  const checked = await ready(call, !switchNow);
-  if (checked.switched !== undefined) return checked;
-  if (
-    !checked.ok &&
-    checked.reason !== "checks-pending" &&
-    checked.reason !== "media-unverified"
-  )
-    return checked;
-  const flag = checked.ok ? "--ready" : "--verify";
-  const media =
-    checked.reason === "media-unverified"
-      ? ["--media-checked", String(checked.confirmation)]
-      : call.mediaChecked
-        ? ["--media-checked", call.mediaChecked]
-        : [];
-  const condition = checked.ok
-    ? "post-publication-checks"
-    : checked.reason === "checks-pending"
-      ? "ci-complete"
-      : "media-review";
-  return {
-    ...checked,
-    next: resumeWith(
-      worktree,
-      condition,
-      flag,
-      confirmation(flag, worktree, version, media[1]),
-      ...media,
-    ),
-  };
-};
-
-const refreshCheck = async (worktree: string): Promise<Result | null> => {
-  const prepared = currentWorktree(worktree);
-  if (!prepared) return mismatch();
-  const { stored, launchPath, gate } = prepared;
-  const tree = legacyPass(stored);
-  if (!tree || tree !== treeHash(worktree)) return null;
-  const problem = recordProblem(worktree, stored);
-  if (problem) return stopped("resume", problem);
-  const check = await checkTurn(
-    worktree,
-    gate.root,
-    stored,
-    true,
-    gate.dir,
-    tree,
-  );
-  if (!check)
-    return stopped(
-      "resume",
-      unverifiedCheck(
-        "Restore check:feedback and its lockfile to verify the previous result.",
-      ),
-    );
-  if (
-    confirmation(currentWorktree(worktree)?.stored) !== confirmation(stored) ||
-    treeHash(worktree) !== tree
-  )
-    return mismatch();
-  writeLaunch(launchPath, {
-    ...stored,
-    checks: [...listOf(stored, "checks"), check],
-  });
-  return check.outcome === "passed"
-    ? null
-    : stopped("resume", checkFailure(worktree, check));
 };
 
 const resume = async ([
@@ -621,7 +515,6 @@ const resume = async ([
     "--agree",
     "--publish",
     "--verify",
-    "--ready",
     "--run-id",
     "--inspect",
     "--recover",
@@ -629,7 +522,7 @@ const resume = async ([
   const childFlags = ["--provider", "--model", "--effort"];
   const flags = readFlags(
     options,
-    [...modes, ...childFlags, "--description", "--media-checked"],
+    [...modes, ...childFlags],
     [...LIMITS, "--allow-publish", "--capture"],
   );
   if (!flags) return null;
@@ -637,11 +530,12 @@ const resume = async ([
   if (extra) return null;
   if (mode === "--inspect" && !["local", "publication"].includes(flags[mode]))
     return null;
+  if (mode === "--verify" && !flags[mode].includes("@")) return null;
   if (mode === "--recover" && !Object.hasOwn(recovery, flags[mode]))
     return null;
   if (
     mode &&
-    !["--inspect", "--recover", "--run-id"].includes(mode) &&
+    !["--inspect", "--recover", "--run-id", "--verify"].includes(mode) &&
     !isDigest(flags[mode])
   )
     return null;
@@ -653,26 +547,14 @@ const resume = async ([
   )
     return null;
   const provider = flags["--provider"];
-  const effort = flags["--effort"];
   if (provider !== undefined && !isProvider(provider)) return null;
-  if (effort !== undefined && !EFFORTS.includes(effort)) return null;
-  if ("--description" in flags && !DESCRIPTION.test(flags["--description"]))
-    return null;
   if (
     mode !== "--agree" &&
-    ["--allow-publish", "--description", "--capture"].some(
-      (key) => key in flags,
-    )
+    ["--allow-publish", "--capture"].some((key) => key in flags)
   )
     return null;
   if ("--allow-publish" in flags && "--no-publish" in flags) return null;
   if (mode && mode !== "--agree" && LIMITS.some((key) => key in flags))
-    return null;
-  if (
-    "--media-checked" in flags &&
-    ((mode !== "--verify" && mode !== "--ready") ||
-      !isDigest(flags["--media-checked"]))
-  )
     return null;
   const restrictions: Restrictions =
     mode === "--agree" ? {} : restrictionsOf(flags);
@@ -680,8 +562,7 @@ const resume = async ([
     worktree,
     provider,
     model: flags["--model"],
-    effort,
-    mediaChecked: flags["--media-checked"],
+    effort: flags["--effort"],
     restrictions,
   };
   const preparing = performance.now();
@@ -691,7 +572,9 @@ const resume = async ([
     const issue = /^implement-([1-9]\d*)$/.exec(basename(worktree))?.[1];
     if (!issue) return null;
     const limits = "--no-publish" in flags ? ["--no-publish"] : [];
-    const started = start([issue, "--repo", sourceOf(worktree), ...limits]);
+    const source = sourceOf(worktree);
+    if (!source) return mismatch();
+    const started = start([issue, "--repo", source, ...limits]);
     if (!started || "ok" in started) return started;
     const { plan } = started;
     if (plan.worktree !== worktree || plan.confirmation !== flags[mode])
@@ -707,7 +590,6 @@ const resume = async ([
           repo: String(plan.repo),
           issue: Number(issue),
           base: String(plan.base),
-          description: flags["--description"],
           restrictions,
         },
         started,
@@ -722,14 +604,20 @@ const resume = async ([
   const dir = gateDirOf(worktree);
   if (!dir) return mismatch();
   const advance = async (): Promise<Result> => {
-    const prepared = currentWorktree(worktree);
-    if (!prepared) return mismatch();
+    const prepared =
+      mode === "--verify" ? preparedAt(worktree) : currentWorktree(worktree);
+    if (!prepared || prepared.gate.root !== worktree) return mismatch();
     const source = sourceOf(worktree);
-    if (workspaceOf(source, prepared.launch.issue, "resume") !== worktree)
+    if (
+      !source ||
+      workspaceOf(source, prepared.launch.issue, "resume") !== worktree
+    )
       return mismatch();
     const remote = remoteRepository(source);
     if ("reason" in remote || remote.repository !== prepared.launch.repository)
       return mismatch();
+    if (mode === "--verify")
+      return verifyPublication(call, flags[mode], prepared);
     if (mode === "--decide") {
       const problem = recordProblem(worktree, prepared.stored);
       if (problem) return stopped("decide", problem);
@@ -741,54 +629,26 @@ const resume = async ([
         decision[2],
       );
     }
+    if (!objectOf(prepared.stored.verification)) return mismatch();
     if (mode === "--inspect") return publishable(call);
-    if (
-      legacyPass(prepared.stored) &&
-      ["--publish", "--ready", "--verify"].includes(mode)
-    ) {
-      return stopped(
-        "resume",
-        unverifiedCheck("Unverified legacy check result.", worktree, "resume"),
-      );
-    }
-    if (mode === "--recover" && ["review", "published"].includes(flags[mode])) {
-      const blocked = await refreshCheck(worktree);
-      if (blocked) return blocked;
-    }
+    if (mode === "--publish")
+      return publish(call, {
+        id: flags[mode],
+        input: process.stdin.isTTY ? "" : readFileSync(0, "utf8"),
+      });
     if (mode === "--recover" || mode === "--resume-partial") {
       const result =
         mode === "--resume-partial"
           ? await implement({ ...call, resumePartial: flags[mode] })
           : await recovery[flags[mode] as Recovery](call);
-      if (!result.ok) return result;
+      if (!result.ok || result.next) return result;
       return {
         ...result,
         next: resumeWith(worktree, "recovery-result"),
       };
     }
-    if (mode === "--ready" || mode === "--verify") {
-      if (
-        flags[mode] !==
-        confirmation(mode, worktree, prepared.stored, call.mediaChecked)
-      )
-        return mismatch();
-      return verifyDraft(call, mode === "--ready");
-    }
-    if (mode === "--publish") {
-      const draft = await body(call, false, false);
-      if (!draft.ok) return draft;
-      if (
-        flags[mode] !==
-        confirmation(mode, worktree, prepared.stored, draft.body_digest)
-      )
-        return mismatch();
-      const sent = publish({ ...call, bodyDigest: String(draft.body_digest) });
-      if (!sent.ok) return sent;
-      return { ...(await verifyDraft(call)), publication: sent };
-    }
     const problem = reviewOrderProblem(prepared.stored);
     if (problem) return stopped("resume", problem);
-    let reuseScript = false;
     if (agreement) {
       const { plan, opened } = agreement;
       if (plan.state_digest !== confirmation(prepared.stored))
@@ -800,56 +660,30 @@ const resume = async ([
         opened,
       );
       if (!agreed.ok) return agreed;
-      reuseScript =
-        !!plan.capture_required &&
-        !!prepared.launch.capture_required &&
-        !agreed.changed &&
-        objectOf(prepared.stored.verification)?.base === prepared.launch.base;
-    }
-    const script = join(dir, "capture.ts");
-    const scriptFile = prepared.launch.capture_required
-      ? lstatSync(script, { throwIfNoEntry: false })
-      : undefined;
-    if (
-      (restrictions.capture_required && !reuseScript) ||
-      (prepared.launch.capture_required &&
-        (!scriptFile?.isFile() || !scriptFile.size))
-    ) {
-      if (
-        !agreement &&
-        (restrictions.no_publish || restrictions.check_required)
-      ) {
-        const problem = recordProblem(worktree, prepared.stored);
-        if (problem) return stopped("resume", problem);
-        writeLaunch(prepared.launchPath, {
-          ...prepared.stored,
-          ...restrictions,
-        });
-      }
-      const next = resumeWith(
-        worktree,
-        "capture-script",
-        ...childFlags.flatMap((key) => (key in flags ? [key, flags[key]] : [])),
-      );
-      return {
-        action: "resume",
-        ok: true,
-        worktree,
-        capture_script: script,
-        next,
-      };
-    }
-    if (legacyPass(prepared.stored)) {
-      const blocked = await refreshCheck(worktree);
-      if (blocked) return blocked;
     }
     const {
       report: _,
       parallel_runs: _runs,
+      target,
       ...result
     } = await runLogged(call, dir);
     const summary = inspect(call, false);
     if (!summary.ok) return summary;
+    if (objectOf(result.next)?.condition === "capture-script")
+      return {
+        action: "resume",
+        ok: true,
+        worktree,
+        capture_script: summary.capture_script,
+        summary,
+        next: resumeWith(
+          worktree,
+          "capture-script",
+          ...childFlags.flatMap((key) =>
+            key in flags ? [key, flags[key]] : [],
+          ),
+        ),
+      };
     if (!result.ok || result.verdict !== "accepted")
       return { ...result, summary };
     if (summary.no_publish)
@@ -862,17 +696,8 @@ const resume = async ([
       summary.head &&
       objectOf(summary.last_publication)?.commit === summary.head
     )
-      return { ...(await verifyDraft(call)), summary };
-    const draft = await body(call, false);
-    if (!draft.ok) return draft;
-    const version = preparedAt(worktree)?.stored;
-    const next = resumeWith(
-      worktree,
-      "publication-review",
-      "--publish",
-      confirmation("--publish", worktree, version, draft.body_digest),
-    );
-    return { ...draft, next };
+      return { ...verifyPublication(call), summary };
+    return target ? body(target) : mismatch();
   };
   const local = mode === "--run-id" || flags["--inspect"] === "local";
   const report = async () => {
@@ -889,21 +714,17 @@ const resume = async ([
       : mode === "--inspect"
         ? await advance()
         : await timeWorkflow(dir, mode, advance);
+    if (mode === "--verify") return result;
     const detailed = local || mode === "--inspect";
     const summary =
       objectOf(result.summary) ??
       inspect({ ...call, runId: flags["--run-id"] }, detailed);
-    if (local && !summary.ok) return summary as Result;
     if (mode === "--inspect") result.next = guide("report", "inspection");
+    if (!summary.ok) return local ? (summary as Result) : result;
     if (mode === "--run-id") {
       result.next = resumeWith(worktree, "interruption-resolved");
     }
-    if (!summary.ok) return result;
-    const warning = warningOf(
-      typeof summary.review_output_tokens === "number"
-        ? summary.review_output_tokens
-        : null,
-    );
+    const warning = warningOf(summary.review_output_tokens);
     return { ...result, ...preparation, summary, ...(warning && { warning }) };
   };
   return local ? report() : withLock("resume", call, dir, report);

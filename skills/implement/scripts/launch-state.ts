@@ -1,5 +1,5 @@
+import { JSONL, SHA256 } from "bun";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { hash, randomUUID } from "node:crypto";
 import {
   accessSync,
   closeSync,
@@ -47,9 +47,17 @@ import {
   git,
   LAUNCH_FILE,
   readJson,
-  treeHash,
+  treeMatches,
 } from "../../_lib/gate_record.ts";
 import { type Holding } from "./holders.ts";
+
+export function logRows(text: string) {
+  const lines = text.split("\n").filter(Boolean);
+  const { done, values } = JSONL.parseChunk(text);
+  return done && values.length === lines.length
+    ? values.map(objectOf)
+    : lines.map(parseObject);
+}
 
 export const runShown = (
   file: string,
@@ -86,13 +94,6 @@ export const installDependencies = (
 
 const DIGEST = /^[0-9a-f]{64}$/;
 
-export const ASSESSED = [
-  "code",
-  "requirements",
-  "tests",
-  "documentation",
-] as const;
-
 export const SIDES = ["self", "independent"] as const;
 
 export type Side = (typeof SIDES)[number];
@@ -119,8 +120,7 @@ export const resumeWith = (
   condition = "same-worktree",
   ...args: string[]
 ) => guide("resume", condition, ["resume", worktree, ...args]);
-export type Recovery =
-  "review" | "repair" | "continue" | "capture" | "fresh" | "published";
+export type Recovery = "repair" | "continue" | "fresh" | "published";
 export const recoverWith = (
   worktree: string,
   step: Recovery,
@@ -129,45 +129,22 @@ export const recoverWith = (
   ...flags: string[]
 ) =>
   guide(action, condition, ["resume", worktree, "--recover", step, ...flags]);
-export const failedStep = (
+export const failedCheckStep = (
   worktree: string,
   detail: string,
-  ...[reason, retry]:
-    | ["check-failed", "resume" | "continue"]
-    | ["capture-failed", "resume" | "capture"]
-): Problem => {
-  if (retry === "resume")
-    return {
-      reason,
-      detail,
-      next: resumeWith(
-        worktree,
-        reason === "capture-failed" ? "capture-retry" : undefined,
-      ),
-    };
-  return {
-    reason,
-    detail,
-    next: recoverWith(
-      worktree,
-      retry,
-      retry === "capture" ? "capture-retry" : "check-retry",
-    ),
-  };
-};
+  canResume: boolean,
+): Problem => ({
+  reason: "check-failed",
+  detail,
+  next: canResume
+    ? resumeWith(worktree)
+    : recoverWith(worktree, "continue", "check-retry"),
+});
 
 export const unverifiedCheck = (
   detail: string,
-  ...recovery: [] | [string, "resume" | "joined"]
-): Problem => ({
-  reason: "check-unverified",
-  detail,
-  next: !recovery.length
-    ? undefined
-    : recovery[1] === "joined"
-      ? recoverWith(recovery[0], "continue", "joined-check")
-      : resumeWith(recovery[0]),
-});
+  next?: Problem["next"],
+): Problem => ({ reason: "check-unverified", detail, next });
 
 export const captureUnavailable = (
   detail: string,
@@ -229,8 +206,9 @@ export const stderrOf = (run: SpawnSyncReturns<string>): string =>
   );
 
 export const msFromEnv = (name: string, fallback: number): number => {
-  const value = Number(process.env[name]);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
+  const text = process.env[name] ?? "";
+  const value = /^\d+$/.test(text) ? Number(text) : 0;
+  return value >= 1 && value <= 2_147_483_647 ? value : fallback;
 };
 
 export const proofTimeoutMs = (): number =>
@@ -254,7 +232,7 @@ export const placeJson = (
   mode?: number,
 ): string => {
   const text = `${JSON.stringify(value, null, spaces)}\n`;
-  const temp = `${path}.${randomUUID()}.tmp`;
+  const temp = `${path}.${crypto.randomUUID()}.tmp`;
   const fd = openSync(temp, "wx", mode);
   try {
     try {
@@ -270,13 +248,47 @@ export const placeJson = (
   }
 };
 
+export const projectedReviews = Symbol("projected reviews");
+export const reviewFields = [
+  "verdict",
+  "required",
+  "rechecks",
+  "dependency_links",
+  "evidence",
+  "pending",
+];
+
+export function launchStorage(value: unknown) {
+  const stored = objectOf(value);
+  if (
+    !stored ||
+    !(projectedReviews in stored) ||
+    !stored[projectedReviews] ||
+    !Array.isArray(stored.reviews)
+  )
+    return value;
+  const reviews = stored.reviews.map((value: unknown) => {
+    const record = objectOf(value);
+    if (!record || !("required" in record)) return value;
+    const source = { ...record };
+    for (const field of reviewFields) delete source[field];
+    return source;
+  });
+  return { ...stored, reviews };
+}
+
 export const writeLaunch = (path: string, value: unknown): string => {
   const target = lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()
     ? realpathSync(path)
     : path;
   const prior = statSync(target, { throwIfNoEntry: false });
   if (prior) accessSync(target, constants.W_OK);
-  return placeJson(target, value, 2, prior && prior.mode & 0o777);
+  return placeJson(
+    target,
+    launchStorage(value),
+    2,
+    prior && prior.mode & 0o777,
+  );
 };
 
 export const gateAt = (worktree: string): GateLocation | null =>
@@ -298,7 +310,22 @@ export const openIssueOf = (
   return { ...draft, next: guide("ask", condition) };
 };
 
-export const sha256 = (data: string | Buffer) => hash("sha256", data);
+export const sha256 = (data: string | Buffer) => SHA256.hash(data, "hex");
+
+export const confirmation = (...values: unknown[]) =>
+  sha256(JSON.stringify(values));
+export const agreementKey = ({ launch, stored }: Prepared) =>
+  confirmation(
+    launch.issue_digest,
+    stored.agreement_generation,
+    listOf(stored, "agreement_changes").length,
+  );
+
+export const mismatch = () =>
+  stopped("resume", {
+    reason: "confirmation-mismatch",
+    detail: "The confirmed version no longer matches.",
+  });
 
 export const digestOf = ({
   title,
@@ -368,21 +395,10 @@ export function matchingIntegration(
     !nonEmpty(receipt.base)
   )
     return null;
-  const intact =
-    checkpoint?.digest !== undefined
-      ? sha256(text) === checkpoint.digest
-      : JSON.stringify(receipt) === JSON.stringify(saved);
+  const intact = checkpoint
+    ? sha256(text) === checkpoint.digest
+    : JSON.stringify(receipt) === JSON.stringify(saved);
   return intact ? receipt : null;
-}
-
-export function passedIntegration(
-  stored: Record<string, unknown>,
-  session: unknown,
-  tree: string | null,
-) {
-  const receipt = matchingIntegration(stored, session);
-  if (!receipt || receipt.tree !== tree) return null;
-  return integrationOutcome(receipt) === "review" ? receipt : null;
 }
 
 export const appliedImplementation = (stored: Record<string, unknown>) => {
@@ -436,12 +452,10 @@ export const invalidateWork = (
   };
 };
 
-export type DesignInspection = { closedByMerge: () => boolean };
-
 export const agreedIssueOf = (
   { issue, repository, issue_digest, base }: Launch,
   worktree: string,
-  purpose?: "start" | "inspect" | DesignInspection,
+  purpose?: "start" | "inspect",
 ): { found: ViewedIssue } | Problem => {
   const found = viewIssue(
     issue,
@@ -452,42 +466,34 @@ export const agreedIssueOf = (
   if (typeof found === "string")
     return { reason: "issue-unreadable", next: retryRead, detail: found };
   if (digestOf(found) === issue_digest) return { found };
+  const detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
+  const prepared = purpose === "inspect" ? null : preparedAt(worktree);
   if (
-    typeof purpose === "object" &&
-    found.state === "CLOSED" &&
-    digestOf({ ...found, state: "OPEN" }) === issue_digest &&
-    purpose.closedByMerge()
+    prepared?.launch.base !== base ||
+    prepared.launch.issue_digest !== issue_digest
   )
-    return { found };
-  let dirs: string[] = [];
-  if (purpose !== "inspect" && typeof purpose !== "object") {
-    const prepared = preparedAt(worktree);
-    if (
-      prepared?.launch.base === base &&
-      prepared.launch.issue_digest === issue_digest
-    ) {
-      const { stored, launchPath } = prepared;
-      const record = objectOf(stored.verification);
-      dirs = invalidatedVerificationDirs(stored);
-      if (record && !record.invalidated_digest) {
-        writeLaunch(launchPath, {
-          ...stored,
-          ...invalidateWork(stored, "agreement", {
-            base,
-            invalidated_digest: issue_digest,
-          }),
-        });
-      }
-    }
-  }
-  let detail = `The title, body, or state of Issue #${issue} of ${repository} changed after the agreed version was recorded.`;
-  if (dirs.length)
-    detail += "\nInvalidated verification directories:\n" + dirs.join("\n");
-  return requirementsChanged(detail, "execution");
+    return requirementsChanged(detail, "execution");
+  const { stored, launchPath } = prepared;
+  const record = objectOf(stored.verification);
+  const changes =
+    record && !record.invalidated_digest
+      ? invalidateWork(stored, "agreement", {
+          base,
+          invalidated_digest: issue_digest,
+        })
+      : null;
+  if (changes) writeLaunch(launchPath, { ...stored, ...changes });
+  const dirs =
+    changes?.invalidated_verification_dirs ??
+    invalidatedVerificationDirs(stored);
+  const suffix = dirs.length
+    ? "\nInvalidated verification directories:\n" + dirs.join("\n")
+    : "";
+  return requirementsChanged(detail + suffix, "execution");
 };
 
 const publishedCommitOf = (stored: Record<string, unknown>): string | null => {
-  const published = lastOf(stored, "publications")?.commit;
+  const published = objectOf(stored.publication)?.commit;
   return nonEmpty(published) ? published : null;
 };
 
@@ -519,17 +525,18 @@ export const commitAll = (
     next: retryCommit(worktree),
     detail,
   });
-  const resolved = runQuiet(
-    "git",
-    ["rev-parse", "HEAD", "--path-format=absolute", "--git-path", "index"],
-    worktree,
-  );
-  if (resolved.status !== 0) return failed(outputOf(resolved));
-  const newline = resolved.stdout.indexOf("\n");
-  if (newline <= 0) return failed("Cannot locate the worktree index.");
-  const head = resolved.stdout.slice(0, newline);
-  const index = resolved.stdout.slice(newline + 1).replace(/\n$/, "");
+  const resolve = (...args: string[]) =>
+    git(["rev-parse", "--path-format=absolute", ...args], worktree);
+  const [head, ...paths] =
+    resolve("HEAD", "--git-path", "index", "--git-common-dir")?.split("\n") ??
+    [];
+  if (!head) return failed("Cannot resolve HEAD.");
+  const [index, common] =
+    paths.length === 2
+      ? paths
+      : [resolve("--git-path", "index"), resolve("--git-common-dir")];
   if (!index) return failed("Cannot locate the worktree index.");
+  if (!common) return failed("Cannot locate Git's common directory.");
   const commit =
     head === onto
       ? ["commit", "-m", message]
@@ -572,7 +579,7 @@ export const commitAll = (
       ).status === 0;
     if (
       git(["write-tree"], worktree, env) !== expectedTree ||
-      treeHash(worktree) !== expectedTree
+      !treeMatches(worktree, expectedTree)
     )
       return {
         reason: "tree-changed",
@@ -583,11 +590,6 @@ export const commitAll = (
       renameSync(lock, index);
       locked = false;
     }
-    const common = git(
-      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-      worktree,
-    );
-    if (!common) return failed("Cannot locate Git's common directory.");
     const scratch = createTempDir("launch-commit-");
     try {
       writeFileSync(join(scratch, "HEAD"), head + "\n");
@@ -611,7 +613,7 @@ export const commitAll = (
       if (
         !oid ||
         committedTree !== expectedTree ||
-        treeHash(worktree) !== expectedTree
+        !treeMatches(worktree, expectedTree)
       )
         return {
           reason: "tree-changed",
@@ -708,16 +710,18 @@ export const notDoneOf = (
 
 const PUSH_PERMISSIONS = ["ADMIN", "MAINTAIN", "WRITE"];
 
-export const publishTargetOf = (
+export const repositoryTargetOf = (
   repository: string,
   repo: string,
+  write = false,
 ): { defaultBranch: string } | Problem => {
   const info = repositoryInfoOf(repository, repo);
   if ("reason" in info) return info;
   const { viewerPermission, defaultBranch } = info;
   if (
-    typeof viewerPermission !== "string" ||
-    !PUSH_PERMISSIONS.includes(viewerPermission)
+    write &&
+    (typeof viewerPermission !== "string" ||
+      !PUSH_PERMISSIONS.includes(viewerPermission))
   ) {
     const permission =
       typeof viewerPermission === "string" && viewerPermission !== ""
@@ -738,7 +742,7 @@ export const publishTargetOf = (
   };
 };
 
-export const launchOf = (value: unknown): Launch | null => {
+const launchOf = (value: unknown): Launch | null => {
   const fields = objectOf(value);
   if (!fields) return null;
   const { issue, repository, branch, base, base_branch, issue_digest } = fields;
@@ -796,8 +800,6 @@ export const isProvider = (value: unknown): value is Provider =>
 export interface WorktreeCall {
   runId?: string;
   restrictions?: Restrictions;
-  bodyDigest?: string;
-  mediaChecked?: string;
   worktree: string;
   model?: string;
   effort?: string;
@@ -820,7 +822,7 @@ export interface Prepared {
 export type ResumedRound =
   | { action: "repair"; reviewRound: unknown; targets: unknown[] }
   | { action: "reread" }
-  | { action: "continue"; failed?: Record<string, unknown> };
+  | { action: "continue" };
 
 export type SavedWork = Pick<Prepared, "stored" | "launch">;
 export const hasPendingImplementation = (stored: Record<string, unknown>) =>
@@ -828,7 +830,7 @@ export const hasPendingImplementation = (stored: Record<string, unknown>) =>
 
 export function pendingImplementation({ stored, launch }: SavedWork) {
   const implementation = objectOf(stored.implement);
-  const saved = stored.pending_implementation ?? implementation?.pending;
+  const saved = stored.pending_implementation;
   const answer = objectOf(saved);
   const reusable =
     implementation?.agreement_generation === stored.agreement_generation &&
@@ -843,8 +845,8 @@ export function pendingImplementation({ stored, launch }: SavedWork) {
 
 export function pendingWork({ stored, launch }: SavedWork) {
   const implemented = objectOf(stored.implement)?.session_id;
-  function read(pending: Record<string, unknown> | null, held = false) {
-    const round = held ? { action: "reread" } : objectOf(pending?.round);
+  function read(pending: Record<string, unknown> | null) {
+    const round = objectOf(pending?.round);
     const reply = objectOf(pending?.reply);
     if (
       !pending ||
@@ -869,11 +871,11 @@ export function pendingWork({ stored, launch }: SavedWork) {
     };
   }
   const turn = read(objectOf(stored.pending_turn));
-  const held = objectOf(stored.pending_reread);
+  const held = read(objectOf(stored.pending_reread));
   const rereading = turn?.round.action === "reread";
   return {
     turn: rereading ? null : turn,
-    reread: held ? read(held, true) : rereading ? turn : null,
+    reread: rereading ? turn : held?.round.action === "reread" ? held : null,
   };
 }
 

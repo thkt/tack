@@ -1,3 +1,4 @@
+import { verifiedAgreement } from "../skills/implement/tests/fixtures/_verified-agreement.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,16 +10,16 @@ import {
 import assert from "node:assert/strict";
 import { promisify } from "node:util";
 import { execFile, execFileSync } from "node:child_process";
-// @ts-expect-error
 // oxlint-disable-next-line no-restricted-imports
 import { mock } from "bun:test";
 import { canJoin, canReuse } from "./tla/rules.ts";
 import * as fc from "fast-check";
 import { hold } from "../skills/implement/scripts/holders.ts";
 import * as gate from "../skills/_lib/gate_record.ts";
+import * as verificationModule from "../skills/implement/scripts/verification/verify.ts";
 import * as state from "../skills/implement/scripts/launch-state.ts";
 import * as checks from "../skills/implement/scripts/check.ts";
-import * as capture from "../skills/implement/scripts/capture.ts";
+import * as capture from "../skills/implement/scripts/capture/capture.ts";
 
 const launchModels = [
   "verification",
@@ -119,7 +120,7 @@ if (enabled("verification")) {
     table("projectCheck", 32),
   );
   const { joinedOutcome } =
-    await import("../skills/implement/scripts/integration.ts");
+    await import("../skills/implement/scripts/verification/integration.ts");
   const joined = table("joined", 64);
   for (const [mask, expected] of joined.entries()) {
     const inputs = [
@@ -146,7 +147,7 @@ if (enabled("verification")) {
     rejectedTestPaths,
     unexecutedDecision,
     verificationDecision,
-  } = await import("../skills/implement/scripts/verification.ts");
+  } = await import("../skills/implement/scripts/verification/verify.ts");
   assert.deepEqual(
     Array.from(
       { length: 4 },
@@ -292,7 +293,7 @@ if (properties.length) {
       "--timeout",
       "60000",
       ...filter,
-      "./skills/implement/tests/launch-invariants.test.ts",
+      "./skills/implement/tests/launch/invariants.test.ts",
     ],
     {
       stdio: "inherit",
@@ -323,13 +324,14 @@ const execute = {
   script: "capture.ts",
   digest: null,
 } as const;
+const shot = { output: "media", script: "capture.ts", files: [] };
 const plans = [
   { decision: "not_required" },
-  { decision: "reused", n: 1, output: "media", files: [] },
-  { decision: "reused", n: 2, output: "media", files: [] },
-  { ...execute, failed: null },
-  { ...execute, failed: null, invalid: "damaged" },
-  { ...execute, failed: { n: 2, tree: "tree" } },
+  { decision: "reused", n: 1, ...shot },
+  { decision: "reused", n: 2, ...shot },
+  execute,
+  { ...execute, invalid: "damaged" },
+  execute,
 ] satisfies ReturnType<typeof capture.captureStateOf>[];
 let mask = 0;
 const bit = (i: number) => (mask & (1 << i)) !== 0;
@@ -365,8 +367,9 @@ try {
     const bytes = Buffer.from("89504e470d0a1a0a0000000000", "hex");
     const sha = (data: Buffer | string) =>
       createHash("sha256").update(data).digest("hex");
-    mkdirSync(output);
-    writeFileSync(join(output, name), bytes);
+    const review = join(output, "review");
+    mkdirSync(review, { recursive: true });
+    writeFileSync(join(review, name), bytes);
     writeFileSync(join(dir, "capture.ts"), "script");
     for (mask = 0; mask < reuse.length; mask++) {
       const shot = {
@@ -382,14 +385,18 @@ try {
         ],
       };
       const stored = { captures: bit(1) ? [shot] : [] };
-      const plan = capture.captureStateOf(
-        {
-          gate: { root: dir, dir },
-          launchPath: "",
-          launch: { ...launch, capture_required: bit(0) },
-          stored,
-        },
-        "tree",
+      const prepared = {
+        gate: { root: dir, dir },
+        launchPath: "",
+        launch: { ...launch, capture_required: bit(0) },
+        stored,
+      };
+      const plan = capture.captureStateOf(prepared, "tree");
+      if (!bit(5)) assert.equal(plan.decision, "execute");
+      assert.equal(
+        capture.failedCaptureOf(prepared, "tree") !== null,
+        bit(1) && bit(2) && bit(3) && bit(4) && !bit(5) && bit(6),
+        `recovery mask=${mask}`,
       );
       const reused = plan.decision === "reused";
       assert.equal(String(reused), reuse[mask], `reuse mask=${mask}`);
@@ -477,12 +484,12 @@ try {
         );
       }
       const actual = [];
-      for (const publications of [[], [{ commit: commits[1] }]]) {
+      for (const publication of [undefined, { commit: commits[1] }]) {
         for (const commit of commits) {
           git("update-ref", "HEAD", commit);
           const result = state.worktreeStateOf(
             cwd,
-            { publications },
+            { publication },
             { ...launch, base: commits[0] },
           );
           if (result.done) assert.equal(result.head, commit);
@@ -508,13 +515,28 @@ try {
 
 if (enabled("resume") || enabled("capture")) {
   const resume = enabled("resume") ? table("resume", primary) : [];
-  const route = enabled("capture") ? table("route", plans.length * 256) : [];
+  const route = enabled("capture") ? table("route", plans.length * 128) : [];
   const mediaCase = () => mask >= primary;
-  mock.module("../skills/_lib/gate_record.ts", () => ({
+  await mock.module("../skills/_lib/gate_record.ts", () => ({
     ...gate,
     treeHash: () => "tree",
   }));
-  mock.module("../skills/implement/scripts/launch-state.ts", () => ({
+  const joined = verificationModule.passedIntegration;
+  const agreed = verifiedAgreement(launch.base, launch.issue_digest);
+  await mock.module(
+    "../skills/implement/scripts/verification/verify.ts",
+    () => ({
+      ...verificationModule,
+      passedIntegration: (
+        stored: Record<string, unknown>,
+        session: unknown,
+        tree: string | null,
+      ) =>
+        stored.verification === agreed.verification ||
+        joined(stored, session, tree),
+    }),
+  );
+  await mock.module("../skills/implement/scripts/launch-state.ts", () => ({
     ...state,
     worktreeStateOf: () => ({
       done: !mediaCase() || bit(4),
@@ -526,17 +548,17 @@ if (enabled("resume") || enabled("capture")) {
         ? { found: { title: "title", body: "body" } }
         : { reason: "requirements-changed" },
   }));
-  mock.module("../skills/implement/scripts/check.ts", () => ({
+  await mock.module("../skills/implement/scripts/check.ts", () => ({
     ...checks,
     checkCommandOf: () => (bit(6) ? ["check"] : null),
   }));
-  mock.module("../skills/implement/scripts/capture.ts", () => ({
+  await mock.module("../skills/implement/scripts/capture/capture.ts", () => ({
     ...capture,
     captureStateOf: ({ stored }: state.Prepared) =>
       plans[
         mediaCase()
-          ? (mask - primary) >> 8
-          : stored.verification || bit(10)
+          ? (mask - primary) >> 7
+          : stored.verification !== agreed.verification || bit(10)
             ? 0
             : 3
       ],
@@ -549,7 +571,7 @@ if (enabled("resume") || enabled("capture")) {
         gate: { root: ".", dir: "." },
         launchPath: "launch.json",
         launch: { ...launch, check_required: !mediaCase() && bit(12) },
-        stored,
+        stored: { ...agreed, ...stored },
       },
       running,
     );
@@ -570,9 +592,18 @@ if (enabled("resume") || enabled("capture")) {
   try {
     mkdirSync(join(archive, ".git"));
     for (mask = 0; mask < joins.length; mask++) {
-      const correction = { patch: "tests", findings: [] };
+      const correction = {
+        patch: "tests",
+        paths: ["file.test.ts"],
+        findings: [],
+      };
       const history = bit(4)
-        ? { phase: "rechecked", correction, recheck: { findings: [] } }
+        ? {
+            phase: "rechecked",
+            correction,
+            comparison: { findings: [] },
+            recheck: { findings: [] },
+          }
         : {
             phase: "corrected",
             correction,
@@ -599,7 +630,6 @@ if (enabled("resume") || enabled("capture")) {
           body: "body",
           history,
           seal,
-          patch: bit(4) ? correction.patch : undefined,
         },
         pending_turn: {
           base: "base",
@@ -655,9 +685,103 @@ if (enabled("resume") || enabled("capture")) {
         "test",
         "-t",
         "^recheck resumes after exit 0$",
-        "./skills/implement/tests/verification-no-response.test.ts",
+        "./skills/implement/tests/verification/no-response.test.ts",
       ],
       { stdio: "inherit" },
+    );
+  }
+  const { appendReview, tracked } =
+    await import("../skills/implement/scripts/review/decisions.ts");
+  const { finding, initialPanel, required } =
+    await import("../skills/implement/tests/review/_evidence.ts");
+  const { emptyProof } =
+    await import("../skills/implement/tests/review/_panel.ts");
+  const key = "1-self-1";
+  const cache = new Map<string, Record<string, unknown>[]>();
+  function history(
+    open: boolean,
+    current: boolean,
+    stalled: boolean,
+    agreement_generation?: number,
+    issue_digest = "d",
+  ) {
+    const verdict = mediaCase()
+      ? open
+        ? "rejected"
+        : "accepted"
+      : bit(14)
+        ? bit(0)
+          ? null
+          : undefined
+        : bit(0)
+          ? "accepted"
+          : "rejected";
+    return cache.getOrInsertComputed(
+      [
+        open,
+        current,
+        stalled,
+        agreement_generation,
+        issue_digest,
+        mediaCase(),
+        String(verdict),
+      ].join("/"),
+      () => {
+        const reviews: Record<string, unknown>[] = [];
+        const check = {
+          current: null,
+          base: null,
+          treatment: "quoted" as const,
+          quote_valid: true,
+        };
+        const report = {
+          key,
+          side: "self" as const,
+          origin: "new" as const,
+          finding: { ...finding, proof: emptyProof },
+          check,
+        };
+        for (let round = 1; round <= (stalled ? 3 : 1); round++) {
+          const previous =
+            open && round > 1
+              ? [{ key, state: "open", reason: "unresolved" }]
+              : [];
+          const independent = { findings: [], treatments: [], previous };
+          const source = {
+            round,
+            tree: current ? "tree" : "old",
+            issue_digest,
+            agreement_generation,
+            ...(mediaCase() ? { capture: 1 } : {}),
+            independent,
+            self:
+              open && round === 1
+                ? { findings: [report.finding], treatments: [check], previous }
+                : independent,
+          };
+          const panel = open
+            ? initialPanel(
+                [
+                  round === 1
+                    ? report
+                    : { ...tracked(reviews.at(-1)!, issue_digest)[0], check },
+                ],
+                [required],
+              )
+            : undefined;
+          const { saved, problem } = appendReview(
+            ".",
+            { ...agreed, reviews },
+            reviews,
+            source,
+            panel,
+          );
+          assert.equal(problem, null);
+          reviews.push(saved);
+        }
+        reviews.at(-1)!.verdict = verdict;
+        return reviews;
+      },
     );
   }
   for (mask = 0; mask < resume.length; mask++) {
@@ -674,38 +798,11 @@ if (enabled("resume") || enabled("capture")) {
       tree: bit(13) ? "tree" : "old",
       exit_code: bit(3) ? 1 : 0,
     };
-    const key = "1-self-1";
-    const reason = "unresolved";
-    const judged = (round: number) => ({
-      previous: bit(8) && round ? [{ key, state: "open", reason }] : [],
-    });
-    const reviews = Array.from({ length: bit(9) ? 3 : 1 }, (_, i) => ({
-      round: i + 1,
-      self: judged(i),
-      independent: judged(i),
-      required: bit(8)
-        ? [
-            {
-              key,
-              reopened: i
-                ? [
-                    { side: "self", reason },
-                    { side: "independent", reason },
-                  ]
-                : [],
-            },
-          ]
-        : [],
-      ...(bit(14)
-        ? bit(0)
-          ? { verdict: null }
-          : {}
-        : { verdict: bit(0) ? "accepted" : "rejected" }),
-      tree: bit(7) ? "tree" : "old",
-      issue_digest: "d",
-    }));
+    const reviews = history(bit(8), bit(7), bit(9));
     const repairs =
-      bit(9) && bit(8) ? [{ review_round: 1 }, { review_round: 2 }] : [];
+      bit(9) && bit(8)
+        ? [1, 2].map((review_round) => ({ review_round, targets: [key] }))
+        : [];
     verify({ implement, checks: [check], reviews, repairs }, bit(4));
     verify(
       {
@@ -716,10 +813,7 @@ if (enabled("resume") || enabled("capture")) {
           agreement_generation: bit(2) ? 2 : 0,
         },
         checks: [check],
-        reviews: reviews.map((review) => ({
-          ...review,
-          agreement_generation: 2,
-        })),
+        reviews: history(bit(8), bit(7), bit(9), 2),
         repairs,
       },
       bit(4),
@@ -728,20 +822,9 @@ if (enabled("resume") || enabled("capture")) {
   for (mask = primary; mask < primary + route.length; mask++) {
     const stored = {
       implement: { session_id: "s", at: "now", issue_digest: "d" },
-      reviews: [
-        {
-          round: 1,
-          required: [],
-          verdict: "accepted",
-          tree: bit(0) ? "tree" : "old",
-          issue_digest: bit(1) ? "d" : "old",
-          capture: 1,
-        },
-      ],
-      repairs: bit(2) ? [{ review_round: 1 }] : [],
-      continues: [
-        { done: false, tree: bit(6) ? "tree" : "old", capture: bit(7) ? 2 : 1 },
-      ],
+      reviews: history(bit(2), bit(0), false, undefined, bit(1) ? "d" : "old"),
+      repairs: bit(2) ? [{ review_round: 1, targets: [key] }] : [],
+      continues: [{ done: false, tree: bit(6) ? "tree" : "old" }],
     };
     verify(stored, bit(3));
     verify(
@@ -749,13 +832,7 @@ if (enabled("resume") || enabled("capture")) {
         ...stored,
         agreement_generation: 2,
         implement: { ...stored.implement, agreement_generation: 2 },
-        reviews: [
-          {
-            ...stored.reviews[0],
-            issue_digest: "d",
-            agreement_generation: bit(1) ? 2 : 0,
-          },
-        ],
+        reviews: history(bit(2), bit(0), false, bit(1) ? 2 : 0),
       },
       bit(3),
     );
@@ -764,9 +841,9 @@ if (enabled("resume") || enabled("capture")) {
     `nextOf: ${2 * (resume.length + route.length) + joins.length} transitions agree with Lean`,
   );
 }
-const { checksOf, pullDifferences } =
-  await import("../skills/implement/scripts/publish.ts");
 if (enabled("ci")) {
+  const { checksOf } =
+    await import("../skills/implement/scripts/publish/verify.ts");
   const ci = table("ci", 432);
   const buckets = ["pass", "pending", "fail", "cancel", "skipping", "unknown"];
   for (const a of buckets)
@@ -776,7 +853,7 @@ if (enabled("ci")) {
           [a, b, c].map((bucket) => ({ name: bucket, bucket })),
         );
         for (const status of [1, 0]) {
-          const result = checksOf(".", { stdout, stderr: "", status });
+          const result = checksOf({ stdout, stderr: "", status });
           assert.equal(
             Array.isArray(result) ? "pass" : result.reason,
             ci.shift(),
@@ -788,6 +865,8 @@ if (enabled("ci")) {
   console.log("checksOf: 432 CI results agree with Lean");
 }
 if (enabled("pull")) {
+  const { pullDifferences } =
+    await import("../skills/implement/scripts/publish/pulls.ts");
   const observations = table("pull", 16);
   for (mask = 0; mask < 16; mask++) {
     const pull = {

@@ -1,11 +1,10 @@
-/// <reference types="node" />
 import { realGit } from "./_real-git.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { git, treeHash } from "../gate_record.ts";
+import { git, treeHash, treeMatches } from "../gate_record.ts";
 import { withTempRepo } from "./_git-repo.ts";
 
 for (const stage of ["add", "update-index", "write-tree"]) {
@@ -84,7 +83,10 @@ for (const format of ["sha1", "sha256"]) {
       assert.equal(git(["add", "."], root), "");
       const expected = git(["write-tree"], root);
       const before = readFileSync(join(root, ".git", "index"));
+      assert.ok(expected && treeMatches(root, expected));
       assert.equal(treeHash(root), expected);
+      writeFileSync(join(root, "sample"), "changed");
+      assert.equal(treeMatches(root, expected), false);
       assert.deepEqual(readFileSync(join(root, ".git", "index")), before);
     }));
 }

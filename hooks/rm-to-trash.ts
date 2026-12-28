@@ -1,5 +1,4 @@
 #!/opt/homebrew/bin/bun
-/// <reference types="node" />
 import { readFileSync } from "node:fs";
 
 const COMMAND_HEAD = String.raw`(?:^|[;&|(\n]|\s-(?:exec|execdir|ok|okdir)\s)\s*(?:(?:sudo|env|xargs|exec|command|time|nice|nohup)(?:\s+-\S+)*\s+|\w+=\S*\s+)*`;

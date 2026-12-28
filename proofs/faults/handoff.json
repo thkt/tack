@@ -1,0 +1,11 @@
+{
+  "module": "skills/implement/scripts/verification/integration.ts",
+  "test": "skills/implement/tests/verification/parallel.test.ts",
+  "faults": [
+    {
+      "from": "if (paths.length && !treeMatches(dir, tree))",
+      "to": "if (stage !== \"independent\" && paths.length && !treeMatches(dir, tree))",
+      "filter": "independent comparison edited during"
+    }
+  ]
+}

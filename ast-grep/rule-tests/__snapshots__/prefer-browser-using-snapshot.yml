@@ -1,0 +1,12 @@
+id: prefer-browser-using
+snapshots:
+  "async function f() { const b = await chromium.launch(); try { await run(b); } finally { await b.close(); } }":
+    labels:
+    - source: try { await run(b); } finally { await b.close(); }
+      style: primary
+      start: 56
+      end: 106
+    - source: const b = await chromium.launch();
+      style: secondary
+      start: 21
+      end: 55

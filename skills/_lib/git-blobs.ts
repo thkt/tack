@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
@@ -12,48 +11,35 @@ export function readBlob(root: string, tree: string, path: string) {
 export function readBlobs(root: string, ids: Set<string>, tree?: string) {
   const blobs = new Map<string, string>();
   if (!ids.size) return blobs;
-  const args = ["cat-file", "--batch"];
-  const requests = tree ? [...ids].map((path) => tree + ":" + path) : [...ids];
-  const separator = tree ? "\0" : "\n";
-  if (tree) args.push("-Z");
-  const batch = spawnSync("git", args, {
+  const prefix = tree ? tree + ":" : "";
+  const requests = Array.from(ids, (id) => prefix + id);
+  const batch = spawnSync("git", ["cat-file", "--batch", "-Z"], {
     cwd: root,
-    input: requests.join(separator) + separator,
+    input: requests.join("\0") + "\0",
     maxBuffer: Infinity,
   });
-  if (tree && batch.status === 129) {
-    for (const path of ids) {
-      const file = readBlob(root, tree, path);
-      if (file) blobs.set(path, file.toString("utf8"));
-    }
-    return blobs;
-  }
   assert(batch.status === 0 && !batch.error, "Cannot read Git blobs");
   const output = batch.stdout;
   let offset = 0;
   for (const id of ids) {
-    const end = output.indexOf(separator, offset);
+    const end = output.indexOf(0, offset);
     assert(end >= offset, "Invalid Git blob batch header");
     const line = output.toString("utf8", offset, end);
-    if (tree && line === tree + ":" + id + " missing") {
-      offset = end + 1;
-      continue;
-    }
+    offset = end + 1;
+    if (tree && line === prefix + id + " missing") continue;
     const header = /^([0-9a-f]+) blob (\d+)$/.exec(line);
     assert(
       header && (tree || header[1] === id),
       "Invalid Git blob batch object",
     );
     const size = Number(header[2]);
-    const start = end + 1;
+    const next = offset + size;
     assert(
-      Number.isSafeInteger(size) &&
-        size < output.length - start &&
-        output[start + size] === separator.charCodeAt(0),
+      Number.isSafeInteger(size) && output[next] === 0,
       "Invalid Git blob batch body",
     );
-    blobs.set(id, output.toString("utf8", start, start + size));
-    offset = start + size + 1;
+    blobs.set(id, output.toString("utf8", offset, next));
+    offset = next + 1;
   }
   assert(offset === output.length, "Invalid Git blob batch trailing output");
   return blobs;

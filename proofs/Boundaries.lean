@@ -253,18 +253,18 @@ theorem intervening_move (a b : Snapshot) (different : b ≠ a) :
     unchanged a [some a, some a] = true ∧ unchanged a [some a, some b, some a] = false := by
   simp [unchanged, different]
 
-def switchAllowed (published : Nat) (initial finalRead : Option Nat) (verified draft : Bool) :=
-  initial == some published && verified && draft && finalRead == some published
+def publicationVerified (published : Nat) (initial finalRead : Option Nat) (checksPass : Bool) :=
+  initial == some published && checksPass && finalRead == some published
 
-theorem switch_iff (p : Nat) (i f : Option Nat) (v d : Bool) :
-    switchAllowed p i f v d = true ↔ i = some p ∧ f = some p ∧ v ∧ d := by
-  simp [switchAllowed]
+theorem publication_verified_iff (p : Nat) (i f : Option Nat) (v : Bool) :
+    publicationVerified p i f v = true ↔ i = some p ∧ f = some p ∧ v := by
+  simp [publicationVerified]
   grind
 
 theorem early_check_insufficient (p other : Nat) (different : other ≠ p) :
-    switchAllowed p (some p) (some p) true true = true ∧
-    switchAllowed p (some p) (some other) true true = false := by
-  simp [switchAllowed, different]
+    publicationVerified p (some p) (some p) true = true ∧
+    publicationVerified p (some p) (some other) true = false := by
+  simp [publicationVerified, different]
 
 end Head
 

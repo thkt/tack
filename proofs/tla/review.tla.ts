@@ -56,7 +56,7 @@ export function resume() {
     archive &&
     canJoin(generation, covered, executed, passed, confirmed, defect) &&
     canReuse(tree, script, issueA, media) &&
-    canAccept(false, unresolved, false, false)
+    canAccept(false, unresolved, false)
   ) {
     stale =
       !issueA ||

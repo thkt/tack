@@ -12,7 +12,11 @@ import { join } from "node:path";
 
 export function snapshotFixture(
   root: string,
-  relocate?: (suffix: string) => void,
+  relocate?: (
+    root: string,
+    suffix: string,
+    bytes: Buffer,
+  ) => string | undefined,
 ) {
   const from = Buffer.from(root);
   const restore: ((dir: string, to: Buffer) => void)[] = [];
@@ -41,7 +45,6 @@ export function snapshotFixture(
         throw new Error(`unsupported fixture entry: ${path}`);
       const bytes = readFileSync(path);
       const replace = relocate && bytes.includes(from);
-      relocate?.(suffix);
       restore.push((dir, to) => {
         const result = replace ? Buffer.from(bytes) : bytes;
         if (replace) {
@@ -52,7 +55,9 @@ export function snapshotFixture(
           )
             to.copy(result, i);
         }
-        writeFileSync(dir + suffix, result, { mode });
+        writeFileSync(dir + suffix, relocate?.(dir, suffix, result) ?? result, {
+          mode,
+        });
         if (mode & mask) chmodSync(dir + suffix, mode);
       });
     }

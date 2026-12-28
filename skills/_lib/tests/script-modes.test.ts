@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -8,8 +7,6 @@ import test from "node:test";
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 
 const CLI_SCRIPTS = [
-  "skills/use-cli-scout/scripts/thread.ts",
-  "skills/use-cli-scout/scripts/fetch.ts",
   "skills/sweep/scripts/inspect.ts",
   "skills/scoping/scripts/verify-issue.ts",
   "skills/implement/scripts/launch.ts",
@@ -27,7 +24,7 @@ interface TrackedEntry {
 function trackedScripts(): TrackedEntry[] {
   const output = execFileSync(
     "git",
-    ["ls-files", "-s", "--", ":(glob)skills/*/scripts/*.ts"],
+    ["ls-files", "-s", "--", ":(glob)skills/*/scripts/**/*.ts"],
     {
       cwd: REPO_ROOT,
       encoding: "utf8",

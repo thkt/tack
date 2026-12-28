@@ -1,0 +1,16 @@
+id: no-immediate-return-variable
+language: TypeScript
+severity: error
+message: Return the expression directly.
+rule:
+  pattern: return $NAME;
+  follows:
+    pattern: const $NAME = $VALUE;
+constraints:
+  NAME:
+    kind: identifier
+  VALUE:
+    not:
+      has:
+        pattern: $NAME
+        stopBy: end

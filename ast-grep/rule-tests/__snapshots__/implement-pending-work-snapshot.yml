@@ -1,0 +1,32 @@
+id: implement-pending-work
+snapshots:
+  prepared.stored.pending_reread:
+    labels:
+    - source: prepared.stored.pending_reread
+      style: primary
+      start: 0
+      end: 30
+    - source: pending_reread
+      style: secondary
+      start: 16
+      end: 30
+  saved?.pending_implementation:
+    labels:
+    - source: saved?.pending_implementation
+      style: primary
+      start: 0
+      end: 29
+    - source: pending_implementation
+      style: secondary
+      start: 7
+      end: 29
+  stored.pending_turn:
+    labels:
+    - source: stored.pending_turn
+      style: primary
+      start: 0
+      end: 19
+    - source: pending_turn
+      style: secondary
+      start: 7
+      end: 19

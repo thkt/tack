@@ -1,0 +1,7 @@
+id: prefer-exclusive-write
+valid:
+  - 'writeFileSync(path, "", { flag: "wx" });'
+  - 'closeSync(openSync(path, "r"));'
+  - 'const fd = openSync(path, "wx"); writeFileSync(fd, value); closeSync(fd);'
+invalid:
+  - 'closeSync(openSync(lock, "wx"));'

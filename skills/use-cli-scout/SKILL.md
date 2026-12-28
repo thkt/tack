@@ -5,7 +5,7 @@ description: Use scout for web search, supplied URLs, current documentation, and
 
 # use-cli-scout
 
-Check `scout --help` once per task and `scout <subcommand> --help` before first use. Installed help takes precedence. Run scripts from this skill directory.
+Check `scout --help` once per task and `scout <subcommand> --help` before first use. Installed help takes precedence.
 
 Run data requests outside the sandbox. In Codex, request `sandbox_permissions="require_escalated"` only when sandboxed and permitted. Run direct `scout <subcommand>` calls alone.
 
@@ -13,9 +13,9 @@ Run data requests outside the sandbox. In Codex, request `sandbox_permissions="r
 
 Use `scout search "query"` for candidates. For Parallel, give 2–3 short queries and specify expected APIs and exclusions in `--objective`. Read supplied links and sources you cite. Reuse current copies matching the URL and version.
 
-For ordinary pages run `bun scripts/fetch.ts <url>`. If only direct Scout calls are authorized, use `scout fetch <url> --json` and read `data.markdown`.
+For ordinary pages run `scout fetch "<url>" --json`. For large pages or retries, redirect stdout to a fresh temporary file per attempt. Read `data.markdown` from that response. Reject malformed JSON and missing or blank Markdown.
 
-Read the saved Markdown in context. Report failures and investigate `partial`, `degraded_reasons` and clipped lines. Compare missing content with `--raw` or dynamic pages with `--js`. Check code, escapes and tables against the original.
+Check the exit status, stderr, `degraded` and `notes`. Report failures and incomplete results. Compare missing content with `--raw` or dynamic pages with `--js`. Check clipped lines, code, escapes and tables against the original.
 
 ## Source-specific steps
 
@@ -25,7 +25,7 @@ Read the saved Markdown in context. Report failures and investigate `partial`, `
 
 ## X
 
-1. For articles try `xr article <URL>`. For exit 2 or posts, save `xr tweet <URL> --thread` as temporary YAML and check success.
-2. Run `bun scripts/thread.ts <URL> < thread.yaml`. If selection fails, report it and read the target directly.
+1. For articles try `xr article <URL>`. For posts or exit 2, check `xr tweet --help`. Use `xr tweet <URL> --thread --author-only` when supported.
+2. Otherwise run `xr tweet <URL> --thread`. Match the requested ID against each post's ID or URL and read all posts by that author in order. If the command fails, the target is missing or its author is unknown, report the gap and try `xr tweet <URL>` directly.
 3. For trailing `t.co` links or unclear references, use `xr tweet <URL>` on that post to check images and quotes.
 4. For speech use `xr tweet <URL> --transcribe`. Allow 600 seconds per download before conversion and transcription. On failure, timeout or missing dependencies, use the post text and report speech as unverified.

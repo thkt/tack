@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -8,17 +7,28 @@ import {
   commitToBase,
   fakeGh,
   fixture,
+  type Fixture,
   git,
   ISSUE_REPLY,
   launchEnv,
   interceptGit,
   REPO_REPLY,
   useLaunchFixture,
-} from "../../implement/tests/_launch-fixture.ts";
+} from "../../implement/tests/fixtures/_launch-fixture.ts";
 
 useLaunchFixture();
 
 const cli = join(import.meta.dirname, "../scripts/verify-issue.ts");
+
+function inspect(f: Fixture, ...args: string[]) {
+  return JSON.parse(
+    execFileSync(process.execPath, [cli, ...args], {
+      cwd: f.repo,
+      env: launchEnv(f),
+      encoding: "utf8",
+    }),
+  );
+}
 
 test("scoping fetches the default branch without requiring PR permissions", () => {
   const f = fixture();
@@ -29,13 +39,7 @@ test("scoping fetches the default branch without requiring PR permissions", () =
       scripts: { "check:feedback": "bun test" },
     }),
   });
-  const result = JSON.parse(
-    execFileSync(process.execPath, [cli, "--check"], {
-      cwd: f.repo,
-      env: launchEnv(f),
-      encoding: "utf8",
-    }),
-  );
+  const result = inspect(f, "--check");
   assert.equal(result.base, git(f.origin, "rev-parse", "main"));
   assert.deepEqual(result.command, ["bun", "run", "check:feedback"]);
 });
@@ -71,18 +75,8 @@ test("trace finds the introduction, files added together, linked PRs and literal
   git(f.repo, "commit", "-qm", "rename");
   const laterCommit = git(f.repo, "rev-parse", "HEAD");
   writeFileSync(join(f.repo, "README.md"), "a.b\naxb\n");
-  const trace = (term: string, ...more: string[]) =>
-    JSON.parse(
-      execFileSync(
-        process.execPath,
-        [cli, "--trace", "new file.ts", term, ...more],
-        {
-          cwd: f.repo,
-          env: launchEnv(f),
-          encoding: "utf8",
-        },
-      ),
-    );
+  const trace = (...terms: string[]) =>
+    inspect(f, "--trace", "new file.ts", ...terms);
   const gh = join(f.bin, "gh");
   writeFileSync(
     gh,
@@ -149,27 +143,20 @@ test("package inspection separates installed and registry versions without insta
   writeFileSync(
     join(f.bin, "npm"),
     `#!/bin/sh
-[ "$1" = view ] || exit 1
+[ "$*" = "view @example/form name version license time --json" ] || exit 1
 echo '${JSON.stringify(metadata)}'
 `,
     { mode: 0o755 },
   );
-  const inspect = () =>
-    JSON.parse(
-      execFileSync(process.execPath, [cli, "--package", metadata.name], {
-        cwd: f.repo,
-        env: launchEnv(f),
-        encoding: "utf8",
-      }),
-    );
-  assert.equal(inspect().installed, null);
+  const versions = () => inspect(f, "--package", metadata.name);
+  assert.equal(versions().installed, null);
   const dir = join(f.repo, "node_modules", metadata.name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify({ name: metadata.name, version: "1.0.0" }),
   );
-  assert.deepEqual(inspect(), {
+  assert.deepEqual(versions(), {
     name: metadata.name,
     installed: "1.0.0",
     latest: "2.0.0",

@@ -29,7 +29,7 @@ Accept equivalent existing prose. Separate hypotheses and open decisions.
 - Scope — quotable requirements, inputs, outputs, visible/silent failures, preserved behavior and exclusions.
 - `## 完了条件` — quote agreed outcomes when available. Preserve action direction. Explain detection of an in-scope counterexample where checks pass but users still experience failure.
 
-Agree on evidence, owners and timing. Check feasibility including draft PR CI (`--check`). CI remains unverified until run.
+Agree on evidence, owners and timing. Check feasibility including PR CI (`--check`). CI remains unverified until run.
 
 - UI — inspect and agree layout, widths, interactions, keyboard, focus, states and navigation. Capture remains required while UI changes stay in scope.
 - Capture — verify startup, auth and data. Specify screen, width, actions and expected display under `必要媒体`.

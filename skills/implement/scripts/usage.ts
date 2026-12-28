@@ -1,9 +1,63 @@
-/// <reference types="node" />
+import type { ChildRun, ChildTurn } from "./child/session.ts";
+import { readJson } from "../../_lib/gate_record.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { addUsage, countOf, NO_USAGE, type Usage } from "./codex-child.ts";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { type Provider, type Side, parseObject } from "./launch-state.ts";
+import {
+  closeSync,
+  fstatSync,
+  openSync,
+  readSync,
+  readdirSync,
+  appendFileSync,
+  existsSync,
+  readFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  countsTokens,
+  writeLaunch,
+  isProvider,
+  listOf,
+  logRows,
+  type Provider,
+  type Side,
+  objectOf,
+  parseObject,
+} from "./launch-state.ts";
+
+export type Usage = typeof NO_USAGE;
+
+export const countOf = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
+
+export const NO_USAGE = {
+  input_tokens: 0,
+  cached_input_tokens: 0,
+  output_tokens: 0,
+};
+
+const combineUsage = (
+  baseline: Usage,
+  value: unknown,
+  combine: (prior: number, current: number) => number,
+): Usage => {
+  const usage = objectOf(value);
+  const tokens = (key: keyof Usage) =>
+    combine(baseline[key], countOf(usage?.[key]));
+  return {
+    input_tokens: tokens("input_tokens"),
+    cached_input_tokens: tokens("cached_input_tokens"),
+    output_tokens: tokens("output_tokens"),
+  };
+};
+
+export const addUsage = (sum: Usage, value: unknown) =>
+  combineUsage(sum, value, (a, b) => a + b);
+
+export const maxUsage = (kept: Usage, value: unknown) =>
+  combineUsage(kept, value, Math.max);
+
+export const usageSince = (total: unknown, baseline: Usage) =>
+  combineUsage(baseline, total, (a, b) => Math.max(0, b - a));
 
 export const stepUsage = new AsyncLocalStorage<Charges>();
 
@@ -12,13 +66,7 @@ const fileOf = (root: string) => join(root, "usage.jsonl");
 
 export interface Phase {
   action:
-    | "body"
-    | "verification"
-    | "implement"
-    | "review"
-    | "repair"
-    | "continue"
-    | "reread";
+    "verification" | "implement" | "review" | "repair" | "continue" | "reread";
   round: number;
   side?: Side;
   role?: string;
@@ -55,9 +103,7 @@ function accumulate(
 ) {
   const { sessions } = state;
   const usage_history = [];
-  for (const line of text.split("\n")) {
-    if (!line) continue;
-    const row = parseObject(line);
+  for (const row of logRows(text)) {
     if (!row) continue;
     const { provider, action, round, side, session_id, duration_ms, cost_usd } =
       row;
@@ -65,7 +111,7 @@ function accumulate(
     let output_tokens = measured(row.output_tokens);
     if (
       typeof provider === "string" &&
-      provider !== "claude" &&
+      countsTokens(provider) &&
       output_tokens !== null &&
       typeof session_id === "string"
     ) {
@@ -97,8 +143,8 @@ function accumulate(
   return { usage_history, review_output_tokens: state.total };
 }
 
-export const usageOf = (root: string) =>
-  accumulate(initialUsage(), historyOf(fileOf(root)), true);
+export const usageOf = (root: string, includeHistory = true) =>
+  accumulate(initialUsage(), historyOf(fileOf(root)), includeHistory);
 
 export function reviewTotalReader() {
   let previous = "";
@@ -116,31 +162,34 @@ export function reviewTotalReader() {
   };
 }
 
-export const warningOf = (total: number | null) =>
-  total !== null && total >= LIMIT
+export const warningOf = (total: unknown) =>
+  typeof total === "number" && total >= LIMIT
     ? `警告 初回レビュー以降の出力が暫定目安の ${LIMIT} トークンに達しました（取得分 ${total}）。`
     : null;
+
+export interface UsageRecord {
+  session_id: unknown;
+  baseline?: number;
+  tokens?: Usage;
+  input_tokens?: unknown;
+  cached_input_tokens?: unknown;
+  duration_ms: number;
+  output_tokens: unknown;
+  cost_usd: unknown;
+}
 
 export const recordUsage = (
   root: string,
   phase: Phase,
   provider: Provider,
-  data: {
-    session_id: unknown;
-    baseline?: number;
-    tokens?: Usage;
-    input_tokens?: unknown;
-    cached_input_tokens?: unknown;
-    duration_ms: number;
-    output_tokens: unknown;
-    cost_usd: unknown;
-  },
+  data: UsageRecord,
 ) => {
   const { output_tokens, cost_usd, tokens, ...rest } = data;
   const step = stepUsage.getStore();
   if (step && tokens) step.usage = addUsage(step.usage ?? NO_USAGE, tokens);
-  if (step && provider === "claude" && measured(cost_usd) !== null)
-    step.cost_usd = (step.cost_usd ?? 0) + Number(cost_usd);
+  const cost = measured(cost_usd);
+  if (step && !countsTokens(provider) && cost !== null)
+    step.cost_usd = (step.cost_usd ?? 0) + cost;
   const row = {
     ...phase,
     provider,
@@ -150,7 +199,7 @@ export const recordUsage = (
       tokens?.cached_input_tokens ?? data.cached_input_tokens,
     ),
     output_tokens: measured(output_tokens),
-    cost_usd: measured(cost_usd),
+    cost_usd: cost,
   };
   try {
     appendFileSync(fileOf(root), JSON.stringify(row) + "\n");
@@ -162,16 +211,12 @@ export const recordUsage = (
 export type Charges = { usage?: Usage; cost_usd?: number };
 export function chargesFor(
   action: string,
-  parallel: boolean,
   reported: Record<string, unknown>,
   measured: Charges,
 ) {
   if (action === "review") return reported;
-  if (action === "implement" && parallel) {
-    const { usage: _, cost_usd: __, ...fields } = reported;
-    return { ...fields, ...measured };
-  }
-  return { ...reported, ...measured };
+  const { usage: _, cost_usd: __, ...fields } = reported;
+  return { ...fields, ...measured };
 }
 
 export function totalsAfter(progress: Charges, step: Record<string, unknown>) {
@@ -179,3 +224,178 @@ export function totalsAfter(progress: Charges, step: Record<string, unknown>) {
     ? { total_usage: addUsage(progress.usage, step.usage) }
     : { total_cost_usd: (progress.cost_usd ?? 0) + countOf(step.cost_usd) };
 }
+
+export const baselineOf = (
+  stored: Record<string, unknown>,
+  thread: unknown,
+): Usage =>
+  typeof thread === "string"
+    ? addUsage(NO_USAGE, objectOf(stored.thread_usage)?.[thread])
+    : NO_USAGE;
+
+const noteThreadUsage = (
+  launchPath: string,
+  current: Record<string, unknown> | null,
+  reply: Record<string, unknown>,
+): void => {
+  if (current === null) return;
+  const threads = objectOf(current.thread_usage) ?? {};
+  const thread = String(reply.session_id);
+  writeLaunch(launchPath, {
+    ...current,
+    thread_usage: {
+      ...threads,
+      [thread]: maxUsage(addUsage(NO_USAGE, threads[thread]), reply.usage),
+    },
+  });
+};
+
+export function recordTurnUsage(
+  launchPath: string,
+  phase: Phase,
+  provider: Provider,
+  turn: ChildTurn,
+  run: ChildRun,
+  durationMs: number,
+) {
+  const root = dirname(launchPath);
+  if ("charge" in turn) return recordUsage(root, phase, provider, turn.charge);
+  const { parsed, event } = turn;
+  const session = typeof parsed === "string" ? run.resume : parsed.session_id;
+  const stored = objectOf(readJson(launchPath));
+  const baseline = baselineOf(stored ?? {}, run.fork ? run.resume : session);
+  recordUsage(root, phase, provider, {
+    session_id: session,
+    baseline: baseline.output_tokens,
+    tokens:
+      typeof parsed === "string"
+        ? undefined
+        : usageSince(parsed.usage, baseline),
+    duration_ms: durationMs,
+    output_tokens: objectOf(event?.usage)?.output_tokens,
+    cost_usd: event?.total_cost_usd,
+  });
+  if (typeof parsed !== "string") noteThreadUsage(launchPath, stored, parsed);
+}
+
+export const combinedCharges = (
+  provider: Provider,
+  ...entries: ({ usage?: unknown; cost_usd?: unknown } | null)[]
+) =>
+  countsTokens(provider)
+    ? {
+        usage: entries.reduce<Usage>(
+          (sum, entry) => addUsage(sum, entry?.usage),
+          NO_USAGE,
+        ),
+      }
+    : {
+        cost_usd: entries.reduce(
+          (sum, entry) => sum + countOf(entry?.cost_usd),
+          0,
+        ),
+      };
+
+function lastCompleteLine(path: string) {
+  const fd = openSync(path, "r");
+  try {
+    let position = fstatSync(fd).size;
+    const parts: Buffer[] = [];
+    while (position > 0) {
+      const length = Math.min(position, 4096);
+      position -= length;
+      const chunk = Buffer.allocUnsafe(length);
+      if (readSync(fd, chunk, 0, length, position) !== length) return null;
+      const end = parts.length ? length : chunk.lastIndexOf(10);
+      if (end < 0) continue;
+      const start = chunk.subarray(0, end).lastIndexOf(10);
+      parts.push(chunk.subarray(start + 1, end));
+      if (start >= 0) break;
+    }
+    if (!parts.length) return null;
+    return parts.length === 1
+      ? parts[0].toString()
+      : Buffer.concat(parts.reverse()).toString();
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const interruptedOf = (dir: string) => {
+  if (existsSync(join(dir, "result.json"))) return null;
+  try {
+    const line = lastCompleteLine(join(dir, "progress.jsonl"));
+    const progress = line && parseObject(line);
+    if (!progress) return null;
+    const { total_cost_usd, total_usage } = progress;
+    if (typeof total_cost_usd === "number") return { total_cost_usd };
+    const usage = objectOf(total_usage);
+    return usage &&
+      Object.keys(NO_USAGE).every((key) => typeof usage[key] === "number")
+      ? { total_usage: usage }
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+export const runsOf = (root: string, runId?: string) => {
+  const ids = readdirSync(root, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() && /^run-\d+-\d+-[a-zA-Z0-9]+$/.test(entry.name),
+    )
+    .map((entry) => entry.name)
+    .sort();
+  const runs = ids.flatMap((id) => {
+    const result = objectOf(readJson(join(root, id, "result.json")));
+    if (
+      result?.action !== "run" ||
+      !isProvider(result.provider) ||
+      !listOf(result, "steps").length
+    )
+      return [];
+    const { provider, usage, cost_usd } = result;
+    return [
+      countsTokens(provider) ? { provider, usage } : { provider, cost_usd },
+    ];
+  });
+  const latest = ids.at(-1);
+  return {
+    latest_run: latest ? join(root, latest) : null,
+    recorded_runs: runs.length ? runs : null,
+    interrupted:
+      runId && ids.includes(runId) ? interruptedOf(join(root, runId)) : null,
+  };
+};
+
+export const spentOf = (provider: Provider, reply: Record<string, unknown>) =>
+  countsTokens(provider)
+    ? { usage: reply.usage }
+    : { cost_usd: reply.total_cost_usd };
+
+export const recordedUsageOf = (
+  provider: Provider,
+  reply: Record<string, unknown>,
+) => (countsTokens(provider) ? { usage: reply.usage } : {});
+
+export const sinceBaseline = <T extends Record<string, unknown>>(
+  provider: Provider,
+  reply: T,
+  baseline: Usage,
+): T =>
+  countsTokens(provider)
+    ? { ...reply, usage: usageSince(reply.usage, baseline) }
+    : reply;
+
+export const threadUsageOf = (record: unknown) => {
+  const threads = objectOf(record)?.thread_usage;
+  return threads === undefined ? {} : { thread_usage: threads };
+};
+
+export const runProgress = (provider: Provider) => ({
+  steps: [] as Record<string, unknown>[],
+  provider,
+  ...(countsTokens(provider) ? { usage: NO_USAGE } : {}),
+  cost_usd: 0,
+});

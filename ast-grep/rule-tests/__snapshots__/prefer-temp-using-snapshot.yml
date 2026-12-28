@@ -1,0 +1,12 @@
+id: prefer-temp-using
+snapshots:
+  "const dir = mkdtempSync(p); try { work(dir) } finally { rmSync(dir, { recursive: true, force: true }); }":
+    labels:
+    - source: "try { work(dir) } finally { rmSync(dir, { recursive: true, force: true }); }"
+      style: primary
+      start: 28
+      end: 104
+    - source: const dir = mkdtempSync(p);
+      style: secondary
+      start: 0
+      end: 27

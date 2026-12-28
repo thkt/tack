@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-/// <reference types="node" />
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";

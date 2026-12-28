@@ -1,14 +1,13 @@
-/// <reference types="node" />
 import { realGit } from "../../_lib/tests/_real-git.ts";
 import { snapshotFixture } from "../../_lib/tests/_snapshot-fixture.ts";
 import assert from "node:assert/strict";
 import {
   existsSync,
   mkdirSync,
+  mkdtempDisposableSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -24,14 +23,17 @@ import {
   runProof,
   junitReport,
 } from "../scripts/proof.ts";
-import { assertGrandchildEnded, cleanGrandchild } from "./_session-fixture.ts";
+import {
+  assertGrandchildEnded,
+  killRecordedProcess,
+} from "./child/_session-fixture.ts";
 import {
   git,
   groupRunning,
   isolatedEnv,
   useLaunchFixture,
   waitFor,
-} from "./_launch-fixture.ts";
+} from "./fixtures/_launch-fixture.ts";
 
 useLaunchFixture();
 
@@ -70,12 +72,8 @@ const failingTest = `import { expect, test } from "bun:test";\ntest("one is two"
 const withRoot = async (
   body: (root: string) => Promise<void>,
 ): Promise<void> => {
-  const root = mkdtempSync(join(tmpdir(), "proof-test-"));
-  try {
-    await body(root);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  using directory = mkdtempDisposableSync(join(tmpdir(), "proof-test-"));
+  await body(directory.path);
 };
 
 const repositories = new Map<string, ReturnType<typeof snapshotFixture>>();
@@ -156,6 +154,59 @@ const judgedLeavingNoTrace = async (
   assert.deepEqual(readdirSync(place), []);
   return judged;
 };
+
+test("JUnit preserves interleaved suites and decodes attributes once", () => {
+  const xml = `<testsuites><testsuite>
+    <testcase name="first"/>
+    <testsuite><testcase name='&#x41; &amp;lt;'><error/></testcase></testsuite>
+    <testcase name="last"><skipped/></testcase>
+  </testsuite></testsuites>`;
+  assert.deepEqual(junitReport(xml).cases, [
+    { name: "first", skipped: false, failed: false },
+    { name: "A &lt;", error: true, skipped: false, failed: false },
+    { name: "last", skipped: true, failed: false },
+  ]);
+});
+
+test("a truncated JUnit report cannot establish a passing case", () => {
+  assert.deepEqual(
+    junitReport('<testsuite><testcase name="first"/>').cases,
+    [],
+  );
+});
+
+test("JUnit reads testcase attributes separated by newlines and tabs", () => {
+  const xml = `<testsuite><testcase
+name="x"
+file="x.test.ts"
+classname="suite"
+assertions="1" />
+<testcase
+name="(unhandled error)"\tfile="x.test.ts"\tline="3" /></testsuite>`;
+  assert.deepEqual(
+    junitReport(xml).cases.map((item) => item.name),
+    ["x", "(unhandled error)"],
+  );
+  const report = junitReport(xml, "x.test.ts");
+  assert.equal(report.unhandled, false);
+  assert.deepEqual(report.cases[0], {
+    name: "x",
+    suite: "suite",
+    assertions: "1",
+    skipped: false,
+    failed: false,
+  });
+  assert.equal(report.cases[1]?.name, "(unhandled error)");
+});
+
+test("JUnit distinguishes logged XML from real test outcomes", () => {
+  const xml = `<testsuite><testcase name="pass"><system-out><![CDATA[<failure/><error/><skipped/></testcase><testcase name="fake"/>]]></system-out></testcase>
+<testcase name="fail"><!-- <skipped/> --><failure>failed</failure></testcase></testsuite>`;
+  assert.deepEqual(junitReport(xml).cases, [
+    { name: "pass", skipped: false, failed: false },
+    { name: "fail", skipped: false, failed: true },
+  ]);
+});
 
 test("Bun's unhandled error outside tests is not a testcase, but a test with that name and a source line is", () => {
   const xml = `<testcase name="(unhandled error)" classname="" time="0" file="x.test.ts" assertions="0">
@@ -512,7 +563,7 @@ test("starts a grandchild", async () => {
           if (body === blockPastTimeout) await assertBlockedGroupEnded(root);
           await assertGrandchildEnded(file);
         } finally {
-          cleanGrandchild(file);
+          killRecordedProcess(file);
         }
       });
     },
@@ -528,6 +579,13 @@ test("ast-grep prefers an override, then the native executable behind the shim, 
       assert.deepEqual(astGrepCommand(bundled), [bundled]);
       writeFileSync(bundled, "#!/usr/bin/env node\n");
       assert.deepEqual(astGrepCommand(bundled), [process.execPath, bundled]);
+      const native = join(root, "native");
+      writeFileSync(native, "binary");
+      writeFileSync(
+        join(root, "postinstall.js"),
+        `exports.resolveBinaryPath = () => ${JSON.stringify(native)};`,
+      );
+      assert.deepEqual(astGrepCommand(bundled), [native]);
       const command = astGrepCommand();
       assert.equal(command.length, 1);
       assert.ok(existsSync(command[0]), command[0]);
@@ -779,7 +837,10 @@ test("equal outside messages preserve both source locations in report order", ()
   ) => `<testcase name="(unhandled error)" file="x.test.ts">
     <failure type="TypeError" message="undefined">undefined&#10; at x.test.ts:${line}:8</failure>
   </testcase>`;
-  const report = junitReport(entry(3) + entry(7), "x.test.ts");
+  const report = junitReport(
+    `<testsuite>${entry(3)}${entry(7)}</testsuite>`,
+    "x.test.ts",
+  );
   assert.deepEqual(report.outsideErrors, [
     { file: "x.test.ts", trace: "undefined\n at x.test.ts:3:8" },
     { file: "x.test.ts", trace: "undefined\n at x.test.ts:7:8" },

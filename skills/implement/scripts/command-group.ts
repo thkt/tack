@@ -1,10 +1,9 @@
-/// <reference types="node" />
 import { spawn, spawnSync } from "node:child_process";
 import { holding } from "./launch-state.ts";
 
 const KILL_DELAY_MS = 2_000;
 
-export interface CommandResult {
+interface CommandResult {
   code: number | null;
   signal: NodeJS.Signals | null;
   timedOut: boolean;
@@ -31,8 +30,8 @@ export const sessionGroups = (
   const rows = listing.split("\n").flatMap((line) => {
     const row = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
     if (!row) return [];
-    const [, pid, parent, group] = row.map(Number);
-    return [{ pid, parent, group }];
+    const [, pid, parent, group] = row;
+    return [{ pid: Number(pid), parent: Number(parent), group: Number(group) }];
   });
   const launcherGroup =
     rows.findLast(({ pid }) => pid === launcherPid)?.group ?? 0;
@@ -73,12 +72,31 @@ export const gatedCommand = (file: string, args: string[]) => [
   ...args,
 ];
 
+export function spawnGroup(
+  file: string,
+  args: string[],
+  cwd: string,
+  env?: NodeJS.ProcessEnv,
+) {
+  const child = spawn(
+    holding ? "/bin/sh" : file,
+    holding ? gatedCommand(file, args) : args,
+    { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true },
+  );
+  child.stdin.on("error", () => {});
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  return child;
+}
+
 export const ISOLATION_READY = "\x06";
+
+type Finish = (status: "passed" | "failed") => void;
 
 export interface DevelopmentGate {
   passed: Promise<boolean>;
-  prepared: () => void;
-  released: () => void;
+  prepared: Finish;
+  released: () => Finish;
 }
 
 export const runInGroup = (
@@ -100,12 +118,7 @@ export const runInGroup = (
   } = {},
 ): Promise<CommandResult | { error: string }> =>
   new Promise((done) => {
-    const child = spawn(
-      holding ? "/bin/sh" : file,
-      holding ? gatedCommand(file, args) : args,
-      { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true },
-    );
-    child.stdin.on("error", () => {});
+    const child = spawnGroup(file, args, cwd, env);
     const pid = child.pid;
     let output = "";
     let stdout = "";
@@ -114,15 +127,18 @@ export const runInGroup = (
       output += chunk;
       if (tail) output = output.slice(-tail);
     };
-    child.stdout.setEncoding("utf8");
     if (!development) child.stdout.on("data", collect);
-    child.stderr.setEncoding("utf8").on("data", collect);
+    child.stderr.on("data", collect);
     if (keepStdout)
       child.stdout.on("data", (chunk) => {
         stdout += chunk;
       });
+    const startFailed = (error: string) => {
+      development?.prepared("failed");
+      done({ error });
+    };
     child.on("error", (error) => {
-      if (!pid) done({ error: error.message });
+      if (!pid) startFailed(error.message);
     });
     if (!pid) return;
     try {
@@ -131,8 +147,9 @@ export const runInGroup = (
       else if (holding) child.stdin.write("go\n");
     } catch (error) {
       endGroup(pid, "SIGKILL");
-      return done({ error: String(error) });
+      return startFailed(String(error));
     }
+    let phase: "preparing" | "waiting" | { finish: Finish } = "preparing";
     let interrupted = false;
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
       if (!runningGroups.delete(pid)) return;
@@ -140,7 +157,18 @@ export const runInGroup = (
       child.stdout.destroy();
       child.stderr.destroy();
       holding?.ended();
-      if (!interrupted) done({ code, signal, timedOut, output, stdout });
+      if (interrupted) return;
+      const success = code === 0 && !timedOut;
+      if (typeof phase === "object")
+        phase.finish(success ? "passed" : "failed");
+      else if (development) {
+        if (phase === "preparing") development.prepared("failed");
+        if (success) {
+          code = null;
+          output = "Missing isolated verification.";
+        }
+      }
+      done({ code, signal, timedOut, output, stdout });
     };
     let stopping = false;
     const terminate = () => {
@@ -175,7 +203,8 @@ export const runInGroup = (
         if (stopping) return;
         if (chunk !== ISOLATION_READY) return terminate();
         child.stdout.on("data", collect);
-        development.prepared();
+        phase = "waiting";
+        development.prepared("passed");
         if (!allowed) {
           clearTimeout(timer);
           const remaining = timeoutMs - (performance.now() - started);
@@ -187,7 +216,7 @@ export const runInGroup = (
             return;
           timer = setTimeout(timeout, Math.max(0, remaining));
         }
-        development.released();
+        phase = { finish: development.released() };
         child.stdin.end("go\n");
       });
     }

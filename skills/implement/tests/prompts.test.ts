@@ -1,11 +1,6 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PASSED_CHECK } from "../scripts/check.ts";
 import {
-  PUBLISHED_FIELDS,
-  publicationSchema,
-  publicationPrompt,
   captureFailedPrompt,
   checkFailedPrompt,
   commitMessageOf,
@@ -17,7 +12,6 @@ import {
   resumePrompt,
   reportSchema,
   reportOf,
-  legacyReportOf,
   reviewPrompts,
 } from "../scripts/prompts.ts";
 
@@ -43,8 +37,8 @@ const changingPrompts: [string, string][] = [
       issue: ISSUE,
       repository: "o/r",
       base: BASE,
-      how: "with exit code 1",
-      logTail: "",
+      exit_code: 1,
+      log_tail: "",
     }),
   ],
   [
@@ -88,7 +82,7 @@ test("implementation and both reviews check the agreed outcome and counterexampl
   }
 });
 
-test("implementation reports use three required string fields independently of headings", () => {
+test("implementation reports request capture explicitly and reject incomplete summaries", () => {
   const report = {
     outside: "完了",
     cannot_reach: "該当なし",
@@ -96,14 +90,19 @@ test("implementation reports use three required string fields independently of h
   };
   assert.deepEqual(
     reportSchema.required.toSorted(),
-    Object.keys(report).sort(),
+    [...Object.keys(report), "capture_required"].sort(),
   );
   assert.equal(reportSchema.additionalProperties, false);
-  assert.deepEqual(reportOf(report), report);
-  assert.deepEqual(reportOf(JSON.stringify(report)), report);
+  for (const capture_required of [true, false]) {
+    const current = { ...report, capture_required };
+    assert.deepEqual(reportOf(current), current);
+  }
+  assert.equal(reportOf(report), null);
+  assert.equal(reportOf(JSON.stringify(report)), null);
   for (const malformed of [
     null,
     {},
+    { ...report, capture_required: "false" },
     { ...report, outside: 1 },
     { ...report, extra: true },
     { ...report, better_approach: null },
@@ -116,53 +115,6 @@ test("implementation reports use three required string fields independently of h
       !name.startsWith("implement") && name !== "resume",
       name,
     );
-  }
-});
-
-test("legacyReportOf reads the sections under the last pair of headings and the text before the first heading", () => {
-  const none = {
-    cannot_reach: "none",
-    better_approach: "none",
-    outside: "done",
-  };
-  assert.deepEqual(
-    legacyReportOf(
-      "done\n\n## What the Issue cannot reach\nnone\n\n## A better approach\nnone",
-    ),
-    none,
-  );
-  assert.deepEqual(
-    legacyReportOf(
-      "done\r\n\r\n  ## What the Issue cannot reach  \r\nnone\r\n## A better approach\t\r\nnone\r\n",
-    ),
-    none,
-  );
-  assert.deepEqual(
-    legacyReportOf(
-      "first\n\n## What the Issue cannot reach\nold limit\n\n## A better approach\nold idea\n\nsecond\n\n## What the Issue cannot reach\nnew limit\n\n## A better approach\nnew idea\n\nlater turn",
-    ),
-    {
-      cannot_reach: "new limit",
-      better_approach: "new idea\n\nlater turn",
-      outside: "first",
-    },
-  );
-  assert.equal(
-    legacyReportOf(
-      "## What the Issue cannot reach\na\n\n## A better approach\nb",
-    )?.outside,
-    "",
-  );
-});
-
-test("legacyReportOf returns null when a heading is missing or the headings are in the wrong order", () => {
-  for (const reply of [
-    "## A better approach\nb\n\n## What the Issue cannot reach\na",
-    "done\n\n## What the Issue cannot reach\na",
-    "done\n\n## A better approach\nb",
-    "done",
-  ]) {
-    assert.equal(legacyReportOf(reply), null, reply);
   }
 });
 
@@ -242,6 +194,15 @@ test("the check prompt names the command and the exit code and puts the output t
     logTail: "",
   });
   assert.ok(timedOut.includes("did not end with an exit code"), timedOut);
+  const joined = checkFailedPrompt({
+    issue: ISSUE,
+    repository: "o/r",
+    base: BASE,
+    joined: true,
+    logTail: "failure in joined tests",
+  });
+  assert.match(joined, /failure in joined tests/);
+  assert.doesNotMatch(joined, /exit code|check:feedback.*exited/);
 });
 
 test("both reviewers use the Issue's verification methods and keep pending CI distinct from evidence", () => {
@@ -265,20 +226,6 @@ test("capture setup belongs to the coordinating agent", () => {
   const prompt = promptFor(ISSUE, "o/r", TEXT);
   for (const token of CAPTURE_TOKENS) assert.ok(!prompt.includes(token), token);
   assert.match(prompt, /coordinating agent handles screen capture/);
-});
-
-test("publication defines the document contract in its schema", () => {
-  const documents = publicationSchema.properties.documents.items;
-  assert.deepEqual(documents.required, ["path", "role", "reason"]);
-  assert.deepEqual(documents.properties.role.enum, [
-    "current",
-    "historical",
-    "proposal",
-  ]);
-  assert.match(documents.properties.path.description, /git ls-files.*regular/);
-  assert.ok(
-    !independent.prompt.includes("must be a regular file in this worktree"),
-  );
 });
 
 test("the repair prompt and the earlier-findings paragraph explain basis, quote, proof and scope", () => {
@@ -374,13 +321,6 @@ test("the review prompt gives the --timeout of a test proof and says a proof pas
   assert.match(prompt, /unrunnable.*`timeout`/);
 });
 
-test("public explanations keep required results and verification limits separate from private findings", () => {
-  assert.match(PUBLISHED_FIELDS, /required findings/);
-  assert.match(PUBLISHED_FIELDS, /optional findings or out-of-scope matches/);
-  assert.match(PUBLISHED_FIELDS, /limits of that verification/);
-  assert.doesNotMatch(independent.prompt, /of each finding/);
-});
-
 test("the repair prompt says launch.ts runs a test or ast-grep proof again, asks to keep the test proof at its path, and explains a launch reopening", () => {
   const prompt = repairPrompt(ISSUE, BASE, "{}");
   for (const word of [
@@ -413,8 +353,8 @@ const resumingPrompts: [string, string][] = [
       issue: ISSUE,
       repository: "o/r",
       base: BASE,
-      how: "with exit code 1",
-      logTail: "",
+      exit_code: 1,
+      log_tail: "",
     }),
   ],
   ["reread", rereadPrompt(ISSUE, "o/r", TEXT, BASE)],
@@ -438,18 +378,17 @@ for (const [name, prompt] of resumingPrompts) {
 }
 
 test("the explanation of basis separates a proven test proof from a proven ast-grep proof", () => {
-  const paragraph = followup;
   assert.ok(
-    paragraph.includes(
+    followup.includes(
       "whose `test` proof fails on the current tree and passes on the base commit",
     ),
-    paragraph,
+    followup,
   );
   assert.ok(
-    paragraph.includes(
+    followup.includes(
       "whose `ast-grep` proof has on the current tree a match that the base commit does not have",
     ),
-    paragraph,
+    followup,
   );
 });
 
@@ -482,14 +421,4 @@ test("both assessors reserve separation for resolving a prior duplicate or candi
     assert.match(prompt, /Never set both duplicate and separation/);
     assert.match(prompt, /new cases without prior links, set separation to ""/);
   }
-});
-
-test("publication distinguishes confirmed and unconfirmed checks and leaves withdrawals to the response section", () => {
-  const unknown = publicationPrompt(BASE, TEXT, { check: "unconfirmed" });
-  const passed = publicationPrompt(BASE, TEXT, { check: PASSED_CHECK });
-  assert.match(unknown, /No confirmed check:feedback success/);
-  assert.doesNotMatch(unknown, /body states/i);
-  assert.match(passed, /PR body states this separately/);
-  assert.doesNotMatch(passed, /No confirmed check:feedback success/);
-  assert.match(unknown, /including withdrawals/);
 });

@@ -23,10 +23,12 @@ test("the compatibility probe refuses an index pointing at a different CLI", () 
     git(repo, "update-index", "--add", "--cacheinfo", `160000,${other},rein`);
     git(repo, "init", "-q", "rein");
     git(join(repo, "rein"), "commit", "--allow-empty", "-qm", "wrong");
-    assert.throws(
-      () => probe(repo, repo, other),
-      /Expected values to be strictly equal/,
-    );
+    const checkout = git(join(repo, "rein"), "rev-parse", "HEAD");
+    assert.throws(() => probe(repo, repo, other), {
+      code: "ERR_ASSERTION",
+      actual: checkout,
+      expected: other,
+    });
   });
 });
 
@@ -121,9 +123,13 @@ esac`,
               },
             });
           assert.equal(run(before).status, 0);
-          assert.notEqual(run("f".repeat(40)).status, 0);
+          const missing = "f".repeat(40);
+          const unavailable = run(missing);
+          assert.ok(unavailable.status && unavailable.status > 0);
+          assert.ok(unavailable.stdout.startsWith(before));
+          assert.ok(unavailable.stderr.includes(missing), unavailable.stderr);
           const failed = run(incompatible);
-          assert.notEqual(failed.status, 0);
+          assert.ok(failed.status && failed.status > 0);
           assert.match(failed.stderr, /changed/);
           assert.equal(existsSync(drafts), false);
           assert.equal(git(remote, "branch", "--list", "rein/*"), "");

@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
-/// <reference types="node" />
 
-import { isDeepStrictEqual, promisify } from "node:util";
-import { execFile, spawnSync } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,7 +14,7 @@ import {
   reviewId,
   searchSummary,
 } from "./publication.ts";
-import { batches, check, packageInfo, trace } from "./investigate.ts";
+import { batches, check, ghJson, packageInfo, trace } from "./investigate.ts";
 import {
   investigationMarker,
   investigationsOf,
@@ -75,26 +74,21 @@ if (
   (args.length !== length && !optional)
 )
   throw new Error(help);
-const execute = promisify(execFile);
+
 async function publicationTarget(repo: string) {
   const problem = remoteProblem(process.cwd(), repo);
   if (problem) throw new Error(problem.detail);
   const [owner, name] = repo.split("/");
-  const { stdout } = await execute(
-    "gh",
-    [
-      "api",
-      "graphql",
-      "-f",
-      "query=query($owner:String!,$name:String!){viewer{login} repository(owner:$owner,name:$name){nameWithOwner viewerPermission defaultBranchRef{name}}}",
-      "-f",
-      "owner=" + owner,
-      "-f",
-      "name=" + name,
-    ],
-    { encoding: "utf8" },
-  );
-  const response = JSON.parse(stdout);
+  const response = await ghJson([
+    "api",
+    "graphql",
+    "-f",
+    "query=query($owner:String!,$name:String!){viewer{login} repository(owner:$owner,name:$name){nameWithOwner viewerPermission defaultBranchRef{name}}}",
+    "-f",
+    "owner=" + owner,
+    "-f",
+    "name=" + name,
+  ]);
   const info = response?.data?.repository;
   const actor = response?.data?.viewer?.login;
   const permission = info?.viewerPermission;
@@ -112,13 +106,8 @@ async function publicationTarget(repo: string) {
 }
 
 const issueFields = "url,title,body,state";
-async function readIssueData(params: string[]) {
-  const { stdout } = await execute("gh", ["issue", ...params], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return JSON.parse(stdout);
-}
+const readIssueData = (params: string[]) =>
+  ghJson(["issue", ...params], { maxBuffer: 64 * 1024 * 1024 });
 
 async function search(repo: string, terms: string) {
   if (!nonEmpty(terms)) throw new Error("missing-search-terms");
@@ -137,22 +126,24 @@ async function search(repo: string, terms: string) {
   ]);
   if (!Array.isArray(issues) || issues.length >= 1000)
     throw new Error("incomplete-issue-search");
-  const candidates = issues
-    .map((issue) => validateIssue(repo, issue))
-    .sort((a, b) => a.url.localeCompare(b.url));
-  return { repository: repo, terms, issues: candidates };
+  return {
+    repository: repo,
+    terms,
+    issues: issues
+      .map((issue) => validateIssue(repo, issue))
+      .sort((a, b) => a.url.localeCompare(b.url)),
+  };
 }
 
 async function view(repo: string, number: string) {
   if (!/^[1-9]\d*$/.test(number)) throw new Error("invalid-issue-number");
-  const fields = issueFields + ",comments";
   const data = await readIssueData([
     "view",
     number,
     "--repo",
     repo,
     "--json",
-    fields,
+    issueFields + ",comments",
   ]);
   const issue = validateIssue(
     repo,
@@ -269,19 +260,23 @@ async function investigate() {
     investigationsOf(current.title, current.body, current.comments).includes(
       detail,
     );
-  if (!contains(issue)) {
-    if (!isDeepStrictEqual(issue, prior) || issue.state !== "OPEN")
-      throw new Error("comment-snapshot-changed");
-    const input = investigationMarker(issue.title, issue.body) + "\n" + detail;
-    spawnSync(
-      "gh",
-      ["issue", "comment", parameter, "--repo", repo, "--body-file", "-"],
-      { input },
-    );
-    if (!contains(await view(repo, parameter)))
-      throw new Error("investigation-unverified");
-  }
-  return { url: issue.url, investigation: "confirmed" };
+  const confirmed = { url: issue.url, investigation: "confirmed" };
+  if (contains(issue)) return confirmed;
+  if (!isDeepStrictEqual(issue, prior) || issue.state !== "OPEN")
+    throw new Error("comment-snapshot-changed");
+  spawnSync(
+    "gh",
+    ["issue", "comment", parameter, "--repo", repo, "--body-file", "-"],
+    { input: investigationMarker(issue.title, issue.body) + "\n" + detail },
+  );
+  if (!contains(await view(repo, parameter)))
+    throw new Error("investigation-unverified");
+  return confirmed;
+}
+
+function saveReview(path: string, record: unknown) {
+  writeFileSync(path, JSON.stringify(record), { flag: "wx" });
+  return reviewId(record);
 }
 
 function prepare(
@@ -293,17 +288,16 @@ function prepare(
   const body = readFileSync(file, "utf8");
   const details = inspectDraft(title, body);
   const operation = source.number ? "--edit" : "--create";
-  const review = {
+  const id = saveReview(path, {
     ...source,
     operation,
     draft: { title, file: resolve(file), digest: reviewId(body) },
-  };
-  writeFileSync(path, JSON.stringify(review), { flag: "wx" });
+  });
   return {
     operation,
     title,
     ...details,
-    args: ["--publish", path, reviewId(review)],
+    args: ["--publish", path, id],
   };
 }
 
@@ -324,12 +318,10 @@ async function inspect() {
   const result = { dir, target, snapshot: display };
   if (args.length === 6)
     return { ...result, ...prepare(path, source, args[4], args[5]) };
-  const record = {
+  const id = saveReview(path, {
     ...source,
     operation: number ? "--investigate" : "--search",
-  };
-  writeFileSync(path, JSON.stringify(record));
-  const id = reviewId(record);
+  });
   return {
     ...result,
     prepare: ["--save", path, id],

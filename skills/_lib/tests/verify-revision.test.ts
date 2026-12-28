@@ -1,15 +1,13 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempDisposableSync,
   readFileSync,
   readdirSync,
   realpathSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -26,8 +24,7 @@ async function waitForMarker(file: string, child: ReturnType<typeof spawn>) {
   assert.ok(existsSync(file));
 }
 
-function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "revision-test-"));
+function fixture(root: string) {
   const cwd = join(root, "repo");
   const temp = join(root, "temp");
   const options = {
@@ -84,21 +81,21 @@ function fixture() {
 }
 
 test("checks the requested revision with local dependencies and preserves external state on success and failure", () => {
-  const { root, options, temp } = fixture();
-  try {
-    for (const [ref, version, status] of [
-      ["HEAD~1", "old", 7],
-      ["HEAD", "fix", 0],
-    ] as const) {
-      const result = spawnSync(
+  using directory = mkdtempDisposableSync(join(tmpdir(), "revision-test-"));
+  const { options, temp } = fixture(directory.path);
+  for (const [ref, version, status] of [
+    ["HEAD~1", "old", 7],
+    ["HEAD", "fix", 0],
+  ] as const) {
+    const result = spawnSync(
+      process.execPath,
+      [
+        cli,
+        ref,
+        "--",
         process.execPath,
-        [
-          cli,
-          ref,
-          "--",
-          process.execPath,
-          "-e",
-          `
+        "-e",
+        `
         const fs = require("node:fs");
         console.log(fs.readFileSync("version","utf8"));
         fs.writeFileSync("node_modules/support/version","local");
@@ -110,57 +107,53 @@ test("checks the requested revision with local dependencies and preserves extern
         }
         process.exit(${status});
       `,
-        ],
-        { ...options, encoding: "utf8" },
-      );
-      assert.equal(result.status, status, result.stderr);
-      assert.equal(result.stdout.trim(), version);
-      assert.deepEqual(readdirSync(temp), ["saved.log"]);
-    }
-    assert.equal(readFileSync(join(options.cwd, "version"), "utf8"), "resume");
-    assert.equal(readFileSync(join(temp, "saved.log"), "utf8"), "log");
-    assert.ok(!existsSync(join(options.cwd, "support/version")));
-    for (const dir of ["", "support"])
-      assert.deepEqual(
-        readdirSync(join(options.cwd, dir, "node_modules/.vitest-cache")),
-        ["seed"],
-      );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+      ],
+      { ...options, encoding: "utf8" },
+    );
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(result.stdout.trim(), version);
+    assert.deepEqual(readdirSync(temp), ["saved.log"]);
   }
+  assert.equal(readFileSync(join(options.cwd, "version"), "utf8"), "resume");
+  assert.equal(readFileSync(join(temp, "saved.log"), "utf8"), "log");
+  assert.ok(!existsSync(join(options.cwd, "support/version")));
+  for (const dir of ["", "support"])
+    assert.deepEqual(
+      readdirSync(join(options.cwd, dir, "node_modules/.vitest-cache")),
+      ["seed"],
+    );
 });
 
 test("an invalid lockfile stops before verification and releases the failed installation", () => {
-  const { root, options, temp, git } = fixture();
-  try {
-    writeFileSync(join(options.cwd, "bun.lock"), "invalid");
-    git(
-      "-c",
-      "user.name=test",
-      "-c",
-      "user.email=test@example.org",
-      "commit",
-      "-qm",
-      "broken",
-      "--",
-      "bun.lock",
-    );
-    const marker = join(root, "ran");
-    const result = spawnSync(
-      process.execPath,
-      [cli, "HEAD", "--", "touch", marker],
-      options,
-    );
-    assert.ok(result.status);
-    assert.ok(!existsSync(marker));
-    assert.deepEqual(readdirSync(temp), ["saved.log"]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  using directory = mkdtempDisposableSync(join(tmpdir(), "revision-test-"));
+  const { root, options, temp, git } = fixture(directory.path);
+  writeFileSync(join(options.cwd, "bun.lock"), "invalid");
+  git(
+    "-c",
+    "user.name=test",
+    "-c",
+    "user.email=test@example.org",
+    "commit",
+    "-qm",
+    "broken",
+    "--",
+    "bun.lock",
+  );
+  const marker = join(root, "ran");
+  const result = spawnSync(
+    process.execPath,
+    [cli, "HEAD", "--", "touch", marker],
+    options,
+  );
+  assert.ok(result.status);
+  assert.match(result.stderr.toString(), /lockfile|bun\.lock/i);
+  assert.ok(!existsSync(marker));
+  assert.deepEqual(readdirSync(temp), ["saved.log"]);
 });
 
 test("interrupting one verification leaves the other running in its own copy", async () => {
-  const { root, options, temp } = fixture();
+  using directory = mkdtempDisposableSync(join(tmpdir(), "revision-test-"));
+  const { root, options, temp } = fixture(directory.path);
   const start = (name: string) => {
     const marker = join(root, name);
     const child = spawn(
@@ -201,77 +194,72 @@ test("interrupting one verification leaves the other running in its own copy", a
   } finally {
     for (const run of [a, b]) if (run.child.exitCode === null) run.child.kill();
     await Promise.all([a.done, b.done]);
-    rmSync(root, { recursive: true, force: true });
   }
 });
 
 for (const placement of ["outside", "inside", "symlink", "root"] as const) {
   test(`source-only dependencies cannot be resolved with TMPDIR placement: ${placement}`, () => {
-    const { root, options, temp, git } = fixture();
-    try {
-      const inside = join(options.cwd, ".tmp");
-      mkdirSync(inside);
-      const link = join(root, "alias");
-      symlinkSync(inside, link);
-      const parent = {
-        outside: temp,
-        inside,
-        symlink: link,
-        root: options.cwd,
-      }[placement];
-      const dep = join(options.cwd, "node_modules/probe-package");
-      mkdirSync(dep);
-      writeFileSync(join(dep, "index.js"), "");
-      writeFileSync(
-        join(options.cwd, "test.cjs"),
-        `
+    using directory = mkdtempDisposableSync(join(tmpdir(), "revision-test-"));
+    const { root, options, temp, git } = fixture(directory.path);
+    const inside = join(options.cwd, ".tmp");
+    mkdirSync(inside);
+    const link = join(root, "alias");
+    symlinkSync(inside, link);
+    const parent = {
+      outside: temp,
+      inside,
+      symlink: link,
+      root: options.cwd,
+    }[placement];
+    const dep = join(options.cwd, "node_modules/probe-package");
+    mkdirSync(dep);
+    writeFileSync(join(dep, "index.js"), "");
+    writeFileSync(
+      join(options.cwd, "test.cjs"),
+      `
         const { dirname, join } = require("node:path");
         let file;
         try { file = require.resolve("probe-package"); }
         catch (error) { if (error.code === "MODULE_NOT_FOUND") process.exit(0); throw error; }
         require("node:fs").writeFileSync(join(dirname(file), "../.vitest-cache/seed"), "changed");
       `,
+    );
+    git("add", "test.cjs");
+    git(
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.org",
+      "commit",
+      "-qm",
+      "probe",
+    );
+    const result = spawnSync(
+      process.execPath,
+      [cli, "HEAD", "--", process.execPath, "test.cjs"],
+      {
+        cwd: options.cwd,
+        env: { ...options.env, TMPDIR: parent },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(
+      readFileSync(
+        join(options.cwd, "node_modules/.vitest-cache/seed"),
+        "utf8",
+      ),
+      "original",
+    );
+    if (placement === "outside") assert.equal(result.status, 0, result.stderr);
+    else {
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        /TMPDIR must be outside the source repository/,
       );
-      git("add", "test.cjs");
-      git(
-        "-c",
-        "user.name=test",
-        "-c",
-        "user.email=test@example.org",
-        "commit",
-        "-qm",
-        "probe",
-      );
-      const result = spawnSync(
-        process.execPath,
-        [cli, "HEAD", "--", process.execPath, "test.cjs"],
-        {
-          cwd: options.cwd,
-          env: { ...options.env, TMPDIR: parent },
-          encoding: "utf8",
-        },
-      );
-      assert.equal(
-        readFileSync(
-          join(options.cwd, "node_modules/.vitest-cache/seed"),
-          "utf8",
-        ),
-        "original",
-      );
-      if (placement === "outside")
-        assert.equal(result.status, 0, result.stderr);
-      else {
-        assert.equal(result.status, 1);
-        assert.match(
-          result.stderr,
-          /TMPDIR must be outside the source repository/,
-        );
-      }
-      assert.deepEqual(readdirSync(inside), []);
-      assert.deepEqual(readdirSync(temp), ["saved.log"]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
     }
+    assert.deepEqual(readdirSync(inside), []);
+    assert.deepEqual(readdirSync(temp), ["saved.log"]);
   });
 }
 
@@ -283,60 +271,59 @@ for (const base of [
   "private origin",
 ]) {
   test(`submodule checkout uses the source remote: ${base}`, () => {
-    const { root, options, temp, git } = fixture();
-    try {
-      const remote = base === "no origin" ? root : join(root, "remote");
-      const library = join(remote, "lib.git");
-      git("clone", "-q", "--bare", ".", library);
-      const origin =
-        base === "relative origin"
-          ? "../remote/app.git"
-          : base === "private origin"
-            ? "https://user:secret-probe@example.invalid/app.git"
-            : join(remote, "app.git");
-      if (base !== "no origin") git("remote", "add", "origin", origin);
-      const url = base === "absolute module" ? library : "../lib.git";
-      writeFileSync(
-        join(options.cwd, ".gitmodules"),
-        `[submodule "lib"]\npath = lib\nurl = ${url}\n`,
-      );
-      git("add", ".gitmodules");
-      git(
-        "update-index",
-        "--add",
-        "--cacheinfo",
-        "160000",
-        git("rev-parse", "HEAD~1").toString().trim(),
-        "lib",
-      );
-      git(
-        "-c",
-        "user.name=test",
-        "-c",
-        "user.email=test@example.org",
-        "commit",
-        "-qm",
-        "vendor",
-      );
-      const result = spawnSync(
-        process.execPath,
-        [cli, "HEAD", "--", "cat", "lib/version"],
-        {
-          cwd: options.cwd,
-          env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" },
-          encoding: "utf8",
-        },
-      );
-      assert.doesNotMatch(result.stderr + result.stdout, /secret-probe/);
-      if (base === "private origin") assert.notEqual(result.status, 0);
-      else {
-        assert.equal(result.status, 0, result.stderr);
-        assert.equal(result.stdout, "old");
-      }
-      assert.deepEqual(readdirSync(temp), ["saved.log"]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+    using directory = mkdtempDisposableSync(join(tmpdir(), "revision-test-"));
+    const { root, options, temp, git } = fixture(directory.path);
+    const remote = base === "no origin" ? root : join(root, "remote");
+    const library = join(remote, "lib.git");
+    git("clone", "-q", "--bare", ".", library);
+    const origin =
+      base === "relative origin"
+        ? "../remote/app.git"
+        : base === "private origin"
+          ? "https://user:secret-probe@example.invalid/app.git"
+          : join(remote, "app.git");
+    if (base !== "no origin") git("remote", "add", "origin", origin);
+    const url = base === "absolute module" ? library : "../lib.git";
+    writeFileSync(
+      join(options.cwd, ".gitmodules"),
+      `[submodule "lib"]\npath = lib\nurl = ${url}\n`,
+    );
+    git("add", ".gitmodules");
+    git(
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      "160000",
+      git("rev-parse", "HEAD~1").toString().trim(),
+      "lib",
+    );
+    git(
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.org",
+      "commit",
+      "-qm",
+      "vendor",
+    );
+    const result = spawnSync(
+      process.execPath,
+      [cli, "HEAD", "--", "cat", "lib/version"],
+      {
+        cwd: options.cwd,
+        env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" },
+        encoding: "utf8",
+      },
+    );
+    assert.doesNotMatch(result.stderr + result.stdout, /secret-probe/);
+    if (base === "private origin") {
+      assert.ok(result.status && result.status > 0);
+      assert.match(result.stderr, /^Cannot prepare submodules\./m);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "old");
     }
+    assert.deepEqual(readdirSync(temp), ["saved.log"]);
   });
 }
 
@@ -346,7 +333,8 @@ for (const [signal, wrapped] of [
   ["SIGHUP", true],
 ] as const) {
   test(`${signal} lets the command stop a detached writer before cleanup, wrapped=${wrapped}`, async () => {
-    const { root, options, temp } = fixture();
+    using directory = mkdtempDisposableSync(join(tmpdir(), "revision-test-"));
+    const { root, options, temp } = fixture(directory.path);
     const ready = join(root, "ready");
     const late = join(root, "late");
     const writer = `
@@ -376,86 +364,77 @@ for (const [signal, wrapped] of [
     } finally {
       if (child.exitCode === null) child.kill();
       await done;
-      rmSync(root, { recursive: true, force: true });
     }
   });
 }
 
 test("Bun resolves its package store inside the disposable directory", () => {
-  const { root, options, temp } = fixture();
-  try {
-    const result = spawnSync(
-      process.execPath,
-      [cli, "HEAD", "--", "bun", "pm", "cache"],
-      {
-        cwd: options.cwd,
-        env: { ...options.env, BUN_INSTALL_CACHE_DIR: join(root, "shared") },
-        encoding: "utf8",
-      },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    const cache = result.stdout.trim();
-    assert.ok(
-      cache.startsWith(join(realpathSync(temp), "tack-verify-")),
-      cache,
-    );
-    assert.ok(!existsSync(cache));
-    assert.deepEqual(readdirSync(temp), ["saved.log"]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  using directory = mkdtempDisposableSync(join(tmpdir(), "revision-test-"));
+  const { root, options, temp } = fixture(directory.path);
+  const result = spawnSync(
+    process.execPath,
+    [cli, "HEAD", "--", "bun", "pm", "cache"],
+    {
+      cwd: options.cwd,
+      env: { ...options.env, BUN_INSTALL_CACHE_DIR: join(root, "shared") },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const cache = result.stdout.trim();
+  assert.ok(cache.startsWith(join(realpathSync(temp), "tack-verify-")), cache);
+  assert.ok(!existsSync(cache));
+  assert.deepEqual(readdirSync(temp), ["saved.log"]);
 });
 
 test("successive revisions cannot share an undeclared dependency above TMPDIR", () => {
-  const { root, options, temp } = fixture();
-  try {
-    const probe = join(root, "node_modules/probe-package");
-    const cache = join(root, "node_modules/.vitest-cache");
-    mkdirSync(probe, { recursive: true });
-    mkdirSync(cache);
-    writeFileSync(
-      join(probe, "index.js"),
-      `
+  using directory = mkdtempDisposableSync(join(tmpdir(), "revision-test-"));
+  const { root, options, temp } = fixture(directory.path);
+  const probe = join(root, "node_modules/probe-package");
+  const cache = join(root, "node_modules/.vitest-cache");
+  mkdirSync(probe, { recursive: true });
+  mkdirSync(cache);
+  writeFileSync(
+    join(probe, "index.js"),
+    `
       const fs = require("node:fs");
       const last = __dirname + "/../.vitest-cache/last";
       module.exports = fs.existsSync(last) ? fs.readFileSync(last, "utf8") : "empty";
       fs.writeFileSync(last, "used");
     `,
-    );
-    const results = ["HEAD~1", "HEAD"].map((ref) =>
-      spawnSync(
+  );
+  const results = ["HEAD~1", "HEAD"].map((ref) =>
+    spawnSync(
+      process.execPath,
+      [
+        cli,
+        ref,
+        "--",
         process.execPath,
-        [
-          cli,
-          ref,
-          "--",
-          process.execPath,
-          "-e",
-          'console.log(require("probe-package"))',
-        ],
-        { ...options, encoding: "utf8" },
-      ),
-    );
-    assert.deepEqual(
-      results.map((result) => result.stdout.trim()),
-      ["", ""],
-    );
-    assert.deepEqual(readdirSync(cache), []);
-    for (const result of results) {
-      assert.equal(result.status, 1);
-      assert.match(result.stderr, /TMPDIR.*node_modules/);
-    }
-    assert.deepEqual(readdirSync(temp), ["saved.log"]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+        "-e",
+        'console.log(require("probe-package"))',
+      ],
+      { ...options, encoding: "utf8" },
+    ),
+  );
+  assert.deepEqual(
+    results.map((result) => result.stdout.trim()),
+    ["", ""],
+  );
+  assert.deepEqual(readdirSync(cache), []);
+  for (const result of results) {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /TMPDIR.*node_modules/);
   }
+  assert.deepEqual(readdirSync(temp), ["saved.log"]);
 });
 
 test(
   "the three-second grace period includes time spent waiting for the wrapper",
   { timeout: 12000 },
   async () => {
-    const { root, options, temp } = fixture();
+    using directory = mkdtempDisposableSync(join(tmpdir(), "revision-test-"));
+    const { root, options, temp } = fixture(directory.path);
     const ready = join(root, "ready");
     const worker = `
     process.on("SIGTERM", () => {});
@@ -483,7 +462,6 @@ test(
     } finally {
       if (child.exitCode === null) child.kill();
       await done;
-      rmSync(root, { recursive: true, force: true });
     }
   },
 );

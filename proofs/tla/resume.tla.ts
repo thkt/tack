@@ -45,6 +45,9 @@ export function inspect(
 
 export const completion = () =>
   (result === "done") ===
-  (!failed && agreed && !(required && (!current || !isolated)));
+  (!failed && isolated && agreed && (!required || current));
+export const recheck = () =>
+  (result === "integrate") ===
+  (!failed && !isolated && running && current && command);
 export const retry = () =>
   (result === "continue") === (failed && (!running || (!retried && command)));

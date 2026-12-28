@@ -1,5 +1,4 @@
-/// <reference types="node" />
-import { createHash } from "node:crypto";
+import { CryptoHasher } from "bun";
 import { readFileSync } from "node:fs";
 
 export function indexEntries(
@@ -12,23 +11,21 @@ export function indexEntries(
       return null;
     const version = data.readUInt32BE(4);
     if (version !== 2 && version !== 3) return null;
-    const hash = ["sha1", "sha256"].find((algorithm) => {
-      const size = algorithm === "sha1" ? 20 : 32;
-      return (
-        data.length >= 12 + size &&
-        createHash(algorithm)
-          .update(data.subarray(0, -size))
-          .digest()
-          .equals(data.subarray(-size))
-      );
-    });
-    if (!hash) return null;
-    const size = hash === "sha1" ? 20 : 32;
+    const size = ([20, 32] as const).find(
+      (length) =>
+        data.length >= 12 + length &&
+        CryptoHasher.hash(
+          length === 20 ? "sha1" : "sha256",
+          data.subarray(0, -length),
+        ).equals(data.subarray(-length)),
+    );
+    if (!size) return null;
     const end = data.length - size;
     const entries = new Map<string, string>();
     let offset = 12;
     let previous: Buffer | null = null;
-    for (let i = 0; i < data.readUInt32BE(8); i++) {
+    const count = data.readUInt32BE(8);
+    for (let i = 0; i < count; i++) {
       const start = offset;
       const flagsAt = start + 40 + size;
       if (flagsAt + 2 > end) return null;
@@ -68,15 +65,14 @@ export function indexEntries(
 export function sameIndexEntries(
   before: Map<string, string>,
   after: Map<string, string> | null,
-  excluded = new Set<string>(),
+  excluded?: Set<string>,
 ): boolean {
-  if (!after || (!excluded.size && before.size !== after.size)) return false;
+  if (!after || (!excluded?.size && before.size !== after.size)) return false;
   for (const [name, value] of before) {
-    if (after.get(name) !== value && !excluded.has(name)) return false;
+    if (after.get(name) !== value && !excluded?.has(name)) return false;
   }
-  if (excluded.size) {
-    for (const name of after.keys())
-      if (!before.has(name) && !excluded.has(name)) return false;
-  }
-  return true;
+  return (
+    !excluded?.size ||
+    after.keys().every((name) => before.has(name) || excluded.has(name))
+  );
 }

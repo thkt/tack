@@ -1,0 +1,8 @@
+id: nested-guard
+language: TypeScript
+severity: error
+message: Combine the two guards with && in evaluation order.
+rule:
+  pattern:
+    context: 'if ($A) { if ($B) $BODY }'
+    strictness: ast

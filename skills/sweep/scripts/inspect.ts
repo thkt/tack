@@ -1,21 +1,15 @@
 #!/usr/bin/env bun
-/// <reference types="node" />
+import { Transpiler } from "bun";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
+  mkdtempDisposableSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-
-declare const Bun: {
-  Transpiler: new (options: { loader: "ts" | "tsx" }) => {
-    scan(source: string): { imports: { path: string }[]; exports: string[] };
-  };
-};
 
 const inlineModuleLimit = 32;
 const lenses = [
@@ -71,13 +65,22 @@ const options = [
   "-c",
   "core.ignoreCase=false",
 ];
+const snapshot = [
+  "-c",
+  "core.ignoreStat=false",
+  "-c",
+  "core.sparseCheckout=false",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.splitIndex=false",
+];
 const status = ["status", "--porcelain=v1", "-z", "--no-renames", "-uall"];
 
 function git(cwd: string, args: string[], index?: string) {
-  const env = index ? { ...process.env, GIT_INDEX_FILE: index } : process.env;
   const result = spawnSync("git", [...options, ...args], {
     cwd,
-    env,
+    env: index ? { ...process.env, GIT_INDEX_FILE: index } : process.env,
     maxBuffer: 64 * 1024 * 1024,
   });
   if (result.error) throw result.error;
@@ -92,7 +95,7 @@ function entries(repo: string, args: string[], index?: string) {
 
 type Exclusion = { path: string; index?: string; head?: string; flag?: string };
 
-function inspect() {
+function checkout() {
   const override = [
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -101,33 +104,34 @@ function inspect() {
   ].find((key) => process.env[key] !== undefined);
   if (override) throw new Error(`git-override ${override}`);
   process.env.GIT_NO_REPLACE_OBJECTS = "1";
-  const cwd = process.cwd();
-  const locations = git(cwd, [
-    "rev-parse",
+  const revParse = (...args: string[]) =>
+    git(process.cwd(), ["rev-parse", ...args]).slice(0, -1);
+  const locations = revParse(
     "--show-toplevel",
     "--absolute-git-dir",
     "HEAD",
-  ])
-    .slice(0, -1)
-    .split("\n");
-  const [root, gitDir, commit] =
+  ).split("\n");
+  const [root, gitDir] =
     locations.length === 3
       ? locations
-      : [
-          git(cwd, ["rev-parse", "--show-toplevel"]).slice(0, -1),
-          git(cwd, ["rev-parse", "--absolute-git-dir"]).slice(0, -1),
-          locations.at(-1)!,
-        ];
-  let scope = target === undefined ? "" : relative(root, resolve(target));
-  if (scope.startsWith("../")) scope = relative(root, realpathSync(target));
+      : [revParse("--show-toplevel"), revParse("--absolute-git-dir")];
+  const path = target === undefined ? "" : relative(root, resolve(target));
+  const scope = path.startsWith("../")
+    ? relative(root, realpathSync(target))
+    : path;
   if (target === "" || scope === ".." || scope.startsWith("../"))
     throw new Error("invalid-scope");
+  return { root, gitDir, commit: locations.at(-1)!, scope };
+}
+
+function inspect() {
+  const { root, gitDir, commit, scope } = checkout();
   const inScope = (path: string) =>
     !scope || path === scope || path.startsWith(scope + "/");
-  const relevant = (path: string) =>
-    inScope(path) || scope.startsWith(path + "/");
+  const ancestor = (path: string) => scope.startsWith(path + "/");
+  const relevant = (path: string) => inScope(path) || ancestor(path);
   const files: string[] = [];
-  const temp = mkdtempSync(join(gitDir, "sweep-status-"));
+  using temp = mkdtempDisposableSync(join(gitDir, "sweep-status-"));
   const excluded = new Map<string, Exclusion>();
   function record(path: string, state: Partial<Exclusion>) {
     if (!relevant(path)) return;
@@ -135,17 +139,7 @@ function inspect() {
   }
 
   function compareHead(repo: string, prefix: string) {
-    const index = join(mkdtempSync(join(temp, "repo-")), "index");
-    const snapshot = [
-      "-c",
-      "core.ignoreStat=false",
-      "-c",
-      "core.sparseCheckout=false",
-      "-c",
-      "core.fsmonitor=false",
-      "-c",
-      "core.splitIndex=false",
-    ];
+    const index = join(mkdtempSync(join(temp.path, "repo-")), "index");
     let pathspec = prefix ? "" : scope;
     for (const entry of entries(repo, ["ls-files", "-v", "-z"])) {
       const path = entry.slice(2);
@@ -179,8 +173,7 @@ function inspect() {
         continue;
       }
       if (!relevant(full)) continue;
-      const explicit = scope === full || scope.startsWith(full + "/");
-      if (!submodules && !explicit) {
+      if (!submodules && scope !== full && !ancestor(full)) {
         record(full, { flag: "submodule" });
         omitted.push(":(exclude,literal)" + path);
       } else nestedPaths.push(path);
@@ -194,13 +187,14 @@ function inspect() {
       ...(pathspec ? [":(literal)" + pathspec] : []),
       ...omitted,
     ];
-    if (!prefix)
+    if (prefix) {
+      if (git(repo, [...snapshot, ...query], index))
+        record(prefix, { head: " M" });
+    } else {
       for (const entry of entries(repo, query))
         record(entry.slice(3), { index: entry.slice(0, 2) });
-    for (const entry of entries(repo, [...snapshot, ...query], index)) {
-      record(prefix || entry.slice(3), {
-        head: prefix ? " M" : entry.slice(0, 2),
-      });
+      for (const entry of entries(repo, [...snapshot, ...query], index))
+        record(entry.slice(3), { head: entry.slice(0, 2) });
     }
     for (const path of nestedPaths) {
       const full = join(prefix, path);
@@ -209,94 +203,92 @@ function inspect() {
         record(full, { flag: "unavailable" });
         continue;
       }
-      if (existsSync(join(nested, ".git"))) compareHead(nested, full);
-      else {
-        record(full, { flag: "uninitialized" });
-        if (
-          git(
-            repo,
-            [
-              "ls-files",
-              "--others",
-              "--exclude-standard",
-              "-z",
-              "--",
-              ":(literal)" + path,
-            ],
-            join(temp, "empty"),
-          )
-        ) {
-          record(full, { head: " M" });
-        }
+      if (existsSync(join(nested, ".git"))) {
+        compareHead(nested, full);
+        continue;
       }
+      record(full, { flag: "uninitialized" });
+      const untracked = git(
+        repo,
+        [
+          "ls-files",
+          "--others",
+          "--exclude-standard",
+          "-z",
+          "--",
+          ":(literal)" + path,
+        ],
+        join(temp.path, "empty"),
+      );
+      if (untracked) record(full, { head: " M" });
     }
   }
 
-  try {
-    compareHead(root, "");
-    function blocked(path: string): boolean {
-      return path !== "." && (excluded.has(path) || blocked(dirname(path)));
-    }
-    if (scope && !files.length && !excluded.size)
-      throw new Error("no-matching-paths");
-    return {
-      root,
-      commit,
-      scope: scope || ".",
-      files: excluded.size ? files.filter((path) => !blocked(path)) : files,
-      excluded: [...excluded.values()],
-    };
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
+  compareHead(root, "");
+  function blocked(path: string): boolean {
+    return path !== "." && (excluded.has(path) || blocked(dirname(path)));
   }
+  if (scope && !files.length && !excluded.size)
+    throw new Error("no-matching-paths");
+  return {
+    root,
+    commit,
+    scope: scope || ".",
+    files: excluded.size ? files.filter((path) => !blocked(path)) : files,
+    excluded: [...excluded.values()],
+  };
 }
 
 function inventory({ root, files }: ReturnType<typeof inspect>) {
   if (lens === "instructions") {
-    const documents = files.filter((path) =>
-      /\.(?:md|mdx|mdc|markdown|rst|adoc|txt)$|(?:^|\/)\.cursorrules$/i.test(
-        path,
-      ),
-    );
     return {
-      documents: documents.map((path) => ({
-        path,
-        bytes: lstatSync(join(root, path)).size,
-      })),
-    };
-  }
-  if (lens === "simplify") {
-    const isModule = (path: string) => /\.(?:[cm]?ts|tsx)$/i.test(path);
-    const modules = files.filter(isModule);
-    if (!details && modules.length > inlineModuleLimit) {
-      const groups = Object.groupBy(modules, (path) => dirname(path));
-      return {
-        module_counts: Object.fromEntries(
-          Object.entries(groups).map(([dir, paths]) => [dir, paths!.length]),
-        ),
-      };
-    }
-    const ts = new Bun.Transpiler({ loader: "ts" });
-    const tsx = new Bun.Transpiler({ loader: "tsx" });
-
-    return {
-      files: files.filter((path) => !isModule(path)),
-      modules: modules.map((path) => {
-        const source = readFileSync(join(root, path), "utf8");
-        const parser = /\.tsx$/i.test(path) ? tsx : ts;
-        try {
-          const result = parser.scan(source);
-          return {
+      documents: files
+        .filter((path) =>
+          /\.(?:md|mdx|mdc|markdown|rst|adoc|txt)$|(?:^|\/)\.cursorrules$/i.test(
             path,
-            imports: result.imports.map((entry) => entry.path),
-            exports: result.exports,
-          };
-        } catch {
-          return { path, error: "parse-failed" };
-        }
-      }),
+          ),
+        )
+        .map((path) => ({
+          path,
+          bytes: lstatSync(join(root, path)).size,
+        })),
     };
   }
+  if (lens !== "simplify") return;
+  const { modules = [], other = [] } = Object.groupBy(files, (path) =>
+    /\.(?:[cm]?ts|tsx)$/i.test(path) ? "modules" : "other",
+  );
+  if (!details && modules.length > inlineModuleLimit) {
+    const module_counts = modules.reduce<Record<string, number>>(
+      (counts, path) => {
+        const dir = dirname(path);
+        counts[dir] = (counts[dir] ?? 0) + 1;
+        return counts;
+      },
+      Object.create(null),
+    );
+    return { module_counts };
+  }
+  const ts = new Transpiler({ loader: "ts" });
+  const tsx = new Transpiler({ loader: "tsx" });
+
+  return {
+    files: other,
+    modules: modules.map((path) => {
+      const source = readFileSync(join(root, path), "utf8");
+      const parser = /\.tsx$/i.test(path) ? tsx : ts;
+      try {
+        const { imports, exports } = parser.scan(source);
+        return {
+          path,
+          imports: imports.map((entry) => entry.path),
+          exports,
+        };
+      } catch {
+        return { path, error: "parse-failed" };
+      }
+    }),
+  };
 }
 
 try {

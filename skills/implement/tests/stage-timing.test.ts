@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
   linkSync,
   symlinkSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempDisposableSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -13,8 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { parallelTiming } from "../scripts/parallel.ts";
-import { git } from "../../_lib/gate_record.ts";
+import { parallelTiming } from "../scripts/verification/parallel.ts";
 import {
   StageTiming,
   stageTimingOf,
@@ -22,41 +20,33 @@ import {
 } from "../scripts/stage-timing.ts";
 
 const temporary = (run: (dir: string) => void | Promise<void>) => async () => {
-  const dir = mkdtempSync(join(tmpdir(), "tack-stage-timing-"));
-  try {
-    await run(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  using directory = mkdtempDisposableSync(join(tmpdir(), "tack-stage-timing-"));
+  await run(directory.path);
 };
 const stage = (dir: string, name: string) =>
   stageTimingOf(dir).stage_timing.stages.find((row) => row.stage === name)!;
 
 test(
-  "overlapping workflows count only their own Git operations",
+  "overlapping workflows retain their own outcomes in start order",
   temporary(async (dir) => {
     const gate = Promise.withResolvers<void>();
-    const version = () => git(["--version"], dir);
     const first = timeWorkflow(dir, "--verify", async () => {
-      version();
       await gate.promise;
-      version();
       return { ok: true };
     });
-    await timeWorkflow(dir, "--ready", async () => {
-      version();
+    await timeWorkflow(dir, "--publish", async () => {
       return { ok: false };
     });
     gate.resolve();
     await first;
     const { history } = stageTimingOf(dir).stage_timing;
     assert.deepEqual(
-      history.map((row) => [row.stage, row.status, row.counters?.git_count]),
+      history.map((row) => [row.stage, row.status]),
       [
-        ["workflow", "passed", 2],
-        ["verify", "passed", undefined],
-        ["workflow", "failed", 1],
-        ["ready", "failed", undefined],
+        ["workflow", "passed"],
+        ["verify", "passed"],
+        ["workflow", "failed"],
+        ["publish", "failed"],
       ],
     );
   }),
@@ -100,108 +90,70 @@ test(
 );
 
 test(
-  "process death keeps an interrupted attempt distinct from running and zero duration success",
-  temporary((dir) => {
-    const live = new StageTiming(dir);
-    live.start("mapping");
-    assert.equal(stageTimingOf(dir).stage_timing.history[0].status, "running");
-    assert.equal(stage(dir, "mapping").duration_ms, null);
-    const module = new URL("../scripts/stage-timing.ts", import.meta.url)
-      .pathname;
-    const child = spawnSync(
-      process.execPath,
-      [
-        "-e",
-        `import { StageTiming } from ${JSON.stringify(module)}; new StageTiming(process.argv[1]).start("integration");`,
-        dir,
-      ],
-      { encoding: "utf8" },
+  "timing keeps valid records after a malformed row and marks the history partial",
+  temporary(async (dir) => {
+    const timing = new StageTiming(dir);
+    await timing.run("copy", async () => true, Boolean);
+    appendFileSync(join(dir, "stage-timing.jsonl"), "broken\n");
+    await timing.run("mapping", async () => true, Boolean);
+    const result = stageTimingOf(dir).stage_timing;
+    assert.equal(result.status, "partial");
+    assert.deepEqual(
+      result.history.map((row) => row.stage),
+      ["copy", "mapping"],
     );
-    assert.equal(child.status, 0, child.stderr);
-    assert.equal(
-      stageTimingOf(dir).stage_timing.history[1].status,
-      "interrupted",
-    );
-    assert.equal(stageTimingOf(dir).stage_timing.active_ms, null);
-    assert.equal(stageTimingOf(dir).stage_timing.between_attempts_ms, null);
-    live.close();
-    assert.equal(stage(dir, "mapping").failed, 1);
   }),
 );
 
 test(
-  "parallel intervals are unioned and the gap before resume is separate from execution",
+  "old start records without an end stay unfinished even with a live PID",
   temporary((dir) => {
-    const events = [
-      {
-        event: "start",
-        invocation: "first",
-        id: "a",
-        attempt: "a",
-        stage: "integration",
-        at: 100,
-        pid: process.pid,
-      },
-      {
-        event: "start",
-        invocation: "first",
-        id: "b",
-        attempt: "b",
-        stage: "final-check",
-        at: 150,
-        pid: process.pid,
-      },
-      {
-        event: "end",
-        id: "b",
-        at: 250,
-        duration_ms: 100,
-        outcome: "passed",
-        complete: true,
-      },
-      {
-        event: "end",
-        id: "a",
-        at: 200,
-        duration_ms: 100,
-        outcome: "failed",
-        complete: true,
-      },
-      {
-        event: "start",
-        invocation: "next",
-        id: "c",
-        attempt: "c",
-        stage: "integration",
-        at: 500,
-        pid: process.pid,
-      },
-      {
-        event: "end",
-        id: "c",
-        at: 500,
-        duration_ms: 0,
-        outcome: "passed",
-        complete: true,
-      },
-    ];
-    writeFileSync(
-      join(dir, "stage-timing.jsonl"),
-      events.map((event) => JSON.stringify(event) + "\n").join(""),
-    );
+    const start = {
+      event: "start",
+      invocation: "old",
+      id: "a",
+      attempt: "first",
+      stage: "integration",
+      at: 100,
+      pid: process.pid,
+    };
+    const end = {
+      event: "end",
+      id: "a",
+      at: 101,
+      duration_ms: 0,
+      outcome: "passed",
+      complete: true,
+    };
+    const file = join(dir, "stage-timing.jsonl");
+    appendFileSync(file, JSON.stringify(start) + "\n");
     const timing = stageTimingOf(dir).stage_timing;
-    assert.equal(timing.active_ms, 150);
-    assert.equal(timing.between_attempts_ms, 250);
-    assert.equal(timing.between_invocations_ms, 250);
-    assert.equal(timing.history[2].duration_ms, 0);
-    assert.equal(timing.history[2].status, "passed");
-    events[3].at = 99;
-    writeFileSync(
-      join(dir, "stage-timing.jsonl"),
-      events.map((event) => JSON.stringify(event) + "\n").join(""),
-    );
-    assert.equal(stageTimingOf(dir).stage_timing.active_ms, null);
-    assert.equal(stageTimingOf(dir).stage_timing.between_attempts_ms, null);
+    assert.equal(timing.history[0].status, "unfinished");
+    assert.equal(timing.stages[0].duration_ms, null);
+    appendFileSync(file, JSON.stringify(end) + "\n");
+    assert.equal(stage(dir, "integration").passed, 1);
+    assert.equal(stage(dir, "integration").duration_ms, 0);
+    appendFileSync(file, JSON.stringify(end) + "\n");
+    assert.equal(stageTimingOf(dir).stage_timing.status, "partial");
+    assert.equal(stage(dir, "integration").duration_ms, null);
+  }),
+);
+
+test(
+  "leaving a scope fails only unfinished stages once",
+  temporary((dir) => {
+    const timing = new StageTiming(dir);
+    const attempt = () => {
+      using mapping = timing.start("mapping");
+      using copy = timing.start("copy");
+      copy("passed");
+      return mapping;
+    };
+    const finish = attempt();
+    finish("passed");
+    assert.equal(stage(dir, "mapping").failed, 1);
+    assert.equal(stage(dir, "copy").passed, 1);
+    assert.equal(stageTimingOf(dir).stage_timing.status, "recorded");
   }),
 );
 
@@ -219,7 +171,6 @@ test(
     await timing.run("copy", async () => true, Boolean);
     appendFileSync(join(dir, "stage-timing.jsonl"), '{"event":');
     assert.equal(stageTimingOf(dir).stage_timing.status, "partial");
-    assert.equal(stageTimingOf(dir).stage_timing.active_ms, null);
     assert.equal(stage(dir, "remeasure").status, "unknown");
     assert.equal(stage(dir, "copy").status, "partial");
     assert.equal(stage(dir, "copy").duration_ms, null);
@@ -270,7 +221,7 @@ test(
     await shared.run("implementation", async () => true, Boolean);
     assert.deepEqual(
       stageTimingOf(dir).stage_timing.history.map((row) => row.status),
-      ["running", "passed"],
+      ["unfinished", "passed"],
     );
     release();
     await first;

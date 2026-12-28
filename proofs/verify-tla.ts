@@ -1,11 +1,11 @@
-import { canStart } from "../skills/implement/scripts/test-pool.ts";
+import { verifiedAgreement } from "../skills/implement/tests/fixtures/_verified-agreement.ts";
+import { runFiles } from "../skills/implement/scripts/test-pool.ts";
 import { chargesFor, totalsAfter } from "../skills/implement/scripts/usage.ts";
 import { dispatch, charge } from "./tla/rules.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-// @ts-expect-error Bun provides the test module at runtime.
 // oxlint-disable-next-line no-restricted-imports
 import { mock } from "bun:test";
 import * as gate from "../skills/_lib/gate_record.ts";
@@ -13,8 +13,9 @@ import {
   createTempDir,
   removeTempDir,
 } from "../skills/_lib/sweep-temp-dirs.ts";
-import * as capture from "../skills/implement/scripts/capture.ts";
+import * as capture from "../skills/implement/scripts/capture/capture.ts";
 import * as checks from "../skills/implement/scripts/check.ts";
+import * as verificationModule from "../skills/implement/scripts/verification/verify.ts";
 import * as state from "../skills/implement/scripts/launch-state.ts";
 import { recordUsage, usageOf } from "../skills/implement/scripts/usage.ts";
 import { decision, increment, separate } from "./tla/rules.ts";
@@ -60,11 +61,15 @@ try {
 
 let agreed = false;
 let command = false;
-mock.module("../skills/_lib/gate_record.ts", () => ({
+await mock.module("../skills/_lib/gate_record.ts", () => ({
   ...gate,
   treeHash: () => "tree",
 }));
-mock.module("../skills/implement/scripts/launch-state.ts", () => ({
+await mock.module("../skills/implement/scripts/verification/verify.ts", () => ({
+  ...verificationModule,
+  passedIntegration: () => true,
+}));
+await mock.module("../skills/implement/scripts/launch-state.ts", () => ({
   ...state,
   worktreeStateOf: () => ({ done: true, tree: "tree", head: "head" }),
   agreedIssueOf: () =>
@@ -72,16 +77,17 @@ mock.module("../skills/implement/scripts/launch-state.ts", () => ({
       ? { found: { title: "title", body: "body" } }
       : { reason: "requirements-changed" },
 }));
-mock.module("../skills/implement/scripts/check.ts", () => ({
+await mock.module("../skills/implement/scripts/check.ts", () => ({
   ...checks,
   checkCommandOf: () => (command ? ["check"] : null),
 }));
-mock.module("../skills/implement/scripts/capture.ts", () => ({
+await mock.module("../skills/implement/scripts/capture/capture.ts", () => ({
   ...capture,
   captureStateOf: () => ({ decision: "not_required" }),
 }));
-const { nextOf, separateReviewer } =
-  await import("../skills/implement/scripts/turns.ts");
+const { separateReviewer } =
+  await import("../skills/implement/scripts/review/history.ts");
+const { nextOf } = await import("../skills/implement/scripts/rounds.ts");
 
 for (const id of [undefined, "", "worker", "self", "independent"]) {
   assert.equal(
@@ -90,6 +96,14 @@ for (const id of [undefined, "", "worker", "self", "independent"]) {
   );
 }
 
+const { panelContext } =
+  await import("../skills/implement/scripts/review/decisions.ts");
+const reviewedSide = (session_id: string) => ({
+  previous: [],
+  findings: [],
+  treatments: [],
+  session_id,
+});
 for (let mask = 0; mask < 256; mask++) {
   const bit = (n: number) => (mask & (1 << n)) !== 0;
   const failed = bit(0),
@@ -110,6 +124,7 @@ for (let mask = 0; mask < 256; mask++) {
     check_required: required,
   };
   const stored = {
+    ...verifiedAgreement(launch.base, launch.issue_digest),
     implement: { session_id: "s", at: "now", issue_digest: "d" },
     checks: [
       {
@@ -123,15 +138,21 @@ for (let mask = 0; mask < 256; mask++) {
     reviews: [
       {
         round: 1,
-        self: { previous: [], session_id: "self" },
-        independent: { previous: [], session_id: "independent" },
+        self: reviewedSide("self"),
+        independent: reviewedSide("independent"),
         required: [],
+        rechecks: [],
         verdict: "accepted",
         tree: "tree",
         issue_digest: "d",
       },
     ],
   };
+  const seal = () =>
+    Object.assign(stored.reviews[0], {
+      empty_seal: panelContext(".", stored, stored.reviews[0]),
+    });
+  seal();
   const prepared = {
     gate: { root: ".", dir: "." },
     launchPath: "launch.json",
@@ -165,6 +186,7 @@ for (let mask = 0; mask < 256; mask++) {
   if (next.kind === "done") {
     for (const id of ["s", "self"]) {
       stored.reviews[0].independent.session_id = id;
+      seal();
       assert.deepEqual(nextOf(".", prepared, running), {
         kind: "call",
         action: "review",
@@ -174,23 +196,34 @@ for (let mask = 0; mask < 256; mask++) {
 }
 console.log("nextOf agrees with the TLA-ts resume model (256 cases)");
 
-for (let next = 0; next <= 3; next++)
-  for (let active = 0; active <= 2; active++)
-    for (const stopped of [false, true])
-      assert.equal(
-        canStart(stopped, next, 3, active, 2),
-        dispatch(stopped, next, active),
-      );
+for (let mask = 0; mask < 8; mask++) {
+  const gates = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+  const started: number[] = [];
+  const done = runFiles(["a", "b", "c"], 2, async (path, index) => {
+    started.push(index);
+    await gates[index].promise;
+    return mask & (1 << index) ? "blocked" : { path };
+  });
+  let next = 0,
+    stopped = false;
+  for (let finished = 0; finished < 3; finished++) {
+    while (dispatch(stopped, next, next - finished)) next++;
+    assert.deepEqual(
+      started,
+      Array.from({ length: next }, (_, i) => i),
+    );
+    if (finished === next) break;
+    gates[finished].resolve();
+    stopped ||= !!(mask & (1 << finished));
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal((await done) === "blocked", stopped);
+}
 for (const reused of [false, true])
   for (let calls = 0; calls <= 2; calls++) {
     const reported = calls + Number(reused);
     const measured = { cost_usd: calls };
-    const step = chargesFor(
-      "implement",
-      reused,
-      { cost_usd: reported },
-      measured,
-    );
+    const step = chargesFor("implement", { cost_usd: reported }, measured);
     assert.equal(
       totalsAfter({}, step).total_cost_usd,
       charge(reused, reported, calls),

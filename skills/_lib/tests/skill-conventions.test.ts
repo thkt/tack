@@ -1,13 +1,11 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempDisposableSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -114,16 +112,13 @@ function withTempRepo(
   files: Record<string, string>,
   run: (root: string) => void,
 ): void {
-  const root = mkdtempSync(join(tmpdir(), "skill-conventions-"));
-  try {
-    for (const [path, content] of Object.entries(files)) {
-      mkdirSync(dirname(join(root, path)), { recursive: true });
-      writeFileSync(join(root, path), content);
-    }
-    run(root);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+  using directory = mkdtempDisposableSync(join(tmpdir(), "skill-conventions-"));
+  const root = directory.path;
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
   }
+  run(root);
 }
 
 const CLEAN_SKILL =

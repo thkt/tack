@@ -1,32 +1,40 @@
-/// <reference types="node" />
 import { join } from "node:path";
-import { countReuse, StageTiming } from "./stage-timing.ts";
+import { StageTiming } from "./stage-timing.ts";
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
-import { fileURLToPath } from "node:url";
-import { git, treeHash } from "../../_lib/gate_record.ts";
+import { git, treeMatches } from "../../_lib/gate_record.ts";
 import {
   type DevelopmentGate,
   logTailOf,
   runInGroup,
 } from "./command-group.ts";
 import {
-  recoverWith,
-  resumeWith,
+  integrationOutcome,
   objectOf,
   lastOf,
   listOf,
   nonEmpty,
+  type Prepared,
   type Problem,
+  failedCheckStep,
+  unverifiedCheck,
 } from "./launch-state.ts";
 
 const CHECK_TIMEOUT_MS = 600_000;
 
-interface CheckRecord extends Record<string, unknown> {
+type CheckRecord = {
+  tree: string;
+  at: string;
+  action?: string;
+  timed_out?: true;
+  changed?: true;
+  isolated?: boolean;
+  development?: CheckRecord;
+  joined?: false;
   n: number;
-  outcome: string;
+  outcome: "passed" | "failed";
   exit_code: number | null;
   log_tail: string;
-}
+};
 
 export const PASSED_CHECK = `launch.ts: \`${CHECK_SCRIPT}\` passed for the reviewed tree (exit code 0).`;
 
@@ -48,29 +56,23 @@ export const checkRecordProblem = (
     last?.outcome === "passed"
       ? "The last check says passed without a numeric exit code of 0."
       : "Cannot determine the last check outcome.";
-  return { reason: "check-unverified", detail };
+  return unverifiedCheck(detail);
 };
+
+const hasIsolation = (check: Record<string, unknown>) =>
+  nonEmpty(check.tree) && !check.joined && check.isolated === true;
 
 export const passedCheckFor = (
   check: Record<string, unknown> | null,
   tree: unknown,
 ): boolean =>
-  nonEmpty(tree) &&
-  check?.tree === tree &&
-  !check.joined &&
-  check.isolated === true &&
-  passed(check);
+  check !== null && check.tree === tree && hasIsolation(check) && passed(check);
 
-export const legacyPass = (stored: Record<string, unknown>) => {
-  const check = lastOf(stored, "checks");
-  return check &&
-    passed(check) &&
-    !check.joined &&
-    nonEmpty(check.tree) &&
-    !("isolated" in check || "development" in check || "stage" in check)
-    ? check.tree
-    : null;
-};
+export const needsIsolation = (check: Record<string, unknown> | null) =>
+  check !== null && passed(check) && !hasIsolation(check);
+
+type Failure =
+  CheckRecord | { joined: true; action: unknown; evidence: () => string };
 
 function repairEvidence(integration: Record<string, unknown>) {
   if (nonEmpty(integration.staticFailure)) return integration.staticFailure;
@@ -99,41 +101,53 @@ function repairEvidence(integration: Record<string, unknown>) {
 
 export const failedCheckOf = (
   stored: Record<string, unknown>,
-): CheckRecord | null => {
-  const last = lastOf(stored, "checks");
+): Failure | null => {
   const integration = objectOf(stored.integration);
   if (
     stored.verification &&
-    integration?.outcome === "repair" &&
+    integration &&
+    integrationOutcome(integration) === "repair" &&
     integration.generation === stored.agreement_generation &&
     integration.seal === objectOf(stored.verification)?.seal
   )
     return {
       joined: true,
-      tree: integration.tree,
       action: integration.action,
-      n: 0,
-      outcome: "failed",
-      exit_code: 1,
-      log_tail:
-        "Fix the implementation. Preserve verified expectations. " +
-        repairEvidence(integration),
+      evidence() {
+        return (
+          "Fix the implementation. Preserve verified expectations. " +
+          repairEvidence(integration)
+        );
+      },
     };
+  const last = lastOf(stored, "checks");
   return last?.outcome === "failed" && !last.joined
     ? (last as CheckRecord)
     : null;
 };
 
-const runCheck = async (
+type CheckInput = {
+  root: string;
+  tree: string;
+  n: number;
+  command: string[];
+  timing: StageTiming;
+};
+
+const checkIdentity = ({ n, tree }: CheckInput) => ({
+  n,
+  tree,
+  at: new Date().toISOString(),
+});
+
+async function runCheck(
+  input: CheckInput,
   command: string[],
-  worktree: string,
-  tree: string | null,
-  n: number,
   development?: DevelopmentGate,
-): Promise<CheckRecord> => {
+): Promise<CheckRecord> {
   const ran = await runInGroup(
     command,
-    worktree,
+    input.root,
     CHECK_TIMEOUT_MS,
     development
       ? {
@@ -143,160 +157,141 @@ const runCheck = async (
         }
       : {},
   );
-  const at = new Date().toISOString();
+  const record = checkIdentity(input);
   if ("error" in ran)
     return {
-      n,
-      tree,
+      ...record,
       outcome: "failed",
       exit_code: null,
       log_tail: `${command.join(" ")} could not start: ${ran.error}`,
-      at,
     };
+  const exit_code = ran.timedOut ? null : ran.code;
   const ended = ran.timedOut
     ? `\nlaunch.ts ended ${command.join(" ")} at its ${CHECK_TIMEOUT_MS} ms limit.`
     : "";
-  const exitCode = ran.timedOut ? null : ran.code;
-  const outcome = exitCode === 0 ? "passed" : "failed";
   return {
-    n,
-    tree,
-    outcome,
+    ...record,
+    outcome: exit_code === 0 ? "passed" : "failed",
+    exit_code,
     ...(ran.timedOut && { timed_out: true }),
-    exit_code: exitCode,
-    log_tail: logTailOf(`${ran.output}${ended}`),
-    at,
+    log_tail: logTailOf(ran.output + ended),
   };
-};
+}
 
-export const checkTurn = async (
-  worktree: string,
-  root: string,
-  stored: Record<string, unknown>,
-  force = false,
-  timingDir?: string,
-  startTree?: string,
-): Promise<CheckRecord | null> => {
-  const command = checkCommandOf(worktree);
-  if (command === null) return null;
-  const tree = startTree ?? treeHash(root);
-  if (!force && passedCheckFor(lastOf(stored, "checks"), tree)) {
-    countReuse("check_reused");
-    return null;
-  }
-  const timing = timingDir ? new StageTiming(timingDir) : null;
-  const n = listOf(stored, "checks").length + 1;
-  const run = async (): Promise<CheckRecord> => {
-    const execute = () => runCheck(command, worktree, tree, n);
-    const checking = timing
-      ? timing.run("development-check", execute, passed)
-      : execute();
-    const prepare = async (tree: string) => {
-      const prepared = timing?.start("isolated-prepare");
-      let finish: ReturnType<StageTiming["start"]> | undefined;
-      const snapshot = git(
-        [
-          "-c",
-          "user.name=Tack",
-          "-c",
-          "user.email=tack@localhost",
-          "commit-tree",
-          tree,
-          "-p",
-          "HEAD",
-        ],
-        worktree,
-        undefined,
-        "Isolated verification\n",
-      );
-      const verify = fileURLToPath(
-        new URL("../../../bin/tack-verify.ts", import.meta.url),
-      );
-      if (!snapshot) {
-        prepared?.("failed");
-        return null;
-      }
-      let released = false;
-      const result = await runCheck(
-        [
-          process.execPath,
-          verify,
-          snapshot,
-          "--wait-for-development",
-          ...command,
-        ],
-        worktree,
-        tree,
-        n,
-        {
-          passed: checking.then(passed, () => false),
-          prepared: () => prepared?.("passed"),
-          released: () => {
-            released = true;
-            finish = timing?.start("isolated-check");
-          },
-        },
-      );
-      if (!released) prepared?.("failed");
-      finish?.(passed(result) ? "passed" : "failed");
-      if (!released && passed(result))
-        return {
-          ...result,
-          outcome: "failed",
-          exit_code: null,
-          log_tail: "Missing isolated verification.",
-        };
-      return result;
+const verify = join(import.meta.dirname, "../../../bin/tack-verify.ts");
+
+async function isolatedCheck(
+  input: CheckInput,
+  checking: Promise<CheckRecord>,
+): Promise<CheckRecord> {
+  const { root, tree, command, timing } = input;
+  const prepared = timing.start("isolated-prepare");
+  const snapshot = git(
+    [
+      "-c",
+      "user.name=Tack",
+      "-c",
+      "user.email=tack@localhost",
+      "commit-tree",
+      tree,
+      "-p",
+      "HEAD",
+    ],
+    root,
+    undefined,
+    "Isolated verification\n",
+  );
+  if (!snapshot) {
+    prepared("failed");
+    return {
+      ...checkIdentity(input),
+      outcome: "failed",
+      exit_code: null,
+      log_tail: "Cannot create verification snapshot.",
     };
-    const [development, isolated] = await Promise.all([
-      checking,
-      tree ? prepare(tree) : null,
-    ]);
-    let checked = development;
-    if (passed(development) && tree) {
-      checked = {
-        ...(isolated ?? {
-          ...development,
-          outcome: "failed",
-          exit_code: null,
-          log_tail: "Cannot create verification snapshot.",
-        }),
-        isolated: passed(isolated),
-        development,
-        stage: "isolated",
-      };
-    }
-    return tree && treeHash(root) === tree
-      ? checked
-      : {
-          ...checked,
-          outcome: "failed",
-          changed: true,
-          log_tail: logTailOf(
-            checked.log_tail +
-              "\nThe working tree changed during the check; its result cannot authorize a commit or review.",
-          ),
-        };
+  }
+  return runCheck(
+    input,
+    [process.execPath, verify, snapshot, "--wait-for-development", ...command],
+    {
+      passed: checking.then(passed, () => false),
+      prepared,
+      released: () => timing.start("isolated-check"),
+    },
+  );
+}
+
+function finalResult(
+  development: CheckRecord,
+  isolated: CheckRecord,
+): CheckRecord {
+  if (!passed(development)) return development;
+  return {
+    ...isolated,
+    isolated: passed(isolated),
+    development,
   };
-  return timing
-    ? timing.run("final-check", run, (value) => value.outcome === "passed")
-    : run();
-};
+}
+
+async function finalCheck(input: CheckInput): Promise<CheckRecord> {
+  const { root, tree, timing, command } = input;
+  const checking = timing.run(
+    "development-check",
+    () => runCheck(input, command),
+    passed,
+  );
+  const [development, isolated] = await Promise.all([
+    checking,
+    isolatedCheck(input, checking),
+  ]);
+  const checked = finalResult(development, isolated);
+  if (treeMatches(root, tree)) return checked;
+  return {
+    ...checked,
+    outcome: "failed",
+    changed: true,
+    log_tail: logTailOf(
+      checked.log_tail +
+        "\nThe working tree changed during the check; its result cannot authorize a commit or review.",
+    ),
+  };
+}
+
+export async function checkTurn(
+  { gate, stored }: Pick<Prepared, "gate" | "stored">,
+  tree: string,
+): Promise<CheckRecord | null> {
+  if (passedCheckFor(lastOf(stored, "checks"), tree)) return null;
+  const command = checkCommandOf(gate.root);
+  if (!command) return null;
+  const timing = new StageTiming(gate.dir);
+  const n = listOf(stored, "checks").length + 1;
+  return timing.run(
+    "final-check",
+    () => finalCheck({ root: gate.root, tree, command, n, timing }),
+    passed,
+  );
+}
 
 export const checkFailure = (
   worktree: string,
-  { n, exit_code, joined }: CheckRecord,
+  failure: Failure,
   canResume = false,
 ): Problem => {
+  if (failure.joined)
+    return failedCheckStep(
+      worktree,
+      `Joined tests failed in ${worktree} (integration.files, integration.measurements).`,
+      canResume,
+    );
+  const { n, exit_code } = failure;
   const how =
     exit_code === null
       ? "did not end with an exit code"
       : `exited ${exit_code}`;
-  const detail = joined
-    ? `Joined tests failed in ${worktree} (integration.files, integration.measurements).`
-    : `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit (check ${n}, last_check.log_tail).`;
-  const next = canResume
-    ? resumeWith(worktree)
-    : recoverWith(worktree, "continue", "check-retry");
-  return { reason: "check-failed", detail, next };
+  return failedCheckStep(
+    worktree,
+    `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit (check ${n}, last_check.log_tail).`,
+    canResume,
+  );
 };

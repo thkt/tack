@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
@@ -21,18 +20,7 @@ test("project instructions and skills resolve to the shared sources", () => {
   const shared = readFileSync(join(root, "global/AGENTS.md"), "utf8");
   assert.match(shared, /~\/\.local\/bin\/tack-verify /);
   assert.doesNotMatch(shared, /repos\.local\.md|tack-verify\.ts/);
-  for (const dir of [".agents/skills", ".claude/skills"]) {
-    for (const name of [
-      "discovery",
-      "scoping",
-      "implement",
-      "sweep",
-      "use-cli-scout",
-      "use-cli-recall",
-    ]) {
-      linked(`${dir}/${name}/SKILL.md`, `skills/${name}/SKILL.md`);
-    }
-  }
+  for (const dir of [".agents/skills", ".claude/skills"]) linked(dir, "skills");
 });
 
 test("agent instructions and onboarding distinguish development from pinned Rein", () => {

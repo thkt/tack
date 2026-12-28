@@ -1,4 +1,4 @@
-/// <reference types="node" />
+import { XML, resolveSync } from "bun";
 import { runnerOf } from "../../_lib/repository.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { spawnSync } from "node:child_process";
@@ -10,11 +10,9 @@ import {
   openSync,
   readFileSync,
   readSync,
-  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { createRequire } from "node:module";
 import { testJobs } from "./test-pool.ts";
 import { runInGroup } from "./command-group.ts";
 import { errorMessage, msFromEnv, proofTimeoutMs } from "./launch-state.ts";
@@ -133,7 +131,7 @@ const expandTree = (
 };
 
 export const isTestName = (name: string): boolean =>
-  /\.(?:test|spec)\./.test(name);
+  name.includes(".test.") || name.includes(".spec.");
 
 export const isProofPath = (path: string): boolean => {
   const parts = path.split("/");
@@ -173,19 +171,32 @@ const isWritableAt = (root: string, path: string): boolean => {
   );
 };
 
-const TESTCASE =
-  /<testcase((?:\s+[\w:-]+="[^"]*")*)\s*(?:\/>|>([\s\S]*?)<\/testcase>)/g;
+const elements = (node: XML.Node) =>
+  node.children.filter(
+    (item): item is XML.Node => typeof item !== "string" && "name" in item,
+  );
 
-const xmlText = (value: string) =>
-  value
-    .replaceAll("&#10;", "\n")
-    .replaceAll("&#13;", "\r")
-    .replaceAll("&#9;", "\t")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
+function testcases(node: XML.Node): XML.Node[] {
+  if (node.name === "testcase") return [node];
+  return node.name === "testsuite" || node.name === "testsuites"
+    ? elements(node).flatMap(testcases)
+    : [];
+}
+
+function junitEntries(xml: string) {
+  if (!xml) return [];
+  try {
+    return testcases(XML.parse(xml, { compact: false }));
+  } catch (error) {
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
+}
+
+const failureOf = (entry: XML.Node) =>
+  elements(entry).find((child) => child.name === "failure");
+const traceOf = (node: XML.Node) =>
+  node.children.filter((child) => typeof child === "string").join("");
 
 export interface JUnitCase {
   name: string;
@@ -197,42 +208,44 @@ export interface JUnitCase {
 }
 
 export const junitReport = (xml: string, path?: string) =>
-  parseCases(Array.from(xml.matchAll(TESTCASE)), path);
+  parseCases(junitEntries(xml), path);
 
-function parseCases(entries: RegExpMatchArray[], path?: string) {
-  const outside = ([, attributes]: RegExpMatchArray) =>
-    attributes.includes(' name="(unhandled error)"') &&
-    !attributes.includes(' line="');
+function parseCases(entries: XML.Node[], path?: string) {
+  const outside = ({ attributes }: XML.Node) =>
+    attributes.name === "(unhandled error)" && attributes.line === undefined;
   const errors = entries.filter(outside);
-  const inFile = (attributes: string) =>
-    xmlText(/ file="([^"]*)"/.exec(attributes)?.[1] ?? "") === path;
   const cases: JUnitCase[] = entries
-    .filter((entry) => !outside(entry) && (!path || inFile(entry[1])))
-    .map((found) => ({
-      ...(path && {
-        suite: xmlText(/ classname="([^"]*)"/.exec(found[1])?.[1] ?? ""),
-        assertions: / assertions="([0-9]+)"/.exec(found[1])?.[1],
-      }),
-      name: xmlText(/ name="([^"]*)"/.exec(found[1])?.[1] ?? ""),
-      ...(/<error[\s/>]/.test(found[2] ?? "") && { error: true }),
-      skipped: /<skipped[\s/>]/.test(found[2] ?? ""),
-      failed: /<failure[\s/>]/.test(found[2] ?? ""),
-    }));
+    .filter(
+      (entry) => !outside(entry) && (!path || entry.attributes.file === path),
+    )
+    .map((entry) => {
+      const { name, classname, assertions } = entry.attributes;
+      const outcomes = elements(entry).map((child) => child.name);
+      return {
+        ...(path && {
+          suite: classname ?? "",
+          assertions: /^[0-9]+$/.test(assertions) ? assertions : undefined,
+        }),
+        name: name ?? "",
+        ...(outcomes.includes("error") && { error: true }),
+        skipped: outcomes.includes("skipped"),
+        failed: outcomes.includes("failure"),
+      };
+    });
   const possibleMissingApi =
     !!path &&
     errors.length > 0 &&
-    errors.every(
-      ([, attributes, body]) =>
-        inFile(attributes) &&
-        /<failure type="TypeError" message="[^"]*\bundefined\b/.test(
-          body ?? "",
-        ),
-    );
-  const outsideErrors = errors.map(([, attributes, body]) => ({
-    file: xmlText(/ file="([^"]*)"/.exec(attributes)?.[1] ?? ""),
-    trace: xmlText(
-      /<failure[^>]*>([\s\S]*?)<\/failure>/.exec(body ?? "")?.[1] ?? body ?? "",
-    ),
+    errors.every((entry) => {
+      const failure = failureOf(entry)?.attributes;
+      return (
+        entry.attributes.file === path &&
+        failure?.type === "TypeError" &&
+        /\bundefined\b/.test(failure.message ?? "")
+      );
+    });
+  const outsideErrors = errors.map((entry) => ({
+    file: entry.attributes.file ?? "",
+    trace: traceOf(failureOf(entry) ?? entry),
   }));
   return {
     cases,
@@ -248,43 +261,32 @@ const unrunnable = (reason: UnrunnableReason, output: string): Judgment => ({
 });
 
 const assertionFailures = (
-  cases: RegExpMatchArray[],
+  cases: XML.Node[],
   path: string,
 ): AssertionFailure[] =>
-  cases.flatMap(([body]) => {
-    const failure =
-      /<failure type="AssertionError" message="([^"]*)"(?:\s+[\w:-]+="[^"]*")*>([\s\S]*?)<\/failure>/.exec(
-        body,
-      );
-    if (!failure) return [];
-    const decode = (text: string) =>
-      text
-        .replaceAll("&#10;", "\n")
-        .replaceAll("&quot;", '"')
-        .replaceAll("&lt;", "<")
-        .replaceAll("&gt;", ">")
-        .replaceAll("&amp;", "&");
-    const frame = /^\s*at (.+):(\d+):(\d+)$/m.exec(decode(failure[2]));
+  cases.flatMap((entry) => {
+    const failure = failureOf(entry);
+    if (
+      failure?.attributes.type !== "AssertionError" ||
+      failure.attributes.message === undefined
+    )
+      return [];
+    const message = failure.attributes.message.trim();
+    const frame = /^\s*at (.+):(\d+):(\d+)$/m.exec(traceOf(failure));
     const file = path.replace(/^\.\//, "");
-    if (!frame) {
-      const single = / file="([^"]+)" line="(\d+)" assertions="1"/.exec(body);
-      if (!single || single[1] !== file || cases.length !== 1) return [];
-      return [
-        {
-          line: Number(single[2]),
-          column: 0,
-          message: decode(failure[1]).trim(),
-        },
-      ];
-    }
-    if (frame[1] !== file) return [];
-    return [
-      {
-        line: Number(frame[2]),
-        column: Number(frame[3]),
-        message: decode(failure[1]).trim(),
-      },
-    ];
+    if (frame)
+      return frame[1] === file
+        ? [{ line: Number(frame[2]), column: Number(frame[3]), message }]
+        : [];
+    const { line, assertions } = entry.attributes;
+    if (
+      cases.length !== 1 ||
+      entry.attributes.file !== file ||
+      assertions !== "1" ||
+      !/^\d+$/.test(line)
+    )
+      return [];
+    return [{ line: Number(line), column: 0, message }];
   });
 
 const judgeTest = async (
@@ -336,7 +338,7 @@ const judgeTest = async (
   if ("error" in ran) return unrunnable("no-testcase", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
-  const entries = Array.from(report.matchAll(TESTCASE));
+  const entries = junitEntries(report);
   const { cases, unhandled } = parseCases(entries);
   if (unhandled)
     return unrunnable(cases.length ? "error" : "no-testcase", ran.output);
@@ -403,9 +405,7 @@ const matchesOf = (stdout: string, functions: boolean): Match[] | null => {
     const parsed: unknown = JSON.parse(stdout);
     if (!Array.isArray(parsed)) return null;
     const matches = parsed.map((entry) => matchOf(entry, functions));
-    return matches.every((match) => match !== null)
-      ? (matches as Match[])
-      : null;
+    return matches.every((match) => match !== null) ? matches : null;
   } catch {
     return null;
   }
@@ -423,24 +423,19 @@ const startsWithShebang = (path: string): boolean => {
   }
 };
 
-const bundledAstGrep = join(
-  dirname(realpathSync(import.meta.filename)),
-  "..",
-  "..",
-  "..",
-  "node_modules",
-  "@ast-grep",
-  "cli",
-  "ast-grep",
-);
-
-export const astGrepCommand = (bundled = bundledAstGrep): string[] => {
+export const astGrepCommand = (
+  bundled = join(
+    import.meta.dirname,
+    "../../../node_modules/@ast-grep/cli/ast-grep",
+  ),
+): string[] => {
   if (process.env.LAUNCH_AST_GREP) return [process.env.LAUNCH_AST_GREP];
   if (!existsSync(bundled)) return ["ast-grep"];
   if (!startsWithShebang(bundled)) return [bundled];
   try {
-    const native =
-      createRequire(bundled)("./postinstall.js").resolveBinaryPath();
+    const native = require(
+      resolveSync("./postinstall.js", dirname(bundled)),
+    ).resolveBinaryPath();
     if (native && existsSync(native)) return [native];
   } catch {}
   return [process.execPath, bundled];
@@ -473,30 +468,39 @@ const judgeAstGrep = async (
   };
 };
 
+function proofDirectory() {
+  try {
+    const path = createTempDir(
+      "launch-proof-",
+      process.env.LAUNCH_PROOF_DIR || undefined,
+    );
+    return {
+      path,
+      [Symbol.dispose]() {
+        try {
+          removeTempDir(path);
+        } catch {}
+      },
+    };
+  } catch (error) {
+    return unrunnable("expand", tailOf(errorMessage(error)));
+  }
+}
+
 const judgeInTree = async (
   repo: string,
   tree: string,
   judge: (work: string, root: string) => Promise<Judgment>,
 ): Promise<Judgment> => {
-  let work: string;
+  const directory = proofDirectory();
+  if ("verdict" in directory) return directory;
+  using work = directory;
   try {
-    work = createTempDir(
-      "launch-proof-",
-      process.env.LAUNCH_PROOF_DIR || undefined,
-    );
-  } catch (error) {
-    return unrunnable("expand", tailOf(errorMessage(error)));
-  }
-  try {
-    const failed = expandTree(repo, tree, work);
+    const failed = expandTree(repo, tree, work.path);
     if (failed !== null) return unrunnable("expand", failed);
-    return await judge(work, join(work, "tree"));
+    return await judge(work.path, join(work.path, "tree"));
   } catch (error) {
     return unrunnable("error", tailOf(errorMessage(error)));
-  } finally {
-    try {
-      removeTempDir(work);
-    } catch {}
   }
 };
 

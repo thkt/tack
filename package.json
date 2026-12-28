@@ -6,11 +6,13 @@
   "scripts": {
     "format": "bun fmt --no-script bin hooks proofs skills",
     "format:check": "bun run format --check",
-    "lint:changed": "bun run lint --changed=HEAD",
-    "lint:staged": "bun run lint --staged",
+    "lint:style": "bun lint --no-script -c .oxlintrc.style.json --format unix bin hooks proofs skills",
+    "lint:changed": "bun run lint --changed=HEAD && bun bin/lint-lines.ts --changed=HEAD",
+    "lint:staged": "bun run lint --staged && bun bin/lint-lines.ts --staged",
     "typecheck": "bun check --no-script",
     "lint": "bun lint --no-script --type-aware --max-warnings=0 bin hooks proofs skills",
-    "check:static": "bun run format:check && bun run lint && bun run typecheck",
+    "check:edit": "bun bin/check-edit.ts",
+    "check:static": "bun run format:check && bun run lint && ast-grep test && ast-grep scan bin hooks proofs skills && bun run typecheck",
     "test": "bun test --parallel=7 --timings=./test-timings.json ./skills ./hooks",
     "check:proofs": "bun proofs/verify-launch.ts",
     "check:tla": "bun proofs/verify-tla.ts",
@@ -21,18 +23,19 @@
     "check:feedback": "bun run check:static --incremental && bun run check:affected",
     "check:local": "bun run check:feedback",
     "check": "bun run check:static && bun run check:classification && bun run test",
-    "check:properties": "TACK_DEEP=1 bun test ./skills/implement/tests/verification-state.test.ts ./skills/implement/tests/launch-invariants.test.ts",
+    "check:properties": "TACK_DEEP=1 bun test ./skills/implement/tests/verification/state.test.ts ./skills/implement/tests/launch/invariants.test.ts",
     "check:faults": "sh -ec 'for spec in proofs/faults/*.json; do ./bin/rein improve faults \"$spec\"; done'",
-    "check:stress": "bun test --parallel=2 --rerun-each=5 ./skills/implement/tests/verification-parallel.test.ts ./skills/implement/tests/verification-rejoin.test.ts -t 'while .* waits the other side|interruption just after applying|an interrupted join resumes'",
+    "check:stress": "bun test --parallel=2 --rerun-each=5 ./skills/implement/tests/verification/parallel.test.ts ./skills/implement/tests/verification/integration/rejoin.test.ts -t 'while .* waits the other side|interruption just after applying|an interrupted join resumes'",
     "check:nightly": "bun run check:properties && bun run check:faults && bun run check:stress",
     "mutation": "./bin/rein mutation"
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.4",
-    "@mizchi/mutator": "0.5.9",
+    "@mizchi/mutator": "0.5.14",
+    "@types/bun": "1.5.0",
     "@types/node": "26.6.12",
     "fast-check": "5.0.1",
-    "tla": "0.0.21"
+    "tla": "0.0.24"
   },
   "dependencies": {
     "playwright": "1.66.1"

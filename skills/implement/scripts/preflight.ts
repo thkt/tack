@@ -1,8 +1,8 @@
+import { stripANSI, which } from "bun";
 import type { Launch } from "./launch-state.ts";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { stripVTControlCharacters } from "node:util";
 
 const conditions = [
   "executable",
@@ -14,7 +14,7 @@ const conditions = [
   "feature",
 ] as const;
 export type Condition = (typeof conditions)[number];
-type Worker = "implement" | "draft" | "correction" | "comparison" | "recheck";
+type Worker = "implement" | "draft" | "comparison" | "recheck";
 type Recovery = { kind: "initial" } | { kind: "recheck"; condition: Condition };
 
 export function recoveryFor(
@@ -33,8 +33,8 @@ export const conditionOf = (value: unknown) =>
 
 export function implementationBlock(outside: unknown): Condition | null {
   if (typeof outside !== "string") return null;
-  const text = outside.trimStart(),
-    marker = "preflight:";
+  const text = outside.trimStart();
+  const marker = "preflight:";
   if (!text.startsWith(marker)) return null;
   return conditionOf(text.slice(marker.length).trim()) ?? "feature";
 }
@@ -44,7 +44,10 @@ export const tackCommand = (script: string) =>
     .map((path) => "'" + path.replaceAll("'", "'\\''") + "'")
     .join(" ");
 
-export const checkPlan = (role: Worker | "mapping", launch: Launch) => {
+export const checkPlan = (
+  role: Worker | "mapping" | "correction",
+  launch: Launch,
+) => {
   const plan = {
     task: {
       implement: "implementation-tests",
@@ -77,7 +80,7 @@ export const preflight = (
     checkPlan(role, launch) +
     (role === "implement"
       ? "Run targeted tests for the changed behavior and agreed fault controls. "
-      : "Run the independent tests on the base and preserve explicitly agreed base measurements. ") +
+      : "") +
     (recovery.kind === "recheck"
       ? `Recheck the previously blocked ${recovery.condition} prerequisite first if still required. `
       : "") +
@@ -101,9 +104,7 @@ const output = (command: string, args: string[], cwd?: string) => {
 export function available(kind: string, value: string) {
   switch (kind) {
     case "executable":
-      return (
-        !!value && !!output("sh", ["-c", 'command -v "$1"', "probe", value])
-      );
+      return !!value && which(value) !== null;
     case "baseline":
       return (
         !!value &&
@@ -123,10 +124,9 @@ export function available(kind: string, value: string) {
         return false;
       }
     case "version": {
+      if (!value) return false;
       const revision = output("bun", ["--revision"]);
-      return (
-        !!value && (revision === value || revision.split("+")[0] === value)
-      );
+      return revision === value || revision.split("+", 1)[0] === value;
     }
     case "bun-lint":
     case "bun-check": {
@@ -134,7 +134,7 @@ export function available(kind: string, value: string) {
       const binary = output("bun", ["-e", "console.log(process.execPath)"]);
       return (
         binary.startsWith("/") &&
-        stripVTControlCharacters(
+        stripANSI(
           output(binary, [command, "--no-script", "--help"], "/"),
         ).startsWith("Usage: bun " + command + " ")
       );

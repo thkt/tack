@@ -1,0 +1,8 @@
+id: inline-exit-status
+snapshots:
+  "assert.notEqual(run(sha).status, 0)":
+    labels:
+    - source: assert.notEqual(run(sha).status, 0)
+      style: primary
+      start: 0
+      end: 35

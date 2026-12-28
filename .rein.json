@@ -4,15 +4,11 @@
   "testArgs": ["--timings=./test-timings.json"],
   "testGlobs": ["skills/**/*.test.ts", "hooks/**/*.test.ts"],
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
-  "globalChanges": ["skills/implement/tests/_launch-command.sh"],
+  "globalChanges": ["skills/implement/tests/fixtures/_session-command.sh"],
   "dependencies": [
     {
-      "inputs": ["skills/implement/tests/_session-command.sh"],
-      "tests": [
-        "skills/implement/tests/agy-child.test.ts",
-        "skills/implement/tests/claude-child.test.ts",
-        "skills/implement/tests/codex-child.test.ts"
-      ]
+      "inputs": [".oxlintrc.style.json", ".oxlintrc.json", "bin/lint-lines.ts", "bin/check-edit.ts"],
+      "tests": ["skills/_lib/tests/style.test.ts"]
     },
     {
       "inputs": ["bin/rein", "hooks/rein.ts", "hooks/dispatch.cjs", "global/settings.json"],
@@ -23,22 +19,14 @@
       "tests": ["skills/_lib/tests/verify-revision.test.ts"]
     },
     {
-      "inputs": ["skills/use-cli-scout/scripts/fetch.ts"],
-      "tests": ["skills/use-cli-scout/tests/fetch.test.ts"]
-    },
-    {
-      "inputs": ["skills/use-cli-scout/scripts/thread.ts"],
-      "tests": ["skills/use-cli-scout/tests/thread.test.ts"]
-    },
-    {
       "inputs": ["skills/**/*.md", "global/**/*.md"],
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
     },
     {
-      "inputs": ["skills/implement/scripts/capture-runner.ts", "skills/implement/scripts/capture.ts"],
+      "inputs": ["skills/implement/scripts/capture/runner.ts", "skills/implement/scripts/capture/capture.ts"],
       "tests": [
-        "skills/implement/tests/capture-adapter.test.ts",
-        "skills/implement/tests/launch-capture.test.ts"
+        "skills/implement/tests/capture/adapter.test.ts",
+        "skills/implement/tests/capture/gate.test.ts"
       ]
     },
     {

@@ -1,0 +1,8 @@
+id: prefer-browser-using
+valid:
+  - 'async function f() { await using browser = await chromium.launch(); await run(browser); }'
+  - 'async function f() { const b = await chromium.launch(); try { await run(b); } finally { await b.close(); stop(); } }'
+  - 'async function f() { const b = await chromium.launch(); try { await run(b); } finally { await other.close(); } }'
+  - 'async function f() { const b = await chromium.launch(); try { await run(b); } finally { await b.close(); } await afterClose(); }'
+invalid:
+  - 'async function f() { const b = await chromium.launch(); try { await run(b); } finally { await b.close(); } }'

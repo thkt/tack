@@ -4,10 +4,34 @@ import { resumePlan } from "../scripts/rounds.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fc from "fast-check";
-import { runBaselines, runFiles } from "../scripts/test-pool.ts";
+import { availableParallelism } from "node:os";
+import { runBaselines, runFiles, testJobs } from "../scripts/test-pool.ts";
 import { chargesFor, totalsAfter } from "../scripts/usage.ts";
 import { recoveryFor } from "../scripts/preflight.ts";
-import { mappingRuns } from "../scripts/verification/integration.ts";
+
+test("baseline comparisons, joined tests and other checks use separate job limits", (t) => {
+  const previous = process.env.LAUNCH_TEST_JOBS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.LAUNCH_TEST_JOBS;
+    else process.env.LAUNCH_TEST_JOBS = previous;
+  });
+  delete process.env.LAUNCH_TEST_JOBS;
+  assert.equal(testJobs("baselines"), Math.min(6, availableParallelism()));
+  assert.equal(testJobs("joined"), Math.min(5, availableParallelism()));
+  assert.equal(testJobs("remeasure"), Math.min(4, availableParallelism()));
+  assert.equal(testJobs(), Math.min(4, availableParallelism()));
+  process.env.LAUNCH_TEST_JOBS = "6";
+  assert.equal(testJobs("baselines"), 6);
+  assert.equal(testJobs("joined"), 6);
+  assert.equal(testJobs(), 4);
+  assert.equal(testJobs("remeasure"), 4);
+  process.env.LAUNCH_TEST_JOBS = "8";
+  assert.equal(testJobs("baselines"), 6);
+  assert.equal(testJobs("joined"), 7);
+  process.env.LAUNCH_TEST_JOBS = "1";
+  assert.equal(testJobs("baselines"), 1);
+  assert.equal(testJobs("joined"), 1);
+});
 
 test("a blocked worker stops admission and waits for the outstanding report", async () => {
   const held = Promise.withResolvers<void>();
@@ -52,73 +76,6 @@ test("test failures keep their slot and do not suppress other files", async () =
     { path: "b", code: 1 },
     { path: "c", code: 0 },
   ]);
-});
-
-test("mapping references restore summaries in each checkout's order", async () => {
-  await fc.assert(
-    fc.property(
-      fc.array(
-        fc.record({
-          skip: fc.boolean(),
-          required: fc.boolean(),
-          warning: fc.boolean(),
-          failed: fc.boolean(),
-        }),
-        { maxLength: 30 },
-      ),
-      (rows) => {
-        const files = rows.map(({ skip }, i) => ({
-          path: i + ".test.ts",
-          code: 0,
-          output: "",
-          cases: [{ name: "case", skipped: skip, failed: false }],
-        }));
-        const joined = files.map((file, i) => ({
-          ...file,
-          output: rows[i].warning ? "warning" : "",
-          code: Number(rows[i].failed),
-        }));
-        const summary = mappingRuns(
-          files,
-          files.toReversed(),
-          joined,
-          files.filter((_, i) => rows[i].required).map((file) => file.path),
-        );
-        const encoded: typeof summary = JSON.parse(JSON.stringify(summary));
-        for (const side of [
-          "independent",
-          "implementation",
-          "joined",
-        ] as const) {
-          const restored = encoded[side].map((entry) => {
-            const row =
-              typeof entry === "number" ? encoded.independent[entry] : entry;
-            if (typeof entry === "number") assert.ok(Array.isArray(row));
-            return Array.isArray(row)
-              ? { path: row[0], identicalPassed: row[1], code: 0, output: "" }
-              : row;
-          });
-          const expected = (side === "joined" ? joined : files).map(
-            (file, i) => {
-              const { required, failed, skip } = rows[i];
-              if (required || failed) return file;
-              return {
-                path: file.path,
-                code: 0,
-                output: file.output,
-                identicalPassed: skip ? 0 : 1,
-                ...(skip && { skipped: file.cases }),
-              };
-            },
-          );
-          assert.deepEqual(
-            restored,
-            side === "implementation" ? expected.reverse() : expected,
-          );
-        }
-      },
-    ),
-  );
 });
 
 test("baseline slots move to the unfinished checkout without exceeding the shared limit", async () => {
@@ -180,20 +137,20 @@ test("a borrowed slot that blocks stops admission and drains its checkout", asyn
 
 test("only a matching worker blocked by a recognized condition rechecks it", () => {
   const prior = {
-    stage: "comparison",
+    stage: "draft",
     reason: "check-environment",
     condition: "cache",
   };
-  assert.deepEqual(recoveryFor("comparison", prior), {
+  assert.deepEqual(recoveryFor("draft", prior), {
     kind: "recheck",
     condition: "cache",
   });
   for (const change of [
-    { stage: "draft" },
+    { stage: "implement" },
     { reason: "exit" },
     { condition: "private" },
   ])
-    assert.deepEqual(recoveryFor("comparison", { ...prior, ...change }), {
+    assert.deepEqual(recoveryFor("draft", { ...prior, ...change }), {
       kind: "initial",
     });
 });

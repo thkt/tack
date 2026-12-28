@@ -70,7 +70,7 @@ ${cases.join("\n")}`;
           );
           for (const kind of ["expect", "assert"])
             assert.ok(
-              data.runs.reductions.some(
+              data.changes.some(
                 (r: Record<string, unknown>) =>
                   r.path === path &&
                   r.name === "list " + kind &&
@@ -80,8 +80,12 @@ ${cases.join("\n")}`;
                   r.after === 3,
               ),
             );
-          const diff = repair ? data.repairDiff : data.implementation;
-          assert.ok(diff.includes("-" + broken) && diff.includes("+" + fixed));
+          assert.ok(
+            data.changes.some(
+              (c: { inspectForTestImpact?: string[] }) =>
+                c.inspectForTestImpact?.length,
+            ),
+          );
           assert.ok(roles().includes("self"));
         }
         assert.equal(

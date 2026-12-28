@@ -336,17 +336,10 @@ export const digestOf = ({
 
 const verificationDirs = (record: Record<string, unknown>): string[] => {
   const history = objectOf(record.history);
-  if (history)
-    return [
-      objectOf(history.original)?.dir,
-      objectOf(history.correction)?.dir,
-      history.dir,
-      objectOf(history.isolated)?.dir,
-    ].filter(nonEmpty);
-  return [
-    record.dir,
-    ...listOf(record, "rejectedDrafts").map((reply) => objectOf(reply)?.dir),
-  ].filter(nonEmpty);
+  if (history) return [objectOf(history.original)?.dir].filter(nonEmpty);
+  return listOf(record, "rejectedDrafts")
+    .map((reply) => objectOf(reply)?.dir)
+    .filter(nonEmpty);
 };
 
 const invalidatedVerificationDirs = (stored: Record<string, unknown>) => {

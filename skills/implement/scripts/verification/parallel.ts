@@ -105,10 +105,6 @@ export const parallelRun = (
     stored.parallel_runs = parallel_runs;
     return true;
   };
-  let check: { elapsed: number; failure?: string; stage: string } | undefined;
-  const checked = (elapsed: number, failure?: string, stage = "execution") => {
-    check = { elapsed: (check?.elapsed ?? 0) + elapsed, failure, stage };
-  };
   const turns: {
     stage: string;
     dir: string;
@@ -135,15 +131,13 @@ export const parallelRun = (
     const checkpoint = history?.phase ?? "none";
     save({
       verification: {
-        stage: check?.failure ? check.stage : (last?.stage ?? checkpoint),
+        stage: last?.stage ?? checkpoint,
         turns,
         checkpoint,
-        check_ms: check?.elapsed,
+
         elapsed_ms: Date.now() - started,
         worker_ms: turns.reduce((total, turn) => total + turn.elapsed_ms, 0),
-        reason:
-          check?.failure ??
-          (absent ? last.reason : (problem?.reason ?? "accepted")),
+        reason: absent ? last.reason : (problem?.reason ?? "accepted"),
         condition: problem?.condition,
         problem,
         reused: !problem && !last,
@@ -176,5 +170,5 @@ export const parallelRun = (
       },
     });
   };
-  return { start: () => save({}), track, checked, verified, implemented };
+  return { start: () => save({}), track, verified, implemented };
 };

@@ -840,7 +840,7 @@ test("resume forwards provider-specific effort to the implementer and reviewers"
   assertSucceeded(run(f, ["resume", worktreeOf(f), "--effort", "fast"]));
   assert.deepEqual(
     roundCalls(f).map(({ args }) => flagValue(args, "--effort")),
-    ["fast", "fast", "fast", "fast", "fast"],
+    ["fast", "fast", "fast", "fast"],
   );
 });
 

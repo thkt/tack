@@ -24,7 +24,7 @@ useLaunchFixture();
 
 for (const change of ["agreement", "base"]) {
   test(
-    `a delayed comparison preserves the draft and the reason for its invalidation after ${change} changes`,
+    `a delayed draft preserves the draft and the reason for its invalidation after ${change} changes`,
     { timeout: 60000 },
     async () => {
       const f = fixture();
@@ -34,25 +34,25 @@ for (const change of ["agreement", "base"]) {
       });
       const start = (issue: typeof ISSUE_REPLY) => {
         fakeGh(f, issue);
-        assertStopped(startIssue(f), "verification-failed", "ask");
+        assertStopped(startIssue(f), "verification-failed", "report");
       };
       start(ISSUE_REPLY);
       const root = worktreeOf(f);
       const old = preparedAt(root)!;
+      const delayed = preparedAt(root)!;
       const changed = { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " changed" };
       const draft = (dir: string, id: string) => {
         writeFileSync(join(dir, "result.test.ts"), sampleTest(id));
         return {
           session_id: id,
-          result: JSON.stringify({ expected: id, findings: [] }),
+          result: JSON.stringify({
+            expected: id,
+            conditions: [{ clause: id, method: "test" }],
+            findings: [],
+          }),
         };
       };
-      const approval = (id: string) => ({
-        session_id: id,
-        result: JSON.stringify({ reason: "matches", findings: [] }),
-      });
       let original = "";
-      let current: unknown;
       const snapshot = () => {
         const state = launchRecord(root);
         const [entry] = state.invalidated_work as {
@@ -64,7 +64,6 @@ for (const change of ["agreement", "base"]) {
           testSource: readFileSync(join(original, "result.test.ts"), "utf8"),
         };
       };
-      let before: ReturnType<typeof snapshot> | undefined;
       const check = ({
         state,
         record,
@@ -88,37 +87,42 @@ for (const change of ["agreement", "base"]) {
           assert.equal(state.issue_digest, record.issue_digest);
         }
       };
-      await verify(old, ISSUE_REPLY.body, async (dir) => {
-        if (!original) {
+      assert.equal(
+        await verify(old, ISSUE_REPLY.body, async (dir) => {
           original = dir;
           return draft(dir, "first");
-        }
-        if (change === "agreement") {
-          start(changed);
-        } else {
-          commitToBase(f, { "edition.txt": "updated" });
-          const base = git(f.repo, "rev-parse", "HEAD");
-          git(root, "merge", "--ff-only", base);
-          rewriteLaunch(f, (record) => ({ ...record, base }));
-        }
-        start(ISSUE_REPLY);
-        let submitted = false;
-        assert.equal(
-          await verify(preparedAt(root)!, ISSUE_REPLY.body, async (path) => {
-            if (submitted) return approval("fresh");
-            submitted = true;
-            return draft(path, "latest");
-          }),
-          null,
-        );
-        current = launchRecord(root).verification;
-        assert.partialDeepStrictEqual(current, {
-          history: { original: { session_id: "latest", expected: "latest" } },
-        });
-        before = snapshot();
-        return approval("late");
+        }),
+        null,
+      );
+      if (change === "agreement") {
+        start(changed);
+      } else {
+        commitToBase(f, { "edition.txt": "updated" });
+        const base = git(f.repo, "rev-parse", "HEAD");
+        git(root, "merge", "--ff-only", base);
+        rewriteLaunch(f, (record) => ({ ...record, base }));
+      }
+      start(ISSUE_REPLY);
+      assert.equal(
+        await verify(preparedAt(root)!, ISSUE_REPLY.body, async (path) =>
+          draft(path, "latest"),
+        ),
+        null,
+      );
+      const current = launchRecord(root).verification;
+      assert.partialDeepStrictEqual(current, {
+        history: { original: { session_id: "latest", expected: "latest" } },
       });
-      assert.ok(before);
+      const before = snapshot();
+      assert.equal(
+        (
+          await verify(delayed, ISSUE_REPLY.body, async (dir) =>
+            draft(dir, "late"),
+          )
+        )?.reason,
+        "verification-failed",
+      );
+
       check(before);
       check(snapshot());
     },

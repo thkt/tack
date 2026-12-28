@@ -17,7 +17,7 @@ export function launch(script: Script = {}) {
 }
 
 export function blocking(waiting: string) {
-  const signal = waiting === "implement" ? "compare" : "implement";
+  const signal = waiting === "implement" ? "verify" : "implement";
   const hook = `
 if (role === "verify" || role === "implement") {
   fs.writeFileSync(logs + "/" + role + "-cwd", process.cwd());
@@ -38,20 +38,10 @@ export const response = (session_id: string, result: object) => ({
   result: JSON.stringify(result),
 });
 export const accepted = (id: string) =>
-  response(id, { expected: "10 is accepted", findings: [] });
-export const assessment = (id: string, findings: object[] = []) => ({
-  reply: response(id, {
-    reason: "compared assertion with the issue",
-    findings,
-  }),
-});
-export const clarification = {
-  kind: "summary",
-  clause: "10 is accepted",
-  example: "inclusive vs exclusive",
-  reason: "the assertion includes ten",
-  remaining: "clarify inclusive",
-  paths: [],
-};
+  response(id, {
+    expected: "10 is accepted",
+    conditions: [{ clause: "10 is accepted", method: "test" }],
+    findings: [],
+  });
 export const readLog = (f: ReturnType<typeof fixture>, name: string) =>
   readFileSync(join(f.logs, name), "utf8");

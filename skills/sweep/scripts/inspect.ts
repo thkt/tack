@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 import { Transpiler } from "bun";
 import { spawnSync } from "node:child_process";
 import {
@@ -164,10 +163,9 @@ function inspect() {
       const path = entry.slice(entry.indexOf("\t") + 1);
       if (pathspec.startsWith(path + "/")) pathspec = path;
       const full = join(prefix, path);
-      if (entry.startsWith("100")) {
-        if (inScope(full)) files.push(full);
-        continue;
-      }
+      const regularFile = entry.startsWith("100");
+      if (regularFile && inScope(full)) files.push(full);
+      if (regularFile) continue;
       if (entry.startsWith("120000 ")) {
         record(full, { flag: "symlink" });
         continue;

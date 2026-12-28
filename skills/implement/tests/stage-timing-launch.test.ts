@@ -10,8 +10,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { assessments, draft } from "./verification/_replies.ts";
-import { limitEvidence } from "./verification/_verification.ts";
+import { draft } from "./verification/_replies.ts";
+
 import { gateLocation } from "../../_lib/gate_record.ts";
 import { stageTimingOf } from "../scripts/stage-timing.ts";
 import {
@@ -24,6 +24,7 @@ import {
   commitToBase,
   fakeGh,
   fakeRounds,
+  roundWorker,
   fixture,
   holdersOf,
   IMPLEMENTED,
@@ -58,7 +59,7 @@ const interruptedMapping = replayFixture(() => {
     join(f.bin, "bun"),
     `#!/bin/sh
 if [ "$1" = install ]; then
-  [ -f "$LOGS/fail-install" ] && exit 6
+  [ -f "$LOGS/fail-install" ] && [ ! -f .git/implementation.patch ] && exit 6
   exit 0
 fi
 exec '${process.execPath}' "$@"
@@ -66,10 +67,20 @@ exec '${process.execPath}' "$@"
     { mode: 0o755 },
   );
   fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, CLEAN_RUN);
+  fakeRounds(f, {
+    ...CLEAN_RUN,
+    implement: [
+      {
+        ...IMPLEMENTED,
+        files: {
+          "existing.test.ts": sampleTest("existing") + 'test("added",()=>{});',
+        },
+      },
+    ],
+  });
   writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
   const first = assertStopped(startIssue(f), "verification-failed");
-  assert.match(String(first.detail), /Independent mapping required/);
+  assert.match(String(first.detail), /Independent audit required/);
   return f;
 });
 for (const unavailable of [false, true]) {
@@ -99,7 +110,7 @@ for (const unavailable of [false, true]) {
       roundCalls(f)
         .map((call) => call.role)
         .sort(),
-      ["compare", "implement", "independent", "self", "verify"],
+      ["implement", "independent", "self", "verify"],
     );
     const inspected = assertSucceeded(
       run(f, { action: "inspect", worktree: root }),
@@ -144,7 +155,7 @@ for (const unavailable of [false, true]) {
           (row) => row.stage === "install" && row.attempt === attempt.attempt,
         )
         .map((row) => row.variant);
-      assert.equal(installs.pop(), "joined");
+      assert.equal(installs.shift(), "joined");
       assert.deepEqual(
         new Set(installs),
         new Set(["implementation", "independent"]),
@@ -365,42 +376,7 @@ test("deferred tests after conflict resolution record the additional measurement
   });
   fakeRounds(f, {
     ...CLEAN_REVIEWS,
-    verify: [
-      { files: { [path]: keep }, reply: draft("v", "limit") },
-      { reply: draft("v2", "limit", [], { [path]: { append: "\n" + extra } }) },
-    ],
-    compare: [
-      {
-        reply: {
-          session_id: "c",
-          result: JSON.stringify({
-            reason: "limit missing",
-            findings: [
-              {
-                kind: "coverage",
-                clause: "limit",
-                example: "limit",
-                reason: "missing",
-                remaining: "add limit",
-                paths: [path],
-              },
-            ],
-          }),
-        },
-      },
-      {
-        reply: {
-          session_id: "c2",
-          result: JSON.stringify({
-            reason: "new API",
-            outsideEvidence: limitEvidence(path),
-            assessments: assessments(),
-            expectedFailures: { [path]: "limit missing" },
-            findings: [],
-          }),
-        },
-      },
-    ],
+    verify: [{ files: { [path]: keep + extra }, reply: draft("v", "limit") }],
     implement: [
       {
         ...IMPLEMENTED,
@@ -412,9 +388,8 @@ test("deferred tests after conflict resolution record the additional measurement
     ],
     resolve: [{ files: { [path]: keep + branch + extra } }],
   });
-  assertStopped(startIssue(f), "verification-technical");
+  assertSucceeded(startIssue(f));
   const root = worktreeOf(f);
-  assertSucceeded(run(f, ["resume", root]));
   const timing = stageTimingOf(gateLocation(root)!.dir).stage_timing;
   const replay = timing.stages.find((row) => row.stage === "remeasure")!;
   assert.equal(replay.count, 1);
@@ -495,6 +470,7 @@ test("a failed dependency installation is retained without inventing a completed
   assert.deepEqual(
     installs.map((row) => [row.variant, row.status]),
     [
+      ["joined", "passed"],
       ["independent", "failed"],
       ["implementation", "failed"],
     ],
@@ -503,7 +479,7 @@ test("a failed dependency installation is retained without inventing a completed
     !both.some(
       (row) =>
         row.attempt === latest &&
-        ["independent", "implementation", "joined"].includes(row.stage),
+        ["independent", "implementation"].includes(row.stage),
     ),
   );
   rmSync(join(f.logs, "fail-install"));
@@ -539,6 +515,7 @@ test("a mapped case absent from the actual run fails mapping", () => {
           session_id: "verifier",
           result: JSON.stringify({
             expected: "observable outcome",
+            conditions: [{ clause: "observable outcome", method: "test" }],
             findings: [],
           }),
         },
@@ -547,8 +524,9 @@ test("a mapped case absent from the actual run fails mapping", () => {
     implement: [IMPLEMENTED],
     ...CLEAN_REVIEWS,
   });
+  roundWorker(f, { mapping: "cases[0].id=999;" });
   const stopped = assertStopped(startIssue(f), "verification-technical");
-  assert.match(String(stopped.detail), /unexecuted/);
+  assert.match(String(stopped.detail), /Incomplete audit/);
   const timing = stageTimingOf(gateLocation(worktreeOf(f))!.dir).stage_timing;
   assert.deepEqual(
     timing.history

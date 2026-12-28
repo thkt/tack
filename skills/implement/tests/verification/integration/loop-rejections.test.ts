@@ -35,9 +35,9 @@ test("joined loop reduction rejects weakened checks before review", () => {
   assertStopped(start(), "verification-conflict");
   assertNoReview(roles());
   const data = JSON.parse(readFileSync(join(f.logs, "mapping-input"), "utf8"));
-  assert.equal(data.runs.reductions[0].name, "guard");
-  assert.equal(data.runs.reductions[0].before, 2);
-  assert.equal(data.runs.reductions[0].after, 1);
+  assert.equal(data.changes[0].name, "guard");
+  assert.equal(data.changes[0].before, 2);
+  assert.equal(data.changes[0].after, 1);
 });
 
 for (const earlyReturn of [false, true]) {
@@ -81,9 +81,13 @@ test("negative",()=>{
         assertNoReview(roles());
       } else {
         assertSucceeded(result);
-        const { runs } = JSON.parse(
-          readFileSync(join(f.logs, "mapping-input"), "utf8"),
+        const paths = JSON.parse(
+          readFileSync(join(f.logs, "mapping-runs"), "utf8"),
         );
+        const runs = {
+          independent: JSON.parse(readFileSync(paths.independent, "utf8")),
+          joined: JSON.parse(readFileSync(paths.joined, "utf8")),
+        };
         assert.equal(runs.independent[0].cases[0].failed, true);
         assert.equal(runs.independent[0].cases[0].nodeAssertions, 0);
         assert.equal(runs.joined[0].cases[0].assertions, "1");

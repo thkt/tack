@@ -1,11 +1,12 @@
 import { availableParallelism } from "node:os";
-export const testJobs = () => {
+import type { Variant } from "./stage-timing.ts";
+
+export const testJobs = (stage?: Variant | "baselines") => {
   const requested = Number(process.env.LAUNCH_TEST_JOBS);
-  const jobs =
-    Number.isSafeInteger(requested) && requested > 0
-      ? requested
-      : availableParallelism();
-  return Math.min(4, jobs);
+  const explicit = Number.isSafeInteger(requested) && requested > 0;
+  const jobs = explicit ? requested : availableParallelism();
+  if (stage === "joined") return Math.min(explicit ? 7 : 5, jobs);
+  return Math.min(stage === "baselines" ? 6 : 4, jobs);
 };
 
 export async function together<T>(tasks: Promise<T>[]) {

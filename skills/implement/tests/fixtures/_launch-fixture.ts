@@ -454,7 +454,10 @@ export function run(
   const custom = existsSync(join(f.bin, "git"));
   const cli = Array.isArray(args);
   if (cli && (custom || !["start", "resume"].includes(args[0])))
-    return spawnSync(SCRIPT, args, { ...options, env: launchEnv(f, env) });
+    return spawnSync("bun", [SCRIPT, ...args], {
+      ...options,
+      env: launchEnv(f, env),
+    });
 
   const preloads = ["--preload", join(HERE, "_remote-preload.ts")];
   if (
@@ -1057,7 +1060,6 @@ export type Script = Partial<
   Record<
     | "resolve"
     | "verify"
-    | "compare"
     | "implement"
     | "self"
     | "independent"
@@ -1128,17 +1130,7 @@ export function fakeRounds(f: Fixture, script: Script): void {
           session_id: "verifier",
           result: JSON.stringify({
             expected: "observable outcome",
-            findings: [],
-          }),
-        },
-      },
-    ],
-    compare: [
-      {
-        reply: {
-          session_id: "comparison",
-          result: JSON.stringify({
-            reason: "Assertion covers the agreed outcome",
+            conditions: [{ clause: "observable outcome", method: "test" }],
             findings: [],
           }),
         },
@@ -1167,20 +1159,16 @@ export function roundWorker(
     `
 if (process.env.TACK_LAUNCH_ROLE === "mapping") {
   const data = JSON.parse(stdin.split("\\n").at(-1));
-  if (data.failure) {
-    fs.appendFileSync(logs+"/judgments",JSON.stringify(data.failure)+"\\n");
-    if (!fs.existsSync(logs+"/judgment")) process.exit(1);
-    const result = JSON.parse(fs.readFileSync(logs+"/judgment","utf8"));
-    process.stdout.write(JSON.stringify({type:"result", session_id:"judge", result:JSON.stringify({ticket:data.failure.ticket,...result})}));
-    process.exit(0);
-  }
   if (data.omittedInput) Object.assign(data,JSON.parse(fs.readFileSync(data.omittedInput,"utf8")));
-  let probes;
-  if (fs.existsSync(logs+"/probe.json")) {
-    const probe = JSON.parse(fs.readFileSync(logs+"/probe.json","utf8"));
-    probes = data.checks.map(({ticket})=>({ticket,...probe}));
-    fs.appendFileSync(logs+"/tickets",data.checks[0].ticket+"\\n");
-  }
+  const cases = data.files.flatMap(([path, rows]) =>
+    rows.map(([id, status, name]) => ({id, status, name, path, required:data.required.includes(path)})));
+  const { independentDir, branchDir } = JSON.parse(fs.readFileSync(".git/original.json","utf8"));
+  const runs = {
+    independent: independentDir + "/.git/runs.json",
+    implementation: branchDir + "/.git/runs.json",
+    joined: process.cwd() + "/.git/runs.json",
+  };
+  fs.writeFileSync(logs+"/mapping-runs",JSON.stringify(runs));
   ${hooks.mapping ?? ""}
   fs.writeFileSync(logs+"/mapping-input",JSON.stringify(data));
   while (fs.existsSync(logs+"/pause-mapping")) Bun.sleepSync(20);
@@ -1189,16 +1177,11 @@ if (process.env.TACK_LAUNCH_ROLE === "mapping") {
     process.exit(1);
   }
   const effective = ${hooks.effective ?? true};
-  const targets = data.required.flatMap(path => {
-    const source = fs.readFileSync(path, "utf8");
-    const names = data.correctedCases?.[path] ?? Array.from(source.matchAll(/(?:test|check)\\(["']([^"']+)/g), m => m[1]);
-    return names.map(name => ({path, name, input:"fixture", expected:"fixture", clause:data.body}));
-  });
-  const reductionReviews = data.runs.reductions.map(({id}) => ({
-    id, verdict:${JSON.stringify(hooks.reductionVerdict ?? "preserved")}, beforeInput:"[1,2,2]", afterInput:"[1,2]",
-    evidence: "Each element remains checked and length is still asserted"
-  }));
-  process.stdout.write(JSON.stringify({type:"result", session_id:"mapper", result:JSON.stringify({probes, targets, reductionReviews, effective, evidence:"fixture", findings:[]})}));
+  const executed=cases.filter(c=>c.required&&!c.status.endsWith("?"));
+  const failures=cases.filter(c=>c.status.endsWith("F")).map(c=>({id:c.id,verdict:c.status==="FFF"&&!c.required?"shared":"implementation",evidence:c.name}));
+  const conditions=data.conditions.map((entry,id)=>({id,caseIds:executed.map(c=>c.id),verdict:!effective?"verification":executed.some(c=>c.status.endsWith("F"))?"implementation":"test",evidence:"fixture"}));
+  const changes=data.changes.map((entry,id)=>({id,verdict:entry.kind?${JSON.stringify(hooks.reductionVerdict ?? "preserved")}:"preserved",evidence:"fixture"}));
+  process.stdout.write(JSON.stringify({type:"result",session_id:"mapper",result:JSON.stringify({conditions,changes,failures,evidence:"fixture"})}));
   process.exit(0);
 }
 if (process.env.TACK_LAUNCH_ROLE === "resolve") {
@@ -1210,7 +1193,7 @@ if (process.env.TACK_LAUNCH_ROLE === "resolve") {
 }
 function roleOf() {
   const phase = process.env.TACK_LAUNCH_ROLE;
-  return { draft: "verify", correction: "verify", comparison: "compare", recheck: "compare" }[phase] ?? phase;
+  return phase==="draft"?"verify":phase;
 }
 const role = roleOf();
 ${hooks.beforeTurn ?? ""}
@@ -1337,19 +1320,18 @@ function signalPid(pid: number, signal: 0 | "SIGKILL"): boolean {
   } catch (error) {
     if (!(error instanceof Error && "code" in error)) throw error;
     if (error.code === "ESRCH") return false;
-    if (error.code === "EPERM" && pid < -1) {
-      const groups = execFileSync("/bin/ps", ["-A", "-o", "pgid=,stat="], {
-        encoding: "utf8",
+    if (error.code !== "EPERM" || pid >= -1) throw error;
+    const groups = execFileSync("/bin/ps", ["-A", "-o", "pgid=,stat="], {
+      encoding: "utf8",
+    });
+    const live = groups
+      .trim()
+      .split("\n")
+      .some((line) => {
+        const [group, state] = line.trim().split(/\s+/);
+        return Number(group) === -pid && !state.startsWith("Z");
       });
-      const live = groups
-        .trim()
-        .split("\n")
-        .some((line) => {
-          const [group, state] = line.trim().split(/\s+/);
-          return Number(group) === -pid && !state.startsWith("Z");
-        });
-      if (!live || signal === 0) return live;
-    }
+    if (!live || signal === 0) return live;
     throw error;
   }
 }
@@ -1378,8 +1360,8 @@ export function spawnLaunch(
 ) {
   const cli = Array.isArray(args);
   const child = spawn(
-    cli ? SCRIPT : process.execPath,
-    cli ? args : stepArgs(f, args),
+    cli ? "bun" : process.execPath,
+    cli ? [SCRIPT, ...args] : stepArgs(f, args),
     {
       stdio: ["ignore", "pipe", "pipe"],
       env: launchEnv(f, env),
@@ -2374,25 +2356,6 @@ export function decideFinding(
   ).decision_args as string[];
   return run(f, [...args, key, judgment, reason]);
 }
-
-export const editId = (
-  path: string,
-  original: string,
-  fragment = original,
-  from = 0,
-) => {
-  const index = original.indexOf(fragment, from);
-  if (index < 0) throw new Error(fragment);
-  const start = Buffer.byteLength(original.slice(0, index));
-  return sha256(
-    JSON.stringify([
-      path,
-      sha256(original),
-      start,
-      start + Buffer.byteLength(fragment),
-    ]),
-  );
-};
 
 export function prepareResume(
   f = fixture(),

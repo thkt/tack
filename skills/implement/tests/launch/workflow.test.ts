@@ -49,7 +49,7 @@ import {
   type Fixture,
 } from "../fixtures/_launch-fixture.ts";
 import { stubBun, passing } from "../verification/_verification.ts";
-import { draft, comparison } from "../verification/_replies.ts";
+import { draft } from "../verification/_replies.ts";
 
 useLaunchFixture();
 
@@ -617,7 +617,6 @@ test("reagreement reads once under lock and reuses capture setup only for the sa
       files: { "known.test.ts": passing },
       reply: draft("v" + n, "known"),
     })),
-    compare: [comparison("c"), comparison("new")],
     reread: [{ ...IMPLEMENTED, change: false }],
   });
   const first = resume(f, start(f, "--no-publish"));

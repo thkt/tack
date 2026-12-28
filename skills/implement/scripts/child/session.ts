@@ -67,7 +67,9 @@ export const firstSession = (
     .find((id) => id !== null);
 
 export const readOnly = (run: ChildRun) =>
-  run.role === "correction" || (run.schema !== undefined && !run.writeReport);
+  run.role === "mapping" ||
+  run.role === "resolve" ||
+  (run.schema !== undefined && !run.writeReport);
 
 function takeRows(output: Output) {
   const end = output.stdout.lastIndexOf("\n");

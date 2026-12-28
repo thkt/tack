@@ -8,7 +8,7 @@
       "filter": "interruption just after applying"
     },
     {
-      "from": "  saveResolution();",
+      "from": "  plan.saveResolution();",
       "to": "  void 0;",
       "filter": "a resolved copy survives interruption before mapping"
     },

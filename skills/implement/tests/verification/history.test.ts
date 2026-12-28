@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../../scripts/launch-state.ts";
@@ -19,7 +19,7 @@ import {
   startIssue,
   worktreeOf,
 } from "../fixtures/_launch-fixture.ts";
-import { rechecked, finding, draft, comparison, resolved } from "./_replies.ts";
+import { finding, draft } from "./_replies.ts";
 import { completedVerification, setup, passing } from "./_verification.ts";
 
 useLaunchFixture();
@@ -35,7 +35,6 @@ for (const point of ["before review", "after review", "completion"]) {
           files: { "known.test.ts": passing },
           reply: draft("v" + n, "known"),
         })),
-        compare: [comparison("c"), comparison("new")],
         reread: [{ ...IMPLEMENTED, change: false }],
         self: [
           clean,
@@ -82,28 +81,20 @@ test("a refused draft retains valid evidence and test bytes for a reasoned recov
         reply: draft("bad", "known", [pending, {}]),
       },
       { reply: draft("new", "known") },
-      { reply: draft("fixed", "ten is included by the inclusive bound") },
     ],
-    compare: [comparison("c"), resolved("again", "ten", "inclusive bound")],
   });
   assertStopped(start(), "verification-conflict");
   assertSucceeded(resume());
   assert.equal(read("known.test.ts"), passing);
-  for (const name of ["verify-1", "compare-0", "verify-2", "compare-1"]) {
-    const prompt = readFileSync(join(f.logs, name + "-stdin"), "utf8");
-    assert.ok(prompt.includes(pending.example));
-    assert.doesNotMatch(prompt, /product\.ts/);
-  }
-  const calls = roles().slice(0, 6);
-  assert.equal(calls.filter((role) => role === "implement").length, 1);
-  assert.deepEqual(
-    calls.filter((role) => role !== "implement"),
-    ["verify", "verify", "compare", "verify", "compare"],
+  assert.ok(
+    readFileSync(join(f.logs, "verify-1-stdin"), "utf8").includes(
+      pending.example,
+    ),
   );
+  assert.equal(roles().filter((r) => r === "verify").length, 2);
 });
-
 test("a recovery cannot replace tests from a refused draft", () => {
-  const { start, resume, roles } = setup({
+  const { start, resume, f } = setup({
     verify: [
       {
         files: { "known.test.ts": passing },
@@ -115,14 +106,13 @@ test("a recovery cannot replace tests from a refused draft", () => {
       },
       { reply: draft("recover", "known") },
     ],
-    compare: [comparison("checked")],
   });
   assertStopped(start(), "verification-failed");
   assert.match(
     String(assertStopped(resume(), "verification-failed").detail),
     /restored tests/,
   );
-  assert.ok(!roles().includes("compare"));
+  assert.ok(!existsSync(join(f.logs, "mapping-input")));
   assertSucceeded(resume());
 });
 
@@ -137,7 +127,7 @@ const archivedVerification = (
 };
 
 type HistoricalVerification = {
-  history: { original: { dir: string }; correction?: { dir: string } };
+  history: { original: { dir: string } };
   seal: string;
 };
 
@@ -156,7 +146,6 @@ const reviewed = completedVerification({
     files: { "known.test.ts": passing },
     reply: draft("v" + n, "known"),
   })),
-  compare: [comparison("c"), comparison("new")],
   reread: [{ ...IMPLEMENTED, change: false }],
   self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
   independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
@@ -181,9 +170,9 @@ test("return after completed review requires a new comparison and review", () =>
   const record = launchRecord(worktree);
   assert.equal((record.reviews as unknown[]).length, 2);
   assert.equal(
-    (record.verification as { history: { comparison: { session_id: string } } })
-      .history.comparison.session_id,
-    "new",
+    (record.verification as { history: { original: { session_id: string } } })
+      .history.original.session_id,
+    "v1",
   );
 });
 
@@ -243,16 +232,15 @@ for (const action of ["publish", "published"] as const) {
   );
 }
 
-test("drift preserves the rechecked conflict through implementation and a second invalidation", () => {
+test("drift preserves the frozen conflict through implementation and a second invalidation", () => {
   const question = finding("question", "accept or reject input 7");
   const { f, start, resume, worktree } = setup({
     implement: [IMPLEMENTED, IMPLEMENTED],
     verify: [
       { reply: draft("v", "", [question]) },
-      { reply: draft("v2", "", [question]) },
+
       { files: { "known.test.ts": passing }, reply: draft("new", "known") },
     ],
-    compare: [comparison("c", question), rechecked("c2"), comparison("fresh")],
   });
   assertStopped(start(), "verification-conflict");
   const dirs: string[] = [];
@@ -260,7 +248,6 @@ test("drift preserves the rechecked conflict through implementation and a second
     const before = launchRecord(worktree)
       .verification as HistoricalVerification;
     dirs.push(before.history.original.dir);
-    if (before.history.correction) dirs.push(before.history.correction.dir);
     fakeGh(f, { ...ISSUE_REPLY, title: "B" });
     archivedVerification(
       worktree,
@@ -270,7 +257,7 @@ test("drift preserves the rechecked conflict through implementation and a second
     return before;
   };
   const first = invalidate();
-  assert.equal(dirs.length, 2);
+  assert.equal(dirs.length, 1);
   fakeGh(f, ISSUE_REPLY);
   assertSucceeded(resume());
   assert.equal(
@@ -309,16 +296,15 @@ test("drift reports the directory of a rejected draft", () => {
   );
 });
 
-test("direct agreement after scoping preserves the original and corrected verification directories", () => {
+test("direct agreement after scoping preserves the original verification directory", () => {
   const change = finding("change", "change the limit");
   const { f, start, worktree } = setup({
     implement: [IMPLEMENTED, IMPLEMENTED],
     verify: [
       { reply: draft("v", "", [change]) },
-      { reply: draft("v2", "", [change]) },
+
       { files: { "known.test.ts": passing }, reply: draft("new", "known") },
     ],
-    compare: [comparison("c", change), rechecked("c2"), comparison("fresh")],
   });
   assertStopped(start(), "verification-conflict", "scoping");
   const before = launchRecord(worktree).verification as HistoricalVerification;
@@ -326,7 +312,6 @@ test("direct agreement after scoping preserves the original and corrected verifi
   assertSucceeded(startIssue(f));
   assert.deepEqual(launchRecord(worktree).invalidated_verification_dirs, [
     before.history.original.dir,
-    before.history.correction!.dir,
   ]);
   assertHistory(worktree, before);
 });

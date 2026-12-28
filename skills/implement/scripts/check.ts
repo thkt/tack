@@ -76,27 +76,7 @@ type Failure =
 
 function repairEvidence(integration: Record<string, unknown>) {
   if (nonEmpty(integration.staticFailure)) return integration.staticFailure;
-  const { measurements, dir } = integration;
-  const archive = join(String(dir), ".git");
-  const failed = listOf(integration, "files").filter(
-    (file) => objectOf(file)?.code !== 0,
-  );
-  const text = JSON.stringify({
-    files: failed,
-    measurements,
-    originals: join(archive, "runs.json"),
-  });
-  if (text.length <= 8000) return text;
-  return JSON.stringify({
-    omitted:
-      "Read files and measurements in integration.json and full output by path in runs.json",
-    archive,
-    failedFiles: failed.length,
-    firstFailures: failed
-      .slice(0, 5)
-      .map((file) => String(objectOf(file)?.path).slice(0, 200)),
-    measurements: JSON.stringify(measurements ?? []).slice(0, 800),
-  });
+  return JSON.stringify({ confirmedDefects: integration.defects });
 }
 
 export const failedCheckOf = (
@@ -107,6 +87,11 @@ export const failedCheckOf = (
     stored.verification &&
     integration &&
     integrationOutcome(integration) === "repair" &&
+    (nonEmpty(integration.staticFailure) ||
+      (integration.auditComplete === true &&
+        Array.isArray(integration.defects) &&
+        integration.defects.length > 0 &&
+        integration.defects.every(nonEmpty))) &&
     integration.generation === stored.agreement_generation &&
     integration.seal === objectOf(stored.verification)?.seal
   )
@@ -281,7 +266,7 @@ export const checkFailure = (
   if (failure.joined)
     return failedCheckStep(
       worktree,
-      `Joined tests failed in ${worktree} (integration.files, integration.measurements).`,
+      `Integration failed in ${worktree} (integration.defects).`,
       canResume,
     );
   const { n, exit_code } = failure;

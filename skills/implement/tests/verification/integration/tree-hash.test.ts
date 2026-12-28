@@ -45,14 +45,15 @@ async function integrationScenario(edit?: (root: string) => void) {
       writeFileSync(join(root, `data-${i}`), i + "\0" + "a".repeat(65_536));
     writeFileSync(join(root, "data-0"), "0\0" + "b".repeat(65_536));
     const history = {
-      phase: "compared",
+      phase: "frozen",
       original: {
         session_id: "verifier",
+        expected: body,
+        conditions: [{ clause: body, method: "test" }],
         findings: [],
         paths: ["independent.test.ts"],
         patch,
       },
-      comparison: { session_id: "comparator", findings: [] },
     };
     const issue_digest = sha256(body);
     const verification = {
@@ -96,16 +97,12 @@ async function integrationScenario(edit?: (root: string) => void) {
         return {
           session_id: "mapper",
           result: JSON.stringify({
-            effective: true,
-            evidence: "Both files assert 1 + 1 equals 2.",
-            findings: [],
-            targets: ["implementation", "independent"].map((name) => ({
-              name,
-              path: name + ".test.ts",
-              input: "1 + 1",
-              expected: "2",
-              clause: body,
-            })),
+            conditions: [
+              { id: 0, caseIds: [0, 1], verdict: "test", evidence: body },
+            ],
+            changes: [{ id: 0, verdict: "preserved", evidence: body }],
+            failures: [],
+            evidence: body,
           }),
         };
       },
@@ -137,6 +134,6 @@ test("an external edit during mapping prevents integration from publishing stale
     assert.equal(edit.status, 0);
   });
   assert.equal(result.problem?.reason, "verification-technical");
-  assert.match(result.problem?.detail ?? "", /"outcome":"stale"/);
+  assert.match(result.problem?.detail ?? "", /Audit inputs changed/);
   assert.equal(result.joined, false);
 });

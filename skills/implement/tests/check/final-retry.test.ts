@@ -158,20 +158,21 @@ test("untracked edits after timeout remain untouched at the same HEAD", () => {
   assert.ok(!roles().includes("continue"));
 });
 
-test("regenerate missing overflow evidence from the submitted work", () => {
+test("regenerate a missing case index from submitted work without copying a large product patch into the prompt", () => {
   const { worktree, retry, outcome, roles } = timeout("overflow");
-  const receipt = () =>
-    launchRecord(worktree).integration as { dir: string; overflow: string };
-  const { dir, overflow } = receipt();
-  assert.equal(overflow, join(dir, ".git", "mapping-input.json"));
-  unlinkSync(overflow);
+  const index = () =>
+    join(
+      (launchRecord(worktree).integration as { dir: string }).dir,
+      ".git",
+      "case-index.json",
+    );
+  const original = index();
+  assert.ok(readFileSync(original, "utf8").length < 48000);
+  unlinkSync(original);
   outcome("pass");
   assertSucceeded(retry());
-  assert.notEqual(receipt().dir, dir);
-  assert.ok(
-    JSON.parse(readFileSync(receipt().overflow, "utf8")).implementation.length >
-      48000,
-  );
+  assert.notEqual(index(), original);
+  assert.ok(JSON.parse(readFileSync(index(), "utf8")).length);
   assert.ok(!roles().includes("continue"));
 });
 

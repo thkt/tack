@@ -1,5 +1,3 @@
-#!/usr/bin/env bun
-
 import { isDeepStrictEqual } from "node:util";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";

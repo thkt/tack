@@ -4,10 +4,9 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { rechecked } from "./_replies.ts";
+
 import {
   checkedPackage,
-  editId,
   assertSucceeded,
   assertStopped,
   launchEnv,
@@ -34,20 +33,14 @@ import {
   roundWorker,
 } from "../fixtures/_launch-fixture.ts";
 
-import {
-  blocking,
-  response,
-  accepted,
-  assessment,
-  readLog,
-} from "./_workers.ts";
+import { blocking, response, accepted, readLog } from "./_workers.ts";
 useLaunchFixture();
 const roundsBody =
   "## 範囲\n\n- Stop after three failures in the same agreement, ignoring successful rounds.";
 const stopCode =
   "export const stops = (rounds: boolean[]) => rounds.filter(Boolean).length >= 3;\n";
 const gap = (stop: boolean) =>
-  'import { test, expect } from "bun:test";\nimport { stops } from "./settling";\n' +
+  'import {test,expect} from "bun:test";\nimport {stops} from "./settling";\n' +
   'test("gap", () => expect(stops([true,true,false,true])).toBe(' +
   stop +
   "));\n";
@@ -61,115 +54,6 @@ const roundsFixture = replayFixture(() => {
   stubBun(f);
   return plannedFixture(f);
 });
-
-for (const bothWrong of [false, true]) {
-  test(
-    "rounds 1,2,4 with identical summary and shared mistake=" + bothWrong,
-    () => {
-      const f = roundsFixture();
-      const path = "gap.test.ts";
-      const issue = {
-        kind: bothWrong ? "test" : "summary",
-        clause: roundsBody,
-        example: "1,2,4 stop vs continue",
-        reason: "exclude the third round",
-        remaining: bothWrong ? "assert true" : "clarify the summary",
-        paths: bothWrong ? [path] : [],
-        targets: bothWrong
-          ? [
-              {
-                path,
-                name: "gap",
-                suite: "",
-                id: editId(
-                  path,
-                  gap(false),
-                  "expect(stops([true,true,false,true])).toBe(false)",
-                ),
-              },
-            ]
-          : undefined,
-      };
-      fakeRounds(f, {
-        ...CLEAN_REVIEWS,
-        implement: [
-          bothWrong
-            ? {
-                ...IMPLEMENTED,
-                files: { "settling.ts": "export const stops = () => false;\n" },
-              }
-            : IMPLEMENTED,
-        ],
-        verify: [
-          {
-            files: { [path]: gap(!bothWrong) },
-            reply: response("v", {
-              expected: "three consecutive failures",
-              findings: [],
-            }),
-          },
-          {
-            reply: response("revision", {
-              expected: roundsBody,
-              findings: [],
-              changes: bothWrong
-                ? {
-                    [path]: {
-                      replace: [
-                        "expect(stops([true,true,false,true])).toBe(true)",
-                      ],
-                    },
-                  }
-                : undefined,
-            }),
-          },
-        ],
-        compare: [assessment("first", [issue]), rechecked("second")],
-        continue: [{ exit: 1 }],
-      });
-      roundWorker(f, {
-        beforeReply:
-          'if (role === "compare" && fs.existsSync("gap.test.ts")) fs.writeFileSync(logs + "/seen-" + index, fs.readFileSync("gap.test.ts"));',
-      });
-      const result = run(f, f.plan.next.args);
-      const input = JSON.parse(
-        readLog(f, "compare-0-stdin").trim().split("\n").at(-1)!,
-      );
-      assert.equal(input.body, roundsBody);
-      assert.ok(
-        input.patch.includes(gap(!bothWrong).trim().split("\n").at(-1)!),
-      );
-      const root = worktreeOf(f);
-      const roles = roundCalls(f).map((call) => call.role);
-      if (bothWrong) {
-        assertStopped(result, "child-failed", "ask");
-        assert.ok(roles.includes("continue"));
-        assert.ok(!roles.includes("self") && !roles.includes("independent"));
-        assert.match(readFileSync(join(root, "settling.ts"), "utf8"), /false/);
-      } else {
-        assertSucceeded(result);
-        const sequence = roles.filter(
-          (role) => role === "verify" || role === "compare",
-        );
-        assert.equal(sequence[0], "verify");
-        assert.equal(sequence[1], "compare");
-        assert.ok(
-          sequence.every(
-            (role, i) => role !== "compare" || sequence[i - 1] === "verify",
-          ),
-        );
-        for (
-          let i = 0;
-          i < sequence.filter((role) => role === "compare").length;
-          i++
-        ) {
-          assert.equal(readLog(f, "seen-" + i), gap(true));
-        }
-      }
-      assert.equal(readFileSync(join(root, path), "utf8"), gap(true));
-    },
-  );
-}
 
 for (const waiting of ["implement", "verify"]) {
   test(
@@ -189,7 +73,11 @@ for (const waiting of ["implement", "verify"]) {
         verify: [
           {
             files: { "gap.test.ts": testSource },
-            reply: response("author", { expected: "stop", findings: [] }),
+            reply: response("author", {
+              expected: "stop",
+              conditions: [{ clause: "stop", method: "test" }],
+              findings: [],
+            }),
           },
         ],
       });
@@ -208,7 +96,7 @@ if (role === "verify" || role === "implement") {
     const session = first === "implement" ? "s-1" : "author";
     const saved = waitForValue(() => {
       const entry = readState()[first];
-      return (first==="implement" ? entry?.session_id === session : entry?.history?.phase==="compared" && entry.history.original.session_id===session) && entry;
+      return (first==="implement" ? entry?.session_id === session : entry?.history?.phase==="frozen" && entry.history.original.session_id===session) && entry;
     }, 10000, 30);
     if (saved) fs.writeFileSync(logs + "/first", JSON.stringify(saved));
   }
@@ -229,7 +117,7 @@ if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + rol
       assertSucceeded(run(f, args));
       const calls = roundCalls(f);
       const ids = new Set<string>();
-      for (const role of ["verify", "implement", "compare"]) {
+      for (const role of ["verify", "implement"]) {
         const call = calls.find((item) => item.role === role)!;
         assert.ok(
           !call.args.includes("--resume") && !call.args.includes("--continue"),
@@ -243,11 +131,7 @@ if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + rol
         const input = readLog(f, role + "-0-stdin");
         assert.ok(input.includes("Stop after three failures"));
       }
-      assert.ok(
-        calls.findIndex((c) => c.role === "compare") >
-          calls.findIndex((c) => c.role === "verify"),
-      );
-      assert.match(readLog(f, "compare-0-stdin"), /toBe\(true\)/);
+      assert.match(readLog(f, "mapping-input"), /gap.test.ts/);
       for (const role of ["implement", "verify"]) {
         const [bad, good] = JSON.parse(readLog(f, role + "-checks"));
         assert.equal(bad, 1);
@@ -296,7 +180,7 @@ if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + rol
         roundCalls(f)
           .map((c) => c.role)
           .sort(),
-        ["compare", "implement", "independent", "self", "verify"],
+        ["implement", "independent", "self", "verify"],
       );
       assert.ok(existsSync(join(f.logs, "released")));
     },
@@ -308,7 +192,7 @@ const beforeLateCompletion = replayFixture(() => {
   commitToBase(f, { "edition.txt": "old base" });
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { verify: [{ exit: 1 }], implement: [{ exit: 1 }] });
-  assertStopped(startIssue(f), "verification-failed", "ask");
+  assertStopped(startIssue(f), "verification-failed", "report");
   return f;
 });
 
@@ -348,7 +232,6 @@ for (const late of ["implement", "verify"]) {
             work("old-work", interruptedId(f)),
             work("new-work"),
           ],
-          compare: [assessment("one"), assessment("two")],
           reread: [work("new-work")],
         });
         roundWorker(f, {
@@ -393,7 +276,7 @@ if (role === "${late}" && index === ${lateIndex}) {
                 }
               | undefined;
             return first === "verification"
-              ? result?.history?.phase === "compared" &&
+              ? result?.history?.phase === "frozen" &&
                   result.history.original.session_id === "old-check"
               : result?.reply === "old-work" && !!result.tree;
           }, 10000);
@@ -435,7 +318,7 @@ if (role === "${late}" && index === ${lateIndex}) {
           const fresh = roundCalls(f)
             .slice(startIndex)
             .map((call) => call.role);
-          assert.ok(fresh.includes("verify") && fresh.includes("compare"));
+          assert.ok(fresh.includes("verify"));
           assert.ok(fresh.includes("implement") || fresh.includes("reread"));
           assert.ok(fresh.includes("independent") && fresh.includes("self"));
           assert.equal(

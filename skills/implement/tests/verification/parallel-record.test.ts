@@ -36,7 +36,7 @@ import {
   worktreeOf,
   roundWorker,
 } from "../fixtures/_launch-fixture.ts";
-import { draft, comparison } from "./_replies.ts";
+import { draft } from "./_replies.ts";
 
 useLaunchFixture();
 
@@ -78,7 +78,6 @@ function interruptedImplementation(edit: boolean, again: boolean) {
   const f = fixture();
   fakeRounds(f, {
     ...CLEAN_REVIEWS,
-    compare: ["first", "second"].map((id) => comparison(id)),
     verify: ["old", "new"].map((session_id) => ({
       files: { "ok.test.ts": sampleTest(session_id) },
       reply: draft(session_id, "ok"),
@@ -194,8 +193,10 @@ for (const [mode, change, edit] of [
         readFileSync(join(root, "ok.test.ts"), "utf8"),
         sampleTest(changed ? "new" : "old"),
       );
-      for (const role of ["verify", "compare"])
-        assert.equal(roles().filter((r) => r === role).length, changed ? 2 : 1);
+      assert.equal(
+        roles().filter((r) => r === "verify").length,
+        changed ? 2 : 1,
+      );
       assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
     },
   );
@@ -376,7 +377,7 @@ test(
     fakeRounds(f, { implement: [IMPLEMENTED], ...CLEAN_REVIEWS });
     roundWorker(f, {
       beforeTurn: `
-if (role === "verify" || role === "compare")
+if (role === "verify")
   fs.writeFileSync(logs + "/" + role + "-prepared", JSON.stringify({
     dir: process.cwd(), installed: fs.existsSync("node_modules/support/package.json"), pinned: ["absolute","relative"].every(name => fs.existsSync(name+"/.git")),
   }));
@@ -408,17 +409,12 @@ if (role === "verify" || role === "compare")
         writeFileSync(join(sub, "base.txt"), "private");
       }
     };
-    for (const role of ["verify", "compare"]) {
-      const { dir, installed, pinned } = JSON.parse(
-        readFileSync(join(f.logs, role + "-prepared"), "utf8"),
-      );
-      assert.deepEqual(
-        { installed, pinned },
-        { installed: true, pinned: true },
-        role,
-      );
-      checkCopy(dir);
-    }
+    const draft = JSON.parse(
+      readFileSync(join(f.logs, "verify-prepared"), "utf8"),
+    );
+    assert.equal(draft.installed, true);
+    assert.equal(draft.pinned, true);
+    checkCopy(draft.dir);
     const { dir } = launchRecord(worktreeOf(f)).integration as { dir: string };
     checkCopy(dir);
     assert.ok(!existsSync(join(dir, ".git", "refs", "remotes", "origin")));
@@ -452,7 +448,7 @@ for (const edited of [false, true]) {
           sampleTest("v0"),
         );
       }
-      for (const role of ["implement", "verify", "compare"])
+      for (const role of ["implement", "verify"])
         assert.equal(roundCalls(f).filter((c) => c.role === role).length, 1);
     },
   );
@@ -475,7 +471,6 @@ function startIntegration(mode: "conflict" | "interrupt" | "reread") {
       },
       reply: draft(session_id, "ok"),
     })),
-    compare: ["c0", "c1"].map((id) => comparison(id)),
     reread: [{ ...IMPLEMENTED, change: false }],
     self: CLEAN_REVIEWS.self.concat(CLEAN_REVIEWS.self),
     independent: CLEAN_REVIEWS.independent.concat(CLEAN_REVIEWS.independent),
@@ -609,7 +604,6 @@ const beforeReread = (failedVerification: boolean) =>
                 reply: draft(session_id, "observable outcome"),
               },
       ),
-      compare: ["first", "second"].map((id) => comparison(id)),
     });
     assertSucceeded(startIssue(f));
     const root = worktreeOf(f);

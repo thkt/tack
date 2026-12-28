@@ -466,14 +466,13 @@ const verificationTurn =
     call: ChildCall,
     prior?: Record<string, unknown> | null,
   ): Ask =>
-  async (cwd, prompt, role) => {
-    if (role === "mapping" || role === "correction")
-      prompt = checkPlan(role, prepared.launch) + prompt;
+  async (cwd, prompt, role, evidenceDirs) => {
+    if (role === "mapping") prompt = checkPlan(role, prepared.launch) + prompt;
     else if (role !== "resolve")
       prompt = preflight(role, prepared.launch, prior) + prompt;
     const outcome = await runChild(
       call.provider,
-      { ...implementingRun(call), cwd, prompt, role },
+      { ...implementingRun(call), cwd, prompt, role, evidenceDirs },
       prepared.launchPath,
       { action: "verification", round: 1 },
     );
@@ -848,16 +847,12 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
         );
       return result;
     }),
-    verify(
-      prepared,
-      issueText.body,
-      attempt.track(ask),
-      attempt.checked,
-      copies.checkout,
-    ).then((problem) => {
-      attempt.verified(problem);
-      return problem;
-    }),
+    verify(prepared, issueText.body, attempt.track(ask), copies.checkout).then(
+      (problem) => {
+        attempt.verified(problem);
+        return problem;
+      },
+    ),
   ]);
   if (!currentHandoff(prepared))
     return stop(
@@ -1951,7 +1946,6 @@ export const reread = async (call: WorktreeCall): Promise<Result> => {
     prepared,
     issueText.body,
     verificationTurn(prepared, prepared.child),
-    undefined,
     copies.checkout,
   );
   const failure = issueChange(launch, gate.root) ?? problem;
@@ -2168,7 +2162,6 @@ export const inspect = (
           reviews: stored.reviews ?? null,
           parallel_runs: stored.parallel_runs ?? null,
           parallel_timing: parallelTiming(stored),
-          test_comparison: stored.test_comparison,
           ...runsOf(prepared.gate.dir, runId),
           usage_history: usage.usage_history,
           ...stageTimingOf(prepared.gate.dir),

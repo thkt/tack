@@ -91,7 +91,7 @@ jobs:
 
   models:
     env:
-      LEAN_VERSION: 4.36.0
+      LEAN_VERSION: 4.37.1
     strategy:
       fail-fast: false
       matrix:

@@ -140,6 +140,7 @@ import {
 import {
   checkCommandOf,
   checkFailure,
+  type Isolation,
   checkTurn,
   checkForTree,
   failedCheckOf,
@@ -240,12 +241,10 @@ export interface Finalization {
   command: string[] | null;
 }
 
-export async function finalize({
-  prepared,
-  tree,
-  title,
-  command,
-}: Finalization): Promise<Result> {
+export async function finalize(
+  { prepared, tree, title, command }: Finalization,
+  isolation?: Isolation,
+): Promise<Result> {
   const {
     gate: { root: worktree },
     launchPath,
@@ -262,7 +261,9 @@ export async function finalize({
   const head = headOf(worktree);
   const joined = objectOf(stored.integration);
   if (!head || treeHash(worktree) !== tree) return changed();
-  const check = command ? await checkTurn(prepared, tree, command) : null;
+  const check = command
+    ? await checkTurn(prepared, tree, command, isolation)
+    : null;
   if (
     JSON.stringify(readJson(launchPath)) !==
     JSON.stringify(launchStorage(stored))
@@ -1104,7 +1105,10 @@ const headOf = (root: string): string | null => {
 const verifyChange = (worktree: string) =>
   guide("verify", "intended-diff", ["resume", worktree]);
 
-export const review = async (call: WorktreeCall): Promise<Result> => {
+export const review = async (
+  call: WorktreeCall,
+  onReady?: (prepared: Prepared, tree: string, command: string[]) => void,
+): Promise<Result> => {
   const { worktree, model, effort } = call;
   const stop = stopped.bind(null, "review");
 
@@ -1257,6 +1261,7 @@ export const review = async (call: WorktreeCall): Promise<Result> => {
         baseline: side === "self" ? baselineOf(stored, implemented) : NO_USAGE,
       },
     );
+  if (check) onReady?.(prepared, tree, check);
   const [self, independent] = await Promise.all([
     runSide("self"),
     runSide("independent"),

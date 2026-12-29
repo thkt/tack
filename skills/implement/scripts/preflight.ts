@@ -145,8 +145,9 @@ export function available(kind: string, value: string) {
 
 function survey(base: string, stem: string, features: string[]) {
   const fallback = { fallback: true };
+  const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
   if (
-    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base) ||
+    !oid.test(base) ||
     !stem ||
     !/^[\w.-]+$/.test(stem) ||
     features.some(
@@ -155,8 +156,14 @@ function survey(base: string, stem: string, features: string[]) {
   )
     return fallback;
   const cwd = process.cwd();
-  const head = git(["rev-parse", "HEAD"], cwd);
-  const status = git(["status", "--porcelain"], cwd);
+  const status = git(
+    ["status", "--porcelain=v2", "--branch", "--no-ahead-behind"],
+    cwd,
+  )?.split("\n");
+  const head = status
+    ?.find((line) => line.startsWith("# branch.oid "))
+    ?.split(" ")[2];
+  if (!status || !head || !oid.test(head)) return fallback;
   const name = stem === "-" ? "*" : stem;
   const files = git(
     [
@@ -184,7 +191,7 @@ function survey(base: string, stem: string, features: string[]) {
     ],
     cwd,
   );
-  if (!head || status === null || files === null) return fallback;
+  if (files === null) return fallback;
   const candidates = files.split("\0").filter(Boolean);
   if (
     candidates.length > 40 ||
@@ -202,7 +209,7 @@ function survey(base: string, stem: string, features: string[]) {
     : null;
   return {
     head,
-    clean: status === "",
+    clean: status.every((line) => line.startsWith("# ")),
     baseline: head === base || available("baseline", base),
     candidates,
     scripts: ["test", "check:edit", "format", "lint", "typecheck"].filter(

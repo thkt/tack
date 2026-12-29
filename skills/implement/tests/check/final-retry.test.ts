@@ -303,6 +303,7 @@ for (const mode of ["rein", "rein-pass", "stopped"]) {
     const changed = mode === "stopped";
     const { worktree, retry, outcome, roles, starts } = timeout(
       changed ? "rein-pass" : mode,
+      false,
     );
     const path = join(worktree, ".rein-records", "records.json");
     const last = (

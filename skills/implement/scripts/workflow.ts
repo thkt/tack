@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { passedIntegration } from "./verification/independent.ts";
 import { reviewedAt } from "./review/decisions.ts";
 
@@ -21,6 +22,7 @@ import {
   type WorktreeCall,
   guide,
   writeLaunch,
+  listOf,
   providerOf,
   stopped,
 } from "./launch-state.ts";
@@ -44,6 +46,8 @@ import {
   checkFailure,
   failedCheckOf,
   checkForTree,
+  startIsolation,
+  type Isolation,
 } from "./check.ts";
 import {
   type Finalization,
@@ -355,6 +359,17 @@ export const runRounds = async (
     detail: String(result.detail),
     next: result.next,
   });
+  let pending: Isolation | undefined;
+  const discard = async () => {
+    if (!pending) return;
+    pending.controller.abort();
+    await pending.result;
+    pending = undefined;
+  };
+  await using _cleanup = { [Symbol.asyncDispose]: discard };
+  const begin = (...args: Parameters<typeof startIsolation>) => {
+    pending = startIsolation(...args);
+  };
   let finalized = false;
   for (;;) {
     const next = boundedNext(
@@ -370,11 +385,23 @@ export const runRounds = async (
         unverifiedCheck("Finalization did not produce a checked commit."),
       );
     finalized = next.kind === "finalize";
+    if (
+      pending &&
+      (next.kind !== "finalize" ||
+        pending.tree !== next.tree ||
+        pending.n !== listOf(next.prepared.stored, "checks").length + 1 ||
+        !isDeepStrictEqual(pending.command, next.command))
+    )
+      await discard();
     const { action, result, measured } =
       next.kind === "finalize"
-        ? { action: next.kind, result: await finalize(next), measured: null }
+        ? {
+            action: next.kind,
+            result: await finalize(next, pending),
+            measured: null,
+          }
         : await measure(next.action, () =>
-            stepsByAction[next.action](childCall),
+            stepsByAction[next.action](childCall, begin),
           );
     prepared = reviewedAt(worktree);
     const decision = afterStep(action, result);

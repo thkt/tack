@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { treeHash } from "../../../_lib/gate_record.ts";
@@ -21,6 +21,8 @@ import {
   fakeRereader,
   fakeReviewer,
   fakeRounds,
+  roundWorker,
+  checkedPackage,
   type Fixture,
   fixture,
   git,
@@ -354,3 +356,48 @@ for (const lock of ["untracked", "staged", "committed"]) {
     assert.deepEqual(again.steps, []);
   });
 }
+
+test("review overlaps isolation, discards the rejected snapshot and commits only the checked repair", () => {
+  const f = fixture();
+  commitToBase(f, {
+    ".gitignore": "node_modules/\n",
+    ...checkedPackage("sh check.sh"),
+    "check.sh": `if [ "$REIN_FULL" != 1 ]; then echo development >> "$LOGS/local"; exit 0; fi
+pwd -P >> "$LOGS/snapshots"
+if ! grep -q repair CHANGE.md; then sleep 10; echo stale > "$LOGS/stale"; exit 1; fi
+echo repaired`,
+  });
+  assertSucceeded(prepare(f));
+  fakeRounds(f, {
+    implement: [IMPLEMENTED],
+    repair: [REPAIRED],
+    self: [REJECTED.self as Turn, { reply: judging("s2", allStates("fixed")) }],
+    independent: [
+      REJECTED.independent as Turn,
+      { reply: judging("i2", allStates("fixed")) },
+    ],
+  });
+  roundWorker(f, {
+    beforeReply: `
+if (role === "self") {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    if (fs.existsSync(logs + "/snapshots") && fs.readFileSync(logs + "/snapshots","utf8").trim().split("\\n").length > index) break;
+    Bun.sleepSync(10);
+  }
+  if (Date.now() >= deadline || fs.existsSync(logs + "/local")) process.exit(1);
+}
+if (role === "repair" && fs.existsSync(fs.readFileSync(logs + "/snapshots","utf8").trim())) process.exit(1);`,
+  });
+  assertSucceeded(runLaunch(f));
+  assert.equal(
+    readFileSync(join(f.logs, "snapshots"), "utf8").trim().split("\n").length,
+    2,
+  );
+  assert.equal(readFileSync(join(f.logs, "local"), "utf8"), "development\n");
+  assert.equal(existsSync(join(f.logs, "stale")), false);
+  assert.equal(checksOf(f).length, 1);
+  assert.equal(checksOf(f)[0].tree, headOf(f, "HEAD^{tree}"));
+  assert.match(String(checksOf(f)[0].log_tail), /repaired/);
+  assertOneCommitOnBase(f);
+});

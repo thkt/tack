@@ -7,7 +7,7 @@ import {
   checkVotes,
   consensus,
 } from "../../../scripts/review/evidence.ts";
-test("confirmed duplicates cannot prescribe incompatible results", () => {
+function duplicateStage() {
   const cases = (["self", "independent"] as const).map((side) => ({
     key: "1-" + side + "-1",
     side,
@@ -40,6 +40,33 @@ test("confirmed duplicates cannot prescribe incompatible results", () => {
     cases,
     votes: { self: votes, independent: votes },
   };
+  return { stage, votes };
+}
+
+test("pending duplicates ask the actual question without inventing disagreement over paraphrases", () => {
+  const { stage, votes } = duplicateStage();
+  for (const [i, vote] of votes.entries())
+    Object.assign(vote, {
+      priority: "pending",
+      valid: false,
+      support: "none",
+      quote: "",
+      expected: i ? "Retain the order" : "Keep the original order",
+      question: "Which order applies?",
+    });
+  checkVotes(stage, "d", [], []);
+  const questions = () => consensus(stage).map((v) => v.question);
+  assert.deepEqual(questions(), [
+    "Which order applies?",
+    "Which order applies?",
+  ]);
+  stage.votes.independent = structuredClone(votes);
+  stage.votes.independent[1].duplicate = "";
+  assert.ok(questions().every((q) => q.includes("same issue")));
+});
+
+test("confirmed duplicates cannot prescribe incompatible results", () => {
+  const { stage, votes } = duplicateStage();
   checkVotes(
     stage,
     "d",

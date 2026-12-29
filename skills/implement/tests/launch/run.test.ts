@@ -1,4 +1,5 @@
 import {
+  commitAll,
   confirmInterrupted,
   prepareResume,
   CLEAN_RUN,
@@ -223,10 +224,7 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
   assert.deepEqual(summary.verdicts, ["accepted"]);
   assert.deepEqual(out.report, { reply: "run implement reply" });
   assert.deepEqual(summary.report, out.report);
-  assert.equal(
-    summary.capture_script,
-    join(launchPathOf(f), "..", "capture.ts"),
-  );
+  assert.equal(summary.capture_script, undefined);
 });
 
 const REJECTED_SCRIPT: Script = {
@@ -473,35 +471,28 @@ const readmeProof = (text: string): Record<string, unknown> => ({
 });
 
 const quotedCounterexample = (
-  quote: string,
   text: string,
   condition: string,
 ): Record<string, unknown> => ({
   ...FINDING,
-  quote,
+  quote_id: 1,
   proof: readmeProof(text),
   evidence: DOC,
   condition,
 });
 
-test("run stops with not-settling after round 3 without repairing it when rounds 1 to 3 each report a new counterexample quoting the same line with different marks and spaces, and stops the same way again with no session", () => {
+test("run stops with not-settling after round 3 without repairing it when rounds 1 to 3 each report a new counterexample quoting the same line, and stops the same way again with no session", () => {
   const f = proofImplemented();
   fakeRounds(f, {
     self: [
       {
-        reply: shaped("self-1", [
-          quotedCounterexample(SCOPE_LINE, "repair 0", "c1"),
-        ]),
+        reply: shaped("self-1", [quotedCounterexample("repair 0", "c1")]),
       },
       {
-        reply: shaped("self-2", [
-          quotedCounterexample(`- ${SCOPE_LINE}`, "repair 1", "c2"),
-        ]),
+        reply: shaped("self-2", [quotedCounterexample("repair 1", "c2")]),
       },
       {
-        reply: shaped("self-3", [
-          quotedCounterexample(`  ${SCOPE_LINE}  `, "repair 2", "c3"),
-        ]),
+        reply: shaped("self-3", [quotedCounterexample("repair 2", "c3")]),
       },
     ],
     independent: [
@@ -535,7 +526,7 @@ test("run stops with not-settling after round 3 without repairing it when rounds
       entry.basis,
       (entry.base as Record<string, unknown>).verdict,
     ]),
-    [["3-self-1", `  ${SCOPE_LINE}  `, "quoted", "fails"]],
+    [["3-self-1", SCOPE_LINE, "quoted", "fails"]],
   );
   const calls = roundCalls(f).length;
   const again = assertStopped(runLaunch(f), "not-settling") as RunOut;
@@ -619,7 +610,7 @@ test("run stops with the reason and detail of a review that fails, and review is
   assert.equal(out.detail, outputOf(review(f)).detail);
 });
 
-test("run stops with the reason and detail of a repair whose change launch.ts cannot commit, and repair is the last step", () => {
+test("run stops with the reason and detail of a repair whose change launch.ts cannot commit, after acceptance", () => {
   const f = prepared();
   const hook = git(
     worktreeOf(f),
@@ -633,20 +624,12 @@ test("run stops with the reason and detail of a repair whose change launch.ts ca
     "#!/bin/sh\nif grep -q '^repair' README.md; then echo repair rejected >&2; exit 1; fi\n",
     { mode: 0o755 },
   );
-  fakeRounds(f, { ...REJECTED_SCRIPT, repair: [REPAIRED] });
+  fakeRounds(f, ROUND_TRIP_SCRIPT);
   const out = assertStopped(runLaunch(f), "commit-failed") as RunOut;
-  const last = out.steps.at(-1);
-  assert.deepEqual(last, {
-    action: "repair",
-    ok: false,
-    round: 1,
-    changed: true,
-    cost_usd: 0.25,
-    duration_ms: 900,
-    reason: "commit-failed",
-  });
+  assert.equal(out.steps.at(-1)?.action, "review");
   assert.match(String(out.detail), /repair rejected/);
-  assert.equal(out.verdict, "rejected");
+  assert.equal(out.verdict, "accepted");
+  assert.equal(git(worktreeOf(f), "rev-parse", "HEAD"), baseOf(f));
 });
 
 test("run on a worktree whose round 1 was rejected starts with repair", () => {
@@ -705,20 +688,13 @@ test("run starts with review when the tree changed and was committed after the l
   assert.equal(out.rounds, 2);
 });
 
-test("run stops with not-prepared in a worktree that prepare did not set up, and starts no claude", () => {
+test("resume rejects unprepared, missing and non-Git worktrees before starting a worker", () => {
   const f = fixture();
   fakeRounds(f, { implement: [IMPLEMENTED] });
-  const out = assertStopped(
-    run(f, { action: "run", worktree: f.repo }),
-    "not-prepared",
-    "verify",
-  ) as RunOut;
-  assert.deepEqual(out.steps, []);
-  assert.equal(out.rounds, 0);
-  assert.equal(out.verdict, null);
-  assert.equal(
-    out.launch_file,
-    join(
+  for (const path of [f.repo, join(f.root, "missing"), f.logs])
+    assertStopped(run(f, ["resume", path]), "confirmation-mismatch");
+  assert.ok(
+    !existsSync(
       git(
         f.repo,
         "rev-parse",
@@ -726,30 +702,9 @@ test("run stops with not-prepared in a worktree that prepare did not set up, and
         "--git-path",
         "agent-gate",
       ),
-      "launch.json",
     ),
   );
-  assert.ok(!existsSync(out.launch_file));
   assert.deepEqual(roundCalls(f), []);
-});
-
-test("run stops with not-prepared and returns null for launch_file and report when --worktree names a path that does not exist", () => {
-  const f = fixture();
-  const out = assertStopped(
-    run(f, { action: "run", worktree: join(f.root, "missing") }),
-    "not-prepared",
-  ) as RunOut;
-  assert.equal(out.launch_file, null);
-  assert.equal(out.report, null);
-});
-
-test("run stops with not-prepared and a null launch_file when --worktree names a directory outside any git work tree", () => {
-  const f = fixture();
-  const out = assertStopped(
-    run(f, { action: "run", worktree: f.logs }),
-    "not-prepared",
-  ) as RunOut;
-  assert.equal(out.launch_file, null);
 });
 
 const ROUND_TRIP_ROLES = [
@@ -904,7 +859,7 @@ const REREAD_UNCHANGED: Turn = {
   },
 };
 
-const DROP_COMMIT = "git reset -q --hard HEAD^\n";
+const DROP_COMMIT = "rm -f CHANGE.md\n";
 
 test("run retains the pending reread without resending after not-done", () => {
   const f = agreedAfterChange();
@@ -1140,20 +1095,16 @@ test("run on an accepted worktree edited outside run without a commit starts wit
   assert.equal(ranOk(f).steps[0].action, "continue");
 });
 
-test("run on a finished worktree with two commits on the base squashes them in continue and goes on to review without starting a continue session", () => {
+test("run on a finished worktree with two commits on the base reviews them before squashing without starting a continue session", () => {
   const f = implemented();
   const worktree = worktreeOf(f);
+  commitAll(f, "first");
   commitFile(worktree, "SECOND.md", "second commit\n");
   assert.equal(git(worktree, "rev-list", "--count", `${baseOf(f)}..HEAD`), "2");
   const tree = git(worktree, "rev-parse", "HEAD^{tree}");
   fakeRounds(f, { continue: [CONTINUED], ...CLEAN_REVIEWS });
   const out = ranOk(f);
-  assert.deepEqual(actionsOf(out), ["continue", "review"]);
-  assert.deepEqual(out.steps[0], {
-    action: "continue",
-    ok: false,
-    reason: "nothing-to-continue",
-  });
+  assert.deepEqual(actionsOf(out), ["review"]);
   assert.equal(git(worktree, "rev-parse", "HEAD^"), baseOf(f));
   assert.equal(git(worktree, "rev-parse", "HEAD^{tree}"), tree);
   assert.ok(!roundCalls(f).some((call) => call.role === "continue"));

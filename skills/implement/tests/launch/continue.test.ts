@@ -1,8 +1,10 @@
+import { treeHash } from "../../../_lib/gate_record.ts";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  commitAll,
   assertSucceeded,
   assertInvalidated,
   ISSUE_REPLY,
@@ -78,7 +80,7 @@ test("continue gives claude the base commit that launch.json records, not HEAD o
   );
 });
 
-test("continue reports ok, appends round 1 to continues with done true, and passes --model when the child commits the change", () => {
+test("continue reports ok, appends round 1 to continues with done true, and passes --model when the child edits the candidate", () => {
   const f = unfinished();
   const before = launchRecord(worktreeOf(f)) as {
     implement: Record<string, unknown>;
@@ -94,7 +96,8 @@ test("continue reports ok, appends round 1 to continues with done true, and pass
     "sonnet",
   );
   const out = outputOf(result);
-  const tree = git(worktreeOf(f), "rev-parse", "HEAD^{tree}");
+  const tree = treeHash(worktreeOf(f));
+  assert.ok(tree);
   assert.notEqual(out.tree, before.implement.tree);
   assert.deepEqual(out, {
     action: "continue",
@@ -108,7 +111,10 @@ test("continue reports ok, appends round 1 to continues with done true, and pass
     duration_ms: 800,
   });
   const { continues, ...rest } = launchRecord(worktreeOf(f)) as Continued;
-  assert.deepEqual(rest, before);
+  assert.deepEqual(rest, {
+    ...before,
+    integration: { action: "continue", tree },
+  });
   assert.ok(!Number.isNaN(Date.parse(String(continues[0]?.at))));
   assert.deepEqual(continues, [
     {
@@ -181,16 +187,17 @@ test("continue on a worktree whose status is done stops with nothing-to-continue
   }
 });
 
-test("continue on a finished worktree with two commits on the base squashes them onto the base with the same tree and stops with nothing-to-continue before starting claude", () => {
+test("continue on a finished worktree with two commits on the base leaves both commits for review and stops with nothing-to-continue before starting claude", () => {
   const f = implemented();
   const worktree = worktreeOf(f);
+  commitAll(f, "first");
   commitFile(worktree, "SECOND.md", "second commit\n");
   assert.equal(git(worktree, "rev-list", "--count", `${baseOf(f)}..HEAD`), "2");
   const tree = git(worktree, "rev-parse", "HEAD^{tree}");
   fakeContinuer(f, SESSION_CHANGE + CONTINUE_REPLY);
   assertStopped(continueWork(f), "nothing-to-continue");
   assert.equal(callCount(f, "continue"), 0);
-  assert.equal(git(worktree, "rev-parse", "HEAD^"), baseOf(f));
+  assert.equal(git(worktree, "rev-parse", "HEAD^^"), baseOf(f));
   assert.equal(git(worktree, "rev-parse", "HEAD^{tree}"), tree);
 });
 

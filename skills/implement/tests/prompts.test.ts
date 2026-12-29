@@ -64,7 +64,7 @@ test("both reviewers require equivalent fault detection for test removal even on
     assert.match(prompt, /break the behavior to verify detection/);
     assert.match(prompt, /base commit.*introduced.*pre-existing/);
     assert.match(prompt, /trigger.*impact/);
-    assert.match(prompt, /Supply a quote and proof/);
+    assert.match(prompt, /Choose the quote_id/);
   }
 });
 
@@ -133,12 +133,12 @@ for (const [name, prompt] of changingPrompts) {
     assert.ok(prompt.includes("Do not commit."), prompt);
     assert.ok(
       prompt.includes(
-        "launch.ts runs the repository's `check:feedback` script",
+        "Only after acceptance does it run the repository's `check:feedback` script",
       ),
       prompt,
     );
     assert.match(prompt, /bun\.lock.*package-lock\.json/);
-    assert.ok(prompt.includes("commits the change in this worktree"), prompt);
+    assert.ok(prompt.includes("commit the accepted tree"), prompt);
     assert.ok(prompt.includes("Do not push or open a pull request."), prompt);
   });
 
@@ -202,7 +202,9 @@ test("the check prompt names the command and the exit code and puts the output t
     logTail: "failure in joined tests",
   });
   assert.match(joined, /failure in joined tests/);
-  assert.doesNotMatch(joined, /exit code|check:feedback.*exited/);
+  const [notice] = joined.split("CHECK_OUTPUT_BEGIN");
+  assert.match(notice, /joined tests failed/);
+  assert.doesNotMatch(notice, /exit code|check:feedback.*exited/);
 });
 
 test("both reviewers use the Issue's verification methods and keep pending CI distinct from evidence", () => {
@@ -283,17 +285,12 @@ test("the self-review prompt carries the Issue between the markers", () => {
   );
 });
 
-test("the review prompt asks for quote and proof instead of required, names the citable headings, and names each treatment", () => {
+test("the review prompt requests a citation ID and proof and names each treatment", () => {
   const prompt = self.prompt;
   assert.ok(!prompt.includes("`required`"), prompt);
   const words = [
-    "`quote`",
+    "quote_id",
     "`proof`",
-    "`範囲`",
-    "`完了条件`",
-    "`不変条件`",
-    "`状態と遷移`",
-    "`範囲外`",
     "`bun test ./<path>`",
     "`ast-grep scan --rule`",
   ];
@@ -420,5 +417,37 @@ test("both assessors reserve separation for resolving a prior duplicate or candi
     );
     assert.match(prompt, /Never set both duplicate and separation/);
     assert.match(prompt, /new cases without prior links, set separation to ""/);
+  }
+});
+
+test("both reviewers receive only the agreed citable lines as ID choices", () => {
+  const text = {
+    title: "test",
+    body: "## 範囲外\n- excluded\n## 完了条件\n- [ ] first\n- second",
+  };
+  const { self, independent, lines } = reviewPrompts(launch, text);
+  assert.deepEqual(lines, { 1: "[ ] first", 2: "second" });
+  for (const reviewer of [self, independent])
+    assert.ok(reviewer.prompt.includes(JSON.stringify(lines)));
+});
+
+test("review and assessment defer launcher checks without dismissing defects", () => {
+  for (const [side, review] of [
+    ["self", self],
+    ["independent", independent],
+  ] as const) {
+    const assessment = evaluationPrompt(side, {});
+    for (const prompt of [review.prompt, assessment]) {
+      assert.match(
+        prompt,
+        /launcher.*check:feedback.*after.*acceptance.*before commit/i,
+      );
+      assert.match(prompt, /never.*result.*absence/i);
+      assert.match(prompt, /configuration.*tests.*failures/i);
+    }
+    assert.match(review.prompt, /Do not .*rerun.*writ/);
+    assert.doesNotMatch(review.prompt, /run the targeted tests/i);
+    assert.match(assessment, /pending.*human decision/i);
+    assert.match(assessment, /launcher result.*optional.*support none/i);
   }
 });

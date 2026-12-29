@@ -78,7 +78,7 @@ test("paraphrasing impact keeps the human answer", () => {
     [a],
     {
       impact: "incorrect order",
-      new_question: "",
+      question_answered: true,
     },
   );
   assert.equal(recordProblem(".", { reviews: [a, b] }), null);

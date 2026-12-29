@@ -8,14 +8,12 @@ export function readBlob(root: string, tree: string, path: string) {
   return file.status === 0 ? file.stdout : null;
 }
 
-export function readBlobs(root: string, ids: Set<string>, tree?: string) {
+export function readBlobs(root: string, ids: Set<string>) {
   const blobs = new Map<string, string>();
   if (!ids.size) return blobs;
-  const prefix = tree ? tree + ":" : "";
-  const requests = Array.from(ids, (id) => prefix + id);
   const batch = spawnSync("git", ["cat-file", "--batch", "-Z"], {
     cwd: root,
-    input: requests.join("\0") + "\0",
+    input: [...ids].join("\0") + "\0",
     maxBuffer: Infinity,
   });
   assert(batch.status === 0 && !batch.error, "Cannot read Git blobs");
@@ -26,12 +24,8 @@ export function readBlobs(root: string, ids: Set<string>, tree?: string) {
     assert(end >= offset, "Invalid Git blob batch header");
     const line = output.toString("utf8", offset, end);
     offset = end + 1;
-    if (tree && line === prefix + id + " missing") continue;
     const header = /^([0-9a-f]+) blob (\d+)$/.exec(line);
-    assert(
-      header && (tree || header[1] === id),
-      "Invalid Git blob batch object",
-    );
+    assert(header && header[1] === id, "Invalid Git blob batch object");
     const size = Number(header[2]);
     const next = offset + size;
     assert(

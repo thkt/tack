@@ -49,7 +49,7 @@ test("a confirmed question whose first assessment lacked valid evidence is not a
     self: { reply: judging("self2", open) },
     independent: { reply: judging("ind2", open) },
   });
-  answers({ ...pending, valid: true, new_question: "" });
+  answers({ ...pending, valid: true, question_answered: true });
   reviewOut(f);
   const active = effective(lastReview(f));
   assert.deepEqual(active.pending, []);

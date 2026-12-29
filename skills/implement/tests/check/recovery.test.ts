@@ -4,6 +4,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { treeHash } from "../../../_lib/gate_record.ts";
 import {
+  implementAndFinalize,
+  acceptAndFinalize,
+  finalize,
+  judging,
+  allStates,
+  CLEAN,
   agreedAfterChange,
   assertStopped,
   baseOf,
@@ -12,7 +18,6 @@ import {
   EDIT_FILE,
   fakeClaude,
   fakeContinuer,
-  fakeRepairer,
   fakeRereader,
   fakeReviewer,
   fakeRounds,
@@ -27,9 +32,7 @@ import {
   prepare,
   publishable,
   REJECTED,
-  repair,
   REPAIRED,
-  REPAIR_REPLY,
   REREAD_REPLY,
   review,
   rewriteLaunch,
@@ -38,7 +41,6 @@ import {
   runLaunch,
   SESSION_CHANGE,
   SESSION_REPLY,
-  CLEAN_REVIEWS,
   implementAt,
   headOf,
   type Turn,
@@ -60,7 +62,7 @@ test("when check:feedback exits non-zero, implement stops with check-failed, com
   const f = checking();
   checkExits(f, [2]);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  const out = assertStopped(implementAt(f), "check-failed", "resume");
+  const out = assertStopped(implementAndFinalize(f), "check-failed", "resume");
   assert.match(String(out.detail), /check:feedback exited 2/);
   assert.equal(headOf(f), baseOf(f));
   assert.equal(git(worktreeOf(f), "status", "--porcelain"), "?? CHANGE.md");
@@ -86,13 +88,14 @@ test("continue called directly after a failed check resumes the session with the
   const f = checking();
   checkExits(f, [3]);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  assertStopped(implementAt(f), "check-failed");
+  assertStopped(implementAndFinalize(f), "check-failed");
   fakeContinuer(
     f,
     `${EDIT_FILE}echo '{"type":"result","session_id":"s-1","result":"fixed","total_cost_usd":0.4,"duration_ms":800}'\n`,
   );
   const result = continueWork(f);
   assert.equal(result.status, 0, result.stdout);
+  assertSucceeded(acceptAndFinalize(f));
   const stdin = readFileSync(join(f.logs, "continue-stdin"), "utf8");
   assert.ok(stdin.includes("`npm run check:feedback`"), stdin);
   assert.ok(stdin.includes("exit code 3"), stdin);
@@ -123,7 +126,8 @@ test("run calls continue after a failed check, and when the next check passes it
   fakeRounds(f, {
     implement: [IMPLEMENTED],
     continue: [CONTINUED],
-    ...CLEAN_REVIEWS,
+    self: Array(5).fill(CLEAN.self),
+    independent: Array(5).fill(CLEAN.independent),
   });
   const out = assertSucceeded(runLaunch(f));
   assert.equal(out.verdict, "accepted");
@@ -134,7 +138,8 @@ test("run calls continue after a failed check, and when the next check passes it
       reason,
     ]),
     [
-      ["implement", false, "check-failed"],
+      ["implement", true, undefined],
+      ["review", true, undefined],
       ["continue", true, undefined],
       ["review", true, undefined],
     ],
@@ -169,18 +174,24 @@ const assertWaiting = (f: Fixture, detail: unknown): void => {
 };
 
 const retryAndReview = (f: Fixture): void => {
-  fakeRounds(f, { continue: [CONTINUED, CONTINUED], ...CLEAN_REVIEWS });
+  fakeRounds(f, {
+    continue: Array(5).fill(CONTINUED),
+    self: Array(5).fill(CLEAN.self),
+    independent: Array(5).fill(CLEAN.independent),
+  });
   const retry = continueWork(f);
   assert.equal(retry.status, 0, retry.stdout);
+  const reviewed = assertSucceeded(runLaunch(f));
   assert.equal(checksOf(f).at(-1)?.outcome, "passed");
-  const reviewed = outputOf(runLaunch(f));
   assert.deepEqual(actionsOf(reviewed), ["review"]);
   assert.equal(reviewed.verdict, "accepted");
 };
 
 const failedContinue = (f: Fixture, first = 1) => {
-  checkExits(f, [first, 2]);
+  checkExits(f, first ? [first, 2] : [2]);
   fakeRounds(f, {
+    self: Array(4).fill(CLEAN.self),
+    independent: Array(4).fill(CLEAN.independent),
     implement: [first ? IMPLEMENTED : { reply: IMPLEMENTED.reply }],
     continue: [CONTINUED, CONTINUED],
   });
@@ -198,18 +209,21 @@ for (const first of [1, 0]) {
         reason,
       ]),
       [
-        ...(first ? [["implement", "check-failed"]] : []),
-        ["continue", "check-failed"],
+        ...(first
+          ? [
+              ["implement", undefined],
+              ["review", undefined],
+            ]
+          : []),
+        ["continue", undefined],
+        ["review", undefined],
       ],
     );
     assert.equal(headOf(f), baseOf(f));
     assertWaiting(f, out.detail);
     assert.deepEqual(
       checksOf(f).map(({ n, action }) => [n, action]),
-      [
-        [1, first ? "implement" : undefined],
-        [2, "continue"],
-      ],
+      [...(first ? [[1, "implement"]] : []), [first ? 2 : 1, "continue"]],
     );
     assertStopped(publishable(f), "not-accepted");
     writeFileSync(join(worktreeOf(f), "README.md"), "edited while waiting");
@@ -220,17 +234,25 @@ for (const first of [1, 0]) {
 
 test("run automatically continues after a failed repair check", () => {
   const f = checking();
-  checkExits(f, [0, 1, 2]);
+  checkExits(f, [1, 2]);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
   assertSucceeded(implementAt(f));
   fakeReviewer(f, REJECTED);
   assertSucceeded(review(f));
-  fakeRounds(f, { repair: [REPAIRED], continue: [CONTINUED] });
+  fakeRounds(f, {
+    repair: [REPAIRED],
+    continue: [CONTINUED],
+    self: [{ reply: judging("s2", allStates("fixed")) }, CLEAN.self],
+    independent: [
+      { reply: judging("i2", allStates("fixed")) },
+      CLEAN.independent,
+    ],
+  });
   const out = assertStopped(runLaunch(f), "check-failed");
-  assert.deepEqual(actionsOf(out), ["repair", "continue"]);
+  assert.deepEqual(actionsOf(out), ["repair", "review", "continue", "review"]);
   assert.deepEqual(
     checksOf(f).map(({ action }) => action),
-    [undefined, "repair", "continue"],
+    ["repair", "continue"],
   );
 });
 
@@ -242,10 +264,11 @@ test("after agree, a failed reread check on the same tree gets an automatic corr
   fakeRounds(f, {
     reread: [{ reply: CONTINUED.reply }],
     continue: [CONTINUED, CONTINUED],
-    ...CLEAN_REVIEWS,
+    self: Array(5).fill(CLEAN.self),
+    independent: Array(5).fill(CLEAN.independent),
   });
   const out = outputOf(runLaunch(f));
-  assert.deepEqual(actionsOf(out), ["reread", "continue", "review"]);
+  assert.deepEqual(actionsOf(out), ["reread", "review", "continue", "review"]);
   assert.equal(out.verdict, "accepted");
   const [, continued, reread] = checksOf(f);
   assert.equal(reread.tree, continued.tree);
@@ -256,7 +279,7 @@ test("a failed check with missing action cannot trigger an automatic retry", () 
   const f = checking();
   checkExits(f, [1]);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  assertStopped(implementAt(f), "check-failed");
+  assertStopped(implementAndFinalize(f), "check-failed");
   const checks = checksOf(f);
   delete checks[0].action;
   rewriteLaunch(f, (stored) => ({ ...stored, checks }));
@@ -273,7 +296,7 @@ for (const [path, edit, original] of [
     const f = checking();
     checkExits(f, [3]);
     fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-    const failure = assertStopped(implementAt(f), "check-failed");
+    const failure = assertStopped(implementAndFinalize(f), "check-failed");
     const checks = checksOf(f);
     agreedAfterChange(() => f);
     fakeRereader(f, `${edit}\n${REREAD_REPLY}`);
@@ -308,12 +331,14 @@ for (const lock of ["untracked", "staged", "committed"]) {
     fakeClaude(f, "echo '{}' > package-lock.json\n" + stage + SESSION_REPLY);
     if (committed) {
       assertSucceeded(implementAt(f));
-      fakeReviewer(f, REJECTED);
+      assertSucceeded(acceptAndFinalize(f));
+      writeFileSync(join(worktreeOf(f), "package-lock.json"), "broken");
+      assertSucceeded(run(f, { action: "rejoin", worktree: worktreeOf(f) }));
+      fakeReviewer(f, CLEAN);
       assertSucceeded(review(f));
-      fakeRepairer(f, "echo broken > package-lock.json\n" + REPAIR_REPLY);
     }
     const failed = assertStopped(
-      committed ? repair(f) : implementAt(f),
+      committed ? finalize(f) : implementAndFinalize(f),
       "check-failed",
     );
     agreedAfterChange(() => f);

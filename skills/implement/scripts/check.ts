@@ -1,7 +1,8 @@
+import { fullCheckEnv } from "./rein.ts";
 import { join } from "node:path";
 import { StageTiming } from "./stage-timing.ts";
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
-import { git, treeMatches } from "../../_lib/gate_record.ts";
+import { git, readJson, treeMatches } from "../../_lib/gate_record.ts";
 import {
   type DevelopmentGate,
   logTailOf,
@@ -30,6 +31,7 @@ type CheckRecord = {
   isolated?: boolean;
   development?: CheckRecord;
   joined?: false;
+  script?: string;
   n: number;
   outcome: "passed" | "failed";
   exit_code: number | null;
@@ -38,8 +40,10 @@ type CheckRecord = {
 
 export const PASSED_CHECK = `launch.ts: \`${CHECK_SCRIPT}\` passed for the reviewed tree (exit code 0).`;
 
-export const checkCommandOf = (worktree: string): string[] | null =>
-  checkDetailsOf(worktree).command;
+export const checkCommandOf = (
+  worktree: string,
+  base?: string,
+): string[] | null => checkDetailsOf(worktree, base).command;
 
 const passed = (check: Record<string, unknown> | null): boolean =>
   check?.outcome === "passed" && check.exit_code === 0;
@@ -68,8 +72,25 @@ export const passedCheckFor = (
 ): boolean =>
   check !== null && check.tree === tree && hasIsolation(check) && passed(check);
 
-export const needsIsolation = (check: Record<string, unknown> | null) =>
-  check !== null && passed(check) && !hasIsolation(check);
+export function checkForTree(
+  { gate, stored, launch }: Prepared,
+  tree: string,
+  stage: "review" | "final",
+): string[] | Problem | null {
+  const last = lastOf(stored, "checks");
+  if (passedCheckFor(last, tree)) return null;
+  const command = checkCommandOf(gate.root);
+  if (command) return command;
+  if (
+    launch.check_required ||
+    (stage === "final" &&
+      (last?.outcome === "failed" ||
+        (last && passed(last) && !hasIsolation(last)))) ||
+    checkCommandOf(gate.root, launch.base)
+  )
+    return unverifiedCheck("No passing local check for the reviewed tree.");
+  return null;
+}
 
 type Failure =
   CheckRecord | { joined: true; action: unknown; evidence: () => string };
@@ -106,6 +127,13 @@ export const failedCheckOf = (
       },
     };
   const last = lastOf(stored, "checks");
+  if (
+    last?.n &&
+    [lastOf(stored, "continues"), lastOf(stored, "rereads")].some(
+      (turn) => turn?.retry_check === last.n,
+    )
+  )
+    return null;
   return last?.outcome === "failed" && !last.joined
     ? (last as CheckRecord)
     : null;
@@ -138,7 +166,7 @@ async function runCheck(
       ? {
           development,
           supervisor: true,
-          env: { ...process.env, REIN_FULL: "1", REIN_BASE: "HEAD" },
+          env: fullCheckEnv(),
         }
       : {},
   );
@@ -209,8 +237,9 @@ async function isolatedCheck(
 function finalResult(
   development: CheckRecord,
   isolated: CheckRecord,
+  script: string,
 ): CheckRecord {
-  if (!passed(development)) return development;
+  if (!passed(development)) return { ...development, script };
   return {
     ...isolated,
     isolated: passed(isolated),
@@ -220,16 +249,20 @@ function finalResult(
 
 async function finalCheck(input: CheckInput): Promise<CheckRecord> {
   const { root, tree, timing, command } = input;
+  const manifest = objectOf(readJson(join(root, "package.json")));
+  const script = nonEmpty(objectOf(manifest?.scripts)?.["check:development"])
+    ? "check:development"
+    : CHECK_SCRIPT;
   const checking = timing.run(
     "development-check",
-    () => runCheck(input, command),
+    () => runCheck(input, [command[0], "run", script]),
     passed,
   );
   const [development, isolated] = await Promise.all([
     checking,
     isolatedCheck(input, checking),
   ]);
-  const checked = finalResult(development, isolated);
+  const checked = finalResult(development, isolated, script);
   if (treeMatches(root, tree)) return checked;
   return {
     ...checked,
@@ -245,10 +278,8 @@ async function finalCheck(input: CheckInput): Promise<CheckRecord> {
 export async function checkTurn(
   { gate, stored }: Pick<Prepared, "gate" | "stored">,
   tree: string,
-): Promise<CheckRecord | null> {
-  if (passedCheckFor(lastOf(stored, "checks"), tree)) return null;
-  const command = checkCommandOf(gate.root);
-  if (!command) return null;
+  command: string[],
+): Promise<CheckRecord> {
   const timing = new StageTiming(gate.dir);
   const n = listOf(stored, "checks").length + 1;
   return timing.run(
@@ -276,7 +307,7 @@ export const checkFailure = (
       : `exited ${exit_code}`;
   return failedCheckStep(
     worktree,
-    `${CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit (check ${n}, last_check.log_tail).`,
+    `${failure.script ?? CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit (check ${n}, last_check.log_tail).`,
     canResume,
   );
 };

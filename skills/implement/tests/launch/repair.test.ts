@@ -1,3 +1,4 @@
+import { treeHash } from "../../../_lib/gate_record.ts";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -107,12 +108,13 @@ const assertRepairPrompt = (
   );
 };
 
-test("repair resumes the implement session, appends round 1 to repairs, and reports ok with changed true when the child edits and commits the change", () => {
+test("repair resumes the implement session, appends round 1 to repairs, and reports ok with changed true when the child edits the candidate", () => {
   const f = rejected();
   const before = launchRecord(worktreeOf(f)) as Stored;
   fakeRepairer(f, EDIT_FILE + SESSION_CHANGE + REPAIR_REPLY);
   const out = assertSucceeded(repair(f));
-  const tree = git(worktreeOf(f), "rev-parse", "HEAD^{tree}");
+  const tree = treeHash(worktreeOf(f));
+  assert.ok(tree);
   assert.notEqual(out.tree, before.reviews[0].tree);
   assert.deepEqual(out, {
     action: "repair",
@@ -128,7 +130,10 @@ test("repair resumes the implement session, appends round 1 to repairs, and repo
   });
   const after = launchRecord(worktreeOf(f)) as Stored;
   const { repairs, ...rest } = after;
-  assert.deepEqual(rest, before);
+  assert.deepEqual(rest, {
+    ...before,
+    integration: { action: "repair", tree },
+  });
   assert.equal(repairs.length, 1);
   assert.ok(!Number.isNaN(Date.parse(String(repairs[0].at))));
   assert.deepEqual(repairs[0], {
@@ -190,7 +195,7 @@ test("repair reports ok with changed false and records the round when the child 
 
 test("repair stops with not-done and still records the round when the child drops the commit and leaves nothing to commit", () => {
   const f = rejected();
-  fakeRepairer(f, `git reset -q --hard HEAD^\n${REPAIR_REPLY}`);
+  fakeRepairer(f, `rm -f CHANGE.md\n${REPAIR_REPLY}`);
   const out = assertStopped(repair(f), "not-done");
   assert.equal(out.action, "repair");
   assert.equal(out.changed, true);

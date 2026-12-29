@@ -19,20 +19,10 @@ function rawDiff(root: string, base: string, tree: string, ...flags: string[]) {
   );
 }
 
-export function treeChanges(
-  root: string,
-  base: string,
-  tree: string,
-  filter?: "AM",
-) {
-  const diff = rawDiff(
-    root,
-    base,
-    tree,
-    ...(filter ? ["--diff-filter=" + filter] : []),
-  );
+export function treeChanges(root: string, base: string, tree: string) {
+  const diff = rawDiff(root, base, tree);
   assert(diff.status === 0 && !diff.error, "Cannot list tree changes");
-  return parseChanges(diff.stdout, filter);
+  return parseChanges(diff.stdout);
 }
 
 export function patchBetween(root: string, base: string, tree: string) {
@@ -52,7 +42,7 @@ export function patchBetween(root: string, base: string, tree: string) {
   }
 }
 
-function parseChanges(raw: Buffer, filter?: "AM") {
+function parseChanges(raw: Buffer) {
   const records = new TextDecoder("utf-8", { fatal: true })
     .decode(raw)
     .split("\0");
@@ -65,7 +55,6 @@ function parseChanges(raw: Buffer, filter?: "AM") {
     const path = records[i + 1];
     assert(entry && path, "Invalid tree change");
     const [, oldMode, newMode, oldId, newId, status] = entry;
-    assert(!filter || filter.includes(status), "Unexpected change status");
     assert(
       (oldMode === "000000") === (status === "A") &&
         (newMode === "000000") === (status === "D"),

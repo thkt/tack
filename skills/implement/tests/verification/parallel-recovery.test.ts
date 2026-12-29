@@ -307,7 +307,10 @@ for (const [mode, recovery, edit] of [
       assertSucceeded(result);
       const expected = fresh ? "new" : "old";
       const record = launchRecord(root);
-      assert.equal(git(root, "show", "HEAD:CHANGE.md"), expected);
+      assert.equal(
+        readFileSync(join(root, "CHANGE.md"), "utf8").trim(),
+        expected,
+      );
       assert.equal(
         (record.implement as { session_id: string }).session_id,
         expected,
@@ -385,7 +388,7 @@ if (role === "verify")
     });
     interceptGit(
       f,
-      'if [ "$1" = submodule ] && [ "$2" = update ]; then case "$PWD" in */verification-*|*/tack-integration-*) echo "$PWD" >> "$LOGS/modules";; esac; fi',
+      'if [ "$1" = submodule ] && [ "$2" = update ] && [ -d .git ]; then echo "$PWD" >> "$LOGS/modules"; fi',
     );
     const cli = (args: string[]) =>
       run(f, args, { GIT_ALLOW_PROTOCOL: "file" });
@@ -394,7 +397,8 @@ if (role === "verify")
     );
     const result = cli((plan.next as { args: string[] }).args);
     assertSucceeded(result);
-    assert.equal(logLines(f, "modules").length, 1);
+    const updates = logLines(f, "modules").filter((dir) => dir !== f.repo);
+    assert.equal(updates.length, 1, updates.join("\n"));
     const checkCopy = (dir: string) => {
       assert.ok(!existsSync(join(dir, "node_modules")));
       assert.equal(git(dir, "remote"), "");
@@ -507,7 +511,10 @@ test(
     assert.notEqual((record.implement as { base: string }).base, base);
     assertSucceeded(run(f, ["resume", root, "--recover", "fresh"]));
     assert.equal(git(root, "show", "HEAD:edition.txt"), "updated");
-    assert.equal(git(root, "show", "HEAD:CHANGE.md"), "implement 1");
+    assert.equal(
+      readFileSync(join(root, "CHANGE.md"), "utf8").trim(),
+      "implement 1",
+    );
   },
 );
 
@@ -578,7 +585,10 @@ test(
     fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
     assertSucceeded(startIssue(f));
     assert.equal(git(root, "show", "HEAD:ok.test.ts"), sampleTest("v1").trim());
-    assert.equal(git(root, "show", "HEAD:CHANGE.md"), "implement 1");
+    assert.equal(
+      readFileSync(join(root, "CHANGE.md"), "utf8").trim(),
+      "implement 1",
+    );
     assert.deepEqual(
       (launchRecord(root).invalidated_work as { integration: unknown }[])[0]
         ?.integration,
@@ -646,9 +656,12 @@ for (const [mode, restore, stop, change] of [
         return;
       }
       assertSucceeded(fresh());
-      assert.equal(git(root, "show", "HEAD:CHANGE.md"), "implement 1");
       assert.equal(
-        git(root, "show", "HEAD:result.test.ts"),
+        readFileSync(join(root, "CHANGE.md"), "utf8").trim(),
+        "implement 1",
+      );
+      assert.equal(
+        readFileSync(join(root, "result.test.ts"), "utf8").trim(),
         sampleTest("new").trim(),
       );
       if (moved) assert.equal(git(root, "show", "HEAD:edition.txt"), "updated");

@@ -1,10 +1,8 @@
 import { parseArray } from "../../../_lib/repository.ts";
+import { nextOf, type Accepted, type PublicationPurpose } from "../workflow.ts";
+import { reviewedAt } from "../review/decisions.ts";
 import {
-  reviewedChangeOf,
-  type ReviewedChange,
-  type PublicationPurpose,
-} from "../workflow.ts";
-import {
+  notPrepared,
   isDigest,
   isPositiveSafeInteger,
   nonEmpty,
@@ -28,6 +26,48 @@ import {
   sha256,
 } from "../launch-state.ts";
 import { type BuiltBody, matchBody } from "./media.ts";
+
+export interface ReviewedChange {
+  prepared: Prepared;
+  head: string;
+  tree: string;
+  review: Accepted["review"];
+  shot: Accepted["shot"];
+  agreement: Accepted["agreement"];
+}
+export const publicationDisabled = (): Problem => ({
+  reason: "no-publish",
+  detail: "Publication disabled for this worktree.",
+  next: guide("report", "local-only"),
+});
+
+export const reviewedChangeOf = (
+  worktree: string,
+  purpose: PublicationPurpose,
+): ReviewedChange | Problem => {
+  const prepared = reviewedAt(worktree);
+  if (prepared === null) return notPrepared(worktree);
+  if (prepared.launch.no_publish) return publicationDisabled();
+  const next = nextOf(worktree, prepared, purpose);
+  if (next.kind === "stop") return next;
+  if (next.kind === "call") {
+    const detail = `run would call ${next.action} next for ${worktree}, so the current working tree has no accepted review against the agreed Issue.`;
+    return { reason: "not-accepted", next: resumeWith(worktree), detail };
+  }
+  return publicationTarget(next);
+};
+
+export function publicationTarget(next: Accepted): ReviewedChange | Problem {
+  const { prepared, state, review, shot, agreement } = next;
+  if (!state.done) return { reason: "not-done", detail: state.detail };
+  const { head, tree } = state;
+
+  if (tree !== review.tree) {
+    const detail = `Commit ${head} in ${prepared.gate.root} does not match the reviewed tree ${String(review.tree)}.`;
+    return { reason: "commit-mismatch", detail };
+  }
+  return { prepared, head, tree, review, shot, agreement };
+}
 
 interface Publication {
   commit: string;

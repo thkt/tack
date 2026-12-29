@@ -35,6 +35,7 @@ test("snapshot preparation failure cannot authorize a successful development che
   const record = await checkTurn(
     { gate: { root: f.repo, dir: f.logs }, stored: {} },
     tree,
+    ["bun", "run", "check:feedback"],
   );
   assert.ok(record);
   assert.equal(record.development?.outcome, "passed");
@@ -82,6 +83,7 @@ for (const dependency of ["declared", "checkout-only", "home-only"]) {
     const record = await checkTurn(
       { gate: { root: cwd, dir: f.logs }, stored: {} },
       tree,
+      ["bun", "run", "check:feedback"],
     );
     assert.ok(record);
     assert.equal(record.development?.outcome, "passed");
@@ -144,7 +146,7 @@ for (const [base, override] of [
       import { checkTurn } from ${JSON.stringify(module)};
       import { stageTimingOf } from "../../scripts/stage-timing.ts";
 import { gateLocation, treeHash } from ${JSON.stringify(new URL("../../../_lib/gate_record.ts", import.meta.url).pathname)};
-      console.log(JSON.stringify(await checkTurn({gate:{root:process.cwd(),dir:${JSON.stringify(f.logs)}},stored:{}},treeHash(process.cwd()))));
+      console.log(JSON.stringify(await checkTurn({gate:{root:process.cwd(),dir:${JSON.stringify(f.logs)}},stored:{}},treeHash(process.cwd()),["bun","run","check:feedback"])));
     `,
       ],
       { cwd: f.repo, env, encoding: "utf8" },
@@ -203,7 +205,7 @@ fi
     import {checkTurn} from ${JSON.stringify(new URL("../../scripts/check.ts", import.meta.url).pathname)};
     import { treeHash } from ${JSON.stringify(new URL("../../../_lib/gate_record.ts", import.meta.url).pathname)};
     const root=process.cwd();
-    console.log(JSON.stringify(await checkTurn({gate:{root,dir:process.env.LOGS},stored:{}},treeHash(root))));
+    console.log(JSON.stringify(await checkTurn({gate:{root,dir:process.env.LOGS},stored:{}},treeHash(root),["npm","run","check:feedback"])));
     `,
       ],
       { cwd: f.repo, env: launchEnv(f), encoding: "utf8" },
@@ -273,10 +275,15 @@ exit 0
     [
       "-e",
       `
-import { checkTurn } from ${JSON.stringify(module)};
+import { checkTurn, checkForTree } from ${JSON.stringify(module)};
 import { treeHash } from ${JSON.stringify(new URL("../../../_lib/gate_record.ts", import.meta.url).pathname)};
 const root = process.argv[1];
-const check = stored => checkTurn({gate:{root,dir:process.argv[2]},stored},treeHash(root));
+const check = stored => {
+  const input = {gate:{root,dir:process.argv[2]},stored,launch:{}};
+  const tree = treeHash(root);
+  const command = checkForTree(input,tree,"final");
+  return Array.isArray(command) ? checkTurn(input,tree,command) : command;
+};
 const first = await check({});
 const second = await check({ checks: [first] });
 const cached = await check({ checks: [first, second] });
@@ -317,4 +324,39 @@ console.log(JSON.stringify([first, second, cached]));
       .filter((row) => row.stage !== "isolated-prepare")
       .every((row) => row.duration_ms! >= 180),
   );
+});
+
+test("a broken checkout dependency fails locally even when a clean installation passes", async () => {
+  const f = fixture();
+  const files = checkedPackage(`bun -e 'require("control")'`);
+  const manifest = JSON.parse(files["package.json"]);
+  manifest.scripts["check:development"] = `bun -e 'require("control")'`;
+  commitToBase(f, {
+    ...files,
+    "package.json": JSON.stringify(manifest),
+    "control/index.js": "module.exports = 1;",
+    ".gitignore": "node_modules/\n",
+  });
+  const local = join(f.repo, "node_modules/control");
+  mkdirSync(local, { recursive: true });
+  writeFileSync(
+    join(local, "index.js"),
+    'throw Error("broken checkout dependency")',
+  );
+  const tree = treeHash(f.repo);
+  assert.ok(tree);
+  const run = () =>
+    checkTurn({ gate: { root: f.repo, dir: f.logs }, stored: {} }, tree, [
+      "bun",
+      "run",
+      "check:feedback",
+    ]);
+  const failed = await run();
+  assert.ok(failed);
+  assert.equal(failed.script, "check:development");
+  assert.match(failed.log_tail, /broken checkout dependency/);
+  assert.equal(passedCheckFor(failed, tree), false);
+  writeFileSync(join(local, "index.js"), "module.exports = 1;");
+  assert.equal(treeHash(f.repo), tree);
+  assert.equal(passedCheckFor(await run(), tree), true);
 });

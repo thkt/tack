@@ -276,7 +276,9 @@ test("a check that passed after review recovers only the exact original body and
       },
     ],
   }));
-  const text = expectedBody({ commit: headOf(f) });
+  const text =
+    expectedBody({ commit: headOf(f) }) +
+    "\nlaunch.ts: `check:feedback` passed for the reviewed tree (exit code 0).\n";
   assert.equal(bodyText(f), text);
   withPulls(f, [matchingPull(f, { body: text + "changed" })]);
   assert.equal(

@@ -7,21 +7,6 @@ export interface MeasuredCase extends JUnitCase {
   nodeAssertions?: number;
 }
 
-export function junitCommand(
-  command: string[],
-  path: string,
-  xml: string,
-  preload?: string,
-) {
-  return [
-    ...command,
-    "./" + path,
-    ...(preload ? ["--preload", preload] : []),
-    "--reporter=junit",
-    "--reporter-outfile=" + xml,
-  ];
-}
-
 export const readJUnit = (xml: string, path: string) =>
   junitReport(existsSync(xml) ? readFileSync(xml, "utf8") : "", path);
 

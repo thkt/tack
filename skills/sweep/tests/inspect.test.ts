@@ -221,7 +221,7 @@ test("checks ignored submodules, hidden edits and files in a deinitialized check
 test("rejects Git overrides and former commands without inspecting or changing the checkout", (t) => {
   const { run, root } = setup(t);
   const trace = join(root, "../rejected.trace");
-  const env = { GIT_TRACE: trace };
+  const env = { GIT_TRACE2_EVENT: trace };
   assert.deepEqual(run(["dead"], 0, root, env).files.sort(), [
     "chosen",
     "other",

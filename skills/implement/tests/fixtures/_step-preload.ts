@@ -12,14 +12,31 @@ await mock.module("../../scripts/verification/independent.ts", () => ({
   verify: async () => null,
   passedIntegration: () => true,
   pendingVerification: () => false,
-  reviewTree: ({ gate: { root } }: Prepared) => ({
-    tree: treeHash(root),
-    problem: null,
-  }),
+  reviewTree: ({ gate: { root }, stored, launch }: Prepared) => {
+    const tree = treeHash(root);
+    const status = state.worktreeStateOf(root, stored, launch);
+    const problem =
+      !status.done &&
+      status.dirty &&
+      state.objectOf(stored.integration)?.tree !== tree
+        ? state.unverifiedCheck("Unjoined edit.")
+        : null;
+    return { tree, problem };
+  },
 }));
 await mock.module("../../scripts/verification/join.ts", () => ({
   ...integration,
-  integrateCopy: async () => null,
+  integrateCopy: async (
+    { gate, stored, launchPath }: Prepared,
+    _session: unknown,
+    _ask: unknown,
+    _drift: unknown,
+    action: string,
+  ) => {
+    stored.integration = { tree: treeHash(gate.root), action };
+    state.writeLaunch(launchPath, stored);
+    return null;
+  },
 }));
 const { preparedAt } = state;
 const file = process.env.LAUNCH_TEST_REPLACEMENT;

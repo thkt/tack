@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   issueDraftOf,
-  quoteValidIn,
+  citableTextsOf,
   requirementsOf,
 } from "../../_lib/issue.ts";
 
@@ -73,11 +73,12 @@ test("the headings advertised by the CLI make draft requirements quotable", () =
   const { missing_sections, citable_lines } = requirementsOf(example);
   assert.deepEqual(missing_sections, []);
   assert.deepEqual(citable_lines, ["- Requirement 0", "- Requirement 1"]);
-  for (const line of citable_lines)
-    assert.ok(quoteValidIn(example, line.slice(2)), line);
+  assert.deepEqual(citableTextsOf(example), ["Requirement 0", "Requirement 1"]);
   for (const heading of ["## 不変条件", "## 状態と遷移"]) {
     assert.ok(help.issue.optional.includes(heading));
-    assert.ok(quoteValidIn(heading + "\n- Keep input", "Keep input"));
+    assert.deepEqual(citableTextsOf(heading + "\n- Keep input"), [
+      "Keep input",
+    ]);
   }
   const checks = help.issue.verification["## 検証"];
   const parsed = requirementsOf(["## 検証", ...checks].join("\n"));

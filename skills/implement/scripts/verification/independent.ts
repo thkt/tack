@@ -102,7 +102,7 @@ const verificationPrompt = (input: {
   base: string;
   rejectedFindings?: Finding[];
 }) =>
-  `Independent acceptance verification. Derive observable results and fix your strategy independently before writing tests. Add only acceptance and regression tests, in a new test file by default. Write independent cases up front so one failure cannot hide other outcomes. Cross-check expected values against the agreement before running. Explain each necessary existing-file edit in expected. Continue on all determined conditions even with pre-test doubts. Record every unresolved condition. ${protocol} Run your added or changed tests directly on the base. Expected base failures alone need no edits or reruns. Fix incorrect expectations, missing coverage or broken tests and rerun affected tests. ${editorFormat}${input.rejectedFindings ? " Preserve restored tests. Account for earlier findings and explain any resolutions against the agreement." : ""}
+  `Independent acceptance verification. Derive observable results and fix your strategy independently before writing tests. Own the permanent acceptance and regression tests. Reuse base tests that already prove the required outcomes. Append missing cases to an existing test file when the subject and setup match. Otherwise create a new test file. Separate distinct inputs or preconditions so one failure cannot hide another case. For the same input and setup, run once and assert all required outcomes together. Multiple conditions may cite the same test. Cross-check expected values against the agreement before running. Explain each necessary existing-file edit in expected. Continue on all determined conditions even with pre-test doubts. Record every unresolved condition. ${protocol} Run the relevant existing and new tests directly on the base. Expected base failures alone need no edits or reruns. Fix incorrect expectations, missing coverage or broken tests and rerun affected tests. ${editorFormat}${input.rejectedFindings ? " Preserve restored tests. Account for earlier findings and explain any resolutions against the agreement." : ""}
 ${JSON.stringify(input)}`;
 
 const validFinding = (item: unknown) => {
@@ -203,15 +203,13 @@ function prepareBase(dir: string, root: string, base: string) {
   return problem ? failed(root, problem) : tree;
 }
 
-export function comparisonCommands(dir: string) {
+export function comparisonRunner(dir: string) {
   const runner = runnerOf(dir);
-  const command =
-    runner?.file === "npm" ? ["npm", "test", "--"] : ["bun", "test"];
-  if (!runner) return { command, runner };
+  if (!runner) return null;
   const install = [...runner.install, "--prefer-offline"];
   if (runner.file === "bun" && process.platform !== "darwin")
     install.push("--backend=copyfile");
-  return { command, runner: { file: runner.file, install } };
+  return { file: runner.file, install };
 }
 
 function workerCopy(
@@ -222,7 +220,7 @@ function workerCopy(
   const copy = checkout();
   if ("reason" in copy) return copy;
   const { dir } = copy;
-  const { runner } = comparisonCommands(dir);
+  const runner = comparisonRunner(dir);
   if (runner) {
     const installed = trackNewDirectory(
       dependencies,

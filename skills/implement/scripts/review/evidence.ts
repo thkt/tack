@@ -1,5 +1,4 @@
 import { isDeepStrictEqual } from "node:util";
-import { citedTextOf } from "../../../_lib/issue.ts";
 import {
   nonEmpty,
   objectOf,
@@ -67,7 +66,7 @@ export interface Vote {
   impact: string;
   missing: string[];
   question: string;
-  new_question?: string;
+  question_answered?: boolean;
   duplicate: string;
   separation?: string;
   depends_on: string[];
@@ -83,7 +82,7 @@ export interface Stage {
   votes: Pair;
 }
 
-export function measurementNotes({ finding, check }: Report) {
+function sealedMeasurementNotes({ finding, check }: Report) {
   if (finding.proof.kind === "none")
     return "No executable proof supplied for either version";
   if (finding.proof.kind === "ast-grep")
@@ -104,38 +103,51 @@ export const tokenFor = (context: string, phase: string, report: Report) =>
 
 type WaiverSource = Reference & { target?: Record<string, unknown> };
 
-function validWaivers(vote: Vote, sources: WaiverSource[]) {
-  const selected = vote.waivers;
-  if (!Array.isArray(selected)) return false;
-  if (!selected.length) return true;
+export function waiverChange(target: WaiverSource["target"], check: Treated) {
+  for (const version of ["current", "base"] as const) {
+    const prior = target?.[version];
+    if (prior === undefined) continue;
+    const before = objectOf(prior)?.verdict ?? "none";
+    const result = check[version];
+    const after = result?.verdict ?? "none";
+    if (before === after) continue;
+    if (typeof before !== "string") return `invalid prior ${version} verdict`;
+    const reason =
+      result?.verdict === "unrunnable" ? ` (${result.reason})` : "";
+    return `${version} verdict changed: ${before} -> ${after}${reason}`;
+  }
+}
+
+function waiverProblem(
+  selected: Waiver[],
+  sources: WaiverSource[],
+  check: Treated,
+) {
+  const invalid = "missing or invalid waiver reference";
+  if (!Array.isArray(selected)) return invalid;
+  if (!selected.length) return;
   const [choice] = selected;
-  if (choice?.applies !== undefined)
-    return (
-      selected.length === sources.length &&
-      sources.every(({ key, round }, i) => {
-        const entry = selected[i];
-        return (
-          entry?.key === key &&
-          entry.round === round &&
-          typeof entry.applies === "boolean" &&
-          nonEmpty(entry.reason)
-        );
-      })
-    );
-  if (selected.length !== 1 || !nonEmpty(choice?.reason)) return false;
+  if (choice?.applies !== undefined) {
+    if (selected.length !== sources.length) return invalid;
+    return sources.every(({ key, round }, i) => {
+      const entry = selected[i];
+      return (
+        entry?.key === key &&
+        entry.round === round &&
+        typeof entry.applies === "boolean" &&
+        nonEmpty(entry.reason)
+      );
+    })
+      ? undefined
+      : invalid;
+  }
+  if (selected.length !== 1 || !nonEmpty(choice?.reason)) return invalid;
   const source = sources.find(
     ({ key, round }) => key === choice.key && round === choice.round,
   );
-  return (
-    !!source &&
-    (["current", "base"] as const).every((version) => {
-      const prior = source.target?.[version];
-      return (
-        prior === undefined ||
-        (objectOf(prior)?.verdict ?? "none") === vote[version]
-      );
-    })
-  );
+  if (!source) return invalid;
+  const change = waiverChange(source.target, check);
+  if (change) return `waiver ${source.key} ${change}`;
 }
 
 export function checkVotes(
@@ -198,38 +210,46 @@ export function checkAssessment(
     };
     if (vote?.key !== key || vote.token !== tokenFor(context, phase, report))
       reject("stale evidence: key or token mismatch");
-    if (vote.current !== (check.current?.verdict ?? "none"))
-      reject("current verdict mismatch");
-    if (vote.base !== (check.base?.verdict ?? "none"))
-      reject("base verdict mismatch");
+    const current = check.current?.verdict ?? "none";
+    const base = check.base?.verdict ?? "none";
+    if (vote.current !== current)
+      reject(`current verdict mismatch: expected ${current}`);
+    if (vote.base !== base) reject(`base verdict mismatch: expected ${base}`);
+    if (!["required", "pending", "optional"].includes(vote.priority))
+      reject("invalid priority");
+    if (!["agreement", "regression", "none"].includes(vote.support))
+      reject("invalid support");
+    const missing = (
+      ["occurrence", "expected", "observed", "impact", "verification"] as const
+    ).find((field) => !nonEmpty(vote[field]));
+    if (missing) reject(`${missing} requires nonempty evidence`);
+    if (typeof vote.valid !== "boolean") reject("valid must be a boolean");
+    if (!Array.isArray(vote.missing) || !vote.missing.every(nonEmpty))
+      reject("missing must list nonempty evidence gaps or be []");
     if (
-      !["required", "pending", "optional"].includes(vote.priority) ||
-      !["agreement", "regression", "none"].includes(vote.support) ||
-      ![
-        vote.occurrence,
-        vote.expected,
-        vote.observed,
-        vote.impact,
-        vote.verification,
-      ].every(nonEmpty) ||
-      typeof vote.valid !== "boolean" ||
       typeof vote.question !== "string" ||
-      !Array.isArray(vote.missing) ||
-      !vote.missing.every(nonEmpty) ||
-      (vote.priority === "pending") !== nonEmpty(vote.question) ||
-      typeof vote.quote !== "string" ||
-      (vote.quote && !lines.includes(citedTextOf(vote.quote)))
+      (vote.priority === "pending") !== nonEmpty(vote.question)
     )
-      reject("invalid evidence or quotation");
+      reject("question must be specific for pending votes and empty otherwise");
     if (
-      vote.new_question !== undefined &&
-      (typeof vote.new_question !== "string" ||
-        (vote.new_question !== "" &&
-          (!nonEmpty(vote.new_question) ||
-            vote.priority !== "pending" ||
-            !confirmations.some((ref) => ref.key === key))))
+      typeof vote.quote !== "string" ||
+      (vote.quote && !lines.includes(vote.quote))
     )
-      reject("invalid confirmation response");
+      reject("quote must match a full citable line or be empty");
+    if (
+      vote.question_answered !== undefined &&
+      typeof vote.question_answered !== "boolean"
+    )
+      reject("question_answered must be a boolean");
+    if (
+      vote.question_answered &&
+      (vote.priority !== "pending" ||
+        !vote.valid ||
+        !confirmations.some((ref) => ref.key === key))
+    )
+      reject(
+        "Set question_answered to false unless a human answer resolves this key's valid pending question.",
+      );
     const comparison = vote.comparison;
     const observed = comparison && comparison.method !== "none";
     if (observed && !nonEmpty(comparison.base))
@@ -275,8 +295,8 @@ export function checkAssessment(
     } else if (vote.support !== "none") reject("inconsistent priority");
     if (vote.valid && vote.current === "passes" && vote.priority !== "optional")
       reject("passing proof");
-    if (!validWaivers(vote, waivers))
-      reject("missing or invalid waiver reference");
+    const problem = waiverProblem(vote.waivers, waivers, check);
+    if (problem) reject(problem);
     if (
       vote.separation !== undefined &&
       (typeof vote.separation !== "string" ||
@@ -285,9 +305,13 @@ export function checkAssessment(
             (!report.prior_duplicate && !report.prior_candidates?.length) ||
             vote.duplicate)))
     )
-      reject("invalid separation");
+      reject(
+        "invalid separation: give a reason only for a distinct prior duplicate or candidate",
+      );
     if (vote.duplicate !== "" && !seen.has(vote.duplicate))
-      reject("unknown duplicate");
+      reject(
+        "unknown duplicate: use an earlier key in this batch or an empty string",
+      );
     seen.add(key);
     if (
       !Array.isArray(vote.depends_on) ||
@@ -297,7 +321,9 @@ export function checkAssessment(
           (!keys.has(k) && !report.prior_dependencies?.includes(k)),
       )
     )
-      reject("unknown dependency");
+      reject(
+        "unknown dependency: use other case keys or retained prior dependencies",
+      );
     if (
       ![
         vote.fault?.path,
@@ -324,10 +350,10 @@ const decision = (v: Vote) =>
     v.priority,
     v.valid,
     v.support,
-    !!v.new_question,
+    !!v.question_answered,
     v.duplicate,
     !!v.separation,
-    citedTextOf(v.quote),
+    v.quote,
     v.expected.trim(),
     v.depends_on.toSorted(),
     v.waivers.map(({ round, key, applies }) => [round, key, applies]),
@@ -361,12 +387,16 @@ export function revisionOf({ votes }: Stage, index: number) {
 }
 
 export const differentOutcome = (a: Vote, b: Vote) =>
-  citedTextOf(a.quote) !== citedTextOf(b.quote) ||
-  a.expected.trim() !== b.expected.trim();
+  a.quote !== b.quote || a.expected.trim() !== b.expected.trim();
 
 const duplicateDecision = (vote: Vote) => ({
-  expected: vote.expected.trim(),
-  quote: citedTextOf(vote.quote),
+  expected:
+    vote.priority === "pending" &&
+    !vote.question_answered &&
+    !vote.waivers.length
+      ? undefined
+      : vote.expected.trim(),
+  quote: vote.quote,
   priority: vote.priority,
   valid: vote.valid,
   waivers: vote.waivers.map(({ round, key, applies }) => ({
@@ -407,8 +437,9 @@ function conflicts(
     const original = originals.getOrInsert(group, a);
     const changedGroup =
       retained && a.duplicate && groups.get(a.duplicate) !== retained;
-    const pair = [duplicateDecision(original), duplicateDecision(a)];
-    const mismatch = !isDeepStrictEqual(pair[0], pair[1]);
+    const mismatch =
+      original !== a &&
+      !isDeepStrictEqual(duplicateDecision(original), duplicateDecision(a));
     const fresh = changedGroup || disagrees(votes, i);
     if (fresh || mismatch || invalid.has(i) || unresolved.has(i))
       disputed.add(group);
@@ -556,9 +587,8 @@ export function consensus(
     return {
       key,
       priority,
-      measurement: measurementNotes(cases[i]),
-      specification:
-        citedTextOf(a.quote) === citedTextOf(b.quote) ? a.quote : "",
+      measurement: sealedMeasurementNotes(cases[i]),
+      specification: a.quote === b.quote ? a.quote : "",
       confirmed: [a, b],
       missing: [...new Set([...a.missing, ...b.missing])],
       question: priority === "pending" ? question : "",

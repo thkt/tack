@@ -4,6 +4,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { preparedAt, worktreeStateOf } from "../../scripts/launch-state.ts";
 import {
+  implementAndFinalize,
+  acceptAndFinalize,
   assertSucceeded,
   continueWork,
   unfinished,
@@ -89,7 +91,7 @@ test("implement commits what the session leaves uncommitted, untracked files inc
     f,
     `echo changed >> README.md\necho new > NEW.txt\n${SESSION_REPLY}`,
   );
-  const result = implementAt(f);
+  const result = implementAndFinalize(f);
   assert.equal(result.status, 0, result.stdout);
   assertOneCommitOn(f, baseOf(f), ["NEW.txt", "README.md"]);
 });
@@ -97,7 +99,7 @@ test("implement commits what the session leaves uncommitted, untracked files inc
 test("implement includes the isolated commit and untracked file in the Issue commit", () => {
   const f = prepared();
   fakeClaude(f, `${commitEdit("first")}echo new > NEW.txt\n${SESSION_REPLY}`);
-  const result = implementAt(f);
+  const result = implementAndFinalize(f);
   assert.equal(result.status, 0, result.stdout);
   assert.equal(headOf(f, "HEAD^"), baseOf(f));
   assert.equal(
@@ -123,7 +125,7 @@ test("implement stops with not-done naming HEAD when the session commits nothing
 test("implement succeeds when the session stacks exactly one commit on the base and leaves nothing uncommitted", () => {
   const f = prepared();
   fakeClaude(f, `${commitEdit("changed")}${SESSION_REPLY}`);
-  assertSucceeded(implementAt(f));
+  assertSucceeded(implementAndFinalize(f));
   assert.equal(headOf(f, "HEAD^"), baseOf(f));
 });
 
@@ -141,13 +143,14 @@ test("reread after a publication commits the change the session leaves as one co
   fakeRereader(f, `echo changed >> README.md\n${REREAD_REPLY}`);
   const result = reread(f);
   assert.equal(result.status, 0, result.stdout);
+  assertSucceeded(acceptAndFinalize(f));
   assertOneCommitOn(f, publishedCommit, ["README.md"]);
 });
 
 test("implement folds two commits on the base into one commit with the Issue title, keeping the tree", () => {
   const f = prepared();
   fakeClaude(f, TWO_COMMITS + SESSION_TREE + SESSION_REPLY);
-  const result = implementAt(f);
+  const result = implementAndFinalize(f);
   assert.equal(result.status, 0, result.stdout);
   assert.equal(headOf(f, "HEAD^"), baseOf(f));
   assert.equal(headOf(f, "HEAD^{tree}"), sessionTreeOf(f));
@@ -167,6 +170,7 @@ test("reread restacks an amended published commit as one commit on top of the pu
   );
   const result = reread(f);
   assert.equal(result.status, 0, result.stdout);
+  assertSucceeded(acceptAndFinalize(f));
   assert.equal(headOf(f, "HEAD^"), publishedCommit);
   assert.equal(headOf(f, "HEAD^{tree}"), sessionTreeOf(f));
   git(worktreeOf(f), "merge-base", "--is-ancestor", publishedCommit, "HEAD");
@@ -205,7 +209,7 @@ test("implement stops with commit-failed carrying the hook output when the pre-c
   writeFileSync(hook, "#!/bin/sh\necho rejected by the hook >&2\nexit 1\n", {
     mode: 0o755,
   });
-  const out = assertStopped(implementAt(f), "commit-failed");
+  const out = assertStopped(implementAndFinalize(f), "commit-failed");
   assert.match(String(out.detail), /rejected by the hook/);
 });
 
@@ -222,7 +226,7 @@ test("implement stops with commit-failed carrying the hook output and keeps the 
   writeFileSync(hook, "#!/bin/sh\necho rejected by the hook >&2\nexit 1\n", {
     mode: 0o755,
   });
-  const out = assertStopped(implementAt(f), "commit-failed");
+  const out = assertStopped(implementAndFinalize(f), "commit-failed");
   assert.match(String(out.detail), /rejected by the hook/);
   assert.equal(headOf(f), baseOf(f));
   assert.equal(git(worktreeOf(f), "status", "--porcelain"), "M  README.md");

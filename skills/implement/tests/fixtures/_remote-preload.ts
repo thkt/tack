@@ -70,6 +70,15 @@ if (logs) {
   childProcess.spawnSync = new Proxy(childProcess.spawnSync, {
     apply(spawn, receiver, args) {
       const [file, argv] = args;
+      if (
+        file === "./bin/rein" &&
+        argv?.[0] === "--repo" &&
+        argv[2] === "selection" &&
+        process.env.TEST_SELECTION
+      ) {
+        writeFileSync(logs + "/selection-input", args[2].input);
+        return success(process.env.TEST_SELECTION);
+      }
       if (file === "gh" && argv && args[2]?.encoding === "utf8") {
         const result = fixedGh(logs, argv);
         if (result) return result;

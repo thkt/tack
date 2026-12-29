@@ -1,6 +1,10 @@
+import * as repository from "../skills/_lib/repository.ts";
 import { verifiedAgreement } from "../skills/implement/tests/fixtures/_verified-agreement.ts";
 import { runFiles } from "../skills/implement/scripts/test-pool.ts";
-import { chargesFor, totalsAfter } from "../skills/implement/scripts/usage.ts";
+import {
+  progressStep,
+  totalsAfter,
+} from "../skills/implement/scripts/usage.ts";
 import { dispatch, charge } from "./tla/rules.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -14,11 +18,10 @@ import {
   removeTempDir,
 } from "../skills/_lib/sweep-temp-dirs.ts";
 import * as capture from "../skills/implement/scripts/capture/capture.ts";
-import * as checks from "../skills/implement/scripts/check.ts";
 import * as verificationModule from "../skills/implement/scripts/verification/independent.ts";
 import * as state from "../skills/implement/scripts/launch-state.ts";
 import { recordUsage, usageOf } from "../skills/implement/scripts/usage.ts";
-import { decision, increment, separate } from "./tla/rules.ts";
+import { decision, increment, separate, timeoutRetry } from "./tla/rules.ts";
 
 // The CLI writes counterexamples beside the model. Run a copy and keep the trace in the log.
 const dir = createTempDir("tack-tla-");
@@ -80,9 +83,9 @@ await mock.module("../skills/implement/scripts/launch-state.ts", () => ({
       ? { found: { title: "title", body: "body" } }
       : { reason: "requirements-changed" },
 }));
-await mock.module("../skills/implement/scripts/check.ts", () => ({
-  ...checks,
-  checkCommandOf: () => (command ? ["check"] : null),
+await mock.module("../skills/_lib/repository.ts", () => ({
+  ...repository,
+  checkDetailsOf: () => ({ command: command ? ["check"] : null }),
 }));
 await mock.module("../skills/implement/scripts/capture/capture.ts", () => ({
   ...capture,
@@ -162,7 +165,7 @@ for (let mask = 0; mask < 256; mask++) {
     launch,
     stored,
   };
-  const next = nextOf(".", prepared, running);
+  const next = nextOf(".", prepared, running ? "run" : "inspect");
   assert.equal(
     next.kind === "call" ? next.action : next.kind,
     decision(
@@ -186,18 +189,28 @@ for (let mask = 0; mask < 256; mask++) {
       isolated,
     }),
   );
+  if (failed && running) {
+    Object.assign(stored.checks[0], { timed_out: true });
+    assert.equal(nextOf(".", prepared, "run").kind, "stop");
+    assert.equal(
+      nextOf(".", prepared, { retryTree: "tree" }).kind,
+      timeoutRetry(current, command, agreed),
+    );
+  }
   if (next.kind === "done") {
     for (const id of ["s", "self"]) {
       stored.reviews[0].independent.session_id = id;
       seal();
-      assert.deepEqual(nextOf(".", prepared, running), {
+      assert.deepEqual(nextOf(".", prepared, running ? "run" : "inspect"), {
         kind: "call",
         action: "review",
       });
     }
   }
 }
-console.log("nextOf agrees with the TLA-ts resume model (256 cases)");
+console.log(
+  "nextOf agrees with the TLA-ts resume model (256 cases and 64 timeout pairs)",
+);
 
 for (let mask = 0; mask < 8; mask++) {
   const gates = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
@@ -226,7 +239,12 @@ for (const reused of [false, true])
   for (let calls = 0; calls <= 2; calls++) {
     const reported = calls + Number(reused);
     const measured = { cost_usd: calls };
-    const step = chargesFor("implement", { cost_usd: reported }, measured);
+    const step = progressStep(
+      "claude",
+      "implement",
+      { ok: true, cost_usd: reported },
+      measured,
+    );
     assert.equal(
       totalsAfter({}, step).total_cost_usd,
       charge(reused, reported, calls),

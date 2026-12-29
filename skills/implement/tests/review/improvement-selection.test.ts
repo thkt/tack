@@ -1,3 +1,4 @@
+import { treeHash } from "../../../_lib/gate_record.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -138,11 +139,11 @@ test("a mandatory change removing the duplicate leaves no stale improvement afte
 test("optional findings remain visible without editing or blocking publication", () => {
   const f = start([improvement]);
   const root = worktreeOf(f);
-  const before = git(root, "rev-parse", "HEAD");
+  const before = treeHash(root);
   assertStopped(repair(f), "nothing-to-repair");
   settled(f);
   assertSucceeded(publishable(f));
-  assert.equal(git(root, "rev-parse", "HEAD"), before);
+  assert.equal(git(root, "rev-parse", "HEAD^{tree}"), before);
   assert.equal(readFileSync(join(root, "calc.ts"), "utf8"), fixed + "\n");
   assert.equal(callCount(f, "repair"), 0);
   const inspection = assertSucceeded(

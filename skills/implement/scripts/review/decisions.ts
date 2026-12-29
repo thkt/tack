@@ -1042,7 +1042,7 @@ function answeredKeys(
         return (
           vote.priority === "pending" &&
           vote.valid &&
-          !vote.new_question &&
+          vote.question_answered === true &&
           (previous?.valid === true ||
             last.cases[index].finding.proof.kind === "none") &&
           previous?.current === vote.current &&

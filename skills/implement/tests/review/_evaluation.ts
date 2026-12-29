@@ -23,7 +23,6 @@ export function readEvaluation({
       : {}),
     cases: rows.map((row) => ({
       ...read(row.evidence),
-      measurement: read(row.notes),
       token: row.token,
     })),
   };

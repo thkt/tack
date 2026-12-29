@@ -1,8 +1,10 @@
+import { treeHash } from "../../../_lib/gate_record.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  finalize,
   assertInvalidated,
   ISSUE_REPLY,
   digestOf,
@@ -131,7 +133,8 @@ test("review returns accepted round 1 and appends its record to launch.json when
   const f = implemented();
   const before = launchRecord(worktreeOf(f));
   fakeReviewer(f, CLEAN);
-  const tree = git(worktreeOf(f), "rev-parse", "HEAD^{tree}");
+  const tree = treeHash(worktreeOf(f));
+  assert.ok(tree);
   const out = assertSucceeded(review(f));
   assert.deepEqual(out, {
     action: "review",
@@ -802,6 +805,7 @@ test("invalid publication fields leave the accepted review intact for retry", ()
   const f = implemented();
   fakeReviewer(f, CLEAN);
   assert.equal(reviewOut(f).verdict, "accepted");
+  assertSucceeded(finalize(f));
   const before = launchRecord(worktreeOf(f));
   for (const [label, published, named] of cases) {
     publicationReply(f, () => published);

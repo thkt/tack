@@ -2,7 +2,7 @@
 export const stepStop = (count: number, repeated: boolean) =>
   count >= 20 ? "step-limit" : repeated ? "no-progress" : null;
 
-// An accepted review on the current tree, without a joined test run or capture.
+// An accepted review on the current tree without a capture.
 export function decision(
   failed: boolean,
   running: boolean,
@@ -14,9 +14,17 @@ export function decision(
   isolated: boolean,
 ) {
   if (failed) return running && (retried || !command) ? "stop" : "continue";
-  if (!isolated) return running && current && command ? "integrate" : "stop";
-  return agreed && (!required || current) ? "done" : "stop";
+  if (!agreed) return "stop";
+  if (isolated && current) return "done";
+  if (command) return running ? "finalize" : "stop";
+  return isolated && !required ? "done" : "stop";
 }
+
+export const timeoutRetry = (
+  current: boolean,
+  command: boolean,
+  agreed: boolean,
+) => (current && command && agreed ? "finalize" : "stop");
 
 export const canJoin = (
   fresh: boolean,

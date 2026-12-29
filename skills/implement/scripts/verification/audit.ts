@@ -47,6 +47,7 @@ export function auditCases(
           suite: item.suite,
           assertions: item.assertions,
           nodeAssertions: item.nodeAssertions,
+          diagnostic: item.diagnostic,
           required: wanted.has(path),
           status: state(left.get(key)) + state(right.get(key)) + state(item),
         };

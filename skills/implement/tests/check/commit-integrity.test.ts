@@ -9,6 +9,8 @@ import {
 import { join } from "node:path";
 import test from "node:test";
 import {
+  implementAndFinalize,
+  acceptAndFinalize,
   continueWork,
   stepPlan,
   assertStopped,
@@ -82,7 +84,7 @@ writeFileSync(${JSON.stringify(join(f.logs, "check-finished"))},'finished');`,
   ${quote(process.execPath)} ${quote(editor)}
 fi`,
         );
-      const result = implementAt(f);
+      const result = implementAndFinalize(f);
       const timing = stageTimingOf(preparedAt(root)!.gate.dir).stage_timing;
       assert.deepEqual(
         timing.history
@@ -109,7 +111,7 @@ fi`,
       assert.equal(git(root, "write-tree"), staged);
       assert.equal(readFileSync(join(root, "safe.txt"), "utf8"), "safe1111");
       assert.equal(statSync(join(root, "safe.txt")).mtimeMs, mtime);
-      assert.ok(!stored.reviews);
+      assert.equal((stored.reviews as unknown[]).length, 1);
       const next = stepPlan(f, true);
       assert.equal(next.kind, "call");
       assert.equal("action" in next && next.action, "continue");
@@ -187,12 +189,13 @@ for (const [stop, command, reason] of [
   printf late > partial.txt
 fi`,
         );
-      assertStopped(continueWork(f), reason);
+      assertSucceeded(continueWork(f));
+      assertStopped(acceptAndFinalize(f), reason);
       assert.equal(git(root, "rev-parse", "HEAD"), head);
       assert.deepEqual(readFileSync(index), before);
       assert.equal(git(root, "show", ":partial.txt"), "part");
       assert.equal(readFileSync(file, "utf8"), command ? "work" : "late");
-      assert.ok(!launchRecord(root).reviews);
+      assert.equal((launchRecord(root).reviews as unknown[]).length, 1);
     },
   );
 
@@ -218,11 +221,12 @@ test(
     const before = readFileSync(index);
     const head = git(root, "rev-parse", "HEAD");
     fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-    assertStopped(continueWork(f), "tree-changed");
+    assertSucceeded(continueWork(f));
+    assertStopped(acceptAndFinalize(f), "tree-changed");
     assert.equal(git(root, "rev-parse", "HEAD"), head);
     assert.deepEqual(readFileSync(index), before);
     assert.equal(git(root, "show", ":large.txt"), "tracked");
-    assert.ok(!launchRecord(root).reviews);
+    assert.equal((launchRecord(root).reviews as unknown[]).length, 1);
   },
 );
 
@@ -241,7 +245,7 @@ for (const mode of ["kept", "cleared", "cleared on staged retry"]) {
     fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
     if (mode === "cleared on staged retry") {
       writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-      assertStopped(implementAt(f), "commit-failed");
+      assertStopped(implementAndFinalize(f), "commit-failed");
       assert.equal(git(root, "show", ":CHANGE.md"), "change");
     }
     writeFileSync(
@@ -262,7 +266,7 @@ echo ran > "$LOGS/hook-ran"
         "commit-failed",
         resumed.stdout,
       );
-    } else assertSucceeded(implementAt(f));
+    } else assertSucceeded(implementAndFinalize(f));
     assert.equal(readFileSync(join(f.logs, "hook-ran"), "utf8"), "ran\n");
     assert.equal(git(root, "show", "HEAD:CHANGE.md"), "change");
     assert.equal(git(root, "status", "--porcelain"), "");
@@ -303,7 +307,7 @@ git add CHANGE.md
     );
     fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
     assertStopped(
-      implementAt(f),
+      implementAndFinalize(f),
       scenario === "unchecked edit" ? "tree-changed" : "commit-failed",
     );
     assert.equal(git(root, "rev-parse", "HEAD"), head);
@@ -312,7 +316,7 @@ git add CHANGE.md
       if (scenario === "existing lock")
         assert.deepEqual(readFileSync(index), before);
     }
-    assert.ok(!launchRecord(root).reviews);
+    assert.equal((launchRecord(root).reviews as unknown[]).length, 1);
   });
 }
 

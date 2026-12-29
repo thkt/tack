@@ -140,13 +140,8 @@ const plainOf = (text: string): string =>
 export const citedTextOf = (line: string): string =>
   isTableLine(line) ? line.trim() : plainOf(line);
 
-export const quoteValidIn = (body: string, quote: string): boolean => {
-  const plain = plainOf(quote);
-  if (plain === "") return false;
-  return requirementsOf(body).citable_lines.some(
-    (line) => citedTextOf(line) === (isTableLine(line) ? quote.trim() : plain),
-  );
-};
+export const citableTextsOf = (body: string) =>
+  requirementsOf(body).citable_lines.map(citedTextOf).filter(Boolean);
 
 export interface ViewedIssue extends Record<string, unknown> {
   title: string;

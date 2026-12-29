@@ -9,7 +9,7 @@ import {
   fakeClaude,
   fixture,
   headOf,
-  implementAt,
+  implementAndFinalize,
   launchRecord,
   outputOf,
   prepare,
@@ -59,7 +59,7 @@ exit 0
   const head = headOf(f);
   utimesSync(join(worktreeOf(f), "watched.txt"), 1_700_000_000, 1_700_000_000);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  const result = implementAt(f);
+  const result = implementAndFinalize(f);
   assert.equal(
     readFileSync(join(f.logs, "edit-observed"), "utf8"),
     "safe1111\n",

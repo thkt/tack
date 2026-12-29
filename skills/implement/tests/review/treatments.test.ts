@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { quoteValidIn } from "../../../_lib/issue.ts";
+import { citableTextsOf } from "../../../_lib/issue.ts";
 import {
   assertStopped,
   CALC_TEST,
@@ -359,12 +359,12 @@ test("a proof that writes into the worktree stops the review with tree-changed a
 const INVALID_FINDINGS = [
   { quote: "", proof: { kind: "test", path: "x.ts", content: "c", rule: "" } },
   { quote: "", proof: { kind: "script", path: "", content: "", rule: "" } },
-  { quote: SCOPE_LINE.slice(0, 10), proof: NO_PROOF },
+  { quote_id: 2, proof: NO_PROOF },
 ].map((finding) => ({ ...finding, ...FINDING }));
 
 const askedAgain = (f: Fixture): string => callOf(f, "again-ind-1").stdin;
 
-test("a review whose proof path lacks .test., whose proof kind is unknown, or whose quote is part of a line is asked once more naming each finding, and the valid reply is used", () => {
+test("a review whose proof path lacks .test., whose proof kind is unknown, or whose quote_id is outside the list is asked once more naming each finding, and the valid reply is used", () => {
   const f = implemented();
   fakeReviewer(f, {
     self: CLEAN.self,
@@ -379,7 +379,7 @@ test("a review whose proof path lacks .test., whose proof kind is unknown, or wh
     "finding 2",
     "`proof.kind`",
     "finding 3",
-    "`quote`",
+    "`quote_id`",
   ])
     assert.ok(asked.includes(word), `${word} in ${asked}`);
 });
@@ -463,40 +463,16 @@ sub line
 1. done item
 `;
 
-test("a quote is valid when it equals a scope line apart from the list marker, a line of a section starting with 完了条件, a code block line, a whole table row, or a line under a lower heading", () => {
-  for (const quote of [
-    "scope item",
-    "- scope item",
-    "nested item",
-    "done item",
-    "code line",
-    "# not a heading",
-    "| a | b |",
-    "sub line",
-    "after code line",
-  ]) {
-    assert.equal(quoteValidIn(BODY, quote), true, quote);
-  }
-});
-
-test("a quote is invalid when it is part of a line, a line of 範囲に入れないもの, 範囲外, or 今の動作, a fence line, a table header row or separator, a heading, or empty", () => {
-  for (const quote of [
-    "scope",
-    "out of scope",
-    "outside",
-    "current line",
-    "```text",
-    "| 列 | 値 |",
-    "| --- | --- |",
-    "### 小見出し",
-    "小見出し",
-    "",
-    "  ",
-  ]) {
-    assert.equal(quoteValidIn(BODY, quote), false, quote);
-  }
-});
-
-test("a quote is compared against lines of a body that ends its lines with CRLF", () => {
-  assert.equal(quoteValidIn(BODY.replaceAll("\n", "\r\n"), "scope item"), true);
+test("citable lines keep table rows, code and nested requirements and exclude headings, headers and other sections", () => {
+  for (const body of [BODY, BODY.replaceAll("\n", "\r\n")])
+    assert.deepEqual(citableTextsOf(body), [
+      "scope item",
+      "nested item",
+      "# not a heading",
+      "code line",
+      "| a | b |",
+      "after code line",
+      "sub line",
+      "done item",
+    ]);
 });

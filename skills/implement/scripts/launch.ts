@@ -54,15 +54,10 @@ import {
 import { requirementsOf } from "../../_lib/issue.ts";
 import { decide, reviewedAt } from "./review/decisions.ts";
 import { recordProblem, reviewOrderProblem } from "./review/history.ts";
-import {
-  continueWork,
-  implement,
-  inspect,
-  repair,
-  runFields,
-} from "./actions.ts";
+import { implement, inspect, repair, runFields } from "./actions.ts";
 import { agree } from "./agreement.ts";
 import {
+  publicationTarget,
   publishable,
   publishFactsOf,
   recordedProblem,
@@ -325,7 +320,8 @@ const recovery: Record<
 > = {
   fresh: (call) => implement({ ...call, fresh: true }),
   repair,
-  continue(call) {
+  async continue(call) {
+    const { continueWork } = await import("./workflow.ts");
     const input = process.stdin.isTTY ? "" : readFileSync(0, "utf8").trim();
     if (!input) return continueWork(call);
     const { commit, reason } = parseObject(input) ?? {};
@@ -400,10 +396,9 @@ export const runLogged = async (
   };
   process.once("exit", onExit);
   const { runRounds } = await import("./workflow.ts");
-  const { target, ...result } = await runRounds(
-    call,
-    join(dir, "progress.jsonl"),
-  ).finally(() => process.off("exit", onExit));
+  const { target, ...result } = await runRounds(call, dir).finally(() =>
+    process.off("exit", onExit),
+  );
   try {
     writeFileSync(join(dir, "result.json"), `${JSON.stringify(result)}\n`, {
       flag: "wx",
@@ -695,7 +690,7 @@ const resume = async ([
       objectOf(summary.last_publication)?.commit === summary.head
     )
       return { ...verifyPublication(call), summary };
-    return target ? body(target) : mismatch();
+    return target ? body(publicationTarget(target)) : mismatch();
   };
   const local = mode === "--run-id" || flags["--inspect"] === "local";
   const report = async () => {

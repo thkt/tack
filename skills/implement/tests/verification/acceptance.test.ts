@@ -87,19 +87,17 @@ test("implementation fetches one base for verification and integration but insta
   });
   interceptGit(
     f,
-    `if [ "$1" = fetch ]; then case "$PWD" in */tack-integration-*) echo "$PWD" >> "$LOGS/seeds";; esac; fi
+    `if [ "$1" = fetch ] && [ -d .git ]; then echo "$PWD" >> "$LOGS/seeds"; fi
  if [ "$1" = checkout ]; then echo "$PWD" >> "$LOGS/checkouts"; fi`,
   );
   writeFileSync(
     join(f.bin, "bun"),
     `#!/bin/sh
- if [ "$1" = install ]; then
-  case "$PWD" in */verification-*)
+ if [ "$1" = install ] && [ -d .git ]; then
     echo "$PWD $*" >> "$LOGS/installs"
     '${process.execPath}' "$@" || exit $?
     ln node_modules/control/index.js "$LOGS/\${PWD##*/}-dep"
-    exit $?;;
-  esac
+    exit $?
  fi
  exec '${process.execPath}' "$@"
  `,
@@ -107,10 +105,13 @@ test("implementation fetches one base for verification and integration but insta
   );
   assertSucceeded(implementAt(f));
   const gate = dirname(launchPathOf(f));
-  const copies = readdirSync(gate)
-    .filter((name) => name.startsWith("verification-"))
-    .map((name) => join(gate, name));
-  const seeds = logLines(f, "seeds");
+  const copies = readdirSync(gate, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map(({ name }) => join(gate, name))
+    .filter((dir) =>
+      statSync(join(dir, ".git"), { throwIfNoEntry: false })?.isDirectory(),
+    );
+  const seeds = logLines(f, "seeds").filter((dir) => dir !== f.repo);
   assert.equal(seeds.length, 1);
   assert.deepEqual(logLines(f, "checkouts"), seeds);
   assert.equal(existsSync(seeds[0]), false);

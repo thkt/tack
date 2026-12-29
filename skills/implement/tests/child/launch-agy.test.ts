@@ -457,9 +457,13 @@ test("a component of the agy total that is below the recorded total of the conve
   });
 });
 
-test("after an agy reread stops with commit-failed, the next run finishes the saved reply without another charge", () => {
+test("after an agy reread stops with commit-failed, the next run commits the reviewed tree without another charge", () => {
   const f = agreedAfterChange(agyImplemented);
-  fakeAgy(f, { resume: [{ change: true, response: "reread once" }] });
+  fakeAgy(f, {
+    self: [{ response: findingsOf([]) }],
+    independent: [{ conv: "c-ind", response: findingsOf([]) }],
+    resume: [{ change: true, response: "reread once" }],
+  });
   const hook = spawnSync(
     "git",
     ["rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit"],
@@ -474,27 +478,22 @@ test("after an agy reread stops with commit-failed, the next run finishes the sa
   ) as StepOutput;
   assert.deepEqual(
     first.steps.map(({ action }) => action),
-    ["reread"],
+    ["reread", "review"],
   );
-  assert.ok(!("rereads" in storedOf(f)));
+  assert.equal(storedOf(f).rereads.length, 1);
   const [original] = callsAs(f, "resume");
+  const calls = providerCalls(f, "agy");
   rmSync(hook);
-  fakeAgy(f, {
-    self: [{ response: findingsOf([]) }],
-    independent: [{ conv: "c-ind", response: findingsOf([]) }],
-  });
-  rmSync(join(f.logs, "agy-calls"));
   const second = run(f, { action: "run", worktree: worktreeOf(f) });
   const out = assertSucceeded(second) as StepOutput;
-  assert.equal(out.steps[0].action, "reread", second.stdout);
-  assert.deepEqual(callsAs(f, "resume"), []);
+  assert.deepEqual(out.steps, []);
+  assert.deepEqual(providerCalls(f, "agy"), calls);
   assert.deepEqual(storedOf(f).rereads[0].usage, original.own);
   assert.ok(!("thread_usage" in storedOf(f).rereads[0]));
   assert.deepEqual(
     storedOf(f).thread_usage["c-impl"],
     callsAs(f, "self")[0].total,
   );
-  assert.deepEqual(out.steps[0].usage, undefined);
 });
 
 for (const grandchild of [false, true]) {

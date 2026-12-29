@@ -76,6 +76,7 @@ test("an unchanged contract question already answered by a person is not asked a
     { ...tracked(a, "d")[0], check },
     { round: 2, issue_digest: "d", tree: "b", self: side, independent: side },
     [a],
+    { question_answered: true },
   );
   assert.equal(recordProblem(".", { reviews: [a, b] }), null);
   assert.equal(confirmationsOf([a, b], "d").length, 1);
@@ -85,20 +86,18 @@ test("an unchanged contract question already answered by a person is not asked a
     [key],
   );
   const question = "Was the actual implementation measured?";
-  const changed = add(
-    { ...tracked(a, "d")[0], check },
-    { round: 2, issue_digest: "d", tree: "b", self: side, independent: side },
-    [a],
-    {
-      question,
-      new_question: "The previous measurement came from a mock",
-      valid: false,
-    },
-  );
-  assert.equal(recordProblem(".", { reviews: [a, changed] }), null);
-  assert.deepEqual(
-    effective(changed).pending.map((x) => x.question),
-    [question],
-  );
-  assert.deepEqual(effective(changed).repairable, []);
+  for (const valid of [true, false]) {
+    const changed = add(
+      { ...tracked(a, "d")[0], check },
+      { round: 2, issue_digest: "d", tree: "b", self: side, independent: side },
+      [a],
+      { question, question_answered: false, valid },
+    );
+    assert.equal(recordProblem(".", { reviews: [a, changed] }), null);
+    assert.deepEqual(
+      effective(changed).pending.map((x) => x.question),
+      [question],
+    );
+    assert.deepEqual(effective(changed).repairable, []);
+  }
 });

@@ -42,7 +42,7 @@ for (const mode of ["signal", "timeout"])
     const timer = globalThis.setTimeout;
     if (${mode === "timeout"}) globalThis.setTimeout = (fn, ms, ...args) => timer(fn, ms === 600000 ? 2500 : ms, ...args);
     process.exitCode = await execute(async () => {
-      const result = await checkTurn({gate:{root:process.cwd(),dir:${JSON.stringify(f.logs)}},stored:{}},treeHash(process.cwd()));
+      const result = await checkTurn({gate:{root:process.cwd(),dir:${JSON.stringify(f.logs)}},stored:{}},treeHash(process.cwd()),["bun","run","check:feedback"]);
       return { action: "run", ok: result?.timed_out === true };
     }, false);
   `,

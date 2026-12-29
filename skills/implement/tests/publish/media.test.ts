@@ -106,6 +106,16 @@ function pullWithBody(f: Fixture, body: string) {
   return () => run(f, { action: "verify", worktree: worktreeOf(f) });
 }
 
+test("an unrelated capture record does not invalidate a publication without media", () => {
+  const f = publishedOnce();
+  const verify = pullWithBody(f, bodyText(f));
+  rewriteLaunch(f, (stored) => ({
+    ...stored,
+    captures: [{ n: 1, tree: "old", outcome: "failed" }],
+  }));
+  assertSucceeded(verify());
+});
+
 test("verify refuses an older PR without the capture reviewed on the same commit", () => {
   const f = publishedOnce();
   const commit = headOf(f);
@@ -374,6 +384,7 @@ test("committed media cannot replace a reviewed capture", () => {
   const installed = git(root, "rev-parse", "HEAD^{tree}");
   rewriteLaunch(f, (stored) => ({
     ...stored,
+    capture_required: true,
     captures: [{ n: 1, outcome: "passed", installed }],
   }));
   assertStopped(review(f), "not-captured");

@@ -242,9 +242,9 @@ if (role === "${late}" && index === ${lateIndex}) {
 }
 `,
         });
-        const rounds = new URL("../../scripts/workflow.ts", import.meta.url)
+        const launchScript = new URL("../../scripts/launch.ts", import.meta.url)
           .pathname;
-        const command = `import { runRounds } from ${JSON.stringify(rounds)}; await runRounds({worktree: process.argv[1]});`;
+        const command = `import { gateDirOf, runLogged } from ${JSON.stringify(launchScript)}; const worktree=process.argv[1]; await runLogged({worktree},gateDirOf(worktree));`;
         const child = spawn(process.execPath, ["-e", command, root], {
           env: launchEnv(f),
           stdio: ["ignore", "ignore", "pipe"],

@@ -20,7 +20,7 @@ import { markdown } from "bun";
 import { PASSED_CHECK, passedCheckFor } from "../check.ts";
 import { mediaPath } from "../capture/capture.ts";
 import { parseObject } from "../../../_lib/repository.ts";
-import { type ReviewedChange } from "../workflow.ts";
+import { type ReviewedChange } from "./pulls.ts";
 
 const HOME_OR_DRIVE = /(?<![\w/:])(?:file:\/\/\/|~\/|[A-Za-z]:\\)/;
 
@@ -72,9 +72,7 @@ const publicationInput = (facts: ReviewedChange) => {
     const detail = `The media path ${JSON.stringify(unsupported)} has a character that launch.ts does not write into a pull request body.`;
     return { reason: "media-path-unsupported", detail };
   }
-  const passed =
-    review.review_check === "passed" &&
-    passedCheckFor(lastOf(stored, "checks"), facts.tree);
+  const passed = passedCheckFor(lastOf(stored, "checks"), facts.tree);
   const evidence = {
     tree: facts.tree,
     check: passed ? PASSED_CHECK : "unconfirmed",

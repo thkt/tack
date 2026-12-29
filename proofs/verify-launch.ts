@@ -1,3 +1,4 @@
+import * as repository from "../skills/_lib/repository.ts";
 import { verifiedAgreement } from "../skills/implement/tests/fixtures/_verified-agreement.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -200,7 +201,7 @@ if (enabled("check")) {
         launch: { ...launch, check_required },
         stored: { checks },
       },
-      running,
+      running ? "run" : "inspect",
     );
     if (next.kind === "stop") assert.equal(next.reason, "check-unverified");
     else assert.deepEqual(next, { kind: "call", action: "implement" });
@@ -309,6 +310,7 @@ const plans = [
   execute,
   { ...execute, invalid: "damaged" },
   execute,
+  { decision: "not_required" },
 ] satisfies ReturnType<typeof capture.captureStateOf>[];
 let mask = 0;
 const bit = (i: number) => (mask & (1 << i)) !== 0;
@@ -369,10 +371,14 @@ try {
         stored,
       };
       const plan = capture.captureStateOf(prepared, "tree");
-      if (!bit(5)) assert.equal(plan.decision, "execute");
+      assert.equal(
+        plan.decision === "not_required",
+        !bit(0),
+        `required mask=${mask}`,
+      );
       assert.equal(
         capture.failedCaptureOf(prepared, "tree") !== null,
-        bit(1) && bit(2) && bit(3) && bit(4) && !bit(5) && bit(6),
+        bit(0) && bit(1) && bit(2) && bit(3) && bit(4) && !bit(5) && bit(6),
         `recovery mask=${mask}`,
       );
       const reused = plan.decision === "reused";
@@ -494,6 +500,7 @@ if (enabled("resume") || enabled("capture")) {
   const resume = enabled("resume") ? table("resume", primary) : [];
   const route = enabled("capture") ? table("route", plans.length * 128) : [];
   const mediaCase = () => mask >= primary;
+  const reviewedMedia = () => mediaCase() && mask >= primary + 128;
   await mock.module("../skills/_lib/gate_record.ts", () => ({
     ...gate,
     treeHash: () => "tree",
@@ -525,9 +532,11 @@ if (enabled("resume") || enabled("capture")) {
         ? { found: { title: "title", body: "body" } }
         : { reason: "requirements-changed" },
   }));
-  await mock.module("../skills/implement/scripts/check.ts", () => ({
-    ...checks,
-    checkCommandOf: () => (bit(6) ? ["check"] : null),
+  await mock.module("../skills/_lib/repository.ts", () => ({
+    ...repository,
+    checkDetailsOf: () => ({
+      command: !mediaCase() && bit(6) ? ["check"] : null,
+    }),
   }));
   await mock.module("../skills/implement/scripts/capture/capture.ts", () => ({
     ...capture,
@@ -550,7 +559,7 @@ if (enabled("resume") || enabled("capture")) {
         launch: { ...launch, check_required: !mediaCase() && bit(12) },
         stored: { ...agreed, ...stored },
       },
-      running,
+      running ? "run" : "inspect",
     );
     const result =
       next.kind === "call"
@@ -652,7 +661,7 @@ if (enabled("resume") || enabled("capture")) {
           launch,
           stored,
         },
-        false,
+        "inspect",
       );
       assert.equal(
         next.kind === "call" && next.action,
@@ -708,7 +717,7 @@ if (enabled("resume") || enabled("capture")) {
         stalled,
         agreement_generation,
         issue_digest,
-        mediaCase(),
+        reviewedMedia(),
         String(verdict),
       ].join("/"),
       () => {
@@ -737,7 +746,7 @@ if (enabled("resume") || enabled("capture")) {
             tree: current ? "tree" : "old",
             issue_digest,
             agreement_generation,
-            ...(mediaCase() ? { capture: 1 } : {}),
+            ...(reviewedMedia() ? { capture: 1 } : {}),
             independent,
             self:
               open && round === 1

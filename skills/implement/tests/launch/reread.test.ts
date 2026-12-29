@@ -105,7 +105,11 @@ test("reread appends round 1 to rereads and reports it, with changed true when t
     const { rereads, ...rest } = launchRecord(worktreeOf(f)) as {
       rereads: Record<string, unknown>[];
     };
-    assert.deepEqual(rest, before, label);
+    assert.deepEqual(
+      rest,
+      { ...before, integration: { action: "reread", tree: out.tree } },
+      label,
+    );
     assert.ok(!Number.isNaN(Date.parse(String(rereads[0]?.at))), label);
     assert.deepEqual(
       rereads,
@@ -182,11 +186,7 @@ test("reread stops with not-prepared, not-implemented, issue-unreadable, child-f
       agreedAfterChange,
       `echo '{"type":"result","result":"reread"}'\n`,
     ],
-    [
-      "not-done",
-      agreedAfterChange,
-      `git reset -q --hard HEAD^\n${REREAD_REPLY}`,
-    ],
+    ["not-done", agreedAfterChange, `rm -f CHANGE.md\n${REREAD_REPLY}`],
   ];
   for (const [reason, arrange, body] of cases) {
     const f = arrange();
@@ -197,7 +197,10 @@ test("reread stops with not-prepared, not-implemented, issue-unreadable, child-f
     if (reason === "not-done") {
       const { pending_turn, ...remaining } = JSON.parse(launchFile(f));
       assert.equal(pending_turn.round.action, "reread");
-      assert.deepEqual(remaining, JSON.parse(before));
+      assert.deepEqual(remaining, {
+        ...JSON.parse(before),
+        integration: { action: "reread", tree: out.tree },
+      });
     } else assert.equal(launchFile(f), before, reason);
     if (reason === "not-done") {
       assert.deepEqual(Object.keys(out).sort(), [

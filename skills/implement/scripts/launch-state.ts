@@ -530,10 +530,6 @@ export const commitAll = (
       : [resolve("--git-path", "index"), resolve("--git-common-dir")];
   if (!index) return failed("Cannot locate the worktree index.");
   if (!common) return failed("Cannot locate Git's common directory.");
-  const commit =
-    head === onto
-      ? ["commit", "-m", message]
-      : ["commit", "--amend", "--no-edit"];
   const lock = index + ".lock";
   let locked = false;
   try {
@@ -585,7 +581,7 @@ export const commitAll = (
     }
     const scratch = createTempDir("launch-commit-");
     try {
-      writeFileSync(join(scratch, "HEAD"), head + "\n");
+      writeFileSync(join(scratch, "HEAD"), onto + "\n");
       const candidate = {
         ...process.env,
         GIT_DIR: scratch,
@@ -593,7 +589,7 @@ export const commitAll = (
         GIT_WORK_TREE: worktree,
         GIT_INDEX_FILE: locked ? lock : index,
       };
-      const ran = spawnSync("git", commit, {
+      const ran = spawnSync("git", ["commit", "-m", message], {
         cwd: worktree,
         encoding: "utf8",
         env: candidate,
@@ -636,7 +632,24 @@ export const commitAll = (
 
 export type WorktreeState =
   | { done: true; head: string; tree: string }
-  | { done: false; unreadable: boolean; detail: string; restackOnto?: string };
+  | {
+      done: false;
+      unreadable: boolean;
+      detail: string;
+      dirty?: true;
+      restackOnto?: string;
+    };
+
+export function unfinishedWork(
+  state: WorktreeState,
+  stored: Record<string, unknown>,
+  tree: string | null,
+) {
+  if (state.done || state.restackOnto) return null;
+  if (state.dirty && tree && objectOf(stored.integration)?.tree === tree)
+    return null;
+  return state;
+}
 
 const unreadableOf = (worktree: string, output: string): WorktreeState => ({
   done: false,
@@ -656,6 +669,7 @@ export const worktreeStateOf = (
     return {
       done: false,
       unreadable: false,
+      dirty: true,
       detail: `The worktree ${worktree} has uncommitted changes: ${oneLine(uncommitted)}`,
     };
   }

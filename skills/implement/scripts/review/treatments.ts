@@ -1,6 +1,5 @@
-import { quoteValidIn } from "../../../_lib/issue.ts";
 import { objectOf } from "../launch-state.ts";
-import { PROOF_KINDS } from "../prompts.ts";
+import { PROOF_KINDS, quoteOf } from "../prompts.ts";
 import {
   introducedMatches,
   isProofPath,
@@ -58,14 +57,17 @@ export interface Treated {
 }
 
 const FINDINGS_UNACCEPTED =
-  "`findings` must be an array whose every element is an object with a string `quote`, `location`, `condition`, `problem`, and `action`, and a `proof` object with a string `kind`, `path`, `content`, and `rule`.";
+  "`findings` must be an array whose every element is an object with an integer `quote_id`, string fields `location`, `condition`, `problem`, and `action`, and a `proof` object with a string `kind`, `path`, `content`, and `rule`.";
 
 const isText = (value: unknown): value is string => typeof value === "string";
 
-const shapedFinding = (value: unknown): Finding | null => {
-  const finding = objectOf(value);
-  const proof = objectOf(finding?.proof);
-  if (finding === null || proof === null) return null;
+const shapedFinding = (value: unknown, lines: Record<number, string>) => {
+  const raw = objectOf(value);
+  if (!raw) return null;
+  const { quote_id, ...finding } = raw;
+  const quote = quoteOf(lines, quote_id);
+  const proof = objectOf(finding.proof);
+  if (proof === null) return null;
   if (finding.evidence !== undefined) {
     const evidence = objectOf(finding.evidence);
     if (
@@ -80,7 +82,6 @@ const shapedFinding = (value: unknown): Finding | null => {
       return null;
   }
   const texts = [
-    finding.quote,
     finding.location,
     finding.condition,
     finding.problem,
@@ -90,7 +91,9 @@ const shapedFinding = (value: unknown): Finding | null => {
     proof.content,
     proof.rule,
   ];
-  return texts.every(isText) ? (finding as unknown as Finding) : null;
+  return texts.every(isText)
+    ? ({ ...finding, quote } as unknown as Finding)
+    : null;
 };
 
 export const proofUnaccepted = ({
@@ -121,23 +124,18 @@ export const proofUnaccepted = ({
     : null;
 };
 
-const QUOTE_UNACCEPTED =
-  "`quote` is not empty and is not, apart from surrounding blanks and a leading list marker, one whole line that the rules let you cite; change `quote` to such a line of the Issue, or make it empty";
-
 export const findingsOf = (
   value: unknown,
-  body: string,
+  lines: Record<number, string>,
 ): Finding[] | { unaccepted: string } => {
   if (!Array.isArray(value)) return { unaccepted: FINDINGS_UNACCEPTED };
-  const findings = value.map(shapedFinding);
+  const findings = value.map((item) => shapedFinding(item, lines));
   if (!findings.every((finding) => finding !== null))
     return { unaccepted: FINDINGS_UNACCEPTED };
   const problems = findings.flatMap((finding, index) => {
     const found = [
       proofUnaccepted(finding.proof),
-      finding.quote !== "" && !quoteValidIn(body, finding.quote)
-        ? QUOTE_UNACCEPTED
-        : null,
+      finding.quote === undefined ? "choose a listed `quote_id` or 0" : null,
     ];
     return found
       .filter(isText)
@@ -153,11 +151,11 @@ export const treat = async (
   measure: ReviewProof,
   tree: string,
   base: string,
-  body: string,
+  lines: string[],
   { quote, proof }: Finding,
   scope: () => Promise<Found>,
 ): Promise<Treated> => {
-  const quoteValid = quoteValidIn(body, quote);
+  const quoteValid = lines.includes(quote);
   const as = (
     treatment: Treatment,
     current: Judgment | null = null,

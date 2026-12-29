@@ -3,6 +3,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  implementAndFinalize,
+  accepted,
+  acceptAndFinalize,
+  finalize,
+  judging,
+  allStates,
+  runLaunch,
   assertSucceeded,
   checkedPackage,
   assertChildEnded,
@@ -41,7 +48,6 @@ import {
 import {
   MANIFEST,
   checking,
-  checkExits,
   checkCalls,
   checksOf,
   assertOneCommitOnBase,
@@ -62,7 +68,7 @@ for (const [runner, lock] of [
       BACKGROUND_CHILD,
     );
     fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-    const result = implementAt(f);
+    const result = implementAndFinalize(f);
     await assertChildEnded(f);
     assert.equal(result.status, 0, result.stdout);
     assert.deepEqual(checkCalls(f), ["run check:feedback"]);
@@ -85,7 +91,7 @@ for (const [runner, lock] of [
     assert.equal(check.n, 1);
     assert.equal(check.outcome, "passed");
     assert.equal(check.exit_code, 0);
-    assert.equal(check.tree, outputOf(result).tree);
+    assert.equal(check.tree, headOf(f, "HEAD^{tree}"));
   });
 }
 
@@ -93,7 +99,7 @@ test("adding the missing lockfile during implementation enables the check on the
   const { "bun.lock": lock, ...files } = checkedPackage("echo checked");
   const f = checking(files, "bun");
   fakeClaude(f, `echo '${lock}' > bun.lock\n` + SESSION_CHANGE + SESSION_REPLY);
-  const result = implementAt(f);
+  const result = implementAndFinalize(f);
   assert.equal(result.status, 0, result.stdout);
   const [check] = checksOf(f);
   assert.equal(check.outcome, "passed");
@@ -116,7 +122,7 @@ test("in a repository without a check:feedback script or without a lockfile, lau
     const f = files ? checking(files) : implemented();
     if (files) {
       fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-      assert.equal(implementAt(f).status, 0, label);
+      assert.equal(implementAndFinalize(f).status, 0, label);
     }
     assert.equal(
       Object.hasOwn(launchRecord(worktreeOf(f)), "checks"),
@@ -124,6 +130,7 @@ test("in a repository without a check:feedback script or without a lockfile, lau
       label,
     );
     assert.deepEqual(checkCalls(f), [], label);
+    if (!files) assertSucceeded(acceptAndFinalize(f));
     assertOneCommitOnBase(f);
   }
 });
@@ -131,22 +138,26 @@ test("in a repository without a check:feedback script or without a lockfile, lau
 const success =
   "launch.ts: `check:feedback` passed for the reviewed tree (exit code 0).";
 
-function assertReviewEvidence(f: Fixture, passed: boolean): void {
+function assertReviewBoundary(f: Fixture): void {
   for (const side of ["self", "independent"]) {
     const { stdin } = callOf(f, side);
-    assert.equal(stdin.includes(success), passed, side);
-    assert.doesNotMatch(stdin, /private-check|run the targeted tests/);
-    assert.match(stdin, /Do not .*rerun.*writ/);
-    if (passed) assert.match(stdin, /do not .*handoff/i);
-    else assert.match(stdin, /No confirmed .*check:feedback/);
+    assert.ok(!stdin.includes(success), side);
+    assert.doesNotMatch(stdin, /private-check/);
   }
 }
 
-test("review evidence separates a successful local check from unverified work in both prompts and the body", () => {
+test("only publication reports final check success, separately from unverified work", () => {
   const f = checking();
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
   assertSucceeded(implementAt(f));
-  const [check] = checksOf(f);
+  assert.deepEqual(checkCalls(f), []);
+  const check = {
+    tree: (launchRecord(worktreeOf(f)).integration as { tree: string }).tree,
+    isolated: true,
+    outcome: "passed",
+    exit_code: 0,
+    n: 1,
+  };
   rewriteLaunch(f, (stored) => ({
     ...stored,
     checks: [
@@ -164,7 +175,8 @@ test("review evidence separates a successful local check from unverified work in
     independent: { reply: { ...CLEAN.independent.reply, structured_output } },
   });
   assertSucceeded(review(f));
-  assertReviewEvidence(f, true);
+  assertReviewBoundary(f);
+  assertSucceeded(finalize(f));
   publicationReply(f, () => publication);
   const text = bodyText(f);
   assert.ok(text.includes(success));
@@ -176,7 +188,7 @@ test("review evidence separates a successful local check from unverified work in
     ...stored,
     checks: [check, { ...check, tree: "other" }],
   }));
-  assert.ok(!bodyText(f).includes(success));
+  assertStopped(writeBody(f), "check-unverified");
 });
 
 for (const [label, change] of Object.entries({
@@ -186,7 +198,7 @@ for (const [label, change] of Object.entries({
   inconsistent: { exit_code: 1 },
 })) {
   test(`review evidence excludes the ${label} latest check`, () => {
-    const f = implemented();
+    const f = accepted();
     const passed = {
       tree: headOf(f, "HEAD^{tree}"),
       outcome: "passed",
@@ -200,7 +212,7 @@ for (const [label, change] of Object.entries({
       }));
     fakeReviewer(f, CLEAN);
     assertSucceeded(review(f));
-    assertReviewEvidence(f, false);
+    assertReviewBoundary(f);
     if (label === "failed") assertStopped(writeBody(f), "not-accepted");
     else if (label === "inconsistent")
       assertStopped(writeBody(f), "check-unverified");
@@ -208,72 +220,61 @@ for (const [label, change] of Object.entries({
   });
 }
 
-test("review evidence does not carry the previous success to a repaired tree", () => {
+test("rejected and repaired candidates stay uncommitted until the accepted tree passes isolation", () => {
   const f = checking();
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
   assertSucceeded(implementAt(f));
+  const base = baseOf(f);
+  assert.equal(headOf(f), base);
   fakeReviewer(f, REJECTED);
   assertSucceeded(review(f));
-  const prior = checksOf(f);
+  assertStopped(finalize(f), "not-accepted");
   fakeRepairer(f, EDIT_FILE + REPAIR_REPLY);
   assertSucceeded(repair(f));
-  rewriteLaunch(f, (stored) => ({ ...stored, checks: prior }));
-  fakeReviewer(f, BOTH_OPEN);
-  const failure = assertStopped(review(f), "check-unverified");
-  assert.match(String(failure.detail), /passing check/);
-  assert.deepEqual(checksOf(f), prior);
-});
-
-test("a repair amends the one commit on the base, and a later turn on the same tree does not run the passed check again", () => {
-  const f = checking();
-  fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  assertSucceeded(implementAt(f));
-  const implementedCommit = headOf(f);
-  fakeReviewer(f, REJECTED);
-  assertSucceeded(review(f));
-
-  fakeRepairer(f, EDIT_FILE + REPAIR_REPLY);
-  assertSucceeded(repair(f));
-  assertOneCommitOnBase(f);
-  assert.notEqual(headOf(f), implementedCommit);
-  assert.deepEqual(
-    git(worktreeOf(f), "diff", "--name-only", baseOf(f), "HEAD").split("\n"),
-    ["CHANGE.md", "README.md"],
-  );
-  assert.equal(checkCalls(f).length, 2);
-
+  assert.equal(headOf(f), base);
+  assert.deepEqual(checkCalls(f), []);
   fakeReviewer(f, BOTH_OPEN);
   assertSucceeded(review(f));
-  assertReviewEvidence(f, true);
-  const repairedCommit = headOf(f);
+  assertReviewBoundary(f);
   fakeRepairer(f, REPAIR_REPLY);
   assertSucceeded(repair(f));
-  assert.equal(checkCalls(f).length, 2);
-  assert.equal(checksOf(f).length, 2);
-  assert.equal(headOf(f), repairedCommit);
+  assert.deepEqual(checkCalls(f), []);
+  fakeReviewer(f, {
+    self: { reply: judging("self-3", allStates("fixed")) },
+    independent: { reply: judging("ind-3", allStates("fixed")) },
+  });
+  const accepted = assertSucceeded(review(f));
+  assertReviewBoundary(f);
+  assertStopped(writeBody(f), "check-unverified");
+  assert.equal(headOf(f), base);
+  assert.deepEqual(checkCalls(f), []);
+  assertSucceeded(runLaunch(f));
+  assertOneCommitOnBase(f);
+  assert.equal(headOf(f, "HEAD^{tree}"), accepted.tree);
+  assert.equal(checksOf(f)[0].tree, accepted.tree);
+  assert.deepEqual(
+    git(worktreeOf(f), "diff", "--name-only", base, "HEAD").split("\n"),
+    ["CHANGE.md", "README.md"],
+  );
+  assertSucceeded(runLaunch(f));
+  assert.deepEqual(checkCalls(f), ["run check:feedback"]);
 });
 
-test("a passed check with a nonzero exit code cannot skip verification on the same tree", () => {
+test("a passed check with a nonzero exit code cannot authorize a commit", () => {
   const f = checking();
-  checkExits(f, [0, 2]);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  assertSucceeded(implementAt(f));
-  fakeReviewer(f, REJECTED);
+  const { tree } = assertSucceeded(implementAt(f));
+  fakeReviewer(f, CLEAN);
   assertSucceeded(review(f));
-  const [passed] = checksOf(f);
   rewriteLaunch(f, (stored) => ({
     ...stored,
-    checks: [{ ...passed, exit_code: 1 }],
+    checks: [{ tree, isolated: true, outcome: "passed", exit_code: 1 }],
   }));
   assert.equal(
     outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }))
       .review_check,
     null,
   );
-
-  fakeRepairer(f, REPAIR_REPLY);
-  assertStopped(repair(f), "check-failed");
-  const [, retried] = checksOf(f);
-  assert.equal(retried.tree, passed.tree);
-  assert.equal(retried.exit_code, 2);
+  assertStopped(runLaunch(f), "check-unverified");
+  assert.equal(headOf(f), baseOf(f));
 });

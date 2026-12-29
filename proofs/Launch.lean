@@ -1,7 +1,7 @@
 namespace Launch
 
 inductive Step where
-  | implement | reread | resumeWork | inspectTree | repair | stop | done
+  | implement | reread | resumeWork | inspectTree | repair | stop | finalize | done
   deriving DecidableEq, BEq
 
 open Step
@@ -33,12 +33,19 @@ def next (conflict finished read failed running retried command current required
     if stalled then stop else repair
   else if !media then inspectTree
   else if !agreed then stop
+  else if command && !passed then (if running then finalize else stop)
   else if checkRequired && !passed then stop
   else done
 
 theorem done_iff (bad f r x run retry cmd c req stalled m a need pass : Bool) :
     next bad f r x run retry cmd c req stalled m a need pass = done ↔
-    bad = false ∧ f ∧ r ∧ x = false ∧ c ∧ req = false ∧ m ∧ a ∧ (need → pass) := by
+    bad = false ∧ f ∧ r ∧ x = false ∧ c ∧ req = false ∧ m ∧ a ∧ ((need ∨ cmd) → pass) := by
+  unfold next
+  grind
+
+theorem finalize_iff (bad f r x run retry cmd c req stalled m a need pass : Bool) :
+    next bad f r x run retry cmd c req stalled m a need pass = finalize ↔
+    bad = false ∧ f ∧ r ∧ x = false ∧ run ∧ cmd ∧ c ∧ req = false ∧ m ∧ a ∧ pass = false := by
   unfold next
   grind
 
@@ -174,12 +181,11 @@ theorem inconsistent_pass_stops (history : List Check) (tree : Nat) (code : Opti
   simp [unverified, show (code != some 0) = true from bne_iff_ne.mpr h, Launch.conflict_stops]
 
 def reusable (required present sameTree sameScript sameIssue passed numbered zero valid : Bool) :=
-  if !required && !present then false
-  else present && sameTree && sameScript && sameIssue && passed && numbered && zero && valid
+  required && present && sameTree && sameScript && sameIssue && passed && numbered && zero && valid
 
 theorem reuse_iff (r p t s i ok n z valid : Bool) :
-    reusable r p t s i ok n z valid = true ↔ p ∧ t ∧ s ∧ i ∧ ok ∧ n ∧ z ∧ valid := by
-  cases p <;> simp [reusable, and_assoc]
+    reusable r p t s i ok n z valid = true ↔ r ∧ p ∧ t ∧ s ∧ i ∧ ok ∧ n ∧ z ∧ valid := by
+  simp [reusable, and_assoc]
 
 def commitDone (base head : Nat) (published : Option Nat) (parents : List Nat) :=
   published == some head || parents == [published.getD base]
@@ -416,27 +422,31 @@ theorem fresh (used : List Nat) (limit : Nat) (space : used.length < limit) :
     exact ⟨this.1, by dsimp only at this; omega, this.2.2.1⟩
 
 inductive Plan where
-  | skip | same | different | missing | invalid | failed
+  | skip | same | different | missing | invalid | failed | lost
   deriving DecidableEq
 
 inductive Action where
-  | done | review | capture | resumeWork | damaged | unfinished
+  | done | review | capture | resumeWork | damaged | unfinished | notCaptured
   deriving DecidableEq
 
 def route (plan : Plan) (current running clean unreadable unchanged : Bool) : Action :=
-  if current && (plan == .skip || plan == .same) then .done
+  if current && (!running || clean) && (plan == .skip || plan == .same) then .done
+  else if current && plan == .lost then .notCaptured
   else if current && !running && plan == .invalid then .damaged
   else if !clean then if unreadable || unchanged then .unfinished else .resumeWork
   else match plan with
-    | .skip | .same | .different => .review
+    | .skip | .same | .different | .lost => .review
     | .missing | .invalid | .failed => .capture
 
 theorem complete_iff (p : Plan) (c r d u s : Bool) :
-    route p c r d u s = .done ↔ c ∧ (p = .skip ∨ p = .same) := by
+    route p c r d u s = .done ↔ c ∧ (r = false ∨ d) ∧ (p = .skip ∨ p = .same) := by
   cases p <;> decide +revert
 
 theorem failed_requires_recapture (c r u s : Bool) :
     route .failed c r true u s = .capture := by decide +revert
+
+theorem lost_blocks (r d u s : Bool) :
+    route .lost true r d u s = .notCaptured := by decide +revert
 
 theorem invalid_blocks (d u s : Bool) :
     route .invalid true false d u s = .damaged := by rfl
@@ -758,13 +768,14 @@ def main (models : List String) : IO Unit := do
         | .implement => "implement"
         | .reread => "reread"
         | .resumeWork => "continue"
+        | .finalize => "finalize"
         | .inspectTree => if b 10 then "review" else "capture"
         | .repair => "repair"
         | .stop => "stop"
         | .done => "done")
   if enabled "capture" then
     IO.println "[route]"
-    for plan in [Capture.Plan.skip, .same, .different, .missing, .invalid, .failed] do
+    for plan in [Capture.Plan.skip, .same, .different, .missing, .invalid, .failed, .lost] do
       for mask in [:128] do
         let b := Nat.testBit mask
         let current := b 0 && b 1 && !b 2
@@ -773,6 +784,7 @@ def main (models : List String) : IO Unit := do
           | .review => "review"
           | .capture => "capture"
           | .resumeWork => "continue"
+          | .notCaptured => "not-captured"
           | .damaged => "invalid-capture"
           | .unfinished => "not-done")
   if enabled "capture" then

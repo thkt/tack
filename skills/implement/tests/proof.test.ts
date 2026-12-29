@@ -199,6 +199,18 @@ name="(unhandled error)"\tfile="x.test.ts"\tline="3" /></testsuite>`;
   assert.equal(report.cases[1]?.name, "(unhandled error)");
 });
 
+test("JUnit bounds failure messages and keeps them on the failing case", () => {
+  const message = "x".repeat(512);
+  const { cases } = junitReport(
+    `<testsuite><testcase file="x" name="first"><failure message="${message}overflow"/></testcase><testcase file="x" name="second"/></testsuite>`,
+    "x",
+  );
+  assert.deepEqual(
+    cases.map((c) => c.diagnostic),
+    [message, undefined],
+  );
+});
+
 test("JUnit distinguishes logged XML from real test outcomes", () => {
   const xml = `<testsuite><testcase name="pass"><system-out><![CDATA[<failure/><error/><skipped/></testcase><testcase name="fake"/>]]></system-out></testcase>
 <testcase name="fail"><!-- <skipped/> --><failure>failed</failure></testcase></testsuite>`;

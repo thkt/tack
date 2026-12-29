@@ -1,4 +1,4 @@
-import { publicationDisabled } from "../workflow.ts";
+import { publicationDisabled } from "./pulls.ts";
 import { parseArray } from "../../../_lib/repository.ts";
 import { type SpawnSyncReturns } from "node:child_process";
 import { git } from "../../../_lib/gate_record.ts";
@@ -122,7 +122,10 @@ export const verifyPublication = (
         next: reviewBody(worktree),
         detail: "The agreement changed after publication.",
       });
-    if (last.capture !== lastOf(stored, "captures")?.n)
+    const capture = launch.capture_required
+      ? lastOf(stored, "captures")?.n
+      : undefined;
+    if (last.capture !== capture)
       return stop({
         reason: "media-mismatch",
         detail: "The capture changed after publication.",

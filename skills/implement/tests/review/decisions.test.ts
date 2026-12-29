@@ -6,6 +6,9 @@ import { effective } from "../../scripts/review/decisions.ts";
 
 import { convergenceStop } from "../../scripts/review/history.ts";
 import {
+  commitChange,
+  finalize,
+  launchRecord,
   stepPlan,
   checkedPackage,
   commitToBase,
@@ -50,7 +53,7 @@ const example = (condition: string, expected: string, observed: string) => ({
   ...FINDING,
   location: "queue.ts:1",
   condition,
-  quote,
+  quote_id: 1,
   problem: condition + " returned " + observed,
   evidence: {
     occurrence: "queue.ts",
@@ -121,7 +124,6 @@ test("the same failed mock needs an explicit requirement or a verified occurrenc
   const cases = ["contract.txt", "https://example.org/docs"].map(
     (occurrence) => ({
       ...reverse,
-      quote: general,
       evidence: { ...reverse.evidence, occurrence },
     }),
   );
@@ -129,7 +131,6 @@ test("the same failed mock needs an explicit requirement or a verified occurrenc
     [
       {
         ...reverse,
-        quote: general,
         evidence: { ...reverse.evidence, occurrence: "hypothesis" },
       },
     ],
@@ -141,7 +142,6 @@ test("the same failed mock needs an explicit requirement or a verified occurrenc
     [
       {
         ...reverse,
-        quote: explicit,
         evidence: { ...reverse.evidence, occurrence: "issue" },
       },
     ],
@@ -223,6 +223,7 @@ test("a waiver survives a new reporter and wording, but not a new measurement or
   );
   assert.deepEqual(local.unresolved, []);
   assert.deepEqual(local.verdicts, ["rejected", "accepted"]);
+  assertSucceeded(finalize(f));
   const body = assertSucceeded(
     run(f, { action: "body", worktree: worktreeOf(f) }),
   );
@@ -268,8 +269,7 @@ for (const finding of [reverse, locks[0]])
       unlinkSync(join(worktree, ".ignore"));
       assertSucceeded(decideFinding(f, "1-self-1", "waive", "not covered"));
       writeFileSync(join(worktree, ".ignore"), "queue.ts");
-      git(worktree, "add", ".ignore");
-      git(worktree, "commit", "--amend", "--no-edit", "-q");
+      commitChange(f);
       assertStopped(review(f), "proof-suppressed");
       rewriteReview(f, -1, (record) => ({ ...record, tree: "damaged" }));
       assertStopped(runLaunch(f), "review-inconsistent");
@@ -376,6 +376,7 @@ test("a waived required finding still forces review and stays out of the PR", ()
   );
   fakeReviewer(f, CLEAN);
   assert.equal(reviewOut(f).verdict, "accepted");
+  assertSucceeded(finalize(f));
   const body = assertSucceeded(
     run(f, { action: "body", worktree: worktreeOf(f) }),
   );
@@ -402,8 +403,7 @@ test("a changed observation invalidates a waiver, including on disk", () => {
   assertStopped(runLaunch(f), "review-inconsistent");
   rewriteReview(f, -1, () => intact);
   writeFileSync(join(worktree, "queue.ts"), "export const read = () => 3;");
-  git(worktree, "add", "queue.ts");
-  git(worktree, "commit", "--amend", "--no-edit", "-q");
+  commitChange(f);
   fakeReviewer(f, {
     ...CLEAN,
     independent: {
@@ -425,8 +425,7 @@ for (const fixed of [false, true])
       join(worktree, "queue.ts"),
       "export const read = () => " + (fixed ? 2 : 1) + ";",
     );
-    git(worktree, "add", "queue.ts");
-    git(worktree, "commit", "--amend", "--no-edit", "-q");
+    commitChange(f);
     const before = launchFile(f);
     assertStopped(
       decideFinding(f, "1-self-1", "waive", "stale"),
@@ -482,8 +481,7 @@ test("a new route in the cited file reopens a waiver even when the assertion fai
     readFileSync(path, "utf8") +
       '\nexport const productionResult = read("reverse");\n',
   );
-  git(worktree, "add", "queue.ts");
-  git(worktree, "commit", "--amend", "--no-edit", "-q");
+  commitChange(f);
   fakeReviewer(f, {
     ...CLEAN,
     independent: { reply: shaped("second", [reverse]) },
@@ -499,19 +497,17 @@ test("a changed pending tree cannot bypass the suppression check", () => {
   const f = queue();
   const worktree = worktreeOf(f);
   writeFileSync(join(worktree, ".ignore"), "queue.ts");
-  git(worktree, "add", ".ignore");
-  git(worktree, "commit", "--amend", "--no-edit", "-q");
+  commitChange(f);
   assertStopped(runLaunch(f), "proof-suppressed");
   assertStopped(review(f), "proof-suppressed");
   assert.equal(lastReview(f).round, 1);
 });
 
 test("a pending unquoted failure stays unresolved when a changed tree cannot run the proof", () => {
-  const f = queue([{ ...reverse, quote: "" }]);
+  const f = queue([{ ...reverse, quote_id: 0 }]);
   const worktree = worktreeOf(f);
   writeFileSync(join(worktree, "package.json"), "{}");
-  git(worktree, "add", "package.json");
-  git(worktree, "commit", "--amend", "--no-edit", "-q");
+  commitChange(f);
   fakeReviewer(f, CLEAN);
   assertStopped(runLaunch(f), "review-pending");
   assert.deepEqual(
@@ -528,8 +524,7 @@ test("a moved finding with a renamed test still inherits a waiver after a blank 
   );
   const path = join(worktree, "queue.ts");
   writeFileSync(path, "\n" + readFileSync(path, "utf8"));
-  git(worktree, "add", "queue.ts");
-  git(worktree, "commit", "--amend", "--no-edit", "-q");
+  commitChange(f);
   const renamed = {
     ...reverse,
     location: "queue.ts:2",
@@ -570,8 +565,7 @@ test("a carried failure inherits a waiver for the measured recheck only", () => 
     join(worktree, "queue.ts"),
     'export const read = (name: string) => name === "reverse" ? 1 : 0;\n',
   );
-  git(worktree, "add", "queue.ts");
-  git(worktree, "commit", "--amend", "--no-edit", "-q");
+  commitChange(f);
   fakeReviewer(f, {
     ...CLEAN,
     independent: { reply: shaped("again", [locks[0]]) },
@@ -609,18 +603,21 @@ test("a later key refers directly to the original waiver after two empty rounds"
   }
 });
 
-test("a failed check during independent repair is recovered before refreshing pending order", () => {
+test("a pending repair defers the final check and keeps independent targets on recovery", () => {
   const f = queue([reverse, ...locks], quote, [], true);
   fakeRepairer(
     f,
     "echo 'export const read = () => 1; const broken = true;' > queue.ts\n" +
       REPAIR_REPLY,
   );
-  assertStopped(repair(f), "check-failed");
-  assert.deepEqual(stepPlan(f), {
-    kind: "call",
-    action: "continue",
-  });
+  assertSucceeded(repair(f));
+  assert.deepEqual(stepPlan(f), { kind: "call", action: "review" });
+  assert.equal(launchRecord(worktreeOf(f)).checks, undefined);
+  assertStopped(finalize(f), "not-accepted");
+  writeFileSync(
+    join(worktreeOf(f), "queue.ts"),
+    "export const read = () => 1; const broken = false;",
+  );
   fakeContinuer(
     f,
     "echo 'export const read = () => 1;' > queue.ts\n" + SESSION_REPLY,

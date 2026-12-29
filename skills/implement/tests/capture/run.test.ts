@@ -1,5 +1,9 @@
 import {
   prepareResume,
+  review,
+  fakeReviewer,
+  CLEAN,
+  git,
   verifiedWork,
   reused,
   planCapture,
@@ -43,7 +47,13 @@ import {
   actionsOf,
 } from "../fixtures/_launch-fixture.ts";
 import assert from "node:assert/strict";
-import { existsSync, renameSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  unlinkSync,
+  existsSync,
+  renameSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { panelContext } from "../../scripts/review/decisions.ts";
@@ -117,8 +127,12 @@ test("both reviews follow the planned capture on the implemented tree", () => {
   });
 });
 
-test("a TSX refactor reported as internal needs no capture", () => {
-  const f = capturedFixture(WRITE_PNG, false);
+test("an internal TSX refactor ignores a leftover capture script", () => {
+  const f = capturedFixture(ALWAYS_FAIL, false);
+  writeFileSync(
+    join(preparedAt(worktreeOf(f))!.gate.dir, "capture.ts"),
+    "export default () => {}",
+  );
   fakeRounds(f, {
     implement: [{ ...SCREEN_IMPLEMENTED, reply: reported(false) }],
     ...CLEAN_REVIEWS,
@@ -126,6 +140,17 @@ test("a TSX refactor reported as internal needs no capture", () => {
   const out = ranOk(f);
   assert.deepEqual(actionsOf(out), ["implement", "review"]);
   assert.equal(out.verdict, "accepted");
+});
+
+test("a failed capture without a current requirement cannot trigger retry or recovery", () => {
+  const f = capturing(ALWAYS_FAIL);
+  assertStopped(captureAt(f), "capture-failed");
+  rewriteLaunch(f, ({ capture_required: _, ...stored }) => stored);
+  const root = worktreeOf(f);
+  const before = launchRecord(root);
+  assert.equal(assertSucceeded(captureAt(f)).decision, "not_required");
+  assertStopped(continueWork(f), "nothing-to-continue");
+  assert.deepEqual(launchRecord(root), before);
 });
 
 test("a repair can require the first capture before reviewers see the fix", () => {
@@ -477,6 +502,25 @@ test("only a positive safe capture number and zero exit code allow reuse", () =>
     );
     assert.equal(plan.invalid, "Error: Invalid capture number or exit code");
   }
+});
+
+test("losing the capture requirement and reviewed media blocks commit before checks", () => {
+  const f = capturing(WRITE_PNG, "");
+  const root = worktreeOf(f);
+  const head = git(root, "rev-parse", "HEAD");
+  assertSucceeded(captureAt(f));
+  fakeReviewer(f, CLEAN);
+  assertSucceeded(review(f));
+  const prepared = preparedAt(root)!;
+  assert.equal(prepared.launch.capture_required, true);
+  unlinkSync(join(prepared.gate.dir, "capture.ts"));
+  rewriteLaunch(
+    f,
+    ({ captures: _, capture_required: _required, ...stored }) => stored,
+  );
+  assertStopped(runLaunch(f), "not-captured");
+  assert.equal(git(root, "rev-parse", "HEAD"), head);
+  assert.equal(launchRecord(root).checks, undefined);
 });
 
 test("publication rejects missing capture numbers and failed exits even when the review agrees", () => {

@@ -12,7 +12,6 @@ import {
   fakeReviewer,
   type Fixture,
   fixture,
-  git,
   headOf,
   implementAt,
   ISSUE_REPLY,
@@ -51,7 +50,7 @@ export const improvement = {
     "The first zero guard already returns 0. No intervening write can change n.",
   action:
     "Remove the second zero guard. Zero still returns 0 and all other inputs reach the same multiplication.",
-  quote: "",
+  quote_id: 0,
   proof: NO_PROOF,
 };
 export const regression = {
@@ -59,7 +58,7 @@ export const regression = {
   condition: "double(-1)",
   problem: "negative sign lost",
   action: "restore signed multiplication",
-  quote,
+  quote_id: 1,
   evidence: {
     occurrence: "calc.ts",
     expected: "-2",
@@ -76,7 +75,7 @@ export const pending = {
   condition: "double(Infinity)",
   problem: "possibly requires saturation",
   action: "clarify saturation",
-  quote,
+  quote_id: 1,
   proof: NO_PROOF,
   evidence: {
     occurrence: "calc.ts",
@@ -129,13 +128,18 @@ export function start(findings: Record<string, unknown>[], source = fixed) {
 export function dispatch(f: Fixture, source: string) {
   fakeRepairer(f, edit(source) + REPAIR_REPLY);
   assertSucceeded(repair(f));
-  assert.equal(git(worktreeOf(f), "show", "HEAD:calc.ts"), source);
+  assert.equal(
+    readFileSync(join(worktreeOf(f), "calc.ts"), "utf8").trimEnd(),
+    source,
+  );
   return readFileSync(join(f.logs, "repair-stdin"), "utf8");
 }
 export function settled(f: Fixture) {
   assert.equal(lastReview(f).verdict, "accepted");
-  assert.equal(logLines(f, "checked-blobs").at(-1), headOf(f, "HEAD:calc.ts"));
+
   const calls = logLines(f, "calls");
+  assertSucceeded(runLaunch(f));
+  assert.equal(logLines(f, "checked-blobs").at(-1), headOf(f, "HEAD:calc.ts"));
   assert.deepEqual(assertSucceeded(runLaunch(f)).steps, []);
   assert.deepEqual(logLines(f, "calls"), calls);
 }

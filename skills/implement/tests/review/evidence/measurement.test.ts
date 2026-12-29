@@ -52,7 +52,7 @@ test("only the failing assertion on the same source line supplies a measurement"
     current.failures?.[0].column,
     proof.content.lastIndexOf("toBe") + 1,
   );
-  assert.ok(current.coverage?.includes("SF:queue.ts"));
+  assert.equal(current.failures?.[0].line, 1);
   const check = (condition: string, matches: boolean) =>
     assessReport(
       { ...finding, condition, proof, quote: condition + " => 2" },

@@ -151,13 +151,21 @@ test("joined execution cannot overwrite an implementation replaced during the ru
 test("shared failures outside the agreement stop until the environment is repaired", () => {
   const { start, resume, roles, f } = setup({}, false, ISSUE_REPLY.body, {
     "existing.test.ts":
-      'import {test,expect} from "bun:test"; test("environment",()=>expect(process.env.JOIN_READY).toBe("yes"));',
+      'import {test,expect} from "bun:test"; console.warn("unrelated warning"); test("environment",()=>expect(process.env.JOIN_READY).toBe("yes"));',
   });
   const stop = assertStopped(
     start({ JOIN_READY: "no" }),
     "verification-technical",
     "retry",
   );
+  const input = readFileSync(join(f.logs, "mapping-input"), "utf8");
+  const [, [row]] = JSON.parse(input).files.find(
+    ([path]: [string]) => path === "existing.test.ts",
+  );
+  assert.equal(row[2], "environment");
+  assert.match(row[6], /Expected:.*yes/s);
+  assert.match(row[6], /Received:.*no/s);
+  assert.doesNotMatch(input, /unrelated warning/);
   const detail = String(stop.detail);
   const { failures, references } = JSON.parse(
     detail.slice(detail.indexOf("{")),

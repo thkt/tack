@@ -1,3 +1,4 @@
+import { recordingVariables } from "./rein.ts";
 import { XML, resolveSync } from "bun";
 import { runnerOf } from "../../_lib/repository.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
@@ -60,12 +61,7 @@ export type Judgment =
 
 const OUTPUT_TAIL = 2_000;
 const DEFAULT_INSTALL_TIMEOUT_MS = 300_000;
-const STRIPPED_CHILD_ENV = [
-  "BUN_OPTIONS",
-  "REIN_RECORD_DIR",
-  "REIN_RECORD_TOP",
-  "REIN_RECORD_TEST",
-];
+const STRIPPED_CHILD_ENV = ["BUN_OPTIONS", ...recordingVariables];
 const STRIPPED_GIT_ENV = [
   "GIT_DIR",
   "GIT_WORK_TREE",
@@ -129,6 +125,23 @@ const expandTree = (
     index,
   );
 };
+
+export function junitCommand(
+  runner: "bun" | "npm",
+  path: string,
+  xml: string,
+  options: string[],
+) {
+  return [
+    runner,
+    "test",
+    ...(runner === "npm" ? ["--"] : []),
+    "./" + path,
+    ...options,
+    "--reporter=junit",
+    "--reporter-outfile=" + xml,
+  ];
+}
 
 export const isTestName = (name: string): boolean =>
   name.includes(".test.") || name.includes(".spec.");
@@ -205,6 +218,7 @@ export interface JUnitCase {
   error?: boolean;
   skipped: boolean;
   failed: boolean;
+  diagnostic?: string;
 }
 
 export const junitReport = (xml: string, path?: string) =>
@@ -221,6 +235,10 @@ function parseCases(entries: XML.Node[], path?: string) {
     .map((entry) => {
       const { name, classname, assertions } = entry.attributes;
       const outcomes = elements(entry).map((child) => child.name);
+      const diagnostic =
+        path &&
+        outcomes.includes("failure") &&
+        failureOf(entry)?.attributes.message?.trim().slice(0, 512);
       return {
         ...(path && {
           suite: classname ?? "",
@@ -230,6 +248,7 @@ function parseCases(entries: XML.Node[], path?: string) {
         ...(outcomes.includes("error") && { error: true }),
         skipped: outcomes.includes("skipped"),
         failed: outcomes.includes("failure"),
+        ...(diagnostic && { diagnostic }),
       };
     });
   const possibleMissingApi =
@@ -321,17 +340,7 @@ const judgeTest = async (
   const xml = join(work, "junit.xml");
   const timeoutMs = proofTimeoutMs();
   const ran = await runGroup(
-    [
-      "bun",
-      "test",
-      `./${path}`,
-      `--timeout=${timeoutMs}`,
-      "--coverage",
-      "--coverage-reporter=lcov",
-      `--coverage-dir=${work}`,
-      "--reporter=junit",
-      `--reporter-outfile=${xml}`,
-    ],
+    junitCommand("bun", path, xml, [`--timeout=${timeoutMs}`]),
     root,
     timeoutMs,
   );
@@ -342,15 +351,6 @@ const judgeTest = async (
   const { cases, unhandled } = parseCases(entries);
   if (unhandled)
     return unrunnable(cases.length ? "error" : "no-testcase", ran.output);
-  const lcov = join(work, "lcov.info");
-  const lines = existsSync(lcov)
-    ? readFileSync(lcov, "utf8")
-        .split("\n")
-        .filter((line) => /^(SF|DA):/.test(line))
-    : [];
-  const coverage = lines.length
-    ? { coverage: lines }
-    : { coverage_reason: "Bun provided no line coverage" };
   if (cases.some((item) => item.error)) return unrunnable("error", ran.output);
   if (cases.some((item) => item.failed)) {
     const failures = assertionFailures(entries, path);
@@ -360,10 +360,10 @@ const judgeTest = async (
           failures,
           failure_reason: "JUnit provided no matching assertion frame",
         };
-    return { verdict: "fails", output: ran.output, ...position, ...coverage };
+    return { verdict: "fails", output: ran.output, ...position };
   }
   if (ran.code === 0 && cases.some((item) => !item.skipped))
-    return { verdict: "passes", output: ran.output, ...coverage };
+    return { verdict: "passes", output: ran.output };
   return unrunnable("no-testcase", ran.output);
 };
 

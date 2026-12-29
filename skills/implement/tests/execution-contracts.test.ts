@@ -6,7 +6,7 @@ import test from "node:test";
 import * as fc from "fast-check";
 import { availableParallelism } from "node:os";
 import { runBaselines, runFiles, testJobs } from "../scripts/test-pool.ts";
-import { chargesFor, totalsAfter } from "../scripts/usage.ts";
+import { progressStep, NO_USAGE, totalsAfter } from "../scripts/usage.ts";
 import { recoveryFor } from "../scripts/preflight.ts";
 
 test("baseline comparisons, joined tests and other checks use separate job limits", (t) => {
@@ -155,43 +155,43 @@ test("only a matching worker blocked by a recognized condition rechecks it", () 
     });
 });
 
-test("reused work is free and final review charges use only readable replies", async () => {
+test("only new worker usage and the final reviewer replies are charged", async () => {
   const reported = { cost_usd: 10, ok: true };
-  assert.deepEqual(chargesFor("implement", reported, {}), { ok: true });
-  assert.deepEqual(chargesFor("review", reported, { cost_usd: 12 }), reported);
+  assert.deepEqual(progressStep("claude", "implement", reported, {}), {
+    ok: true,
+  });
+  assert.deepEqual(
+    progressStep("claude", "review", reported, { cost_usd: 12 }),
+    reported,
+  );
+  const reviews = { self: { cost_usd: 2 }, independent: { cost_usd: 3 } };
+  assert.deepEqual(
+    progressStep(
+      "claude",
+      "review",
+      { ...reported, reviews },
+      { cost_usd: 12 },
+    ),
+    { ok: true, cost_usd: 5 },
+  );
+  const tokens = (output_tokens: number) => ({
+    usage: { ...NO_USAGE, output_tokens },
+  });
   await fc.assert(
     fc.property(
       fc.nat(1000),
       fc.nat(1000),
       fc.nat(1000),
       (previous, calls, saved) => {
-        const progress = {
-          usage: {
-            input_tokens: 0,
-            cached_input_tokens: 0,
-            output_tokens: previous,
-          },
-        };
-        const measured = {
-          usage: {
-            input_tokens: 0,
-            cached_input_tokens: 0,
-            output_tokens: calls,
-          },
-        };
-        const step = chargesFor(
+        const step = progressStep(
+          "codex",
           "implement",
-          { usage: { output_tokens: saved } },
-          measured,
+          { ok: true, ...tokens(saved) },
+          tokens(calls),
         );
-        assert.equal(
-          totalsAfter(progress, step).total_usage?.output_tokens,
-          previous + calls,
-        );
-        assert.deepEqual(
-          totalsAfter(progress, measured),
-          totalsAfter(progress, step),
-        );
+        assert.deepEqual(totalsAfter(tokens(previous), step), {
+          total_usage: tokens(previous + calls).usage,
+        });
       },
     ),
   );
@@ -212,10 +212,11 @@ test("unfinished work and changed agreements select implementation and reread", 
     issue_digest: "new",
     agreement_generation: 2,
   };
+  const verified = verifiedAgreement("base", "new");
   const plan = (fields: object) =>
     resumePlan({
       launch,
-      stored: { implement, agreement_generation: 2, ...fields },
+      stored: { ...verified, implement, agreement_generation: 2, ...fields },
     });
   assert.deepEqual(plan({ pending_implementation: true }), {
     kind: "call",
@@ -225,10 +226,10 @@ test("unfinished work and changed agreements select implementation and reread", 
     { agreement_generation: 3 },
     { implement: { ...implement, issue_digest: "old" } },
     { verification: {} },
+    { verification: undefined },
   ])
     assert.deepEqual(plan(change), { kind: "call", action: "reread" });
-  assert.deepEqual(plan({}), { kind: "call", action: "reread" });
-  assert.equal(plan(verifiedAgreement("base", "new")), null);
+  assert.equal(plan({}), null);
 });
 
 test("only a current independent review can advance to final checks", () => {

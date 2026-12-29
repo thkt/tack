@@ -21,7 +21,8 @@ import {
   fixture,
   git,
   headOf,
-  implementAt,
+  implementAndFinalize,
+  acceptAndFinalize,
   launchRecord,
   outputOf,
   prepare,
@@ -71,8 +72,7 @@ exec '${process.execPath}' "$LOGS/editor.ts"
       f,
       "touch -t 202601010000 watched.txt\n" + SESSION_CHANGE + SESSION_REPLY,
     );
-    fakeContinuer(f, SESSION_REPLY);
-    const first = outputOf(implementAt(f));
+    const first = outputOf(implementAndFinalize(f));
     const root = worktreeOf(f),
       current = treeHash(root);
     assert.equal(readFileSync(join(root, "watched.txt"), "utf8"), "safe1111\n");
@@ -99,7 +99,9 @@ exec '${process.execPath}' "$LOGS/editor.ts"
     }
     if (first.ok === true) return assertChecked();
     assertUncommitted();
-    const resumed = outputOf(continueWork(f));
+    fakeContinuer(f, SESSION_REPLY);
+    assertSucceeded(continueWork(f));
+    const resumed = outputOf(acceptAndFinalize(f));
     if (resumed.ok === true) return assertChecked();
     assertUncommitted();
   });

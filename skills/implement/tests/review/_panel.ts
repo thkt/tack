@@ -1,5 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import type { Report, Vote } from "../../scripts/review/evidence.ts";
+import {
+  waiverChange,
+  type Report,
+  type Vote,
+} from "../../scripts/review/evidence.ts";
 import type { reviewReferences } from "../../scripts/review/decisions.ts";
 
 interface TokenizedReport extends Report {
@@ -101,6 +105,7 @@ export function scriptedVotes(input: Input) {
     }
     if (recheck?.current.output.includes("Received: 9")) vote.observed = "9";
     for (const { round, key, target, evidence } of waivers) {
+      if (waiverChange(target, report.check)) continue;
       const before = (evidence?.confirmed as Vote[])?.[0];
       const change = verified.join(" ").includes("production invokes")
         ? "verified production route"

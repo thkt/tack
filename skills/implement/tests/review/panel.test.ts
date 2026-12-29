@@ -19,7 +19,7 @@ import {
   fakeReviewer,
   FINDING,
   type Fixture,
-  git,
+  commitChange,
   lastReview,
   launchFile,
   launchPathOf,
@@ -183,8 +183,7 @@ test("both reviewers verify a corrected toMatchObject proof, including a later r
       join(root, "calc.ts"),
       "export const double = (n: number) => " + expression + ";",
     );
-    git(root, "add", "calc.ts");
-    git(root, "commit", "--amend", "--no-edit", "-q");
+    commitChange(f);
     fakeReviewer(f, CLEAN);
     return reviewOut(f).verdict;
   };

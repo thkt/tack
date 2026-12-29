@@ -120,3 +120,51 @@ test("audit retains equal-count replacements, deletions, earlier candidates and 
     });
     assert.equal(different.versions.length, 3);
   }));
+
+test("tree changes distinguish a literal replacement character from invalid UTF-8", () =>
+  withTempRepo((root) => {
+    const before = save(root);
+    const value = "\uFFFD.test.ts";
+    writeFileSync(join(root, value), "content");
+    assert.equal(treeChanges(root, before, save(root))[0].path, value);
+    const id = execFileSync("git", ["rev-parse", ":" + value], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    execFileSync("git", ["update-index", "-z", "--index-info"], {
+      cwd: root,
+      input: Buffer.concat([
+        Buffer.from(`100644 ${id}\t`),
+        Buffer.from([255]),
+        Buffer.from(".test.ts\0"),
+      ]),
+    });
+    const after = execFileSync("git", ["write-tree"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    assert.throws(() => treeChanges(root, before, after), /utf-8/i);
+    assert.equal(patchBetween(root, before, after), null);
+  }));
+
+test("tree changes keep the last file of a raw diff larger than one MiB", () =>
+  withTempRepo((root) => {
+    const before = save(root);
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+      cwd: root,
+      input: "",
+      encoding: "utf8",
+    }).trim();
+    const input = Array.from(
+      { length: 12000 },
+      (_, i) => `100644 ${blob}\tfile${String(i).padStart(5, "0")}.ts\n`,
+    ).join("");
+    execFileSync("git", ["update-index", "--index-info"], { cwd: root, input });
+    const after = execFileSync("git", ["write-tree"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    const changes = treeChanges(root, before, after);
+    assert.equal(changes.length, 12000);
+    assert.equal(changes.at(-1)?.path, "file11999.ts");
+  }));

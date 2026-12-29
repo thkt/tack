@@ -11,6 +11,7 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   checkedPackage,
+  planCapture,
   assertStopped,
   assertSucceeded,
   fakeGh,
@@ -21,6 +22,7 @@ import {
   run,
   useLaunchFixture,
   replayFixture,
+  rewriteLaunch,
   roundWorker,
 } from "../fixtures/_launch-fixture.ts";
 import { setup, stubBun } from "../verification/_verification.ts";
@@ -130,6 +132,43 @@ test("only explicit recovery reruns integration before each final check", () => 
   assert.equal(
     git(worktree, "rev-parse", "HEAD^{tree}"),
     (launchRecord(worktree).integration as { tree: string }).tree,
+  );
+});
+
+test("an explicit retry applies the same review order guard as resume without starting another reviewer", () => {
+  const { f, worktree, retry, resume, outcome, roles, starts } = timeout();
+  const head = git(worktree, "rev-parse", "HEAD");
+  const reviewers = () =>
+    roles().filter((role) => role === "independent" || role === "self");
+  const before = reviewers();
+  const finals = () => starts().filter((stage) => stage === "final");
+  const attempts = finals();
+  rewriteLaunch(f, (stored) => ({
+    ...stored,
+    reviews: [
+      ...(stored.reviews as unknown[]),
+      ...(stored.reviews as unknown[]),
+    ],
+  }));
+  outcome("pass");
+  assertStopped(resume(), "review-inconsistent");
+  assertStopped(retry(), "review-inconsistent");
+  assert.deepEqual(reviewers(), before);
+  assert.deepEqual(finals(), attempts);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+});
+
+test("a timeout retry cannot commit after capture becomes required", () => {
+  const { f, worktree, retry, outcome, starts } = timeout();
+  const head = git(worktree, "rev-parse", "HEAD");
+  const attempts = starts().filter((stage) => stage === "final");
+  planCapture(f);
+  outcome("pass");
+  assertStopped(retry(), "not-captured");
+  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+  assert.deepEqual(
+    starts().filter((stage) => stage === "final"),
+    attempts,
   );
 });
 

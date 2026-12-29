@@ -1,3 +1,4 @@
+import { treeHash } from "../../../_lib/gate_record.ts";
 import type { WorktreeStep } from "../fixtures/_launch-step.ts";
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
@@ -12,6 +13,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { investigationMarker } from "../../../_lib/issue.ts";
 import {
+  acceptAndFinalize,
   assertInvalidated,
   storedLaunch,
   assertJsonOutput,
@@ -109,7 +111,8 @@ test("implement starts claude with the Issue prompt in an isolated checkout and 
   assert.ok(
     prompt.includes("Do not commit. After your turn ends, launch.ts runs"),
   );
-  const tree = git(worktreeOf(f), "rev-parse", "HEAD^{tree}");
+  const tree = treeHash(worktreeOf(f));
+  assert.ok(tree);
   assert.deepEqual(out, {
     action: "implement",
     ok: true,
@@ -357,6 +360,7 @@ test("a new session starts with a UUID, records the agreement before editing and
   assert.ok(!args.includes("--resume"));
   assert.match(flagValue(args, "--session-id"), UUID);
   assertImplementPrompt(stdin);
+  assertSucceeded(acceptAndFinalize(f));
   assertCommittedOn(f, baseOf(f));
   const record = launch.implement as Record<string, unknown>;
   assert.equal(launch.provider, "claude");
@@ -820,6 +824,7 @@ test("after a publication, launch.ts commits the change the session leaves on to
   assert.notEqual(last, baseOf(f));
   fakeImplementer(f, [FINISHED]);
   assertSucceeded(implementAt(f, { fresh: true }));
+  assertSucceeded(acceptAndFinalize(f));
   assertCommittedOn(f, last);
 });
 

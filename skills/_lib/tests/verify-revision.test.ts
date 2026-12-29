@@ -167,7 +167,9 @@ test("interrupting one verification leaves the other running in its own copy", a
         `
       const fs = require("node:fs");
       fs.writeFileSync("node_modules/owner", "${name}");
-      fs.writeFileSync(${JSON.stringify(marker)}, process.cwd());
+      const marker = ${JSON.stringify(marker + ".tmp")};
+      fs.writeFileSync(marker, process.cwd());
+      fs.renameSync(marker, ${JSON.stringify(marker)});
       setTimeout(() => process.exit(2), 15000);
       setInterval(() => {
         if (fs.existsSync("finish")) process.exit(fs.readFileSync("node_modules/owner","utf8") === "${name}" ? 0 : 1);

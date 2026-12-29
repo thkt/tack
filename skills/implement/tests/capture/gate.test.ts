@@ -79,7 +79,7 @@ function succeeded(
   return assertSucceeded(captureAt(f, env));
 }
 
-test("capture stops before starting the adapter and keeps launch.json when the session has not finished or the change is not committed", () => {
+test("capture stops before starting the adapter and keeps launch.json when the session has not finished or the joined tree changed", () => {
   const f = fixture();
   commitToBase(f, { "playwright.config.ts": "export default {}" });
   assertSucceeded(prepare(f));
@@ -99,11 +99,7 @@ test("capture stops before starting the adapter and keeps launch.json when the s
   );
   writeFileSync(join(worktreeOf(f), "README.md"), "edited without a commit\n");
   text = launchFile(f);
-  const unchecked = assertStopped(captureAt(f), "not-done");
-  assert.equal(
-    unchecked.detail,
-    `The worktree ${worktreeOf(f)} has uncommitted changes: M README.md`,
-  );
+  assertStopped(captureAt(f), "check-unverified");
   assert.equal(launchFile(f), text);
   assert.equal(callCount(f, "capture"), 0);
 });
@@ -282,6 +278,7 @@ test("a harness script captures a TypeScript-only change outside the target with
   );
   writeFileSync(join(gate, "capture.ts"), "export default () => {}");
   const head = headOf(f);
+  const status = git(worktreeOf(f), "status", "--porcelain");
   const result = succeeded(f);
   assert.equal(result.decision, "execute");
   assert.equal(dirname(String(result.output)), gate);
@@ -294,7 +291,7 @@ test("a harness script captures a TypeScript-only change outside the target with
     PNG,
   );
   assert.equal(headOf(f), head);
-  assert.equal(git(worktreeOf(f), "status", "--porcelain"), "");
+  assert.equal(git(worktreeOf(f), "status", "--porcelain"), status);
   assert.ok(!existsSync(join(worktreeOf(f), "capture-media")));
   const before = launchFile(f);
   const reused = succeeded(f);

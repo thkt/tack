@@ -170,7 +170,7 @@ test("merging and separating does not move a test to the round of a different no
     );
   }
 });
-test("a failing optional test stays in the next assessment even when coverage is unchanged", () => {
+test("a failing optional test stays in the next assessment", () => {
   const record = {
     round: 1,
     issue_digest: "d",
@@ -183,7 +183,7 @@ test("a failing optional test stays in the next assessment even when coverage is
               key: entry.key,
               side: "self",
               finding,
-              check: { current: { ...failed, coverage: ["queue.ts:1"] } },
+              check: { current: failed },
             },
           ],
           votes: { self: [] },

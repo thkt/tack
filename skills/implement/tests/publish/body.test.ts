@@ -1,5 +1,6 @@
 import { fakePublishGh } from "./_fixture.ts";
 import {
+  finalize,
   assertSucceeded,
   verifiedWork,
   CHANGED_BODY,
@@ -216,6 +217,7 @@ function afterRepair(f: Fixture, roundOne: Record<string, Step> = REJECTED) {
     independent: { reply: judging("ind-2", REPAIRED_JUDGMENTS) },
   });
   assert.equal(reviewOut(f).verdict, "accepted");
+  assertSucceeded(finalize(f));
   return f;
 }
 const acceptedAfterRepair = reused(

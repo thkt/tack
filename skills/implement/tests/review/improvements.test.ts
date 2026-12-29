@@ -1,3 +1,4 @@
+import { treeHash } from "../../../_lib/gate_record.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -33,7 +34,7 @@ import { emptyProof } from "./_panel.ts";
 
 useLaunchFixture();
 
-const finding = { ...FINDING, quote: "", proof: emptyProof };
+const finding = { ...FINDING, quote_id: 0, proof: emptyProof };
 function scenario(others: Record<string, unknown>[] = []) {
   const f = proofImplemented();
   fakeReviewer(f, {
@@ -72,7 +73,7 @@ test("mandatory work finishes without a second optional repair", () => {
   fakeClaude(f, "echo mandatory > b.ts\n" + SESSION_REPLY);
   assertSucceeded(repair(f));
   assert.deepEqual(storedLaunch(f).repairs[0].targets, ["1-self-2"]);
-  const before = git(root, "rev-parse", "HEAD^{tree}");
+  const before = treeHash(root);
   const fixed = [{ key: "1-self-2", state: "fixed", reason: "documented" }];
   const reviewer = (name: string, findings: object[]) => ({
     reply: {

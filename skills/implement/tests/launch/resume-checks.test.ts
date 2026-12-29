@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fakePublishGh, ghCallsOf } from "../publish/_fixture.ts";
 import {
+  finalize,
   assertPlan,
   CLEAN_RUN,
   assertStopped,
@@ -98,7 +99,7 @@ test("a missing isolation result requires checking again without recreating the 
   assert.equal(ghCallsOf(f, "create").length, 1);
 });
 
-test("an interrupted review with verification rechecks before retrying the panel", () => {
+test("an interrupted review completes before retrying final verification", () => {
   const { f, start, resume, worktree } = setup(
     {
       self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
@@ -107,12 +108,10 @@ test("an interrupted review with verification rechecks before retrying the panel
     true,
   );
   assertStopped(start(), "review-failed");
+  const interrupted = launchRecord(worktree);
+  assert.equal(interrupted.checks, undefined);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), interrupted.base);
   const check = unconfirmed(f);
-  const blocked = assertStopped(review(f), "check-unverified");
-  assert.deepEqual((blocked.next as { args: string[] }).args, [
-    "resume",
-    worktree,
-  ]);
   const result = assertSucceeded(resume());
   assert.equal(
     (result.summary as Record<string, unknown>).review_check,
@@ -121,9 +120,14 @@ test("an interrupted review with verification rechecks before retrying the panel
   const checks = launchRecord(worktree).checks as { isolated: boolean }[];
   assert.deepEqual(checks[0], check);
   assert.equal(checks[1]?.isolated, true);
+  const committed = git(worktree, "rev-parse", "HEAD^{tree}");
+  const stored = launchRecord(worktree);
+  assert.equal((stored.reviews as { tree: string }[])[0].tree, committed);
+  assert.equal((stored.checks as { tree: string }[])[1].tree, committed);
+  assert.equal(git(worktree, "rev-parse", "HEAD^"), interrupted.base);
 });
 
-test("failed isolation after an unconfirmed pass remains recoverable without authorizing review", () => {
+test("failed isolation after acceptance remains recoverable without authorizing commit", () => {
   const f = fixture();
   commitToBase(f, {
     ...checkedPackage("sh check.sh"),
@@ -133,6 +137,7 @@ test("failed isolation after an unconfirmed pass remains recoverable without aut
   });
   verifiedWork(f);
   fakeRounds(f, {
+    ...CLEAN_REVIEWS,
     continue: [{ reply: { session_id: "s-1", result: "ready" } }],
   });
   const prior = unconfirmed(f);
@@ -142,10 +147,8 @@ test("failed isolation after an unconfirmed pass remains recoverable without aut
     "module.exports = 1;",
   );
   writeFileSync(join(f.logs, "recheck"), "yes");
-  assertStopped(
-    run(f, { action: "rejoin", worktree: worktreeOf(f) }),
-    "check-failed",
-  );
+  assertSucceeded(review(f));
+  assertStopped(finalize(f), "check-failed");
   const stored = launchRecord(worktreeOf(f));
   const checks = stored.checks as Record<string, unknown>[];
   assert.deepEqual(checks[0], prior);
@@ -153,11 +156,13 @@ test("failed isolation after an unconfirmed pass remains recoverable without aut
   const summary = inspect({ worktree: worktreeOf(f) });
   assert.deepEqual(summary.last_check, checks.at(-1));
   assert.equal(checks[1].outcome, "failed");
-  assert.equal(stored.reviews, undefined);
-  assert.equal(checks[1].action, "integrate");
+  assert.equal((stored.reviews as unknown[]).length, 1);
+  assert.equal(git(worktreeOf(f), "rev-parse", "HEAD"), stored.base);
+  assert.equal(checks[1].action, "implement");
   unlinkSync(join(f.logs, "recheck"));
   const worktree = worktreeOf(f);
   assertSucceeded(run(f, ["resume", worktree, "--recover", "continue"]));
+  assertSucceeded(finalize(f));
   const recovered = launchRecord(worktree).checks as Record<string, unknown>[];
   assert.equal(recovered.at(-1)?.isolated, true);
   assert.equal(recovered.at(-1)?.outcome, "passed");

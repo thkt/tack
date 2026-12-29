@@ -145,11 +145,15 @@ test(
       const command = "bun /path/to/launch.ts resume worktree";
       assert.equal(hook(repo, command), "");
       const source = `
-      import { checkTurn } from "./skills/implement/scripts/check.ts";
+      import { checkTurn, checkForTree } from "./skills/implement/scripts/check.ts";
       import { commitAll } from "./skills/implement/scripts/launch-state.ts";
       import { git, treeHash } from "./skills/_lib/gate_record.ts";
       const app = process.argv[1];
-      const check = await checkTurn({ gate: { root: app, dir: app + "/.git" }, stored: {} }, treeHash(app));
+      const prepared = { gate: { root: app, dir: app + "/.git" }, stored: {}, launch: { check_required: true } };
+      const tree = treeHash(app);
+      const command = checkForTree(prepared, tree, "final");
+      if (!Array.isArray(command)) throw Error(JSON.stringify(command));
+      const check = await checkTurn(prepared, tree, command);
       if (check?.outcome !== "passed" || !check.isolated || check.development.outcome !== "passed") throw Error(JSON.stringify(check));
       const problem = commitAll(app, git(["rev-parse", "HEAD"], app), "joined", check.tree);
       if (problem) throw Error(JSON.stringify(problem));

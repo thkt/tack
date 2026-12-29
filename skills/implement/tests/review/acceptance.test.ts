@@ -1,3 +1,4 @@
+import { treeHash } from "../../../_lib/gate_record.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -175,7 +176,7 @@ for (const outcome of ["passes", "fails", "unrunnable"]) {
       assertSucceeded(repair(f));
     } else change(outcome === "passes" ? "n * 2" : "n === -1 ? 0 : n * 2");
     const { path, content } = finding(-1).proof;
-    const measured = await runProof(worktreeOf(f), "HEAD", {
+    const measured = await runProof(worktreeOf(f), treeHash(worktreeOf(f))!, {
       kind: "test",
       path,
       content,
@@ -244,13 +245,13 @@ export const interval = (start: number, end: number) => [1, 2, 3].filter(n => st
     problem: string,
     action: string,
     assertion: string,
-    citation = "",
+    quote_id = 0,
   ) => ({
     location: "entries.ts:1",
     condition,
     problem,
     action,
-    quote: citation,
+    quote_id,
     proof: {
       kind: "test",
       path: `${name}.test.ts`,
@@ -276,7 +277,7 @@ test("${name}", () => ${assertion});`,
       "empty result instead of descending entries",
       "confirm whether descending order is required",
       "expect(interval(3, 1)).toEqual([3, 2, 1])",
-      quote,
+      1,
     ),
     location: "entries.ts:2",
   };

@@ -572,6 +572,16 @@ const worktreeAction =
     run(f, { action, worktree: worktreeOf(f), ...extra }, env);
 
 export const review = worktreeAction("review");
+export const finalize = worktreeAction("finalize");
+export function acceptAndFinalize(f: Fixture) {
+  fakeReviewer(f, CLEAN);
+  assertSucceeded(review(f));
+  return finalize(f);
+}
+export function implementAndFinalize(f: Fixture) {
+  assertSucceeded(implementAt(f));
+  return acceptAndFinalize(f);
+}
 export const repair = worktreeAction("repair");
 export const runLaunch = worktreeAction("run");
 export const agree = worktreeAction("agree");
@@ -621,7 +631,7 @@ export const REVIEW_SCHEMA = {
         type: "object",
         additionalProperties: false,
         required: [
-          "quote",
+          "quote_id",
           "proof",
           "evidence",
           "location",
@@ -630,7 +640,7 @@ export const REVIEW_SCHEMA = {
           "action",
         ],
         properties: {
-          quote: { type: "string" },
+          quote_id: { type: "integer" },
           proof: {
             type: "object",
             additionalProperties: false,
@@ -674,13 +684,21 @@ export interface Step {
 
 export const PUBLISHED = { body: "## Change\n\nFix the limit." };
 
+const reported = ({ quote, ...fields }: Record<string, unknown>) => ({
+  quote_id: ["", SCOPE_LINE].indexOf(String(quote)),
+  ...fields,
+});
+
 export const shaped = (
   session: string,
   findings: Record<string, unknown>[] = [],
   cost = 1,
 ): Record<string, unknown> => ({
   session_id: session,
-  structured_output: { findings, verified: `${session} checked` },
+  structured_output: {
+    findings: findings.map(reported),
+    verified: `${session} checked`,
+  },
   total_cost_usd: cost,
   duration_ms: 10,
 });
@@ -747,7 +765,10 @@ if (["evaluation", "evaluation-retry"].includes(process.env.TACK_LAUNCH_ROLE)) {
     else if (change) Object.assign(votes[0], change);
     fs.writeFileSync(logs + "/" + input.phase + "-" + side, JSON.stringify(input));
   }
-  const structured_output = { votes, read_error: "" };
+  const structured_output = { votes:votes.map(({quote,...rest})=>({
+    quote_id:quote===""?0:Number(Object.keys(input.lines).find(id=>input.lines[id]===quote)),
+    ...rest
+  })), read_error: "" };
   const emit = event => console.log(JSON.stringify(event));
   const usage = { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, total_tokens: 0 };
   if ("${provider}" === "codex") {
@@ -949,7 +970,7 @@ export const judging = (
 ): Record<string, unknown> => ({
   session_id: session,
   structured_output: {
-    findings,
+    findings: findings.map(reported),
     verified: `${session} checked`,
     previous: Object.entries(states).map(([key, state]) => ({
       key,
@@ -1503,8 +1524,7 @@ export function agreedAfterChange(
 
 export const accepted = reused((): Fixture => {
   const f = implemented();
-  fakeReviewer(f, CLEAN);
-  assertSucceeded(review(f));
+  assertSucceeded(acceptAndFinalize(f));
   return f;
 });
 
@@ -1689,6 +1709,7 @@ export const acceptedWithChanges = reused(
     fakeReviewer(f, plan);
     assertSucceeded(review(f));
     assert.equal(lastReview(f).verdict, "accepted");
+    assertSucceeded(finalize(f));
     return f;
   },
 );
@@ -2038,6 +2059,7 @@ export function planCapture(
   f: Fixture,
   script = "export default () => {}",
 ): void {
+  rewriteLaunch(f, (stored) => ({ ...stored, capture_required: true }));
   writeFileSync(join(dirname(launchPathOf(f)), "capture.ts"), script);
 }
 
@@ -2111,6 +2133,7 @@ export function capturedAndReviewed(f: Fixture): void {
   assertSucceeded(captureAt(f));
   fakeReviewer(f, CLEAN);
   assert.equal(reviewOut(f).verdict, "accepted");
+  assertSucceeded(finalize(f));
 }
 
 export function commitAll(f: Fixture, message: string): void {
@@ -2203,7 +2226,7 @@ export const findingsOf = (
   findings: Record<string, unknown>[],
   extra: Record<string, unknown> = {},
 ) => ({
-  findings,
+  findings: findings.map(reported),
   verified: "checked",
   ...extra,
 });
@@ -2344,7 +2367,7 @@ export function failedLockCheck(change = "") {
   writeFileSync(join(f.bin, "npm"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
   assertSucceeded(prepare(f));
   fakeClaude(f, "echo '{}' > package-lock.json\n" + change + SESSION_REPLY);
-  return { f, failure: assertStopped(implementAt(f), "check-failed") };
+  return { f, failure: assertStopped(implementAndFinalize(f), "check-failed") };
 }
 
 export function decideFinding(
@@ -2389,6 +2412,7 @@ export const verifiedCommit = replayFixture((media: boolean = false) => {
     fakeReviewer(f, CLEAN);
     assertSucceeded(review(f));
   }
+  assertSucceeded(finalize(f));
   bodyText(f);
   return f;
 });

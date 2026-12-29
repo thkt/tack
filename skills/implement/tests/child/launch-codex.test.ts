@@ -363,7 +363,7 @@ test("review reads findings from the last agent_message JSON, and asks a review 
   assert.ok(again[0].args.includes("--output-schema"));
 });
 
-test("codex gets a review schema whose findings carry quote and proof and no required, and neither review in the output or the record has a verdict", () => {
+test("codex gets a review schema whose findings carry quote_id and proof and no required, and neither review in the output or the record has a verdict", () => {
   const f = codexImplemented();
   fakeCodex(f, {
     self: [{ thread: "t-self", message: findingsOf([]) }],
@@ -385,7 +385,7 @@ test("codex gets a review schema whose findings carry quote and proof and no req
         "location",
         "problem",
         "proof",
-        "quote",
+        "quote_id",
       ],
       role,
     );
@@ -637,9 +637,12 @@ test("a component of the returned total that is below the recorded total of the 
   });
 });
 
-test("after a reread stops with commit-failed, the next run finishes the saved reply without another charge", () => {
+test("after a reread stops with commit-failed, the next run commits the reviewed tree without another charge", () => {
   const f = agreedAfterChange(codexImplemented);
   fakeCodex(f, {
+    self: [{ thread: "t-self", message: findingsOf([]) }],
+    independent: [{ thread: "t-ind", message: findingsOf([]) }],
+
     resume: [{ thread: "t-impl", change: true, message: "reread once" }],
   });
   const hook = spawnSync(
@@ -656,27 +659,19 @@ test("after a reread stops with commit-failed, the next run finishes the saved r
   ) as StepOutput;
   assert.deepEqual(
     first.steps.map(({ action }) => action),
-    ["reread"],
+    ["reread", "review"],
   );
-  assert.ok(!("rereads" in launchRecord(worktreeOf(f))));
+  assert.equal(storedOf(f).rereads.length, 1);
   const [original] = codexCalls(f).filter(({ role }) => role === "resume");
+  const calls = providerCalls(f, "codex");
   rmSync(hook);
-  fakeCodex(f, {
-    self: [{ thread: "t-self", message: findingsOf([]) }],
-    independent: [{ thread: "t-ind", message: findingsOf([]) }],
-  });
-  rmSync(join(f.logs, "codex-calls"));
   const second = run(f, { action: "run", worktree: worktreeOf(f) });
   const out = assertSucceeded(second) as StepOutput;
-  assert.equal(out.steps[0].action, "reread", second.stdout);
-  assert.deepEqual(
-    codexCalls(f).filter(({ role }) => role === "resume"),
-    [],
-  );
+  assert.deepEqual(out.steps, []);
+  assert.deepEqual(providerCalls(f, "codex"), calls);
   assert.deepEqual(storedOf(f).rereads[0].usage, original.own);
   assert.ok(!("thread_usage" in storedOf(f).rereads[0]));
   assert.deepEqual(storedOf(f).thread_usage["t-impl"], original.total);
-  assert.deepEqual(out.steps[0].usage, undefined);
 });
 
 test("a --provider that differs from the recorded provider stops with provider-mismatch naming both, without starting a child", () => {

@@ -1,4 +1,4 @@
-import { decision } from "./rules.ts";
+import { decision, timeoutRetry } from "./rules.ts";
 
 let inspected = false;
 let failed = false;
@@ -10,6 +10,7 @@ let required = false;
 let current = false;
 let isolated = false;
 let result = "stop";
+let recovery = "stop";
 
 export function inspect(
   checkFailed: boolean,
@@ -31,6 +32,7 @@ export function inspect(
   required = needsCheck;
   current = sameTree;
   isolated = checkedInIsolation;
+  recovery = timeoutRetry(current, command, agreed);
   result = decision(
     failed,
     running,
@@ -45,9 +47,12 @@ export function inspect(
 
 export const completion = () =>
   (result === "done") ===
-  (!failed && isolated && agreed && (!required || current));
+  (!failed && isolated && agreed && (current || (!required && !command)));
 export const recheck = () =>
-  (result === "integrate") ===
-  (!failed && !isolated && running && current && command);
+  (result === "finalize") ===
+  (!failed && agreed && running && command && (!isolated || !current));
 export const retry = () =>
   (result === "continue") === (failed && (!running || (!retried && command)));
+export const retryNeverCommitsUnchecked = () =>
+  recovery === "stop" ||
+  (recovery === "finalize" && agreed && current && command);

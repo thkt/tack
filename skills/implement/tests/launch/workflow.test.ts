@@ -762,13 +762,14 @@ test("CI repair returns through review and updates the same PR exactly once", ()
     ...CLEAN_REVIEWS,
   });
   const fixed = assertSucceeded(continuePublished(f, failure.commit));
-  assert.notEqual(headOf(f), head);
+  assert.equal(headOf(f), head);
   assert.equal(originBranchOf(f), head);
   assert.equal(condition(fixed), "recovery-result");
   assert.ok(
     readFileSync(join(f.logs, "continue-0-stdin"), "utf8").includes(reason),
   );
   const request = resume(f, fixed);
+  assert.notEqual(headOf(f), head);
   assert.equal(condition(request), "publication-body");
   fakePublishGh(f, { pr: { number: 9, body: String(preview.body) } });
   const updated = assertSucceeded(submitBody(f, request));

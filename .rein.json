@@ -4,7 +4,11 @@
   "testArgs": ["--timings=./test-timings.json"],
   "testGlobs": ["skills/**/*.test.ts", "hooks/**/*.test.ts"],
   "assurance": ["skills/_lib/tests/script-modes.test.ts"],
-  "globalChanges": ["skills/implement/tests/fixtures/_session-command.sh"],
+  "globalChanges": [
+    "skills/implement/scripts/launch.ts",
+    "skills/implement/scripts/capture/capture.ts",
+    "skills/implement/tests/fixtures/_session-command.sh"
+  ],
   "dependencies": [
     {
       "inputs": [".oxlintrc.style.json", ".oxlintrc.json", "bin/lint-lines.ts", "bin/check-edit.ts"],
@@ -23,17 +27,14 @@
       "tests": ["skills/_lib/tests/skill-conventions.test.ts"]
     },
     {
-      "inputs": ["skills/implement/scripts/capture/runner.ts", "skills/implement/scripts/capture/capture.ts"],
+      "inputs": ["skills/implement/scripts/capture/runner.ts"],
       "tests": [
         "skills/implement/tests/capture/adapter.test.ts",
         "skills/implement/tests/capture/gate.test.ts"
       ]
     },
     {
-      "inputs": [
-        "skills/implement/SKILL.md",
-        "skills/implement/scripts/launch.ts"
-      ],
+      "inputs": ["skills/implement/SKILL.md"],
       "tests": ["skills/implement/tests/skill-contract.test.ts"]
     },
     {
@@ -42,14 +43,17 @@
         "skills/scoping/SKILL.md",
         "skills/scoping/scripts/verify-issue.ts",
         "global/AGENTS.md",
-        "skills/implement/scripts/launch.ts",
         "README.md"
       ],
       "tests": ["skills/implement/tests/workflow-contract.test.ts"]
     },
     {
       "inputs": ["skills/sweep/SKILL.md", "skills/sweep/scripts/inspect.ts"],
-      "tests": ["skills/sweep/tests/inspect.test.ts"]
+      "tests": ["skills/sweep/tests/inspect.test.ts", "skills/_lib/tests/skill-conventions.test.ts"]
+    },
+    {
+      "inputs": ["skills/**/*.test.ts"],
+      "tests": ["skills/implement/tests/fixture-conventions.test.ts"]
     },
     {
       "inputs": ["README.md", "AGENTS.md", "CLAUDE.md", ".agents/skills", ".claude/skills", ".gitignore"],

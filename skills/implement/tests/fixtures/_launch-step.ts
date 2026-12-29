@@ -8,26 +8,29 @@ import {
   runLogged,
   withLock,
 } from "../../scripts/launch.ts";
-import { nextOf, runRounds } from "../../scripts/workflow.ts";
-import { type Result, type WorktreeCall } from "../../scripts/launch-state.ts";
+import { continueWork, nextOf } from "../../scripts/workflow.ts";
+import {
+  sha256,
+  stopped,
+  type Result,
+  type WorktreeCall,
+} from "../../scripts/launch-state.ts";
 import {
   implement,
   rejoin,
   review,
   repair,
   reread,
-  continueWork,
+  finalize,
   inspect,
 } from "../../scripts/actions.ts";
 import { agree } from "../../scripts/agreement.ts";
-import { publishable } from "../../scripts/publish/pulls.ts";
+import { reviewedChangeOf, publishable } from "../../scripts/publish/pulls.ts";
 import {
   body,
   deliveryBody,
   rememberDelivery,
 } from "../../scripts/publish/body.ts";
-import { reviewedChangeOf } from "../../scripts/workflow.ts";
-import { sha256, stopped } from "../../scripts/launch-state.ts";
 import { publish, published } from "../../scripts/publish/publish.ts";
 import { verifyPublication } from "../../scripts/publish/checks.ts";
 import { capture } from "../../scripts/capture/capture.ts";
@@ -36,11 +39,21 @@ const steps = {
   implement,
   rejoin,
   review,
+  finalize(call: WorktreeCall) {
+    const next = nextOf(call.worktree, reviewedAt(call.worktree), "run");
+    if (next.kind === "finalize") return finalize(next);
+    if (next.kind === "done") return { action: "finalize", ok: true };
+    return stopped(
+      "finalize",
+      next.kind === "stop"
+        ? next
+        : { reason: "not-accepted", detail: next.action },
+    );
+  },
   repair,
   reread,
   continue: continueWork,
   inspect,
-  run: runRounds,
   agree,
   body(
     call: WorktreeCall & { submission?: Parameters<typeof publish>[1] },
@@ -66,7 +79,7 @@ const steps = {
 export type PrepareOptions = Partial<PrepareCall>;
 export interface WorktreeStep extends Partial<WorktreeCall> {
   submission?: Parameters<typeof publish>[1];
-  action: keyof typeof steps;
+  action: keyof typeof steps | "run";
   worktree: string;
 }
 type Step =
@@ -83,17 +96,22 @@ function exercise(input: Step) {
     if (input.action === "prepare") return prepareWorktree(input);
     const { action } = input;
     const dir = gateDirOf(input.worktree);
-    if (!dir) return steps[action](input);
-    return withLock(action, input, dir, async () => {
+    const invoke = async () => {
       if (action !== "run") return steps[action](input);
+      if (!dir) throw Error("run requires a prepared worktree");
       const { target: _, ...result } = await runLogged(input, dir);
       return result;
-    });
+    };
+    return dir ? withLock(action, input, dir, invoke) : invoke();
   }, input.action === "run");
 }
 
 const input: LaunchStep = JSON.parse(process.argv[2]);
 if (input.action === "plan") {
   const { worktree, running } = input;
-  console.log(JSON.stringify(nextOf(worktree, reviewedAt(worktree), running)));
+  console.log(
+    JSON.stringify(
+      nextOf(worktree, reviewedAt(worktree), running ? "run" : "inspect"),
+    ),
+  );
 } else process.exitCode = await exercise(input);

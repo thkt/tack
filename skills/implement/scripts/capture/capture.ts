@@ -1,3 +1,4 @@
+import { reviewTree } from "../verification/independent.ts";
 import {
   lstatSync,
   mkdirSync,
@@ -16,8 +17,6 @@ import {
   lastOf,
   msFromEnv,
   listOf,
-  notDoneOf,
-  worktreeStateOf,
   objectOf,
   type Prepared,
   type Problem,
@@ -124,8 +123,7 @@ const verifiedCapture = (
 const scriptDigest = (path: string) => {
   try {
     const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (!stat) return undefined;
-    return stat.isFile() && stat.size ? sha256(readFileSync(path)) : null;
+    return stat?.isFile() && stat.size ? sha256(readFileSync(path)) : null;
   } catch (error) {
     if (error instanceof Error && "syscall" in error) return null;
     throw error;
@@ -153,7 +151,8 @@ type CaptureState =
       invalid?: string;
     };
 
-export function captureScriptOf({ gate, stored }: Prepared) {
+export function captureScriptOf({ gate, stored, launch }: Prepared) {
+  if (!launch.capture_required) return;
   const generation = stored.agreement_generation;
   return join(
     gate.dir,
@@ -165,6 +164,7 @@ export function captureScriptOf({ gate, stored }: Prepared) {
 
 function captureInput(prepared: Prepared, tree: string) {
   const script = captureScriptOf(prepared);
+  if (!script) return null;
   const digest = scriptDigest(script);
   const last = lastOf(prepared.stored, "captures");
   const current =
@@ -174,11 +174,11 @@ function captureInput(prepared: Prepared, tree: string) {
     last.issue_digest === prepared.launch.issue_digest
       ? last
       : null;
-  return { script, digest, last, current };
+  return { script, digest, current };
 }
 
 export const failedCaptureOf = (prepared: Prepared, tree: string) => {
-  const { current } = captureInput(prepared, tree);
+  const current = captureInput(prepared, tree)?.current;
   return current?.outcome === "failed" &&
     uniqueLatestNumber(prepared.stored, current.n)
     ? current
@@ -190,14 +190,10 @@ export const captureStateOf = (
   tree: string,
   purpose: "review" | "publish" = "review",
 ): CaptureState => {
-  const { script, digest, last, current } = captureInput(prepared, tree);
-  if (digest === undefined && !prepared.launch.capture_required && !last)
-    return { decision: "not_required" };
-  const execute = {
-    decision: "execute",
-    script,
-    digest: digest ?? null,
-  } as const;
+  const input = captureInput(prepared, tree);
+  if (!input) return { decision: "not_required" };
+  const { current, ...source } = input;
+  const execute = { decision: "execute", ...source } as const;
   if (current?.outcome !== "passed") return execute;
   const media = verifiedCapture(prepared, current, purpose);
   return typeof media === "string"
@@ -246,12 +242,8 @@ export const capture = async ({ worktree }: WorktreeCall): Promise<Result> => {
   const prepared = implementedAt(worktree);
   if ("reason" in prepared) return stop(prepared);
   const { gate, stored, launch } = prepared;
-  const notDone = notDoneOf(
-    worktree,
-    worktreeStateOf(worktree, stored, launch),
-  );
-  if (notDone !== null) return stop(notDone);
-  const tree = treeHash(gate.root);
+  const { tree, problem } = reviewTree(prepared, prepared.implemented);
+  if (problem) return stop(problem);
   if (tree === null)
     return stop(unavailable(`The working tree of ${worktree} has no tree id.`));
 

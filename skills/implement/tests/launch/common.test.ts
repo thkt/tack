@@ -16,6 +16,7 @@ import * as fc from "fast-check";
 import { hold } from "../../scripts/launch-lock.ts";
 import { writeLaunch } from "../../scripts/launch-state.ts";
 import {
+  implementAndFinalize,
   assertSucceeded,
   checkedPackage,
   commitToBase,
@@ -146,7 +147,7 @@ test("inspect only accepts a check on the reviewed tree", () => {
   });
   assertSucceeded(prepare(f));
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  assertSucceeded(implementAt(f));
+  assertSucceeded(implementAndFinalize(f));
   const initial = storedLaunch(f);
   const tree = git(worktreeOf(f), "rev-parse", "HEAD^{tree}");
   const installed = "b".repeat(40);
@@ -732,8 +733,10 @@ test("an action on a repo with no record directory stops with not-prepared and c
     "--git-path",
     "agent-gate",
   );
-  for (const action of HELD_CALLS)
+  for (const action of HELD_CALLS) {
+    if (action === "run") continue;
     assertStopped(run(f, { action, worktree: f.repo }), "not-prepared");
+  }
   assert.ok(!existsSync(gateDir));
 });
 

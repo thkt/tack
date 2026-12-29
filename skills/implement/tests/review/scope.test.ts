@@ -379,7 +379,7 @@ const treatedBy = (rule: string): Promise<Treated> =>
     async (...args) => structuredClone(await proofs(...args)),
     changed,
     base,
-    "",
+    [],
     findingOf(rule),
     scope,
   );
@@ -500,7 +500,7 @@ test("different CLI failures on both trees preserve both observations without es
     reviewProofs(repo),
     changed,
     base,
-    "",
+    [],
     {
       ...findingOf(""),
       proof: { kind: "test", path: "one.test.ts", content, rule: "" },
@@ -535,7 +535,7 @@ test("an ast-grep proof matching on both trees is scope-unrunnable, not out-of-s
     reviewProofs(repo),
     changed,
     base,
-    "",
+    [],
     findingOf(callRule("one")),
     scopeFails,
   );
@@ -568,7 +568,7 @@ test("a finding with a valid quote stays quoted and a match the change added sta
     reviewProofs(repo),
     changed,
     base,
-    "## 範囲\n\n- scope item\n",
+    ["scope item"],
     { ...findingOf(callRule("one")), quote: "scope item" },
     scopeFails,
   );
@@ -576,7 +576,7 @@ test("a finding with a valid quote stays quoted and a match the change added sta
     reviewProofs(repo),
     changed,
     base,
-    "",
+    [],
     findingOf(
       "id: added\nlanguage: TypeScript\nrule:\n  pattern: const later = 0\n",
     ),

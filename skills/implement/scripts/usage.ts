@@ -1,3 +1,5 @@
+import type { StepAction } from "./workflow.ts";
+import { StageTiming } from "./stage-timing.ts";
 import type { ChildRun, ChildTurn } from "./child/session.ts";
 import { readJson } from "../../_lib/gate_record.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -13,6 +15,9 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  SIDES,
+  type Result,
+  type Problem,
   countsTokens,
   writeLaunch,
   isProvider,
@@ -209,16 +214,6 @@ export const recordUsage = (
 };
 
 export type Charges = { usage?: Usage; cost_usd?: number };
-export function chargesFor(
-  action: string,
-  reported: Record<string, unknown>,
-  measured: Charges,
-) {
-  if (action === "review") return reported;
-  const { usage: _, cost_usd: __, ...fields } = reported;
-  return { ...fields, ...measured };
-}
-
 export function totalsAfter(progress: Charges, step: Record<string, unknown>) {
   return progress.usage
     ? { total_usage: addUsage(progress.usage, step.usage) }
@@ -399,3 +394,90 @@ export const runProgress = (provider: Provider) => ({
   ...(countsTokens(provider) ? { usage: NO_USAGE } : {}),
   cost_usd: 0,
 });
+
+const resumed = ["round", "changed", "duration_ms"];
+const stepFields = {
+  integrate: [],
+  implement: ["duration_ms", "resumed"],
+  reread: resumed,
+  repair: resumed,
+  continue: resumed,
+  review: ["round", "verdict", "cost_usd", "usage"],
+  capture: ["decision", "n"],
+};
+export function progressStep(
+  provider: Provider,
+  action: StepAction,
+  result: Result,
+  measured: Charges,
+): Record<string, unknown> {
+  const names = ["action", "ok", ...stepFields[action], "reason"];
+  const step = Object.fromEntries(
+    names
+      .filter((name) => result[name] !== undefined)
+      .map((name) => [name, result[name]]),
+  );
+  if (action !== "review") return { ...step, ...measured };
+  if (Array.isArray(result.required))
+    step.required_keys = result.required.map(
+      (entry: unknown) => objectOf(entry)?.key,
+    );
+  const reviews = objectOf(result.reviews);
+  if (!reviews) return step;
+  const charges = combinedCharges(
+    provider,
+    ...SIDES.map((side) => objectOf(reviews[side])),
+  );
+  return { ...step, ...charges };
+}
+
+export function runLog(provider: Provider, dir: string) {
+  const progress = runProgress(provider);
+  const path = join(dir, "progress.jsonl");
+  const root = dirname(dir);
+  const reviewTotal = reviewTotalReader();
+  function append(line: string): Problem | undefined {
+    try {
+      appendFileSync(path, line);
+    } catch (error) {
+      return { reason: "log-failed", detail: String(error) };
+    }
+  }
+  async function measure(action: StepAction, execute: () => Promise<Result>) {
+    const measured: Charges = {};
+    const interrupted = (code: number) => {
+      if (code !== 143 || (!measured.usage && measured.cost_usd === undefined))
+        return;
+      const total = totalsAfter(progress, measured);
+      append(JSON.stringify({ action, interrupted: true, ...total }) + "\n");
+    };
+    process.once("exit", interrupted);
+    const result = await stepUsage
+      .run(measured, () =>
+        new StageTiming(root).run(
+          `step-${action}`,
+          execute,
+          (value) => value.ok,
+        ),
+      )
+      .finally(() => process.off("exit", interrupted));
+    return { action, result, measured };
+  }
+  function record(
+    action: StepAction,
+    result: Result,
+    measured: Charges,
+  ): Problem | undefined {
+    const step = progressStep(provider, action, result, measured);
+    progress.steps.push(step);
+    const total = totalsAfter(progress, step);
+    if (total.total_usage) progress.usage = total.total_usage;
+    else progress.cost_usd = total.total_cost_usd;
+    const warning = warningOf(reviewTotal(root));
+    const line =
+      JSON.stringify({ ...step, ...total, ...(warning && { warning }) }) + "\n";
+    process.stderr.write(line);
+    return append(line);
+  }
+  return { progress, measure, record };
+}

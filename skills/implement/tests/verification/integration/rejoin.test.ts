@@ -5,10 +5,20 @@ import { resumePlan } from "../../../scripts/workflow.ts";
 import { stageTimingOf } from "../../../scripts/stage-timing.ts";
 import { realGit } from "../../../../_lib/tests/_real-git.ts";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
+  commitToBase,
+  fixture,
+  fakeGh,
+  prepareVerification,
   replayFixture,
   rewriteLaunch,
   run,
@@ -37,7 +47,12 @@ import {
 } from "../../fixtures/_launch-fixture.ts";
 import { readLog } from "../_workers.ts";
 import { verified } from "../_replies.ts";
-import { setup, boundary, limitSource } from "../_verification.ts";
+import {
+  verificationRun,
+  setup,
+  boundary,
+  limitSource,
+} from "../_verification.ts";
 
 useLaunchFixture();
 const allSides = ["implementation", "independent", "joined"];
@@ -428,6 +443,11 @@ for (const keep of [true, false]) {
       const fixed = sampleTest("acceptance");
       const { start, read, worktree } = setup(
         {
+          self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
+          independent: [
+            ...CLEAN_REVIEWS.independent,
+            ...CLEAN_REVIEWS.independent,
+          ],
           verify: [
             {
               files: { [path]: 'const workerPath = "/local/only";\n' + fixed },
@@ -452,7 +472,17 @@ for (const keep of [true, false]) {
       }
       assertSucceeded(start());
       assert.equal(read(path), fixed);
-      const checks = launchRecord(worktree).checks as { outcome: string }[];
+      const stored = launchRecord(worktree);
+      const checks = stored.checks as { tree: string; outcome: string }[];
+      const reviews = stored.reviews as { tree: string }[];
+      assert.equal(reviews.length, 2);
+      assert.notEqual(reviews[0].tree, reviews[1].tree);
+      assert.deepEqual(
+        reviews.map((r) => r.tree),
+        checks.map((c) => c.tree),
+      );
+      assert.equal(git(worktree, "rev-parse", "HEAD^{tree}"), reviews[1].tree);
+      assert.equal(git(worktree, "rev-parse", "HEAD^"), stored.base);
       assert.deepEqual(
         checks.map((c) => c.outcome),
         ["failed", "passed"],
@@ -622,3 +652,95 @@ for (const onlyJoined of [true, false])
       assertNoReview(roles());
     },
   );
+
+for (const mode of ["selected", "missing target", "undeclared"]) {
+  test(
+    "Rein selection preserves changed tests and full isolated quality: " + mode,
+    () => {
+      const select = mode !== "undeclared";
+      const local = mode !== "selected";
+      const files = checkedPackage(
+        select
+          ? "bun run check:static && ./bin/rein affected"
+          : "bun run check:static --incremental && bun run check:affected",
+      );
+      const manifest = JSON.parse(files["package.json"]);
+      if (select) manifest.tack = { joinSelection: "rein" };
+      if (local) manifest.scripts["check:development"] = "echo local-only";
+      manifest.scripts["check:static"] = "echo static";
+      manifest.scripts["check:affected"] = "./bin/rein affected";
+      const f = fixture();
+      mkdirSync(join(f.repo, "bin"));
+      writeFileSync(join(f.repo, "bin/rein"), "", { mode: 0o755 });
+      commitToBase(f, {
+        ".gitignore": "node_modules/\n.rein-records/\n",
+        ...files,
+        "package.json": JSON.stringify(manifest),
+        ".rein.json": JSON.stringify({
+          runner: "bun",
+          testGlobs: ["*.test.ts", "*_test.ts"],
+          dependencies: [{ inputs: ["CHANGE.md"], tests: ["related.test.ts"] }],
+          assurance: ["mode.test.ts"],
+        }),
+        "related.test.ts": sampleTest("related"),
+        "mode.test.ts": sampleTest("mode"),
+        "outside.test.ts": sampleTest("outside"),
+        ".hidden/outside.test.ts": sampleTest("outside glob"),
+        "bin/rein": `#!/bin/sh\necho "full=$REIN_FULL"\nexec "${join(import.meta.dirname, "../../../../../rein/bin/rein")}" "$@"\n`,
+      });
+      fakeGh(f, ISSUE_REPLY);
+      const { start, worktree } = verificationRun(prepareVerification(f), {
+        implement: [
+          { ...IMPLEMENTED, files: { "branch_test.ts": sampleTest("branch") } },
+        ],
+      });
+      const chosen = [
+        ".hidden/outside.test.ts",
+        "branch_test.ts",
+        "mode.test.ts",
+        "related.test.ts",
+        "result.test.ts",
+      ];
+      const all = [...chosen, "outside.test.ts"].sort();
+      const incomplete = mode === "missing target";
+      assertSucceeded(
+        start(
+          incomplete
+            ? {
+                TEST_SELECTION: JSON.stringify({
+                  kind: "some",
+                  tests: chosen.filter((path) => path !== "branch_test.ts"),
+                }),
+              }
+            : {},
+        ),
+      );
+      if (incomplete) {
+        const input = JSON.parse(readLog(f, "selection-input"));
+        assert.deepEqual(input.tests.sort(), all);
+        assert.deepEqual(input.changed.sort(), [
+          "CHANGE.md",
+          "branch_test.ts",
+          "result.test.ts",
+        ]);
+      }
+      const rows = JSON.parse(readFileSync(runPathsOf(f).joined, "utf8"));
+      assert.deepEqual(
+        rows.map((row: { path: string }) => row.path).sort(),
+        mode === "selected" ? chosen : all,
+      );
+      const record = launchRecord(worktree).checks as {
+        development: { log_tail: string };
+        log_tail: string;
+      }[];
+      assert.match(
+        record[0].development.log_tail,
+        local ? /local-only/ : /static/,
+      );
+      assert.equal(record[0].development.log_tail.includes("full="), !local);
+      assert.doesNotMatch(record[0].log_tail, /local-only/);
+      assert.match(record[0].log_tail, /full=1/);
+      assert.match(record[0].log_tail, /\(pass\) outside /);
+    },
+  );
+}

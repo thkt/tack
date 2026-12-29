@@ -16,18 +16,14 @@ import {
 import { dirname, join } from "node:path";
 import {
   SIDES,
-  type Result,
-  type Problem,
-  countsTokens,
   writeLaunch,
-  isProvider,
   listOf,
   logRows,
-  type Provider,
   type Side,
-  objectOf,
-  parseObject,
 } from "./launch/state.ts";
+import { type Result, type Problem } from "./launch/recovery.ts";
+import { countsTokens, isProvider, type Provider } from "./child/provider.ts";
+import { objectOf, parseObject } from "../../_lib/repository.ts";
 
 export type Usage = typeof NO_USAGE;
 
@@ -95,24 +91,16 @@ const historyOf = (path: string) => {
   }
 };
 
-const initialUsage = () => ({
-  sessions: new Map<string, number>(),
-  reviewing: false,
-  total: null as number | null,
-});
-
-function accumulate(
-  state: ReturnType<typeof initialUsage>,
-  text: string,
-  includeHistory: boolean,
-) {
-  const { sessions } = state;
+export function usageOf(root: string, includeHistory = true) {
+  const sessions = new Map<string, number>();
+  let reviewing = false;
+  let total: number | null = null;
   const usage_history = [];
-  for (const row of logRows(text)) {
+  for (const row of logRows(historyOf(fileOf(root)))) {
     if (!row) continue;
     const { provider, action, round, side, session_id, duration_ms, cost_usd } =
       row;
-    if (action === "review") state.reviewing = true;
+    if (action === "review") reviewing = true;
     let output_tokens = measured(row.output_tokens);
     if (
       typeof provider === "string" &&
@@ -128,8 +116,8 @@ function accumulate(
       sessions.set(key, Math.max(prior, output_tokens));
       output_tokens = Math.max(0, output_tokens - prior);
     }
-    if (state.reviewing && output_tokens !== null)
-      state.total = (state.total ?? 0) + output_tokens;
+    if (reviewing && output_tokens !== null)
+      total = (total ?? 0) + output_tokens;
     if (includeHistory)
       usage_history.push({
         provider,
@@ -145,26 +133,7 @@ function accumulate(
         output_tokens,
       });
   }
-  return { usage_history, review_output_tokens: state.total };
-}
-
-export const usageOf = (root: string, includeHistory = true) =>
-  accumulate(initialUsage(), historyOf(fileOf(root)), includeHistory);
-
-export function reviewTotalReader() {
-  let previous = "";
-  let state = initialUsage();
-  return (root: string) => {
-    const text = historyOf(fileOf(root));
-    if (text === previous) return state.total;
-    if (!previous.endsWith("\n") || !text.startsWith(previous)) {
-      state = initialUsage();
-      previous = "";
-    }
-    accumulate(state, text.slice(previous.length), false);
-    previous = text;
-    return state.total;
-  };
+  return { usage_history, review_output_tokens: total };
 }
 
 export const warningOf = (total: unknown) =>
@@ -435,7 +404,6 @@ export function runLog(provider: Provider, dir: string) {
   const progress = runProgress(provider);
   const path = join(dir, "progress.jsonl");
   const root = dirname(dir);
-  const reviewTotal = reviewTotalReader();
   function append(line: string): Problem | undefined {
     try {
       appendFileSync(path, line);
@@ -473,7 +441,7 @@ export function runLog(provider: Provider, dir: string) {
     const total = totalsAfter(progress, step);
     if (total.total_usage) progress.usage = total.total_usage;
     else progress.cost_usd = total.total_cost_usd;
-    const warning = warningOf(reviewTotal(root));
+    const warning = warningOf(usageOf(root, false).review_output_tokens);
     const line =
       JSON.stringify({ ...step, ...total, ...(warning && { warning }) }) + "\n";
     process.stderr.write(line);

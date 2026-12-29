@@ -1,12 +1,8 @@
 import { citableTextsOf } from "../../_lib/issue.ts";
 import type { Report as ReviewCase, Vote, Stage } from "./review/evidence.ts";
 import type { ReviewCapture } from "./capture/capture.ts";
-import {
-  objectOf,
-  parseObject,
-  type Launch,
-  proofTimeoutMs,
-} from "./launch/state.ts";
+import { objectOf, parseObject } from "../../_lib/repository.ts";
+import { type Launch, proofTimeoutMs } from "./launch/state.ts";
 
 export interface IssueText {
   title: string;
@@ -37,7 +33,7 @@ export const commitMessageOf = (issue: number, title: string): string =>
   `${title} (#${issue})`;
 
 const LEAVE_COMMIT =
-  "Run focused checks only. After each cohesive edit, run the file-level checks documented by this repository on the files just edited, including new tests. If the repository uses bun check and those checks did not cover the changed TypeScript files, run bun check --no-script --no-follow-imports on the remaining files before submitting. Fix errors you introduced without suppressing diagnostics. Leave repository checks and their prerequisites to the launcher. Do not commit. After your turn ends, launch.ts runs integration and review. Only after acceptance does it run the repository's `check:feedback` script if defined with a root `bun.lock` or `package-lock.json`, and commit the accepted tree when all required checks pass.";
+  "Run focused checks only. After each cohesive edit, run the file-level checks documented by this repository on the files just edited, including new tests. If the repository uses bun check and those checks did not cover the changed TypeScript files, run bun check --no-script --no-follow-imports on the remaining files before submitting. Fix errors you introduced without suppressing diagnostics. Leave repository checks and their prerequisites to the launcher. Do not commit. After your turn ends, launch.ts runs integration and review. The launcher commits only after acceptance and all required checks pass.";
 
 const BEFORE_JOIN = `Independent verification owns all permanent .test. and .spec. files before integration, including files explicitly named by the Issue. Leave them untouched. Implement product, docs and shared helpers or fixtures outside those files. For a tests-only Issue an empty implementation diff is valid. Use existing tests or temporary probes and report boundary cases. Run assigned checks. Report obsolete expectations explained by the agreed change for integration; fix other implementation failures. Never restore obsolete behavior to pass a test.
 ${LEAVE_COMMIT} Do not push or open a pull request. Do not edit files outside this worktree.`;
@@ -334,7 +330,7 @@ const JUDGING_SCHEMA = requiredObject({
 });
 
 const FINAL_CHECK =
-  "The launcher enforces check:feedback after review acceptance and before commit. Never request its result or flag its absence, even when required before publication. Report broken configuration, inadequate tests and actual failures.";
+  "The launcher enforces the agreed repository checks before commit. Never request their results or flag its absence, even when required before publication. Report broken configuration, inadequate tests and actual failures.";
 
 const REVIEW_POINTS = `Assess four separate things:
 1. Code: correctness at the input boundaries, state written to disk, behavior when something fails, and concrete redundancy (the same file read or the same judgment computed twice).

@@ -1,3 +1,4 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -5,7 +6,6 @@ import {
   tracked,
   sealPanel,
 } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import {
   type Report,
   type Vote,
@@ -50,7 +50,7 @@ test("unresolved competing faults cannot disappear when the original proof passe
     };
     const r = { ...source, panel, ...project(panel, history, source) };
     history.push({ ...r, panel_seal: sealPanel(".", {}, r) });
-    assert.equal(recordProblem(".", { reviews: history }), null);
+    assert.equal(replayProblem({ reviews: history }), null);
     return r;
   }
   const c = {

@@ -13,17 +13,9 @@ import {
   effective,
   findingKey,
 } from "./decisions.ts";
-import {
-  type Problem,
-  finishedSessionOf,
-  nonEmpty,
-  SIDES,
-  guide,
-  recoverWith,
-  listOf,
-  lastOf,
-  objectOf,
-} from "../launch/state.ts";
+import { type Problem, guide, recoverWith } from "../launch/recovery.ts";
+import { finishedSessionOf, SIDES, listOf, lastOf } from "../launch/state.ts";
+import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
 interface Stop extends Problem {
   kind: "stop";
 }

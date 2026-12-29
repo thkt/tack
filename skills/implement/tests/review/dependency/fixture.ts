@@ -1,3 +1,4 @@
+import { replayProblem } from "../fixtures/replay.ts";
 import {
   panelContext,
   appendReview,
@@ -5,7 +6,6 @@ import {
 } from "../../../scripts/review/decisions.ts";
 import assert from "node:assert/strict";
 
-import { recordProblem } from "../../../scripts/review/history.ts";
 import { type Report, type Vote } from "../../../scripts/review/evidence.ts";
 import { initialPanel, finding, missing } from "../fixtures/evidence.ts";
 export function dependencyHistory() {
@@ -43,12 +43,11 @@ export function dependencyHistory() {
     const { updated, saved, problem } = appendReview(
       ".",
       { reviews: history },
-      history,
       src,
       panel,
     );
     assert.equal(problem, null);
-    assert.equal(recordProblem(".", updated), null);
+    assert.equal(replayProblem(updated), null);
     assert.ok(Array.isArray(saved.required));
     const record = { ...saved, required: saved.required };
     history.push(record);
@@ -65,9 +64,17 @@ export function cleanReview(issue_digest: string) {
     self: side,
     independent: side,
     tree: "other",
-    required: [],
     verdict: "accepted",
+    required: [],
     rechecks: [],
   };
   return { ...record, empty_seal: panelContext(".", {}, record) };
+}
+
+export function pendingReview() {
+  const { fresh, add, history } = dependencyHistory();
+  add([fresh("1-self-1")], [{}]);
+  const first = history[0];
+  assert.ok(Array.isArray(first.pending) && first.pending.length === 1);
+  return first;
 }

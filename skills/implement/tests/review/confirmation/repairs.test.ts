@@ -1,3 +1,4 @@
+import { replayProblem } from "../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answer, emptyProof } from "../fixtures/panel.ts";
@@ -15,7 +16,6 @@ import {
   sealPanel,
   targetOf,
 } from "../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../scripts/review/history.ts";
 import { sha256 } from "../../../scripts/launch/state.ts";
 
 test("confirming one disputed expectation cannot authorize both contradictory repairs", () => {
@@ -128,7 +128,7 @@ test("confirming one outcome cannot authorize its contradictory duplicate", () =
       },
     ],
   };
-  assert.equal(recordProblem(".", { reviews: [done] }), null);
+  assert.equal(replayProblem({ reviews: [done] }), null);
   const restored = effective(JSON.parse(JSON.stringify(done)));
   assert.deepEqual(
     restored.required.map((item) => item.action),
@@ -153,12 +153,12 @@ test("confirming one outcome cannot authorize its contradictory duplicate", () =
     };
   };
   assert.equal(
-    recordProblem(".", { reviews: [decideOther("require", "3 applies too")] })
+    replayProblem({ reviews: [decideOther("require", "3 applies too")] })
       ?.reason,
     "review-inconsistent",
   );
   const resolved = decideOther("waive", "3 is outside the agreement");
-  assert.equal(recordProblem(".", { reviews: [resolved] }), null);
+  assert.equal(replayProblem({ reviews: [resolved] }), null);
   assert.deepEqual(
     effective(resolved).repairable.map((item) => item.action),
     ["return 2"],

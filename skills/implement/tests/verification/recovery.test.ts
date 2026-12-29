@@ -10,7 +10,7 @@ import {
   roundWorker,
   assertNoReview,
 } from "../fixtures/launcher.ts";
-import { setup } from "./fixtures/setup.ts";
+import { passing, setup } from "./fixtures/setup.ts";
 useLaunchFixture();
 test("a verification patch without history cannot authorize integration", () => {
   const { f, start, resume, worktree } = setup({});
@@ -81,28 +81,32 @@ for (const kind of ["technical", "question", "change"]) {
   });
 }
 
-test("a legacy draft cannot authorize integration without frozen conditions", () => {
-  const { start, roles } = setup({
-    verify: [
-      {
-        files: {
-          "old.test.ts":
-            'import { test } from "bun:test"; test("old", () => {});',
-        },
-        reply: {
-          session_id: "verifier",
-          result: JSON.stringify({ expected: "old", findings: [] }),
-        },
-      },
-    ],
-  });
-  const stopped = assertStopped(start(), "verification-failed");
-  assert.match(
-    String(stopped.detail),
+for (const [field, result, reason] of [
+  [
+    "conditions",
+    { expected: "ready", findings: [] },
     /Missing test patch, conditions or expected results/,
-  );
-  assertNoReview(roles());
-});
+  ],
+  [
+    "findings",
+    { expected: "ready", conditions: [{ clause: "ready", method: "test" }] },
+    /Missing or invalid draft findings/,
+  ],
+  ["feature details", { preflight: "feature" }, /Unexpected draft fields/],
+] as const)
+  test(`a draft without ${field} cannot authorize integration`, () => {
+    const { start, roles } = setup({
+      verify: [
+        {
+          files: { "result.test.ts": passing },
+          reply: { session_id: "verifier", result: JSON.stringify(result) },
+        },
+      ],
+    });
+    const stop = assertStopped(start(), "verification-failed");
+    assert.match(String(stop.detail), reason);
+    assertNoReview(roles());
+  });
 
 test("an unrecognized objection cannot silently authorize a complete draft", () => {
   const { start, roles } = setup({

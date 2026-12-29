@@ -12,15 +12,10 @@ import {
   runLaunch,
   assertSucceeded,
   checkedPackage,
-  assertChildEnded,
-  BACKGROUND_CHILD,
   assertStopped,
   baseOf,
-  publicationReply,
-  bodyText,
   callOf,
   CLEAN,
-  writeBody,
   BOTH_OPEN,
   EDIT_FILE,
   fakeClaude,
@@ -44,6 +39,8 @@ import {
   worktreeOf,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
+import { assertChildEnded, BACKGROUND_CHILD } from "../fixtures/process.ts";
+import { publicationReply, bodyText, writeBody } from "../fixtures/publish.ts";
 
 import {
   MANIFEST,

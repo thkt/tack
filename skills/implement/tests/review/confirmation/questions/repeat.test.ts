@@ -1,31 +1,25 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  project,
+  appendReview,
   tracked,
   effective,
-  sealPanel,
   decisionTarget,
-  decisionHistory,
   confirmationsOf,
 } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
-import { finding, missing } from "../../fixtures/evidence.ts";
-import { answer, emptyProof } from "../../fixtures/panel.ts";
-import {
-  type Report,
-  type Vote,
-  tokenFor,
-} from "../../../../scripts/review/evidence.ts";
+import { finding, missing, initialPanel } from "../../fixtures/evidence.ts";
+import { emptyProof } from "../../fixtures/panel.ts";
+import { type Report, type Vote } from "../../../../scripts/review/evidence.ts";
 import { sha256 } from "../../../../scripts/launch/state.ts";
-test("an unchanged contract question already answered by a person is not asked again", () => {
+const key = "1-self-1";
+function answered(choice: Partial<Vote> = {}) {
   const check = {
       current: null,
       base: null,
       quote_valid: true,
       treatment: "quoted" as const,
     },
-    key = "1-self-1",
     f = { ...finding, proof: emptyProof };
   function add(
     c: Report,
@@ -33,23 +27,14 @@ test("an unchanged contract question already answered by a person is not asked a
     h: unknown[],
     choice: Partial<Vote> = {},
   ): Record<string, unknown> {
-    const v = answer({ ...c, token: tokenFor("d", "initial", c) }, choice);
-    const panel = {
-      context: "d",
-      lines: [finding.quote],
-      scope: {},
-      monitored: [],
-      stages: [
-        {
-          phase: "initial" as const,
-          cases: [c],
-          votes: { self: [v], independent: [v] },
-        },
-      ],
-    };
-    const r = { ...source, panel, ...project(panel, h, source) };
-    const sealed = { ...r, panel_seal: sealPanel(".", {}, r) };
-    return { ...sealed, ...decisionHistory(h, sealed) };
+    const { saved, problem } = appendReview(
+      ".",
+      { reviews: h },
+      source,
+      initialPanel([c], [choice]),
+    );
+    assert.equal(problem, null);
+    return saved;
   }
   const a = add(
     { key, origin: "new" as const, side: "self" as const, finding: f, check },
@@ -72,32 +57,54 @@ test("an unchanged contract question already answered by a person is not asked a
     ...missing.independent,
     previous: [{ key, state: "open", reason: "unchanged" }],
   };
-  const b = add(
-    { ...tracked(a, "d")[0], check },
-    { round: 2, issue_digest: "d", tree: "b", self: side, independent: side },
-    [a],
-    { question_answered: true },
-  );
-  assert.equal(recordProblem(".", { reviews: [a, b] }), null);
+  const next = (vote: Partial<Vote>) =>
+    add(
+      { ...tracked(a, "d")[0], check },
+      { round: 2, issue_digest: "d", tree: "b", self: side, independent: side },
+      [a],
+      vote,
+    );
+  const b = next({ question_answered: true, ...choice });
+  assert.equal(replayProblem({ reviews: [a, b] }), null);
   assert.equal(confirmationsOf([a, b], "d").length, 1);
   assert.deepEqual(effective(b).pending, []);
   assert.deepEqual(
     effective(b).repairable.map((item) => item.key),
     [key],
   );
+  return { a, b, next };
+}
+test("an unchanged contract question already answered by a person is not asked again", () => {
+  const { a, next } = answered();
   const question = "Was the actual implementation measured?";
   for (const valid of [true, false]) {
-    const changed = add(
-      { ...tracked(a, "d")[0], check },
-      { round: 2, issue_digest: "d", tree: "b", self: side, independent: side },
-      [a],
-      { question, question_answered: false, valid },
-    );
-    assert.equal(recordProblem(".", { reviews: [a, changed] }), null);
+    const changed = next({ question, question_answered: false, valid });
+    assert.equal(replayProblem({ reviews: [a, changed] }), null);
     assert.deepEqual(
       effective(changed).pending.map((x) => x.question),
       [question],
     );
     assert.deepEqual(effective(changed).repairable, []);
   }
+});
+
+test("paraphrasing impact keeps the human answer", () => {
+  const { a, b } = answered({ impact: "incorrect order" });
+  const stored = JSON.parse(JSON.stringify({ reviews: [a, b] }));
+  assert.equal(confirmationsOf(stored.reviews, "d").length, 1);
+  const waiveTarget = decisionTarget(".", {}, b);
+  const why = "The existing contract excludes this input";
+  b.decisions = [
+    {
+      target: waiveTarget,
+      key,
+      judgment: "waive",
+      reason: why,
+      seal: sha256(JSON.stringify([waiveTarget, key, "waive", why])),
+    },
+  ];
+  const revised = JSON.parse(JSON.stringify({ reviews: [a, b] }));
+  assert.equal(replayProblem(revised), null);
+  assert.deepEqual(confirmationsOf(revised.reviews, "d"), []);
+  assert.deepEqual(effective(revised.reviews[1]).repairable, []);
 });

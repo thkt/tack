@@ -1,0 +1,7 @@
+id: launch-fixture
+valid:
+  - 'import { fixture } from "./other.ts";'
+  - 'import { fixture, useLaunchFixture } from "./launcher.ts"; useLaunchFixture();'
+invalid:
+  - 'import { fixture } from "./launcher.ts";'
+  - "import { useLaunchFixture } from '../launcher.ts'; function setup() { useLaunchFixture(); }"

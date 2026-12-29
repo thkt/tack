@@ -78,13 +78,18 @@ const unresolved = {
   question: "Is this covered?",
 };
 
-for (const invalid of ["failed", "missing", { token: "old" }]) {
+for (const [invalid, expected] of [
+  ["failed", /independent: claude -p exited 3/],
+  ["missing", /independent .*missing votes.*1-self-1/],
+  [{ token: "old" }, /independent .*token mismatch.*1-self-1/],
+] as const) {
   test(
     "an incomplete assessment cannot advance " + JSON.stringify(invalid),
     () => {
       const f = scenario({ initial: { independent: invalid } });
       const before = launchFile(f);
-      assertStopped(review(f), "review-failed");
+      const { detail } = assertStopped(review(f), "review-failed");
+      assert.match(String(detail), expected);
       assert.equal(launchFile(f), before);
     },
   );
@@ -411,7 +416,11 @@ for (const input of [-1, -2])
         confirmed,
       );
     else answers(request, { ...confirmed, quote: QUOTED.quote });
-    assertStopped(review(f), "review-failed");
+    const { detail } = assertStopped(review(f), "review-failed");
+    assert.match(
+      String(detail),
+      input === -1 ? /invalid correction: .*path/ : /verification .*quote_id/,
+    );
     assert.equal(launchFile(f), before);
     answers(request, confirmed);
     const out = reviewOut(f);
@@ -469,7 +478,8 @@ for (const phase of ["initial", "verification"])
       },
     });
     const path = join(dirname(launchPathOf(f)), "evaluation.json");
-    assertStopped(review(f), "review-failed");
+    const { detail } = assertStopped(review(f), "review-failed");
+    assert.match(String(detail), /independent: claude -p exited 3/);
     assert.equal(existsSync(path), false);
     assert.doesNotMatch(launchFile(f), /private rationale/);
     const calls = readFileSync(join(f.logs, "calls"), "utf8");

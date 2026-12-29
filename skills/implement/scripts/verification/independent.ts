@@ -10,28 +10,32 @@ import {
   removeTempDir,
   trackNewDirectory,
 } from "../../../_lib/sweep-temp-dirs.ts";
-import { outputOf, runnerOf } from "../../../_lib/repository.ts";
+import {
+  outputOf,
+  runnerOf,
+  nonEmpty,
+  objectOf,
+  parseObject,
+} from "../../../_lib/repository.ts";
 import { isProofPath } from "../proof.ts";
 import { readBlob } from "../../../_lib/git-blobs.ts";
-import { conditionOf } from "../launch/preflight.ts";
+import { probeCode } from "../launch/preflight.ts";
 import { git, readJson, treeHash, treeMatches } from "../../../_lib/gate.ts";
 import {
   matchingIntegration,
   integrationOutcome,
-  fetchSubmodules,
-  installDependencies,
-  guide,
-  nonEmpty,
-  objectOf,
-  parseObject,
   proofTimeoutMs,
-  resumeWith,
   sha256,
   type Prepared,
-  type Problem,
   writeLaunch,
-  unverifiedCheck,
 } from "../launch/state.ts";
+import { fetchSubmodules, installDependencies } from "../launch/setup.ts";
+import {
+  guide,
+  resumeWith,
+  type Problem,
+  unverifiedCheck,
+} from "../launch/recovery.ts";
 
 type Reply = { session_id: string; result: unknown };
 type ParsedReply = Reply & { parsed: Record<string, unknown> | null };
@@ -337,7 +341,38 @@ export function workerResponse(
   return { reply, missing };
 }
 
+function prerequisitesOf(dir: string, base: string, rows: unknown[]) {
+  const manifest = parseObject(
+    git(["show", base + ":package.json"], dir) ?? "",
+  );
+  const scripts = objectOf(manifest?.scripts) ?? {};
+  const dependencies = {
+    ...objectOf(manifest?.dependencies),
+    ...objectOf(manifest?.devDependencies),
+  };
+  return rows.map((row) => {
+    const item = objectOf(row);
+    const check = item?.check;
+    const missing = item?.missing;
+    if (
+      typeof check !== "string" ||
+      !(check === "base-acceptance" || Object.hasOwn(scripts, check)) ||
+      !/^[\w:.-]+$/.test(check)
+    )
+      return "unknown";
+    const known =
+      typeof missing === "string" &&
+      /^[a-zA-Z0-9@][\w.@-]*(?:\/[\w.-]+)?$/.test(missing) &&
+      (Object.hasOwn(dependencies, missing) ||
+        ["dom", "browser", "webassembly", "typescript", "node", "bun"].includes(
+          missing,
+        ));
+    return check + " requires " + (known ? missing : "unknown");
+  });
+}
+
 const responseOf = (
+  base: string,
   dir: string,
   response: AskResult,
 ): ParsedReply | Failure => {
@@ -349,18 +384,26 @@ const responseOf = (
   const { reply, missing } = worker;
   if (missing) return { ...failed(dir, missing), absence: { reason: missing } };
   const result = nonEmpty(reply.result) ? parseObject(reply.result) : null;
-  const condition = conditionOf(result?.preflight);
   if (
-    condition &&
     result &&
     Object.keys(result).length === 1 &&
     nonEmpty(reply.session_id)
-  )
-    return {
-      reason: "check-environment",
-      condition,
-      detail: "draft: " + condition,
-    };
+  ) {
+    const rows = result.preflight;
+    const condition = probeCode(rows);
+    if (condition)
+      return {
+        reason: "check-environment",
+        condition,
+        detail: "draft: " + condition,
+      };
+    if (Array.isArray(rows) && rows.length)
+      return {
+        reason: "check-environment",
+        condition: "feature",
+        detail: `draft: feature: ${prerequisitesOf(dir, base, rows).join(", ")}. Resume to recheck in the draft environment.`,
+      };
+  }
   return { ...reply, parsed: result };
 };
 
@@ -429,11 +472,11 @@ const draftOf = async (
   const restored = patch ? snapshot(dir, base) : null;
   if (patch && restored?.patch !== patch)
     return failed(dir, "Cannot verify restored tests.");
-  const reply = responseOf(dir, await ask(dir, prompt, "draft"));
+  const reply = responseOf(base, dir, await ask(dir, prompt, "draft"));
   if ("detail" in reply) return reply;
   const { parsed: result } = reply;
   const expected = nonEmpty(result?.expected) ? result.expected : "";
-  const findings = findingsOf(result?.findings ?? []);
+  const findings = findingsOf(result?.findings);
   const original = formattedSnapshot(dir, base, restored?.tree ?? base);
   if (typeof original === "string") return failed(dir, original);
   if (
@@ -464,9 +507,9 @@ const draftOf = async (
     )
   )
     return invalid("Unexpected draft fields.");
+  if (!findings) return invalid("Missing or invalid draft findings.");
   if (
     !original ||
-    !findings ||
     !nonEmpty(reply.session_id) ||
     (!findings.length && (!original.patch || !expected || !conditions))
   )
@@ -534,6 +577,22 @@ const historySeal = (
   history: unknown,
 ) => sha256(JSON.stringify([base, digest, body, history]));
 
+function readyDraft(
+  draft: Draft,
+): draft is Draft & { conditions: NonNullable<Draft["conditions"]> } {
+  return (
+    nonEmpty(draft.patch) &&
+    conditionsOf(draft.conditions) &&
+    nonEmpty(draft.expected) &&
+    nonEmpty(draft.session_id) &&
+    Array.isArray(draft.paths) &&
+    draft.paths.length > 0 &&
+    draft.paths.every((p) => nonEmpty(p) && isProofPath(p)) &&
+    Array.isArray(draft.findings) &&
+    draft.findings.length === 0
+  );
+}
+
 const reviewedDraft = (
   record: Record<string, unknown>,
   base: unknown,
@@ -553,18 +612,7 @@ const reviewedDraft = (
     return null;
   if (history.phase !== "frozen") return null;
   const draft = history.original;
-  return draft &&
-    nonEmpty(draft.patch) &&
-    conditionsOf(draft.conditions) &&
-    nonEmpty(draft.expected) &&
-    nonEmpty(draft.session_id) &&
-    Array.isArray(draft.paths) &&
-    draft.paths.length &&
-    draft.paths.every((p) => nonEmpty(p) && isProofPath(p)) &&
-    !draft.findings?.length &&
-    findingsOf(draft.findings)
-    ? draft
-    : null;
+  return draft && readyDraft(draft) ? draft : null;
 };
 const acceptedDraft = (stored: Record<string, unknown>) => {
   const record = objectOf(stored.verification);
@@ -800,10 +848,7 @@ export const joinDecision = (
   return applicable ? "apply" : "conflict";
 };
 
-export const joinTests = (
-  prepared: Prepared,
-  session: unknown,
-): Draft | Problem => {
+export const joinTests = (prepared: Prepared, session: unknown) => {
   const { gate, stored, launch } = prepared;
   const record = objectOf(stored.verification);
   if (!record || !nonEmpty(session) || record.base !== launch.base)
@@ -853,7 +898,7 @@ export function passedIntegration(
     return false;
   const draft = acceptedDraft(stored);
   if (
-    !draft?.conditions ||
+    !draft ||
     receipt.auditComplete !== true ||
     !Array.isArray(receipt.files) ||
     !receipt.files.every(
@@ -889,7 +934,7 @@ export function passedIntegration(
   if (!required.every((p) => executed.has(p))) return false;
   const conditions = receipt.conditions.map(
     (_, id) =>
-      draft.conditions?.[id] ?? {
+      draft.conditions[id] ?? {
         clause: "previous defect",
         method: "code" as const,
       },

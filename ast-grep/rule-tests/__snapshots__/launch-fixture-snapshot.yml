@@ -1,0 +1,22 @@
+id: launch-fixture
+snapshots:
+  "import { fixture } from \"./launcher.ts\";":
+    labels:
+    - source: import { fixture } from "./launcher.ts";
+      style: primary
+      start: 0
+      end: 40
+    - source: "\"./launcher.ts\""
+      style: secondary
+      start: 24
+      end: 39
+  "import { useLaunchFixture } from '../launcher.ts'; function setup() { useLaunchFixture(); }":
+    labels:
+    - source: import { useLaunchFixture } from '../launcher.ts';
+      style: primary
+      start: 0
+      end: 50
+    - source: "'../launcher.ts'"
+      style: secondary
+      start: 33
+      end: 49

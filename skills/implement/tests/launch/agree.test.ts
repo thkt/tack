@@ -1,23 +1,26 @@
 import type { WorktreeStep } from "../fixtures/step.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import {
   holdersOf,
+  pidsIn,
+  waitFor,
+  recordFilesOf,
+  groupRunning,
+  implementWaiting,
+} from "../fixtures/process.ts";
+import {
   ISSUE,
   prepare,
-  committed,
   rewriteLaunch,
   git,
-  publishedOnce,
-  withPulls,
-  matchingPull,
   ISSUE_REPLY,
   digestOf,
   fixture,
   fakeGh,
+  ghReplyPath,
   run,
-  writeBody,
   assertSucceeded,
   outputOf,
   assertStopped,
@@ -28,20 +31,22 @@ import {
   roundCalls,
   prepared,
   CHANGED_BODY,
-  pidsIn,
-  waitFor,
   launchFile,
   agree,
   AGREED_DIGEST,
-  recordFilesOf,
-  groupRunning,
-  implementWaiting,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
+import {
+  committed,
+  publishedOnce,
+  withPulls,
+  matchingPull,
+  writeBody,
+} from "../fixtures/publish.ts";
 
 useLaunchFixture();
 
-test("agree after the body changed returns changed true with the title and body gh returned, rewrites only issue_digest, and starts no claude", () => {
+test("re-agreement archives old verification and retains completed implementation without starting a worker", () => {
   const f = implemented();
   const before = launchRecord(worktreeOf(f));
   fakeGh(f, CHANGED_BODY);
@@ -56,10 +61,23 @@ test("agree after the body changed returns changed true with the title and body 
     title: CHANGED_BODY.title,
     body: CHANGED_BODY.body,
   });
-  assert.deepEqual(launchRecord(worktreeOf(f)), {
-    ...before,
-    issue_digest: AGREED_DIGEST,
+  const after = launchRecord(worktreeOf(f));
+  assert.equal(after.agreement_generation, 1);
+  assert.deepEqual(after.implement, before.implement);
+  assert.deepEqual(after.verification, {
+    body: CHANGED_BODY.body,
+    base: before.base,
   });
+  assert.equal(after.parallel_runs, undefined);
+  assert.equal(after.issue_digest, AGREED_DIGEST);
+  assert.partialDeepStrictEqual(after.invalidated_work, [
+    {
+      reason: "agreement",
+      issue_digest: before.issue_digest,
+      verification: before.verification,
+      implement: before.implement,
+    },
+  ]);
   assert.deepEqual(roundCalls(f), []);
 });
 
@@ -97,9 +115,14 @@ test("agree rejects a missing record or invalid Issue and leaves launch.json as 
   for (const [reason, reply] of cases) {
     const f = implemented();
     const before = launchFile(f);
-    fakeGh(f, reply);
-    const out = assertStopped(agree(f), reason);
-    assert.equal(out.action, "agree", reason);
+    const args = ["start", String(ISSUE), "--repo", f.repo];
+    const plan = assertSucceeded(run(f, args));
+    if (reply) fakeGh(f, reply);
+    else writeFileSync(ghReplyPath(f), "");
+    const out = assertStopped(
+      run(f, (plan.next as { args: string[] }).args),
+      reason,
+    );
     assert.equal(launchFile(f), before, reason);
     if (reason === "issue-not-open") assert.match(String(out.detail), /CLOSED/);
   }

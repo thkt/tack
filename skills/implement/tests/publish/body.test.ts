@@ -5,7 +5,6 @@ import {
   verifiedWork,
   CHANGED_BODY,
   fakeGh,
-  submitBody,
   ISSUE,
   git,
   type Fixture,
@@ -33,26 +32,29 @@ import {
   fakeRounds,
   roundCalls,
   launchFile,
-  assertUnlocked,
-  BRANCH,
-  acceptedWithChanges,
   launchRecord,
-  PUBLISHED,
   commitChange,
   CLEAN_REVIEWS,
   runLaunch,
+  headOf,
+  reused,
+  useLaunchFixture,
+  sha256,
+} from "../fixtures/launcher.ts";
+import {
+  submitBody,
+  BRANCH,
+  acceptedWithChanges,
+  PUBLISHED,
   committed,
   publishedOnce,
   stacked,
   writeBody,
   expectedBody,
-  headOf,
   bodyText,
   publicationReply,
-  reused,
-  useLaunchFixture,
-  sha256,
-} from "../fixtures/launcher.ts";
+} from "../fixtures/publish.ts";
+import { assertUnlocked } from "../fixtures/process.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

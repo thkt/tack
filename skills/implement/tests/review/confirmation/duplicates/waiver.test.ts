@@ -1,3 +1,4 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -7,7 +8,6 @@ import {
   decisionTarget,
 } from "../../../../scripts/review/decisions.ts";
 import { tokenFor } from "../../../../scripts/review/evidence.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import { sha256 } from "../../../../scripts/launch/state.ts";
 import { answer } from "../../fixtures/panel.ts";
 import { finding, required, missing } from "../../fixtures/evidence.ts";
@@ -72,7 +72,7 @@ test("an invalid proof for a waived conflicting outcome cannot block the confirm
       assert.deepEqual(effective(saved).repairable, []);
   }
   const stored = JSON.parse(JSON.stringify({ reviews: [saved] }));
-  assert.equal(recordProblem(".", stored), null);
+  assert.equal(replayProblem(stored), null);
   const active = effective(stored.reviews[0]);
   assert.deepEqual(active.pending, []);
   assert.deepEqual(

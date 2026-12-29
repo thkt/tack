@@ -1,4 +1,4 @@
-import { objectOf } from "../launch/state.ts";
+import { objectOf } from "../../../_lib/repository.ts";
 import { PROOF_KINDS, quoteOf } from "../prompts.ts";
 import {
   introducedMatches,

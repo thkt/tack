@@ -107,10 +107,6 @@ export const missing = {
   round: 1,
   tree: "tree",
   issue_digest: "d",
-  verdict: "accepted",
-  required: [],
-  pending: [],
-  evidence: [],
   self: {
     findings: [finding],
     treatments: [

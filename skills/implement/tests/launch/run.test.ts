@@ -1,16 +1,14 @@
+import { JUDGING_SCHEMA } from "../review/fixtures/schema.ts";
+import { twoCommits, rejectCommit } from "./fixture.ts";
 import {
-  commitAll,
   confirmInterrupted,
   prepareResume,
   CLEAN_RUN,
-  committed,
-  writeBody,
   NEGATIVE_INPUT,
   testProof,
   digestOf,
   ISSUE_REPLY,
   commitChange,
-  commitFile,
   baseOf,
   git,
   fixture,
@@ -30,7 +28,6 @@ import {
   CLEAN,
   fakeReviewer,
   implemented,
-  review,
   flagValue,
   SELF_REQUIRED,
   REJECTED,
@@ -43,7 +40,6 @@ import {
   judging,
   allStates,
   BOTH_OPEN,
-  JUDGING_SCHEMA,
   rewriteLaunch,
   rewriteReview,
   type Turn,
@@ -55,29 +51,17 @@ import {
   runLaunch,
   prepared,
   CHANGED_BODY,
-  fakeHangingClaude,
-  pidsIn,
-  signalWhileClaudeWaits,
-  assertEndedBySignal,
   launchFile,
   agree,
   reread,
   AGREED_DIGEST,
   REREAD_REPLY,
   fakeRereader,
-  agreedAfterChange,
   accepted,
   unfinished,
-  NO_SESSION,
-  FINISHED,
-  fakeImplementer,
-  implementAt,
   implementRecordOf,
   interrupted,
   interruptedId,
-  recordFilesOf,
-  readHolder,
-  startWaiting,
   useLaunchFixture,
   CLEAN_REVIEWS,
   type RunOut,
@@ -91,6 +75,20 @@ import {
   type Stored,
   storedLaunch,
 } from "../fixtures/launcher.ts";
+import {
+  committed,
+  writeBody,
+  agreedAfterChange,
+} from "../fixtures/publish.ts";
+import {
+  fakeHangingClaude,
+  pidsIn,
+  signalWhileClaudeWaits,
+  assertEndedBySignal,
+  recordFilesOf,
+  readHolder,
+  startWaiting,
+} from "../fixtures/process.ts";
 import { convergenceStop } from "../../scripts/review/history.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -149,48 +147,32 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
   };
   fakeRounds(f, { implement: [implemented], ...CLEAN_REVIEWS });
   const out = ranOk(f);
-  assert.deepEqual(
-    {
-      action: out.action,
-      ok: out.ok,
-      verdict: out.verdict,
-      required: out.required,
-      rounds: out.rounds,
-    },
-    { action: "run", ok: true, verdict: "accepted", required: [], rounds: 1 },
-  );
-  assert.deepEqual(Object.keys(out), [
-    "action",
-    "ok",
-    "verdict",
-    "required",
-    "report",
-    "rounds",
-    "steps",
-    "provider",
-    "cost_usd",
-    "parallel_runs",
-    "launch_file",
-  ]);
+  const stored = storedLaunch(f);
   assert.deepEqual(recordFilesOf(f), []);
-  assert.equal(out.provider, "claude");
-  assert.equal(out.launch_file, launchPathOf(f));
-  assert.equal(
-    JSON.parse(readFileSync(out.launch_file, "utf8")).implement.reply,
-    "run implement reply",
-  );
-  assert.deepEqual(out.steps, [
-    { action: "implement", ok: true, cost_usd: 0.5, duration_ms: 1200 },
-    {
-      action: "review",
-      ok: true,
-      round: 1,
-      verdict: "accepted",
-      required_keys: [],
-      cost_usd: 2,
-    },
-  ]);
-  assert.equal(out.cost_usd, 2.5);
+  assert.equal(stored.implement.reply, "run implement reply");
+  assert.deepEqual(out, {
+    action: "run",
+    ok: true,
+    verdict: "accepted",
+    required: [],
+    rounds: 1,
+    report: { reply: "run implement reply" },
+    provider: "claude",
+    launch_file: launchPathOf(f),
+    cost_usd: 2.5,
+    parallel_runs: stored.parallel_runs,
+    steps: [
+      { action: "implement", ok: true, cost_usd: 0.5, duration_ms: 1200 },
+      {
+        action: "review",
+        ok: true,
+        round: 1,
+        verdict: "accepted",
+        required_keys: [],
+        cost_usd: 2,
+      },
+    ],
+  });
   const summary = outputOf(
     run(f, { action: "inspect", worktree: worktreeOf(f) }),
   );
@@ -578,7 +560,7 @@ test("repeated failures without a base comparison require a decision", () => {
 
 test("run stops with the reason and detail of an implement that fails, and implement is the last step", () => {
   const f = prepared();
-  fakeRounds(f, { implement: [{ exit: 3 }, { exit: 3 }] });
+  fakeRounds(f, { implement: [{ exit: 3 }] });
   const out = assertStopped(runLaunch(f), "child-failed") as RunOut;
   assert.deepEqual(out.steps, [
     { action: "implement", ok: false, reason: "child-failed" },
@@ -589,15 +571,15 @@ test("run stops with the reason and detail of an implement that fails, and imple
   assert.equal(out.rounds, 0);
   assert.equal(out.cost_usd, 0);
   assert.equal(out.launch_file, launchPathOf(f));
-  assert.equal(out.detail, outputOf(implementAt(f)).detail);
+  assert.equal(String(out.detail).trim(), "claude -p exited 3.");
 });
 
 test("run stops with the reason and detail of a review that fails, and review is the last step", () => {
   const f = prepared();
   fakeRounds(f, {
     implement: [IMPLEMENTED],
-    self: [{ reply: shaped("self-1") }, { reply: shaped("self-1") }],
-    independent: [{ reply: "not json" }, { reply: "not json" }],
+    self: [{ reply: shaped("self-1") }],
+    independent: [{ reply: "not json" }],
   });
   const out = assertStopped(runLaunch(f), "review-failed") as RunOut;
   assert.deepEqual(out.steps.at(-1), {
@@ -607,22 +589,17 @@ test("run stops with the reason and detail of a review that fails, and review is
     reason: "review-failed",
   });
   assert.equal(out.rounds, 0);
-  assert.equal(out.detail, outputOf(review(f)).detail);
+  assert.equal(
+    String(out.detail).trim(),
+    "The independent review gave no readable result: claude -p printed no JSON object.",
+  );
 });
 
 test("run stops with the reason and detail of a repair whose change launch.ts cannot commit, after acceptance", () => {
   const f = prepared();
-  const hook = git(
-    worktreeOf(f),
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-path",
-    "hooks/pre-commit",
-  );
-  writeFileSync(
-    hook,
-    "#!/bin/sh\nif grep -q '^repair' README.md; then echo repair rejected >&2; exit 1; fi\n",
-    { mode: 0o755 },
+  rejectCommit(
+    f,
+    "if grep -q '^repair' README.md; then echo repair rejected >&2; exit 1; fi",
   );
   fakeRounds(f, ROUND_TRIP_SCRIPT);
   const out = assertStopped(runLaunch(f), "commit-failed") as RunOut;
@@ -998,10 +975,10 @@ test("run without agree after the body changed stops with requirements-changed a
 
 test("run stops with the reason and detail of a reread that fails, and reread is the last step", () => {
   const f = agreedAfterChange();
-  fakeRounds(f, { reread: [{ exit: 3 }, { exit: 3 }] });
+  fakeRounds(f, { reread: [{ exit: 3 }] });
   const out = assertStopped(runLaunch(f), "child-failed") as RunOut;
   assert.equal(out.steps.at(-1)!.action, "reread");
-  assert.equal(out.detail, outputOf(reread(f)).detail);
+  assert.equal(String(out.detail).trim(), "claude -p exited 3.");
 });
 
 const CONTINUED: Turn = {
@@ -1096,12 +1073,7 @@ test("run on an accepted worktree edited outside run without a commit starts wit
 });
 
 test("run on a finished worktree with two commits on the base reviews them before squashing without starting a continue session", () => {
-  const f = implemented();
-  const worktree = worktreeOf(f);
-  commitAll(f, "first");
-  commitFile(worktree, "SECOND.md", "second commit\n");
-  assert.equal(git(worktree, "rev-list", "--count", `${baseOf(f)}..HEAD`), "2");
-  const tree = git(worktree, "rev-parse", "HEAD^{tree}");
+  const { f, worktree, tree } = twoCommits();
   fakeRounds(f, { continue: [CONTINUED], ...CLEAN_REVIEWS });
   const out = ranOk(f);
   assert.deepEqual(actionsOf(out), ["review"]);
@@ -1157,33 +1129,21 @@ test("run starts with continue when the last continue ended with done false and 
   assert.equal(out.steps[0].round, 2);
 });
 
-test("run after a new agreement records the current digest and goes directly to review", () => {
+test("a changed agreement archives the interrupted session and starts a fresh implementation", () => {
   const f = interrupted();
+  const previous = interruptedId(f);
   fakeGh(f, CHANGED_BODY);
   assertSucceeded(agree(f));
-  fakeRounds(f, {
-    implement: [IMPLEMENTED],
-    reread: [REREAD_UNCHANGED],
-    ...CLEAN_REVIEWS,
-  });
+  const stored = launchRecord(worktreeOf(f));
+  assert.equal(stored.implement, undefined);
+  assert.partialDeepStrictEqual(stored.invalidated_work, [
+    { implement: { session_id: previous } },
+  ]);
+  fakeRounds(f, CLEAN_RUN);
   const out = ranOk(f);
   assert.deepEqual(actionsOf(out), ["implement", "review"]);
   assert.equal(implementRecordOf(f).issue_digest, AGREED_DIGEST);
-  assert.ok(roundCalls(f)[0].args.includes("--resume"));
-});
-
-test("a new session started for a missing session after an agreed Issue change records the agreed digest, and run then reviews without rereading", () => {
-  const f = interrupted();
-  fakeGh(f, CHANGED_BODY);
-  assertSucceeded(agree(f));
-  fakeImplementer(f, [
-    { exit: 1, stderr: NO_SESSION(interruptedId(f)) },
-    FINISHED,
-  ]);
-  assertSucceeded(implementAt(f));
-  assert.equal(implementRecordOf(f).issue_digest, AGREED_DIGEST);
-  fakeRounds(f, CLEAN_REVIEWS);
-  assert.deepEqual(actionsOf(ranOk(f)), ["review"]);
+  assert.ok(!roundCalls(f)[0].args.includes("--resume"));
 });
 
 test("run on an unfinished worktree resumes implement, reviews, and completes, with resumed true in the implement step and its stderr line", () => {

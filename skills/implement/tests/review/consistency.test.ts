@@ -1,7 +1,12 @@
+import { recordProblem } from "../../scripts/review/history.ts";
+import { replayProblem, savedReviews } from "./fixtures/replay.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordProblem } from "../../scripts/review/history.ts";
-import { effective, sealPanel } from "../../scripts/review/decisions.ts";
+import {
+  effective,
+  sealPanel,
+  restoreReviews,
+} from "../../scripts/review/decisions.ts";
 import { dependencyHistory } from "./dependency/fixture.ts";
 import { missing, required } from "./fixtures/evidence.ts";
 
@@ -9,21 +14,26 @@ test("a pending finding cannot lose its assessment or be replaced by other evide
   const { add, fresh, history } = dependencyHistory();
   add([fresh("1-self-1")], [{}]);
   const { panel_seal: _, ...record } = history[0];
-  assert.equal(recordProblem(".", { reviews: history }), null);
+  assert.equal(replayProblem({ reviews: history }), null);
   for (const evidence of [[], [{ key: "1-self-2", priority: "optional" }]]) {
     const changed = { ...record, evidence };
     const review = { ...changed, panel_seal: sealPanel(".", {}, changed) };
     assert.equal(
-      recordProblem(".", { reviews: [review] })?.reason,
+      replayProblem({ reviews: [review] })?.reason,
       "review-inconsistent",
     );
   }
 });
 
 test("an unsealed review cannot authorize acceptance with or without structured findings", () => {
-  const { pending: _, evidence: _e, ...damaged } = missing;
+  const damaged = {
+    ...missing,
+    verdict: "accepted",
+    required: [],
+    rechecks: [],
+  };
   assert.equal(
-    recordProblem(".", { reviews: [damaged] })?.reason,
+    replayProblem({ reviews: [damaged] })?.reason,
     "review-inconsistent",
   );
   const { evidence: _claim, ...oldFinding } = damaged.self.findings[0];
@@ -32,39 +42,42 @@ test("an unsealed review cannot authorize acceptance with or without structured 
     self: { ...damaged.self, findings: [oldFinding] },
   };
   assert.equal(
-    recordProblem(".", { reviews: [legacy] })?.reason,
+    replayProblem({ reviews: [legacy] })?.reason,
     "review-inconsistent",
   );
 });
 
-test("replay rejects altered results and unrelated evidence even with a fresh panel seal", () => {
+test("restore derives the repair target and rejects stored judgments", () => {
   const { add, fresh, history } = dependencyHistory();
   const key = "1-self-1";
   add([fresh(key)], [required]);
-  const { panel_seal: _, ...original } = history[0];
-  const stored = JSON.parse(JSON.stringify({ reviews: history }));
+  const stored = savedReviews({ reviews: history });
+  assert.equal(
+    recordProblem(".", { reviews: history })?.reason,
+    "review-inconsistent",
+  );
+  restoreReviews(stored);
   assert.equal(recordProblem(".", stored), null);
-  for (const review of [history[0], stored.reviews[0]]) {
-    assert.equal(review.verdict, "rejected");
-    assert.deepEqual(
-      effective(review).repairable.map((item) => item.key),
-      [key],
-    );
-  }
-  const pass = { valid: true, current: "passes" };
+  const [review] = stored.reviews;
+  assert.equal(review.verdict, "rejected");
+  assert.deepEqual(
+    effective(review).repairable.map((item) => item.key),
+    [key],
+  );
   for (const change of [
     { required: [] },
     { verdict: "accepted" },
     { evidence: [] },
     { pending: [{ key }] },
-    { evidence: [{ key, confirmed: [pass, pass] }] },
+    { rechecks: [] },
     { dependency_links: [{ key: "other", identity: key }] },
   ]) {
-    const record = { ...original, ...change };
-    const saved = { ...record, panel_seal: sealPanel(".", {}, record) };
+    const damaged = savedReviews({ reviews: history });
+    Object.assign(damaged.reviews[0], change);
+    restoreReviews(damaged);
     assert.equal(
-      recordProblem(".", { reviews: [saved] })?.reason,
-      "review-inconsistent",
+      recordProblem(".", damaged)?.detail,
+      "Cannot reconstruct the saved review.",
       JSON.stringify(change),
     );
   }

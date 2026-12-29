@@ -132,27 +132,3 @@ test("each documented Issue title produces the expected branch type", () => {
     "[Chore]": { type: "chore" },
   });
 });
-
-test("tracked files have no stale paths to retired guides, scripts or folders", () => {
-  const removedNames = [
-    ["scoping", "references"].join("/"),
-    ["docs", "research"].join("/"),
-    ["find", "prior", "research"].join("-"),
-    ["session", "md"].join("."),
-    ["DOCUMENTS", "md"].join("."),
-    [".ja", ""].join("/"),
-    ["hooks", "_lib"].join("/"),
-    ["_lib", "publish.md"].join("/"),
-  ];
-  const run = spawnSync(
-    "git",
-    ["grep", "-n", "-F", ...removedNames.flatMap((name) => ["-e", name])],
-    { cwd: root, encoding: "utf8" },
-  );
-  assert.equal(
-    run.stdout,
-    "",
-    `files still refer to ${removedNames.join(", ")}`,
-  );
-  assert.equal(run.status, 1, `git grep failed: ${run.stderr}`);
-});

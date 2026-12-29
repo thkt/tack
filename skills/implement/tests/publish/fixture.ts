@@ -3,22 +3,16 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Fixture,
-  ASSET_A,
-  ASSET_B,
   ISSUE_REPLY,
   ISSUE,
   REPO_REPLY,
-  PR_URL,
-  BRANCH,
   ghReplyPath,
-  bunCommand,
   git,
   worktreeOf,
-  PUBLISHED,
   isolatedEnv,
-  outputOf,
-  run,
 } from "../fixtures/launcher.ts";
+import { ASSET_A, ASSET_B, PR_URL, BRANCH } from "../fixtures/publish.ts";
+import { bunCommand } from "../fixtures/command.ts";
 type GhCall =
   | "repo"
   | "view"
@@ -243,32 +237,4 @@ export const originBranchOf = (f: Fixture): string | null => {
     { env: isolatedEnv(), encoding: "utf8" },
   );
   return result.status === 0 ? result.stdout.trim() : null;
-};
-
-export const publish = (
-  f: Fixture,
-  env: Record<string, string> = {},
-  id?: string,
-) => {
-  const worktree = worktreeOf(f);
-  const request =
-    id ??
-    (
-      outputOf(run(f, { action: "body", worktree }, env)).next as {
-        args?: string[];
-      }
-    )?.args?.[3] ??
-    "";
-  return run(
-    f,
-    {
-      action: "publish",
-      worktree,
-      submission: {
-        id: request,
-        input: JSON.stringify(f.submission ?? PUBLISHED),
-      },
-    },
-    env,
-  );
 };

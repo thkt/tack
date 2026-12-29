@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { parseObject, proofTimeoutMs } from "./launch/state.ts";
+import { parseObject } from "../../_lib/repository.ts";
+import { proofTimeoutMs } from "./launch/state.ts";
 
 export const fullCheckEnv = () => ({
   ...process.env,

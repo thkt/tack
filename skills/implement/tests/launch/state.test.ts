@@ -1,15 +1,16 @@
+import { rejectCommit } from "./fixture.ts";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { preparedAt, worktreeStateOf } from "../../scripts/launch/state.ts";
+import { preparedAt } from "../../scripts/launch/state.ts";
+import { worktreeStateOf } from "../../scripts/launch/commit.ts";
 import {
   implementAndFinalize,
   acceptAndFinalize,
   assertSucceeded,
   continueWork,
   unfinished,
-  agreedAfterChange,
   assertStopped,
   baseOf,
   CHANGED_BODY,
@@ -23,14 +24,17 @@ import {
   ISSUE,
   launchRecord,
   prepared,
-  publicationOf,
-  publishedOnce,
   reread,
   REREAD_REPLY,
   SESSION_REPLY,
   worktreeOf,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
+import {
+  agreedAfterChange,
+  publicationOf,
+  publishedOnce,
+} from "../fixtures/publish.ts";
 
 useLaunchFixture();
 
@@ -193,39 +197,21 @@ test("implement resets HEAD to the base and stops with not-done when the session
 
 test("implement stops with commit-failed carrying the hook output when the pre-commit hook rejects the restacked commit", () => {
   const f = prepared();
-  const hook = git(
-    worktreeOf(f),
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-path",
-    "hooks/pre-commit",
-  );
   fakeClaude(
     f,
     commitEdit("first", "--no-verify ") +
       commitEdit("second", "--no-verify ") +
       SESSION_REPLY,
   );
-  writeFileSync(hook, "#!/bin/sh\necho rejected by the hook >&2\nexit 1\n", {
-    mode: 0o755,
-  });
+  rejectCommit(f);
   const out = assertStopped(implementAndFinalize(f), "commit-failed");
   assert.match(String(out.detail), /rejected by the hook/);
 });
 
 test("implement stops with commit-failed carrying the hook output and keeps the change uncommitted when the pre-commit hook rejects the commit launch.ts makes", () => {
   const f = prepared();
-  const hook = git(
-    worktreeOf(f),
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-path",
-    "hooks/pre-commit",
-  );
   fakeClaude(f, `echo changed >> README.md\n${SESSION_REPLY}`);
-  writeFileSync(hook, "#!/bin/sh\necho rejected by the hook >&2\nexit 1\n", {
-    mode: 0o755,
-  });
+  rejectCommit(f);
   const out = assertStopped(implementAndFinalize(f), "commit-failed");
   assert.match(String(out.detail), /rejected by the hook/);
   assert.deepEqual(out.next, {

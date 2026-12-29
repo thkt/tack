@@ -199,38 +199,47 @@ export const repositoryInfoOf = (
 
 export const CHECK_SCRIPT = "check:feedback";
 
-export const checkDetailsOf = (worktree: string, base?: string) => {
-  if (base) {
-    const files = checkFiles(worktree, base);
-    return checkDetailsFromTree(
-      files,
-      files.has("package.json")
-        ? git(["show", `${base}:package.json`], worktree)
-        : null,
-    );
-  }
-  const runner = runnerOf(worktree);
-  return checkDetails(
-    runner,
-    runner && objectOf(readJson(join(worktree, "package.json"))),
-  );
-};
+export const developmentScript = (manifest: unknown) =>
+  nonEmpty(objectOf(objectOf(manifest)?.scripts)?.["check:development"])
+    ? "check:development"
+    : null;
+
+export function checkDetailsOf(
+  worktree: string,
+  base?: string,
+  required?: string[],
+) {
+  const files = base ? checkFiles(worktree, base) : null;
+  const runner = files
+    ? runnerFor((name) => files.has(name))
+    : runnerOf(worktree);
+  const manifest = files
+    ? files.has("package.json") &&
+      parseObject(git(["show", base + ":package.json"], worktree) ?? "")
+    : runner && objectOf(readJson(join(worktree, "package.json")));
+  const scripts = objectOf(manifest && manifest.scripts);
+  const names = required ?? [CHECK_SCRIPT];
+  const available = required
+    ? required.every(
+        (name) =>
+          nonEmpty(scripts?.[name]) &&
+          (!base || !/--watch\b/.test(scripts[name])),
+      )
+    : typeof scripts?.[CHECK_SCRIPT] === "string";
+  return {
+    command: runner && available ? [runner.file, "run", ...names] : null,
+    development: developmentScript(manifest),
+  };
+}
 
 export function checkDetailsFromTree(
   files: Pick<ReadonlySet<string>, "has">,
   manifest: string | null | undefined,
 ) {
-  return checkDetails(
-    runnerFor((name) => files.has(name)),
-    manifest ? parseObject(manifest) : null,
-  );
-}
-
-function checkDetails(
-  runner: ReturnType<typeof runnerFor>,
-  manifest: Record<string, unknown> | null,
-) {
-  const script = objectOf(manifest?.scripts)?.[CHECK_SCRIPT];
+  const runner = runnerFor((name) => files.has(name));
+  const script = manifest
+    ? objectOf(parseObject(manifest)?.scripts)?.[CHECK_SCRIPT]
+    : null;
   if (typeof script !== "string") return { command: null, script: null };
   return {
     command: runner ? [runner.file, "run", CHECK_SCRIPT] : null,

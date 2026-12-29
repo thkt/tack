@@ -152,9 +152,12 @@ export function treeHash(root: string, paths?: string[]) {
   );
 }
 
+export const isGitOid = (value: string) =>
+  (value.length === 40 || value.length === 64) && /^[a-f0-9]+$/.test(value);
+
 export function treeMatches(root: string, expected: string, paths?: string[]) {
   return (
-    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expected) &&
+    isGitOid(expected) &&
     inspectTree(root, paths, [
       "--no-replace-objects",
       "diff-index",

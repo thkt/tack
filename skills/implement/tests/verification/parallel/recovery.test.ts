@@ -1,3 +1,4 @@
+import { twoReviews } from "../fixtures/setup.ts";
 import {
   existsSync,
   readdirSync,
@@ -8,13 +9,12 @@ import {
 import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { invalidateWork } from "../../../scripts/launch/state.ts";
+import { invalidateWork } from "../../../scripts/launch/issue.ts";
 import {
   type Fixture,
   launchFile,
   launchPathOf,
   interceptGit,
-  logLines,
   CLEAN_REVIEWS,
   commitToBase,
   git,
@@ -36,6 +36,7 @@ import {
   worktreeOf,
   roundWorker,
 } from "../../fixtures/launcher.ts";
+import { logLines } from "../../fixtures/command.ts";
 import { draft } from "../fixtures/replies.ts";
 
 useLaunchFixture();
@@ -74,26 +75,24 @@ test("a verification stop preserves the saved implementation before any retry", 
   assert.ok(saved.verification);
 });
 
-function interruptedImplementation(edit: boolean, again: boolean) {
-  const f = fixture();
-  fakeRounds(f, {
-    ...CLEAN_REVIEWS,
-    verify: ["old", "new"].map((session_id) => ({
-      files: { "ok.test.ts": sampleTest(session_id) },
-      reply: draft(session_id, "ok"),
-    })),
-    implement: [
-      { exit: 1, change: edit },
-      ...(again ? [{ exit: 1, change: true }] : []),
-      IMPLEMENTED,
-    ],
-  });
-  assertStopped(startIssue(f), "child-failed");
-  return f;
-}
-
-const interruptedAfterEdit = replayFixture(() =>
-  interruptedImplementation(true, false),
+const interruptedImplementation = replayFixture(
+  (edit: boolean, again: boolean) => {
+    const f = fixture();
+    fakeRounds(f, {
+      ...CLEAN_REVIEWS,
+      verify: ["old", "new"].map((session_id) => ({
+        files: { "ok.test.ts": sampleTest(session_id) },
+        reply: draft(session_id, "ok"),
+      })),
+      implement: [
+        { exit: 1, change: edit },
+        ...(again ? [{ exit: 1, change: true }] : []),
+        IMPLEMENTED,
+      ],
+    });
+    assertStopped(startIssue(f), "child-failed");
+    return f;
+  },
 );
 
 for (const [mode, change, edit] of [
@@ -113,10 +112,7 @@ for (const [mode, change, edit] of [
       const again = edit === "again";
       const moved = change === "base";
       const changed = change !== "none";
-      const f =
-        again || edit === "none"
-          ? interruptedImplementation(edit !== "none", again)
-          : interruptedAfterEdit();
+      const f = interruptedImplementation(edit !== "none", again);
       const root = worktreeOf(f);
       const saved = launchRecord(root);
       const file = join(root, "CHANGE.md");
@@ -135,28 +131,21 @@ for (const [mode, change, edit] of [
       if (edit === "peer") writeFileSync(file, "peer edit\n");
       const result = changed ? startIssue(f) : resume();
       if (changed) {
-        const active = launchRecord(root).parallel_runs as {
+        const current = launchRecord(root);
+        const active = current.parallel_runs as {
           attempt: number;
         }[];
         assert.deepEqual(
           active.map((run) => run.attempt),
           [1],
         );
-        const history = launchRecord(root).invalidated_work as Record<
-          string,
-          unknown
-        >[];
-        assert.deepEqual(history.at(-1)?.parallel_runs, saved.parallel_runs);
-        assert.ok(
-          history.some(
-            (entry) =>
-              entry.reason === (moved ? "base" : "agreement") &&
-              JSON.stringify(entry.implement) ===
-                JSON.stringify(saved.implement) &&
-              JSON.stringify(entry.verification) ===
-                JSON.stringify(saved.verification),
-          ),
-        );
+        const history = current.invalidated_work as Record<string, unknown>[];
+        const last = history.at(-1);
+        assert.ok(last);
+        assert.equal(last.reason, change);
+        assert.deepEqual(last.parallel_runs, saved.parallel_runs);
+        assert.deepEqual(last.implement, saved.implement);
+        assert.deepEqual(last.verification, saved.verification);
       }
       if (edit === "peer") {
         for (const stop of [result, resume()])
@@ -178,11 +167,9 @@ for (const [mode, change, edit] of [
       } else assertSucceeded(result);
       assert.equal(
         readFileSync(file, "utf8"),
-        again
-          ? "implement 1\nimplement 2\n"
-          : changed
-            ? "implement 1\n"
-            : "implement 0\nimplement 1\n",
+        (changed ? "" : "implement 0\n") +
+          "implement 1\n" +
+          (again ? "implement 2\n" : ""),
       );
       if (moved)
         assert.equal(
@@ -202,7 +189,12 @@ for (const [mode, change, edit] of [
   );
 }
 
-const submittedImplementation = (reviewed: boolean) => {
+const checks = (id: string) => ({
+  files: { "result.test.ts": sampleTest(id) },
+  reply: draft(id, "observable outcome"),
+});
+
+const submittedImplementation = replayFixture((reviewed: boolean) => {
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, {
@@ -211,25 +203,14 @@ const submittedImplementation = (reviewed: boolean) => {
       files: { "CHANGE.md": id },
       reply: { session_id: id, result: id },
     })),
-    verify: [
-      ...(reviewed ? [] : [{ exit: 1 }]),
-      {
-        files: { "result.test.ts": sampleTest("retry") },
-        reply: draft("retry", "observable outcome"),
-      },
-    ],
+    verify: [...(reviewed ? [] : [{ exit: 1 }]), checks("retry")],
   });
   const first = startIssue(f);
   if (reviewed) assertSucceeded(first);
   else assertStopped(first, "verification-failed");
   return f;
-};
+});
 
-const beforeVerificationRetry = replayFixture(() =>
-  submittedImplementation(false),
-);
-
-const afterReview = replayFixture(() => submittedImplementation(true));
 for (const [mode, recovery, edit] of [
   ["fresh", "fresh"],
   ["resume", "resume"],
@@ -247,7 +228,7 @@ for (const [mode, recovery, edit] of [
     () => {
       const reviewed = recovery === "reviewed";
       const fresh = recovery !== "resume";
-      const f = reviewed ? afterReview() : beforeVerificationRetry();
+      const f = submittedImplementation(reviewed);
       const root = worktreeOf(f);
       const file = join(root, "CHANGE.md");
       assert.equal(readFileSync(file, "utf8"), "old");
@@ -425,13 +406,13 @@ if (role === "verify")
   },
 );
 
-const appliedBeforeCompletion = replayFixture(() => appliedIntegration(false));
+const appliedIntegration = replayFixture(restoreIntegration);
 for (const edited of [false, true]) {
   test(
     `resume from an applied integration before completion, edited=${edited}`,
     { timeout: 60000 },
     () => {
-      const f = appliedBeforeCompletion();
+      const f = appliedIntegration("interrupt");
       const { worktree: root, resume } = f;
       if (edited) writeFileSync(join(root, "CHANGE.md"), "peer");
       const copies = () =>
@@ -452,8 +433,9 @@ for (const edited of [false, true]) {
           sampleTest("v0"),
         );
       }
+      const calls = roundCalls(f);
       for (const role of ["implement", "verify"])
-        assert.equal(roundCalls(f).filter((c) => c.role === role).length, 1);
+        assert.equal(calls.filter((c) => c.role === role).length, 1);
     },
   );
 }
@@ -476,8 +458,7 @@ function startIntegration(mode: "conflict" | "interrupt" | "reread") {
       reply: draft(session_id, "ok"),
     })),
     reread: [{ ...IMPLEMENTED, change: false }],
-    self: CLEAN_REVIEWS.self.concat(CLEAN_REVIEWS.self),
-    independent: CLEAN_REVIEWS.independent.concat(CLEAN_REVIEWS.independent),
+    ...twoReviews,
   });
   if (mode === "interrupt")
     writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
@@ -518,8 +499,9 @@ test(
   },
 );
 
-function appliedIntegration(manual: boolean) {
-  const f = startIntegration(manual ? "conflict" : "interrupt");
+function restoreIntegration(mode: "conflict" | "interrupt") {
+  const manual = mode === "conflict";
+  const f = startIntegration(mode);
   const { first, worktree: root, resume } = f;
   assertStopped(first, manual ? "test-conflict" : "verification-failed");
   const pending = launchRecord(root);
@@ -538,13 +520,12 @@ function appliedIntegration(manual: boolean) {
   return { ...f, pending, integration };
 }
 
-const manualIntegration = replayFixture(() => appliedIntegration(true));
 for (const mode of ["manual", "manual edited", "manual stale receipt"]) {
   test(
     "applied integration retains its restoration source on " + mode,
     { timeout: 120000 },
     () => {
-      const f = manualIntegration();
+      const f = appliedIntegration("conflict");
       const { pending, integration, worktree: root, resume } = f;
       if (mode === "manual stale receipt") {
         const stale = {
@@ -580,7 +561,7 @@ test(
   "applied integration retains its restoration source on reagree",
   { timeout: 120000 },
   () => {
-    const f = appliedBeforeCompletion();
+    const f = appliedIntegration("interrupt");
     const { integration, worktree: root } = f;
     fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
     assertSucceeded(startIssue(f));
@@ -597,47 +578,37 @@ test(
   },
 );
 
-const beforeReread = (failedVerification: boolean) =>
-  replayFixture(() => {
+const beforeReread = replayFixture(
+  (stop: "verification-failed" | "child-failed") => {
     const f = fixture();
     fakeGh(f, ISSUE_REPLY);
     fakeRounds(f, {
       ...CLEAN_REVIEWS,
       implement: [IMPLEMENTED, IMPLEMENTED],
       reread: [{ exit: 1 }],
-      verify: ["old", ...(failedVerification ? ["failed"] : []), "new"].map(
-        (session_id) =>
-          session_id === "failed"
-            ? { exit: 1 }
-            : {
-                files: { "result.test.ts": sampleTest(session_id) },
-                reply: draft(session_id, "observable outcome"),
-              },
-      ),
+      verify: [
+        checks("old"),
+        ...(stop === "verification-failed" ? [{ exit: 1 }] : []),
+        checks("new"),
+      ],
     });
     assertSucceeded(startIssue(f));
     const root = worktreeOf(f);
     const old = launchRecord(root);
     return { ...f, worktree: root, old };
-  });
-const rereadReady = beforeReread(false);
-const verificationReady = beforeReread(true);
-for (const [mode, restore, stop, change] of [
-  ["reread failure", rereadReady, "child-failed"],
-  ["verification failure", verificationReady, "verification-failed"],
-  [
-    "rebased verification failure",
-    verificationReady,
-    "verification-failed",
-    "rebase",
-  ],
-  ["external edit", rereadReady, "child-failed", "peer"],
+  },
+);
+for (const [mode, stop, change] of [
+  ["reread failure", "child-failed"],
+  ["verification failure", "verification-failed"],
+  ["rebased verification failure", "verification-failed", "rebase"],
+  ["external edit", "child-failed", "peer"],
 ] as const) {
   test(
     `fresh before reread completes after ${mode}`,
     { timeout: 120000 },
     () => {
-      const f = restore();
+      const f = beforeReread(stop);
       const { worktree: root, old } = f;
       const moved = change === "rebase";
       if (moved) rebaseIntegration(f, root);
@@ -691,6 +662,14 @@ test(
     const original = JSON.parse(launchFile(f));
     const receipt = original.integration as Record<string, unknown>;
     const path = join(String(receipt.dir), ".git", "integration.json");
+    const archive = readFileSync(path);
+    writeFileSync(path, JSON.stringify({ ...receipt, evidence: "changed" }));
+    const resumed = assertSucceeded(run(f, ["resume", root]));
+    assert.equal(
+      (resumed.steps as { action: string }[])[0]?.action,
+      "integrate",
+    );
+    writeFileSync(path, archive);
     for (const change of [
       { session: "other" },
       { passed: false },

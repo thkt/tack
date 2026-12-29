@@ -1,3 +1,4 @@
+import { replayProblem } from "../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answer, emptyProof } from "../fixtures/panel.ts";
@@ -9,7 +10,6 @@ import {
   sealPanel,
   decisionTarget,
 } from "../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../scripts/review/history.ts";
 import { tokenFor } from "../../../scripts/review/evidence.ts";
 import { sha256 } from "../../../scripts/launch/state.ts";
 test("a disputed duplicate cannot authorize conflicting repairs", () => {
@@ -57,7 +57,7 @@ test("a disputed duplicate cannot authorize conflicting repairs", () => {
   const r = { ...missing, self: side(cases[0]), independent: side(cases[1]) };
   const p = { ...r, panel, ...project(panel, [], r) };
   const saved = { ...p, panel_seal: sealPanel(".", {}, p) };
-  assert.equal(recordProblem(".", { reviews: [saved] }), null);
+  assert.equal(replayProblem({ reviews: [saved] }), null);
   const next = tracked(saved, "d").map((item) => ({
     ...item,
     check: cases[0].check,
@@ -111,7 +111,7 @@ test("a disputed duplicate cannot authorize conflicting repairs", () => {
     ],
   };
   const stored = JSON.parse(JSON.stringify({ reviews: [done] }));
-  assert.equal(recordProblem(".", stored), null);
+  assert.equal(replayProblem(stored), null);
   assert.notDeepEqual(
     effective(stored.reviews[0]).repairable.map((i) => i.action),
     ["return 2", "return 3"],
@@ -141,11 +141,11 @@ test("a disputed duplicate cannot authorize conflicting repairs", () => {
     };
   };
   assert.equal(
-    recordProblem(".", { reviews: [resolve("require")] })?.reason,
+    replayProblem({ reviews: [resolve("require")] })?.reason,
     "review-inconsistent",
   );
   const resolved = resolve("waive");
-  assert.equal(recordProblem(".", { reviews: [resolved] }), null);
+  assert.equal(replayProblem({ reviews: [resolved] }), null);
   assert.deepEqual(
     effective(resolved).repairable.map((i) => i.action),
     ["return 3"],

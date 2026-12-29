@@ -1,30 +1,26 @@
-import { cleanReview, dependencyHistory } from "../dependency/fixture.ts";
+import { replayProblem } from "../fixtures/replay.ts";
+import { cleanReview, pendingReview } from "../dependency/fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { missing } from "../fixtures/evidence.ts";
 
-import { decisionProblem, tracked } from "../../../scripts/review/decisions.ts";
+import {
+  tracked,
+  panelContext,
+  sealPanel,
+} from "../../../scripts/review/decisions.ts";
 import {
   currentReviewOf,
   unresolvedOf,
-  recordProblem,
 } from "../../../scripts/review/history.ts";
-
-function pendingReview() {
-  const { fresh, add, history } = dependencyHistory();
-  add([fresh("1-self-1")], [{}]);
-  const first = history[0];
-  assert.ok(Array.isArray(first.pending) && first.pending.length === 1);
-  return first;
-}
 
 const clean = cleanReview("new");
 
 test("a clean review after re-agreement can supersede an old pending question", () => {
   const first = pendingReview();
-  assert.equal(decisionProblem(".", { reviews: [first] }), null);
+  assert.equal(replayProblem({ reviews: [first] }), null);
   assert.equal(
-    decisionProblem(".", { reviews: [first, cleanReview("d")] })?.reason,
+    replayProblem({ reviews: [first, cleanReview("d")] })?.reason,
     "review-inconsistent",
   );
   const restored = {
@@ -34,19 +30,24 @@ test("a clean review after re-agreement can supersede an old pending question", 
       { after: 1, rereads: 0, issue_digest: "d" },
     ],
   };
-  assert.equal(decisionProblem(".", restored), null);
+  assert.equal(replayProblem(restored), null);
   assert.deepEqual(unresolvedOf(restored, currentReviewOf(restored)), {
     unresolved: [],
     review_gaps: [],
   });
   assert.deepEqual(tracked(first, "new"), []);
-  assert.equal(decisionProblem(".", { reviews: [first, clean] }), null);
+  assert.equal(replayProblem({ reviews: [first, clean] }), null);
 });
 
 test("a clean round after re-agreement still needs both complete reviews", () => {
   const first = pendingReview();
   const check = (second: object) =>
-    recordProblem(".", { reviews: [first, second] });
+    replayProblem({
+      reviews: [
+        first,
+        { ...second, empty_seal: panelContext(".", {}, { ...second }) },
+      ],
+    });
   assert.equal(check(clean), null);
   for (const side of ["self", "independent"] as const) {
     const { [side]: review, ...damaged } = clean;
@@ -60,4 +61,20 @@ test("a clean round after re-agreement still needs both complete reviews", () =>
       side,
     );
   }
+});
+
+test("a panel review cannot include a treatment without a finding", () => {
+  const { panel_seal: _, ...record } = pendingReview();
+  const check = (independent: unknown) => {
+    const changed = { ...record, independent };
+    return replayProblem({
+      reviews: [{ ...changed, panel_seal: sealPanel(".", {}, changed) }],
+    });
+  };
+  assert.equal(check(record.independent), null);
+  assert.equal(
+    check({ ...missing.independent, treatments: missing.self.treatments })
+      ?.reason,
+    "review-inconsistent",
+  );
 });

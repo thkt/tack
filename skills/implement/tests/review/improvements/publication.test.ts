@@ -10,13 +10,13 @@ import {
   decideFinding,
   fakeReviewer,
   lastReview,
-  publishable,
   reviewOut,
   runLaunch,
   shaped,
   testProof,
   useLaunchFixture,
 } from "../../fixtures/launcher.ts";
+import { publishable } from "../../fixtures/publish.ts";
 
 import {
   fixed,

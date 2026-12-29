@@ -1,5 +1,5 @@
+import { replayProblem } from "./fixtures/replay.ts";
 import { dependencyHistory } from "./dependency/fixture.ts";
-import { recordProblem } from "../../scripts/review/history.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { project, sealPanel } from "../../scripts/review/decisions.ts";
@@ -53,7 +53,7 @@ test("a panel cannot erase a required previous judgment during replay", () => {
     const r = { ...src, panel, ...project(panel, [first], src) };
     return (
       r.verdict === "accepted" &&
-      recordProblem(".", {
+      replayProblem({
         reviews: [first, { ...r, panel_seal: sealPanel(".", {}, r) }],
       }) === null
     );

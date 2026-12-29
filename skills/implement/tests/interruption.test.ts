@@ -12,11 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { endGroup } from "../scripts/processes.ts";
-import {
-  groupRunning,
-  useLaunchFixture,
-  waitFor,
-} from "./fixtures/launcher.ts";
+import { groupRunning, waitFor } from "./fixtures/process.ts";
+import { useLaunchFixture } from "./fixtures/launcher.ts";
 
 useLaunchFixture();
 

@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { nonEmpty, objectOf } from "../launch/state.ts";
+import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
 import { isProofPath } from "../proof.ts";
 import { treeChanges } from "./changes.ts";
 import type { MeasuredCase, Run as MeasuredRun } from "./measurement.ts";

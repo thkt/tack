@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { holding } from "./launch/state.ts";
+import { holding } from "./launch/lock.ts";
 
 const KILL_DELAY_MS = 2_000;
 

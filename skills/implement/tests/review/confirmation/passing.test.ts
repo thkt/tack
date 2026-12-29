@@ -1,3 +1,4 @@
+import { replayProblem } from "../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -16,7 +17,6 @@ import {
   optional,
   required,
 } from "../fixtures/evidence.ts";
-import { recordProblem } from "../../../scripts/review/history.ts";
 import { sha256 } from "../../../scripts/launch/state.ts";
 import { answer } from "../fixtures/panel.ts";
 import { tokenFor } from "../../../scripts/review/evidence.ts";
@@ -66,7 +66,7 @@ test("confirming a disputed duplicate does not turn a valid passing proof into a
       },
     ],
   };
-  assert.equal(recordProblem(".", { reviews: [saved] }), null);
+  assert.equal(replayProblem({ reviews: [saved] }), null);
   assert.equal(
     effective(saved).repairable.some(
       (item) => (item.current as { verdict: string }).verdict === "passes",
@@ -136,7 +136,7 @@ test("a disagreement about duplication cannot make passing proofs repairable", (
       },
     ],
   };
-  assert.equal(recordProblem(".", { reviews: [done] }), null);
+  assert.equal(replayProblem({ reviews: [done] }), null);
   assert.deepEqual(effective(done).repairable, []);
   assert.deepEqual(
     effective(done).unverified.map((item) => item.key),
@@ -192,8 +192,8 @@ test("a disagreement about duplication cannot make passing proofs repairable", (
   const second = { ...src, panel: verified, ...project(verified, [done], src) };
   const sealed = { ...second, panel_seal: sealPanel(".", {}, second) };
   assert.equal(
-    recordProblem(".", {
-      reviews: [done, { ...sealed, ...decisionHistory([done], sealed) }],
+    replayProblem({
+      reviews: [done, { ...sealed, ...decisionHistory(done, sealed) }],
     }),
     null,
   );

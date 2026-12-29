@@ -1,6 +1,6 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import {
   project,
   sealPanel,
@@ -50,9 +50,9 @@ test("an accepted assessment is bound to the measured base", () => {
   };
   const record = { ...source, panel, ...project(panel, [], source) };
   const reviews = [{ ...record, panel_seal: sealPanel(".", stored, record) }];
-  assert.equal(recordProblem(".", { ...stored, reviews }), null);
+  assert.equal(replayProblem({ ...stored, reviews }), null);
   assert.equal(
-    recordProblem(".", { base: "b".repeat(40), reviews })?.reason,
+    replayProblem({ base: "b".repeat(40), reviews })?.reason,
     "review-inconsistent",
   );
 });

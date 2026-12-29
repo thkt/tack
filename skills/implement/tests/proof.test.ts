@@ -24,13 +24,8 @@ import {
   junitReport,
 } from "../scripts/proof.ts";
 import { assertGrandchildEnded, killRecordedProcess } from "./child/fixture.ts";
-import {
-  git,
-  groupRunning,
-  isolatedEnv,
-  useLaunchFixture,
-  waitFor,
-} from "./fixtures/launcher.ts";
+import { git, isolatedEnv, useLaunchFixture } from "./fixtures/launcher.ts";
+import { groupRunning, waitFor } from "./fixtures/process.ts";
 
 useLaunchFixture();
 

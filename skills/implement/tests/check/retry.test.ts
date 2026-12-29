@@ -11,7 +11,6 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   checkedPackage,
-  planCapture,
   assertStopped,
   assertSucceeded,
   fakeGh,
@@ -25,6 +24,7 @@ import {
   rewriteLaunch,
   roundWorker,
 } from "../fixtures/launcher.ts";
+import { planCapture } from "../fixtures/capture.ts";
 import { setup, stubBun } from "../verification/fixtures/setup.ts";
 useLaunchFixture();
 

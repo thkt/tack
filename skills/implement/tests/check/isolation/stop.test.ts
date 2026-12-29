@@ -9,8 +9,8 @@ import {
   fixture,
   launchEnv,
   useLaunchFixture,
-  waitFor,
 } from "../../fixtures/launcher.ts";
+import { waitFor } from "../../fixtures/process.ts";
 
 useLaunchFixture();
 

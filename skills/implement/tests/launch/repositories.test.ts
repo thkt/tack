@@ -107,15 +107,11 @@ test("resume rejects a changed origin without changing the record", () => {
   assert.deepEqual(launchRecord(path), before);
 });
 
-test("an empty child cannot prepare or start in its parent repository", () => {
+test("an empty child cannot start in its parent repository", () => {
   const f = fixture();
   const repo = join(f.repo, "empty");
   mkdirSync(repo);
   const refs = git(f.repo, "show-ref");
   assertStopped(run(f, ["start", "42", "--repo", repo]), "repo-unreadable");
-  assertStopped(
-    run(f, { action: "prepare", repo, issue: 42 }),
-    "repo-unreadable",
-  );
   assert.equal(git(f.repo, "show-ref"), refs);
 });

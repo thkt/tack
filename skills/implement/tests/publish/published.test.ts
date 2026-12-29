@@ -1,18 +1,6 @@
 import {
   verifiedCommit,
-  git,
-  run,
-  type Fixture,
-  assertSucceeded,
-  assertStopped,
   publicationStop,
-  worktreeOf,
-  launchRecord,
-  rewriteLaunch,
-  lastReview,
-  fakeRounds,
-  roundCalls,
-  assertUnlocked,
   assertPublication,
   BRANCH,
   committed,
@@ -30,12 +18,26 @@ import {
   pullWithHead,
   writeBody,
   expectedBody,
-  headOf,
   bodyText,
   publicationReply,
+} from "../fixtures/publish.ts";
+import {
+  git,
+  run,
+  type Fixture,
+  assertSucceeded,
+  assertStopped,
+  worktreeOf,
+  launchRecord,
+  rewriteLaunch,
+  lastReview,
+  fakeRounds,
+  roundCalls,
+  headOf,
   sha256,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
+import { assertUnlocked } from "../fixtures/process.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 

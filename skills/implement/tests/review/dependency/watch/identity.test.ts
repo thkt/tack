@@ -1,3 +1,4 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answer } from "../../fixtures/panel.ts";
@@ -13,7 +14,6 @@ import {
   effective,
   sealPanel,
 } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import {
   tokenFor,
   type Stage,
@@ -64,7 +64,7 @@ test("a successful watch preserves confirmed duplicate relationships when both p
     };
     const r = { ...source, panel, ...project(panel, history, source) };
     history.push({ ...r, panel_seal: sealPanel(".", {}, r) });
-    assert.equal(recordProblem(".", { reviews: history }), null);
+    assert.equal(replayProblem({ reviews: history }), null);
     return r;
   }
   const cases = [1, 2].map((n) => ({
@@ -82,7 +82,7 @@ test("a successful watch preserves confirmed duplicate relationships when both p
     optional,
     { ...optional, duplicate: cases[0].key, depends_on: [cases[0].key] },
   ]);
-  assert.ok(one.evidence);
+  assert.ok("evidence" in one);
   assert.equal(one.evidence[0].identity, one.evidence[1].identity);
   assert.deepEqual(one.evidence[1].depends_on, []);
   const two = add(
@@ -95,6 +95,7 @@ test("a successful watch preserves confirmed duplicate relationships when both p
     {},
     { ...required, separation: "Distinct production caller and effect" },
   ]);
+  assert.ok("evidence" in split);
   assert.deepEqual(split.evidence?.[1].depends_on, [cases[0].key]);
   assert.deepEqual(effective(split).repairable, []);
   history.pop();

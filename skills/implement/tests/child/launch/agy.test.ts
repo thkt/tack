@@ -1,44 +1,54 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  storedOf,
+  report,
+  checkReport,
+  checkMismatch,
+  checkUsageDrop,
+  retryCommit,
+  testChildExit,
+} from "./shared.ts";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
   confirmInterrupted,
-  agreedAfterChange,
   assertStopped,
   type Fixture,
   type StepOutput,
   type ReviewOutput,
-  testProviderHolders,
   implementRecordOf,
   launchPathOf,
-  launchRecord,
   assertSucceeded,
   outputOf,
   prepared,
   callCount,
   findingsOf,
   implementAt,
-  assertAllEnded,
-  killPids,
-  pidsIn,
-  type ProviderCall,
-  providerCalls,
-  fakeProvider,
   refusing,
-  sumOf,
-  type Usage,
   run,
-  spawnLaunch,
-  waitFor,
   worktreeOf,
   reused,
   useLaunchFixture,
-  USAGE,
   answeringClaude,
   SELF_REQUIRED,
 } from "../../fixtures/launcher.ts";
+import { agreedAfterChange } from "../../fixtures/publish.ts";
+import {
+  testProviderHolders,
+  assertAllEnded,
+  killPids,
+  pidsIn,
+  spawnLaunch,
+  waitFor,
+} from "../../fixtures/process.ts";
+import {
+  type ProviderCall,
+  providerCalls,
+  fakeProvider,
+  sumOf,
+  USAGE,
+} from "../../fixtures/command.ts";
 
 import {
   assertGrandchildEnded,
@@ -140,37 +150,10 @@ const agyImplemented = reused((): Fixture => {
   return f;
 });
 
-interface Stored extends Record<string, unknown> {
-  implement: Record<string, unknown>;
-  thread_usage: Record<string, Usage>;
-  reviews: Record<string, Record<string, unknown>>[];
-  repairs: Record<string, unknown>[];
-  continues: Record<string, unknown>[];
-  rereads: Record<string, unknown>[];
-}
-
-const storedOf = (f: Fixture): Stored => launchRecord(worktreeOf(f)) as Stored;
-
-const editLaunch = (f: Fixture, edit: (stored: Stored) => void): void => {
-  const stored = JSON.parse(readFileSync(launchPathOf(f), "utf8")) as Stored;
-  edit(stored);
-  writeFileSync(launchPathOf(f), JSON.stringify(stored));
-};
-
 test("agy saves report fields separately and shows the work summary", () => {
   const f = prepared();
-  const report = {
-    outside: "実装済み",
-    cannot_reach: "なし",
-    better_approach: "別案",
-    capture_required: false,
-  };
   fakeAgy(f, { implement: [{ ...IMPLEMENTED, response: report }] });
-  const result = implementAt(f, { provider: "agy" });
-  assert.equal(result.status, 0, result.stdout);
-  assert.equal(JSON.parse(result.stdout).result, report.outside);
-  assert.equal(implementRecordOf(f).reply, report.outside);
-  assert.deepEqual(implementRecordOf(f).report, report);
+  checkReport(f, "agy");
 });
 
 test("implement starts agy when ANTIGRAVITY_CONVERSATION_ID is set and no --provider is given, records agy, and passes the parent ANTIGRAVITY_* variables through", () => {
@@ -445,16 +428,7 @@ test("a component of the agy total that is below the recorded total of the conve
     resume: [{ change: true, response: "repaired" }],
   });
   assert.equal(run(f, { action: "review", worktree: worktreeOf(f) }).status, 0);
-  editLaunch(f, (stored) => {
-    stored.thread_usage["c-impl"].output_tokens = 1_000_000;
-  });
-  const result = run(f, { action: "repair", worktree: worktreeOf(f) });
-  assert.equal(result.status, 0, result.stdout);
-  const [repairCall] = callsAs(f, "resume");
-  assert.deepEqual(outputOf(result).usage, {
-    ...repairCall.own,
-    output_tokens: 0,
-  });
+  checkUsageDrop(f, "agy", "c-impl");
 });
 
 test("after an agy reread stops with commit-failed, the next run commits the reviewed tree without another charge", () => {
@@ -464,69 +438,37 @@ test("after an agy reread stops with commit-failed, the next run commits the rev
     independent: [{ conv: "c-ind", response: findingsOf([]) }],
     resume: [{ change: true, response: "reread once" }],
   });
-  const hook = spawnSync(
-    "git",
-    ["rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit"],
-    { cwd: worktreeOf(f), encoding: "utf8" },
-  ).stdout.trim();
-  writeFileSync(hook, "#!/bin/sh\necho rejected by the hook >&2\nexit 1\n", {
-    mode: 0o755,
-  });
-  const first = assertStopped(
-    run(f, { action: "run", worktree: worktreeOf(f) }),
-    "commit-failed",
-  ) as StepOutput;
-  assert.deepEqual(
-    first.steps.map(({ action }) => action),
-    ["reread", "review"],
-  );
-  assert.equal(storedOf(f).rereads.length, 1);
-  const [original] = callsAs(f, "resume");
-  const calls = providerCalls(f, "agy");
-  rmSync(hook);
-  const second = run(f, { action: "run", worktree: worktreeOf(f) });
-  const out = assertSucceeded(second) as StepOutput;
-  assert.deepEqual(out.steps, []);
-  assert.deepEqual(providerCalls(f, "agy"), calls);
-  assert.deepEqual(storedOf(f).rereads[0].usage, original.own);
-  assert.ok(!("thread_usage" in storedOf(f).rereads[0]));
-  assert.deepEqual(
-    storedOf(f).thread_usage["c-impl"],
-    callsAs(f, "self")[0].total,
-  );
+  const { usage, calls } = retryCommit(f, "agy");
+  const self = calls.find(({ role }) => role === "self");
+  assert.ok(self);
+  assert.deepEqual(usage["c-impl"], self.total);
 });
 
-for (const grandchild of [false, true]) {
-  const name =
-    "after launch.ts is ended by SIGTERM while agy runs past init, launch.json holds the conversation id and the next implement resumes it";
-  test(
-    grandchild ? `${name} and its detached grandchild ends` : name,
-    { timeout: 60_000 },
-    async (context) => {
-      if (grandchild && skipIfPsUnavailable(context)) return;
-      const f = prepared();
-      fakeAgy(f, {
-        implement: [{ conv: "c-held", hang: true, grandchild }],
-        resume: [{ change: true, response: "resumed" }],
-      });
-      await checkImplementationExit(
-        f,
-        "agy",
-        grandchild ? join(f.logs, "grandchild-implement") : undefined,
-        { interruptAfter: "c-held" },
-      );
-      assert.ok(!("thread_usage" in storedOf(f)));
-      const out = assertSucceeded(confirmInterrupted(f));
-      assert.equal(out.resumed, true);
-      const [resumed] = callsAs(f, "resume");
-      assert.equal(
-        resumed.args[resumed.args.indexOf("--conversation") + 1],
-        "c-held",
-      );
-      assert.deepEqual(out.usage, resumed.total);
-    },
-  );
-}
+testChildExit(
+  "after launch.ts is ended by SIGTERM while agy runs past init, launch.json holds the conversation id and the next implement resumes it",
+  async (grandchild) => {
+    const f = prepared();
+    fakeAgy(f, {
+      implement: [{ conv: "c-held", hang: true, grandchild }],
+      resume: [{ change: true, response: "resumed" }],
+    });
+    await checkImplementationExit(
+      f,
+      "agy",
+      grandchild ? join(f.logs, "grandchild-implement") : undefined,
+      { interruptAfter: "c-held" },
+    );
+    assert.ok(!("thread_usage" in storedOf(f)));
+    const out = assertSucceeded(confirmInterrupted(f));
+    assert.equal(out.resumed, true);
+    const [resumed] = callsAs(f, "resume");
+    assert.equal(
+      resumed.args[resumed.args.indexOf("--conversation") + 1],
+      "c-held",
+    );
+    assert.deepEqual(out.usage, resumed.total);
+  },
+);
 
 test(
   "after launch.ts is ended by SIGTERM while both review agy runs wait, both agy runs and their detached grandchildren end",
@@ -655,62 +597,38 @@ test("a resume that ends with status SUCCESS is kept even when its stderr mentio
   assert.equal(implementRecordOf(f).session_id, "c-kept");
 });
 
-for (const grandchild of [false, true]) {
-  const name =
-    "when launch.json cannot be written at init, implement ends agy within 5 seconds and stops with child-failed, exiting 1";
-  test(
-    grandchild ? `${name} and its detached grandchild ends` : name,
-    { timeout: 60_000 },
-    async (context) => {
-      if (grandchild && skipIfPsUnavailable(context)) return;
-      const f = prepared();
-      fakeAgy(f, {
-        implement: [
-          {
-            breakLaunch: launchPathOf(f),
-            conv: "c-lost",
-            hang: true,
-            grandchild,
-          },
-        ],
-      });
-      await checkImplementationExit(
-        f,
-        "agy",
-        grandchild ? join(f.logs, "grandchild-implement") : undefined,
+testChildExit(
+  "when launch.json cannot be written at init, implement ends agy within 5 seconds and stops with child-failed, exiting 1",
+  async (grandchild) => {
+    const f = prepared();
+    fakeAgy(f, {
+      implement: [
         {
-          writeFailure: [
-            /could not write the conversation id c-lost to launch\.json/,
-            /launch\.ts ended agy/,
-          ],
+          breakLaunch: launchPathOf(f),
+          conv: "c-lost",
+          hang: true,
+          grandchild,
         },
-      );
-    },
-  );
-}
+      ],
+    });
+    await checkImplementationExit(
+      f,
+      "agy",
+      grandchild ? join(f.logs, "grandchild-implement") : undefined,
+      {
+        writeFailure: [
+          /could not write the conversation id c-lost to launch\.json/,
+          /launch\.ts ended agy/,
+        ],
+      },
+    );
+  },
+);
 
 test("a --provider that differs from the recorded agy stops with provider-mismatch naming both, without starting a child", () => {
   const f = agyImplemented();
   fakeAgy(f, {});
-  for (const action of [
-    "implement",
-    "review",
-    "repair",
-    "reread",
-    "continue",
-    "run",
-  ] as const) {
-    const out = assertStopped(
-      run(f, { action, worktree: worktreeOf(f), provider: "codex" }),
-      "provider-mismatch",
-    );
-    assert.match(String(out.detail), /agy/, action);
-    assert.match(String(out.detail), /codex/, action);
-    if (action === "run") assert.equal(out.provider, "agy");
-  }
-  assert.equal(callCount(f, "claude"), 0);
-  assert.equal(callCount(f, "codex"), 0);
-  assert.deepEqual(agyCalls(f), []);
+  checkMismatch(f, "agy", "codex");
 });
 
 test("implement --fresh switches between agy and claude in both directions and records the new provider", () => {

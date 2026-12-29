@@ -4,7 +4,6 @@ import {
   acceptAndFinalize,
   assertStopped,
   callCount,
-  logLines,
   failedLockCheck,
   continueWork,
   fakeContinuer,
@@ -17,6 +16,7 @@ import {
   interceptGit,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
+import { logLines } from "../fixtures/command.ts";
 
 useLaunchFixture();
 

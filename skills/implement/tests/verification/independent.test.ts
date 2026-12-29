@@ -26,7 +26,7 @@ import {
   worktreeOf,
 } from "../fixtures/launcher.ts";
 import { verified } from "./fixtures/replies.ts";
-import { setup, freshVerification } from "./fixtures/setup.ts";
+import { twoReviews, setup, freshVerification } from "./fixtures/setup.ts";
 
 useLaunchFixture();
 function assertSequence(roles: string[], ...expected: string[]) {
@@ -248,8 +248,7 @@ test("a newly agreed Issue resumes a mixed reread without losing earlier work", 
       },
     ],
     reread: [{ ...IMPLEMENTED, files: { "feature.ts": "revised" } }],
-    self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
-    independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
+    ...twoReviews,
   });
   assertSucceeded(start());
   fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " revised" });
@@ -279,8 +278,7 @@ test("explicit continue keeps an interrupted reread for the next resume", () => 
       { ...IMPLEMENTED, files: { "feature.ts": "repeated" } },
     ],
     continue: [IMPLEMENTED],
-    self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
-    independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
+    ...twoReviews,
   });
   assertSucceeded(start());
   fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " revised" });

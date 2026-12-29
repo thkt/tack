@@ -1,5 +1,5 @@
+import { replayProblem } from "../fixtures/replay.ts";
 import { dependencyHistory } from "../dependency/fixture.ts";
-import { recordProblem } from "../../../scripts/review/history.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -171,7 +171,7 @@ test("after two repairs the shared citation survives saving, confirmation and re
     ],
   };
   const stored = JSON.parse(JSON.stringify({ reviews: [...history, saved] }));
-  assert.equal(recordProblem(".", stored), null);
+  assert.equal(replayProblem(stored), null);
   const stop = convergenceStop(".", stored);
   assert.ok(stop?.kind === "stop" && stop.reason === "not-settling");
   assert.ok(stop.detail.includes(finding.quote));

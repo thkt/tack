@@ -25,25 +25,27 @@ import {
   fakeRounds,
   roundWorker,
   fixture,
-  holdersOf,
   IMPLEMENTED,
   resolution,
   ISSUE_REPLY,
   launchFile,
   launchRecord,
-  readHolder,
-  recordFilesOf,
   roundCalls,
   run,
   sampleTest,
-  spawnLaunch,
-  assertAllEnded,
   useLaunchFixture,
   startIssue,
   planFor,
-  waitFor,
   worktreeOf,
 } from "../fixtures/launcher.ts";
+import {
+  holdersOf,
+  readHolder,
+  recordFilesOf,
+  spawnLaunch,
+  assertAllEnded,
+  waitFor,
+} from "../fixtures/process.ts";
 
 useLaunchFixture();
 

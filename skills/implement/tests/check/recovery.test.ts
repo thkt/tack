@@ -10,7 +10,6 @@ import {
   judging,
   allStates,
   CLEAN,
-  agreedAfterChange,
   assertStopped,
   baseOf,
   commitToBase,
@@ -32,7 +31,6 @@ import {
   assertSucceeded,
   outputOf,
   prepare,
-  publishable,
   REJECTED,
   REPAIRED,
   REREAD_REPLY,
@@ -49,6 +47,7 @@ import {
   worktreeOf,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
+import { agreedAfterChange, publishable } from "../fixtures/publish.ts";
 
 import {
   MANIFEST,

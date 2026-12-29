@@ -13,7 +13,6 @@ import { treeHash } from "../../../../../_lib/gate.ts";
 import {
   assertSucceeded,
   launchEnv,
-  committed,
   commitToBase,
   continueWork,
   fakeClaude,
@@ -26,13 +25,13 @@ import {
   launchRecord,
   outputOf,
   prepare,
-  publishable,
   reused,
   SESSION_CHANGE,
   SESSION_REPLY,
   useLaunchFixture,
   worktreeOf,
 } from "../../../fixtures/launcher.ts";
+import { committed, publishable } from "../../../fixtures/publish.ts";
 
 useLaunchFixture();
 

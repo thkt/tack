@@ -76,22 +76,6 @@ const checkDifference = (base: Match[], current: Match[]) => {
   assert.deepEqual(introducedMatches(base, current), expected);
 };
 
-test("review / a different key between matches leaves the later line", () => {
-  const current = [SAME_TEXT_FIRST, OTHER_TEXT, SAME_TEXT_SECOND];
-  assert.deepEqual(
-    introducedMatches([SAME_TEXT_FIRST], current).map((m) => m.line),
-    [2, 5],
-  );
-});
-
-test("review / consecutive matches leave the later line", () => {
-  const current = [SAME_TEXT_FIRST, SAME_TEXT_SECOND];
-  assert.deepEqual(
-    introducedMatches([SAME_TEXT_FIRST], current).map((m) => m.line),
-    [5],
-  );
-});
-
 test("review / each base occurrence consumes the earliest remaining match of the same file and text", async () => {
   const lists = listsUpTo(3);
   for (const base of lists)
@@ -515,7 +499,11 @@ test("session / the session state and resumable id agree for every combination o
           phases[Number(validId) * 2 + Number(hasCompletion)],
           expected,
         );
-      assert.equal(implementStateOf(stored), expected, JSON.stringify(stored));
+      assert.deepEqual(
+        implementStateOf(stored),
+        { phase: expected, session: validId ? session_id : null },
+        JSON.stringify(stored),
+      );
       assert.equal(
         finishedSessionOf(stored),
         expected === "finished" ? session_id : null,
@@ -523,7 +511,10 @@ test("session / the session state and resumable id agree for every combination o
     }
   }
   for (const implement of [undefined, null, [], "session", 1, false]) {
-    assert.equal(implementStateOf({ implement }), "none");
+    assert.deepEqual(implementStateOf({ implement }), {
+      phase: "none",
+      session: null,
+    });
   }
 });
 

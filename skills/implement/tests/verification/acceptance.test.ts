@@ -17,7 +17,6 @@ import {
   assertSucceeded,
   checkedPackage,
   interceptGit,
-  logLines,
   launchPathOf,
   IMPLEMENTED,
   prepareVerification,
@@ -32,6 +31,7 @@ import {
   useLaunchFixture,
   worktreeOf,
 } from "../fixtures/launcher.ts";
+import { logLines } from "../fixtures/command.ts";
 
 useLaunchFixture();
 

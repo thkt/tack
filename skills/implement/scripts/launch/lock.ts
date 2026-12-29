@@ -2,7 +2,9 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LAUNCH_FILE, readJson } from "../../../_lib/gate.ts";
-import { errorMessage, isProvider, objectOf, placeJson } from "./state.ts";
+import { errorMessage, placeJson } from "./state.ts";
+import { isProvider } from "../child/provider.ts";
+import { objectOf } from "../../../_lib/repository.ts";
 
 const HOLDERS_DIR = "launch-holders";
 const RECORD_NAME = /^[1-9][0-9]*\.json$/;
@@ -13,7 +15,7 @@ export interface HolderStop {
   holder?: Record<string, unknown>;
 }
 
-export interface Holding {
+interface Holding {
   started: (pid: number, command?: boolean) => void;
   ended: () => void;
   release: () => void;
@@ -208,4 +210,10 @@ export const hold = (
     ended,
     release,
   };
+};
+
+export let holding: Holding | null = null;
+
+export const setHolding = (held: Holding | null): void => {
+  holding = held;
 };

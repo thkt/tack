@@ -20,7 +20,12 @@ import {
   worktreeOf,
 } from "../fixtures/launcher.ts";
 import { finding, draft } from "./fixtures/replies.ts";
-import { completedVerification, setup, passing } from "./fixtures/setup.ts";
+import {
+  twoReviews,
+  completedVerification,
+  setup,
+  passing,
+} from "./fixtures/setup.ts";
 
 useLaunchFixture();
 
@@ -147,8 +152,7 @@ const reviewed = completedVerification({
     reply: draft("v" + n, "known"),
   })),
   reread: [{ ...IMPLEMENTED, change: false }],
-  self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
-  independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
+  ...twoReviews,
 });
 
 test("return after completed review requires a new comparison and review", () => {

@@ -7,54 +7,59 @@ import test from "node:test";
 import { fakePublishGh, ghCallsOf, onOrigin } from "./fixture.ts";
 import {
   ASSET_A,
-  run,
   ASSET_B,
   BRANCH,
   CLIP,
-  type Fixture,
   LIST,
-  PNG,
-  captureAt,
-  git,
-  reused,
-  review,
   PR_URL,
   mismatchDetail,
-  SCREEN,
-  assertStopped,
   bodyText,
   bothAttached,
-  capturedAndReviewed,
-  capturing,
-  commitAll,
   committed,
   expectedBody,
-  fakeCapture,
-  headOf,
   imageAttached,
-  launchRecord,
   matchingPull,
-  assertSucceeded,
-  outputOf,
-  commitChange,
   publishable,
   published,
   publishedOnce,
-  planCapture,
-  WRITE_PNG,
-  reportMedia,
   publicationOf,
-  rewriteLaunch,
   publicationReply,
-  sha256,
   twoMedia,
   videoAttached,
   withMedia,
   withPulls,
-  worktreeOf,
   writeBody,
+} from "../fixtures/publish.ts";
+import {
+  run,
+  type Fixture,
+  git,
+  reused,
+  review,
+  assertStopped,
+  commitAll,
+  headOf,
+  launchRecord,
+  assertSucceeded,
+  outputOf,
+  commitChange,
+  rewriteLaunch,
+  sha256,
+  worktreeOf,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
+import {
+  PNG,
+  captureAt,
+  SCREEN,
+  capturedAndReviewed,
+  capturing,
+  fakeCapture,
+  planCapture,
+  writeCaptureScript,
+  WRITE_PNG,
+  reportMedia,
+} from "../fixtures/capture.ts";
 
 useLaunchFixture();
 
@@ -146,7 +151,7 @@ test("an uploaded attachment does not cover a new shot with the same name", () =
   const body = imageAttached(bodyText(f), LIST, ASSET_A);
   const verify = pullWithBody(f, body);
   assertSucceeded(verify());
-  planCapture(f, "export default async () => {}");
+  writeCaptureScript(f, "export default async () => {}");
   writeFileSync(
     join(f.logs, "shot.png"),
     Buffer.concat([PNG, Buffer.from("new")]),

@@ -1,6 +1,6 @@
 import { YAML } from "bun";
 import { spawnSync } from "node:child_process";
-import { outputOf } from "../launch/state.ts";
+import { outputOf } from "../../../_lib/repository.ts";
 import { type Match, scanTree } from "../proof.ts";
 
 interface Lines {

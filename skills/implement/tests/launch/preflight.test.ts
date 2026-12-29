@@ -49,13 +49,11 @@ test("worker survey reports local facts without exposing file contents or assumi
         join(import.meta.dirname, "../../scripts/launch/preflight.ts"),
         "survey",
         base,
-        "item",
-        "bun-test",
       ],
       { cwd: repo, env: { PATH: path }, encoding: "utf8" },
     );
     assert.equal(result.status, 0, result.stderr);
-    assert.doesNotMatch(result.stdout, /private|other.test|deploy/);
+    assert.doesNotMatch(result.stdout, /private|item\.test|other\.test|deploy/);
     return JSON.parse(result.stdout);
   };
   const path = dirname(process.execPath) + ":/usr/bin:/bin";
@@ -71,11 +69,9 @@ test("worker survey reports local facts without exposing file contents or assumi
       encoding: "utf8",
     }).stdout.trim(),
   );
-  assert.equal(facts["bun-test"], true);
+  assert.equal(facts["bun-lint"], true);
+  assert.equal(facts["bun-check"], true);
   assert.deepEqual(facts.scripts, ["test"]);
-  assert.ok(facts.candidates.includes("src/AGENTS.md"));
-  assert.ok(facts.candidates.includes(".tool-versions"));
-  assert.ok(facts.candidates.includes("tests/item.test.ts"));
   git(repo, "switch", "--detach", "--quiet");
   assert.deepEqual(survey(path), facts);
   writeFileSync(join(repo, "private"), "dirty");
@@ -83,15 +79,20 @@ test("worker survey reports local facts without exposing file contents or assumi
   const missing = survey("/usr/bin:/bin");
   assert.equal(missing.revision, null);
   assert.equal(missing.pinMatches, null);
-  assert.equal(missing["bun-test"], false);
+  assert.equal(missing["bun-check"], false);
   writeFileSync(
     join(repo, "package.json"),
     JSON.stringify({ packageManager: "bun@" + facts.revision.split("+")[0] }),
   );
   assert.equal(survey(path).pinMatches, true);
+  writeFileSync(join(repo, "package.json"), '{"private":');
+  const broken = survey(path);
+  assert.equal(broken.scripts, null);
+  assert.equal(broken.head, base);
+  assert.equal(broken.revision, facts.revision);
   unlinkSync(join(repo, "package.json"));
   symlinkSync("README.md", join(repo, "package.json"));
-  assert.deepEqual(survey(path), { fallback: true });
+  assert.equal(survey(path).scripts, null);
   assert.deepEqual(survey(repo), { fallback: true });
 });
 
@@ -241,13 +242,55 @@ exec "${process.execPath}" "$@"
   assertSucceeded(resume());
 });
 
+test("draft retries carry declared prerequisites and redact unknown diagnostics", () => {
+  const blocked = (missing: string[]) => ({
+    reply: {
+      session_id: "v",
+      result: JSON.stringify({
+        preflight: missing.map((name) => ({
+          check: "test:dom",
+          missing: name,
+        })),
+      }),
+    },
+  });
+  const { start, resume, f, roles } = setup(
+    {
+      verify: [
+        blocked(["jsdom", "astro", "/secret/value", "secret.run"]),
+        blocked(["astro"]),
+      ],
+    },
+    false,
+    ISSUE_REPLY.body,
+    {
+      "package.json": JSON.stringify({
+        scripts: { "test:dom": "bun test" },
+        devDependencies: { jsdom: "1", astro: "1" },
+      }),
+    },
+  );
+  const first = assertStopped(start(), "check-environment");
+  assert.match(String(first.detail), /test:dom.*jsdom.*astro/);
+  const second = assertStopped(resume(), "check-environment");
+  assert.match(String(second.detail), /test:dom.*astro/);
+  assert.doesNotMatch(String(second.detail), /jsdom/);
+  const prompt = readFileSync(join(f.logs, "verify-1-stdin"), "utf8");
+  assert.match(prompt, /test:dom.*jsdom.*astro/);
+  assert.doesNotMatch(
+    JSON.stringify([first, second, prompt]),
+    /secret\.run|secret\/value/,
+  );
+  assert.equal(roles().filter((role) => role === "implement").length, 1);
+});
+
 test("a verification retry counts only new calls and rechecks the blocked role first", () => {
   const { start, resume, f, worktree } = setup({
     verify: [
       {
         reply: {
           session_id: "v",
-          result: '{"preflight":"feature"}',
+          result: '{"preflight":"version"}',
           total_cost_usd: 0.25,
         },
       },
@@ -270,12 +313,12 @@ test("a verification retry counts only new calls and rechecks the blocked role f
   const attempts = launchRecord(worktree).parallel_runs as {
     verification: { condition: string };
   }[];
-  assert.equal(attempts.at(-1)?.verification.condition, "feature");
+  assert.equal(attempts.at(-1)?.verification.condition, "version");
   const second = assertSucceeded(resume());
   assert.equal(second.cost_usd, 2.125);
   const prompt = (name: string) =>
     readFileSync(join(f.logs, name + "-stdin"), "utf8");
-  assert.match(prompt("verify-1"), /previously blocked feature/);
+  assert.match(prompt("verify-1"), /previously blocked version/);
   assert.doesNotMatch(prompt("implement-0"), /previously blocked/);
 });
 

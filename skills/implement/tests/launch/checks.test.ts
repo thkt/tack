@@ -14,7 +14,6 @@ import {
   commitToBase,
   verifiedWork,
   fakeRounds,
-  submitBody,
   fixture,
   git,
   launchRecord,
@@ -26,7 +25,8 @@ import {
   worktreeOf,
   type Fixture,
 } from "../fixtures/launcher.ts";
-import { inspect } from "../../scripts/actions.ts";
+import { submitBody } from "../fixtures/publish.ts";
+import { inspect } from "../../scripts/inspect.ts";
 import { setup } from "../verification/fixtures/setup.ts";
 
 useLaunchFixture();

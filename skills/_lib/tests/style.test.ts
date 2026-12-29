@@ -50,10 +50,10 @@ test("style lint warns on JS and TS without blocking sequential or cleanup code"
     writeFileSync(join(directory.path, name), code);
     return rule ? [name + ":warning:" + rule] : [];
   });
-  const config = join(root, ".oxlintrc.style.json");
+  const config = join(root, "bunfig.style.toml");
   const output = execFileSync(
     process.execPath,
-    ["lint", "--no-script", "-c", config, "-f", "json", "."],
+    [`--config=${config}`, "lint", "--no-script", "-f", "json", "."],
     { cwd: directory.path, encoding: "utf8" },
   );
   const {
@@ -107,7 +107,7 @@ test("style advice follows staged or working lines and includes new files", () =
       mkdirSync(join(cwd, name));
     for (const name of [
       "package.json",
-      ".oxlintrc.style.json",
+      "bunfig.style.toml",
       "bunfig.toml",
       "bin/lint-lines.ts",
     ])
@@ -143,7 +143,7 @@ test("style advice follows staged or working lines and includes new files", () =
 test("check:edit checks only named files, reports independent failures together and keeps style advisory", () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), "tack-edit-"));
   const cwd = dir.path;
-  for (const name of ["bunfig.toml", ".oxlintrc.style.json"])
+  for (const name of ["bunfig.toml", "bunfig.style.toml"])
     copyFileSync(join(root, name), join(cwd, name));
   writeFileSync(join(cwd, "tsconfig.json"), '{"include":["*.ts"]}');
   writeFileSync(

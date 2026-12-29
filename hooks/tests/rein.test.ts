@@ -11,7 +11,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { GIT_ENV, withTempRepo } from "../../skills/_lib/tests/_git-repo.ts";
+import {
+  GIT_ENV,
+  withTempRepo,
+} from "../../skills/_lib/tests/fixtures/repository.ts";
 
 const home = join(import.meta.dirname, "../..");
 const cli = join(home, "bin/rein");
@@ -147,8 +150,8 @@ test(
       assert.equal(hook(repo, command), "");
       const source = `
       import { checkTurn, checkForTree } from "./skills/implement/scripts/check.ts";
-      import { commitAll } from "./skills/implement/scripts/launch-state.ts";
-      import { git, treeHash } from "./skills/_lib/gate_record.ts";
+      import { commitAll } from "./skills/implement/scripts/launch/state.ts";
+      import { git, treeHash } from "./skills/_lib/gate.ts";
       const app = process.argv[1];
       const prepared = { gate: { root: app, dir: app + "/.git" }, stored: {}, launch: { check_required: true } };
       const tree = treeHash(app);

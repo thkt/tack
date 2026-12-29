@@ -7,7 +7,7 @@
   "globalChanges": [
     "skills/implement/scripts/launch.ts",
     "skills/implement/scripts/capture/capture.ts",
-    "skills/implement/tests/fixtures/_session-command.sh"
+    "skills/implement/tests/fixtures/session.sh"
   ],
   "dependencies": [
     {
@@ -35,7 +35,7 @@
     },
     {
       "inputs": ["skills/implement/SKILL.md"],
-      "tests": ["skills/implement/tests/skill-contract.test.ts"]
+      "tests": ["skills/implement/tests/skill.test.ts"]
     },
     {
       "inputs": [
@@ -45,7 +45,7 @@
         "global/AGENTS.md",
         "README.md"
       ],
-      "tests": ["skills/implement/tests/workflow-contract.test.ts"]
+      "tests": ["skills/implement/tests/workflow.test.ts"]
     },
     {
       "inputs": ["skills/sweep/SKILL.md", "skills/sweep/scripts/inspect.ts"],
@@ -53,7 +53,7 @@
     },
     {
       "inputs": ["skills/**/*.test.ts"],
-      "tests": ["skills/implement/tests/fixture-conventions.test.ts"]
+      "tests": ["skills/implement/tests/fixtures/conventions.test.ts"]
     },
     {
       "inputs": ["README.md", "AGENTS.md", "CLAUDE.md", ".agents/skills", ".claude/skills", ".gitignore"],

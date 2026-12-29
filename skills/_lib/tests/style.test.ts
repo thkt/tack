@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
+import { GIT_ENV, withTempRepo } from "./fixtures/repository.ts";
 
 const root = join(import.meta.dirname, "../../..");
 

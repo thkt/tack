@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
-import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
+import { GIT_ENV, withTempRepo } from "./fixtures/repository.ts";
 
 const home = join(import.meta.dirname, "../../..");
 const cli = join(home, "bin/rein");

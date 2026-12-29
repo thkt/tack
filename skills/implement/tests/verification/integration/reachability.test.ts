@@ -1,4 +1,4 @@
-import { reachability, standard } from "../_reachability.ts";
+import { reachability, standard } from "../fixtures/reachability.ts";
 
 reachability([
   ["target", standard, { repair: true }],

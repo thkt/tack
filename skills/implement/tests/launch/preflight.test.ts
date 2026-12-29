@@ -22,9 +22,9 @@ import {
   run,
   launchRecord,
   useLaunchFixture,
-} from "../fixtures/_launch-fixture.ts";
-import { implementationBlock } from "../../scripts/preflight.ts";
-import { setup } from "../verification/_verification.ts";
+} from "../fixtures/launcher.ts";
+import { implementationBlock } from "../../scripts/launch/preflight.ts";
+import { setup } from "../verification/fixtures/setup.ts";
 
 useLaunchFixture();
 
@@ -46,7 +46,7 @@ test("worker survey reports local facts without exposing file contents or assumi
     const result = spawnSync(
       process.execPath,
       [
-        join(import.meta.dirname, "../../scripts/preflight.ts"),
+        join(import.meta.dirname, "../../scripts/launch/preflight.ts"),
         "survey",
         base,
         "item",
@@ -101,7 +101,7 @@ test("probe uses worker PATH, checks runtime and native features independently a
   const probe = (status: 0 | 1, ...args: string[]) => {
     const result = spawnSync(
       process.execPath,
-      [join(import.meta.dirname, "../../scripts/preflight.ts"), ...args],
+      [join(import.meta.dirname, "../../scripts/launch/preflight.ts"), ...args],
       {
         cwd,
         env: { PATH: cwd + ":/usr/bin:/bin" },
@@ -148,7 +148,7 @@ for (const kind of ["bun-lint", "bun-check"]) {
   test(kind + " accepts colored help from the project runtime", () => {
     const probe = spawnSync(
       process.execPath,
-      [join(import.meta.dirname, "../../scripts/preflight.ts"), kind],
+      [join(import.meta.dirname, "../../scripts/launch/preflight.ts"), kind],
       {
         env: {
           PATH: dirname(process.execPath) + ":/usr/bin:/bin",

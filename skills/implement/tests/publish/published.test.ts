@@ -35,7 +35,7 @@ import {
   publicationReply,
   sha256,
   useLaunchFixture,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 

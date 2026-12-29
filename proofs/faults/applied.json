@@ -1,5 +1,5 @@
 {
-  "module": "skills/implement/scripts/launch-state.ts",
+  "module": "skills/implement/scripts/launch/state.ts",
   "test": "skills/implement/tests/verification/integration/rejoin.test.ts",
   "faults": [
     {

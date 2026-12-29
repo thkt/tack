@@ -1,4 +1,4 @@
-import { realGit } from "./_real-git.ts";
+import { realGit } from "./fixtures/git.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import {
@@ -18,8 +18,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { treeHash, treeMatches } from "../gate_record.ts";
-import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
+import { treeHash, treeMatches } from "../gate.ts";
+import { GIT_ENV, withTempRepo } from "./fixtures/repository.ts";
 
 function git(root: string, args: string[], input?: string): string {
   return execFileSync("git", args, {
@@ -188,7 +188,7 @@ exec "$TREE_HASH_REAL_GIT" "$@"
       { mode: 0o755 },
     );
     const source = `
-      import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))};
+      import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate.ts"))};
       import { writeFileSync } from "node:fs";
       const root = ${JSON.stringify(root)};
       treeHash(root);
@@ -283,7 +283,7 @@ test("simultaneous treeHash processes return the current tree without changing t
     { name: "tracked", content: "current\n" },
   ]);
   const before = snapshot(root, ["tracked"]);
-  const source = `import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(treeHash(${JSON.stringify(root)}));`;
+  const source = `import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate.ts"))}; console.log(treeHash(${JSON.stringify(root)}));`;
   const results = await Promise.all(
     Array.from({ length: 4 }, () =>
       promisify(execFile)(process.execPath, ["-e", source]),
@@ -301,7 +301,7 @@ test("treeHash cannot return a warmed old tree when Git fails after a content ch
     mkdirSync(bin);
     writeFileSync(join(bin, "git"), "#!/bin/sh\nexit 73\n", { mode: 0o755 });
     const source = `
-      import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))};
+      import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate.ts"))};
       import { writeFileSync } from "node:fs";
       const root = ${JSON.stringify(root)};
       treeHash(root);
@@ -368,7 +368,7 @@ exec "$TREE_HASH_REAL_GIT" "$@"
 `,
         { mode: 0o755 },
       );
-      const source = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))};
+      const source = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate.ts"))};
 console.log(JSON.stringify(treeHash(${JSON.stringify(root)})));`;
       const result = JSON.parse(
         execFileSync(process.execPath, ["-e", source], {

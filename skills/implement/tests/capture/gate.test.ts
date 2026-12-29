@@ -46,7 +46,7 @@ import {
   useLaunchFixture,
   callCount,
   logLines,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

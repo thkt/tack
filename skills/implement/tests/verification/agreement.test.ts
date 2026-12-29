@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { stubBun } from "./_verification.ts";
+import { stubBun } from "./fixtures/setup.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,9 +31,9 @@ import {
   plannedFixture,
   worktreeOf,
   roundWorker,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
-import { blocking, response, accepted, readLog } from "./_workers.ts";
+import { blocking, response, accepted, readLog } from "./fixtures/workers.ts";
 useLaunchFixture();
 const roundsBody =
   "## 範囲\n\n- Stop after three failures in the same agreement, ignoring successful rounds.";

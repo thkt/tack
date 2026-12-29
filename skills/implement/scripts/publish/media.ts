@@ -1,4 +1,4 @@
-import { confirmation } from "../launch-state.ts";
+import { confirmation } from "../launch/state.ts";
 export type ExpectedBody = { key: string; digest: string; media: string[] };
 export type BuiltBody = ExpectedBody & { text: string };
 

@@ -4,7 +4,7 @@ import { agyChild } from "../../scripts/child/agy.ts";
 import { claudeChild } from "../../scripts/child/claude.ts";
 import { codexChild } from "../../scripts/child/codex.ts";
 import { childResult, decodeTurn } from "../../scripts/child/session.ts";
-import { childRun, ndjson, outcomeOf } from "./_session-fixture.ts";
+import { childRun, ndjson, outcomeOf } from "./fixture.ts";
 
 const providers = [
   {

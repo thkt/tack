@@ -1,21 +1,16 @@
 {
-  "module": "skills/implement/scripts/verification/join.ts",
+  "module": "skills/implement/scripts/verification/audit.ts",
   "test": "skills/implement/tests/verification/integration/loops.test.ts",
   "faults": [
     {
       "from": "if (!after) return source + \" lost \" + field + \": \" + key;",
-      "to": "if (!after && field === \"assertions\") continue;\n          if (!after) return source + \" lost \" + field + \": \" + key;",
+      "to": "if (!after && field === \"assertions\") return;\n      if (!after) return source + \" lost \" + field + \": \" + key;",
       "filter": "joined loop counts expect from base disappear"
     },
     {
       "from": "if (!after) return source + \" lost \" + field + \": \" + key;",
-      "to": "if (!after && field === \"nodeAssertions\") continue;\n          if (!after) return source + \" lost \" + field + \": \" + key;",
+      "to": "if (!after && field === \"nodeAssertions\") return;\n      if (!after) return source + \" lost \" + field + \": \" + key;",
       "filter": "joined loop counts assert from base disappear"
-    },
-    {
-      "from": "previous: Array.isArray(prior?.files) ? prior.files : [],",
-      "to": "previous: [],",
-      "filter": "joined loop counts expect after repair disappear"
     }
   ]
 }

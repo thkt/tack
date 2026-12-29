@@ -1,7 +1,7 @@
 import { publicationDisabled } from "./pulls.ts";
 import { parseArray } from "../../../_lib/repository.ts";
 import { type SpawnSyncReturns } from "node:child_process";
-import { git } from "../../../_lib/gate_record.ts";
+import { git } from "../../../_lib/gate.ts";
 import {
   agreementKey,
   isPositiveSafeInteger,
@@ -22,7 +22,7 @@ import {
   retryRead,
   stopped,
   type WorktreeCall,
-} from "../launch-state.ts";
+} from "../launch/state.ts";
 
 import { reviewBody, numberedPullOf, headShaOf, pullUrl } from "./pulls.ts";
 

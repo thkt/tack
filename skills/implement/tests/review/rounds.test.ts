@@ -1,4 +1,4 @@
-import { treeHash } from "../../../_lib/gate_record.ts";
+import { treeHash } from "../../../_lib/gate.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -71,7 +71,7 @@ import {
   recordFilesOf,
   useLaunchFixture,
   logLines,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

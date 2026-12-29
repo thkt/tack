@@ -10,13 +10,16 @@ import {
   type Report,
   type Vote,
 } from "../skills/implement/scripts/review/evidence.ts";
-import { answer, emptyProof } from "../skills/implement/tests/review/_panel.ts";
+import {
+  answer,
+  emptyProof,
+} from "../skills/implement/tests/review/fixtures/panel.ts";
 import {
   finding,
   missing,
   optional,
   required,
-} from "../skills/implement/tests/review/_evidence.ts";
+} from "../skills/implement/tests/review/fixtures/evidence.ts";
 
 const keys = ["1-self-1", "1-self-2", "1-self-3"];
 const partitions = ["012", "002", "010", "011", "000"];

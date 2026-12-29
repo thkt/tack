@@ -43,7 +43,7 @@ import {
   headOf,
   worktreeOf,
   useLaunchFixture,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 import {
   MANIFEST,
@@ -51,7 +51,7 @@ import {
   checkCalls,
   checksOf,
   assertOneCommitOnBase,
-} from "./_check.ts";
+} from "./fixture.ts";
 
 useLaunchFixture();
 

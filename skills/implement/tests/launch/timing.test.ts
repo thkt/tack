@@ -9,10 +9,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { draft } from "../verification/_replies.ts";
+import { draft } from "../verification/fixtures/replies.ts";
 
-import { gateLocation } from "../../../_lib/gate_record.ts";
-import { stageTimingOf } from "../../scripts/stage-timing.ts";
+import { gateLocation } from "../../../_lib/gate.ts";
+import { stageTimingOf } from "../../scripts/timing.ts";
 import {
   CLEAN_RUN,
   replayFixture,
@@ -27,6 +27,7 @@ import {
   fixture,
   holdersOf,
   IMPLEMENTED,
+  resolution,
   ISSUE_REPLY,
   launchFile,
   launchRecord,
@@ -42,7 +43,7 @@ import {
   planFor,
   waitFor,
   worktreeOf,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 
@@ -226,7 +227,7 @@ test("deferred tests after conflict resolution record the additional measurement
         },
       },
     ],
-    resolve: [{ files: { [path]: keep + branch + extra } }],
+    resolve: [resolution(path, keep + branch, keep + branch + extra)],
   });
   assertSucceeded(startIssue(f));
   const root = worktreeOf(f);

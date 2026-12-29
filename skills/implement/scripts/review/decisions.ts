@@ -17,7 +17,7 @@ import {
   type Report,
   type Stage,
 } from "./evidence.ts";
-import { readJson, treeHash } from "../../../_lib/gate_record.ts";
+import { readJson, treeHash } from "../../../_lib/gate.ts";
 import {
   SIDES,
   type Side,
@@ -38,7 +38,7 @@ import {
   reviewFields,
   projectedReviews,
   preparedAt,
-} from "../launch-state.ts";
+} from "../launch/state.ts";
 import type { Judgment } from "../proof.ts";
 
 type Item = Record<string, unknown>;
@@ -60,7 +60,10 @@ export function relationsOf(record: Item, assessments = assessmentsOf(record)) {
     unknown,
     { identity: unknown; depends_on: string[]; possible_duplicates: unknown[] }
   >();
-  for (const entry of [...items(record, "dependency_links"), ...assessments]) {
+  for (const entry of Iterator.concat(
+    items(record, "dependency_links"),
+    assessments,
+  )) {
     links.set(entry.key, {
       identity: entry.identity || entry.key,
       depends_on: listOf(entry, "depends_on").map(String),
@@ -214,7 +217,10 @@ export function resolveReview(record: Item) {
   for (const item of required)
     if (objectOf(item.current)?.verdict === "passes") passed.add(item.key);
   const selected = new Set(
-    decisions.filter((d) => d.judgment === "require").map((d) => d.key),
+    decisions
+      .values()
+      .filter((d) => d.judgment === "require")
+      .map((d) => d.key),
   );
   const open = required.filter(
     (item) =>

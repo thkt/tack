@@ -215,8 +215,8 @@ Nightly の performance は Check の直近40件の成功実行を調べます�
 
 | `proofs/faults/` の定義 | 検出する故障 |
 | --- | --- |
-| `inventory.json` | 共有処理の変更や競合解消で消えたケース、スキップ、実装側だけ・合流後だけの重複を見逃す |
-| `integration.json`、`assertions.json`、`reductions.json`、`verdict.json` | 重複・実行エラーを実行済みと扱う、修正前や独立側にあったアサーションの消失を見逃す、独立判定の拒否を無視する |
+| `inventory.json`、`cases.json` | 共有処理の変更や競合解消で消えたケース、スキップ、実装側だけ・合流後だけの重複を見逃す |
+| `integration.json`、`assertions.json`、`previous.json`、`reductions.json`、`verdict.json` | 重複・実行エラーを実行済みと扱う、修正前や独立側にあったアサーションの消失を見逃す、独立判定の拒否を無視する |
 | `handoff.json`、`verification.json` | 計測中に編集された独立側コピーや別のベースの結果を採用する |
 | `applied.json`、`rejoin.json`、`publication.json` | 改変した合流記録を使う、実装側の比較を省く、中断後に競合解消を再依頼・再適用する、作成済みの PR を再送する |
 | `isolated.json` | 隔離環境の全件実行指定を失う、開発側の比較元を引き継ぐ |

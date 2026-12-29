@@ -14,9 +14,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { treeHash } from "../gate_record.ts";
-import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
-import { referenceTree } from "./_reference-tree.ts";
+import { treeHash } from "../gate.ts";
+import { GIT_ENV, withTempRepo } from "./fixtures/repository.ts";
+import { referenceTree } from "./fixtures/tree.ts";
 
 const git = (root: string, args: string[]) =>
   execFileSync("git", args, {

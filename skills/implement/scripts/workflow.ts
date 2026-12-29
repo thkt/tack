@@ -25,7 +25,7 @@ import {
   listOf,
   providerOf,
   stopped,
-} from "./launch-state.ts";
+} from "./launch/state.ts";
 import { runLog } from "./usage.ts";
 import {
   type CurrentReview,
@@ -33,7 +33,7 @@ import {
   convergenceStop,
   recordProblem,
 } from "./review/history.ts";
-import { treeHash } from "../../_lib/gate_record.ts";
+import { treeHash } from "../../_lib/gate.ts";
 import type { IssueText } from "./prompts.ts";
 import {
   capture,

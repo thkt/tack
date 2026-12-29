@@ -1,4 +1,4 @@
-import type { WorktreeStep } from "../fixtures/_launch-step.ts";
+import type { WorktreeStep } from "../fixtures/step.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync } from "node:fs";
@@ -37,7 +37,7 @@ import {
   groupRunning,
   implementWaiting,
   useLaunchFixture,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

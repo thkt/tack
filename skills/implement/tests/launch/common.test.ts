@@ -1,4 +1,4 @@
-import type { WorktreeStep } from "../fixtures/_launch-step.ts";
+import type { WorktreeStep } from "../fixtures/step.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -13,8 +13,8 @@ import {
 import { join, dirname } from "node:path";
 import test from "node:test";
 import * as fc from "fast-check";
-import { hold } from "../../scripts/launch-lock.ts";
-import { writeLaunch } from "../../scripts/launch-state.ts";
+import { hold } from "../../scripts/launch/lock.ts";
+import { writeLaunch } from "../../scripts/launch/state.ts";
 import {
   implementAndFinalize,
   assertSucceeded,
@@ -68,7 +68,7 @@ import {
   assertEndedBySignal,
   useLaunchFixture,
   storedLaunch,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 
@@ -744,7 +744,7 @@ test("an interrupted launch write keeps the previous record and an open reader s
   const f = prepared();
   const path = launchPathOf(f);
   const before = launchFile(f);
-  const module = new URL("../../scripts/launch-state.ts", import.meta.url).href;
+  const module = new URL("../../scripts/launch/state.ts", import.meta.url).href;
   const code = `import { writeLaunch } from ${JSON.stringify(module)}; writeLaunch(process.argv[1], { text: "a".repeat(1024 * 1024) })`;
   const failed = spawnSync("/bin/sh", [
     "-c",

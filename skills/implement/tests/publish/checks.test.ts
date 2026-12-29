@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { checksOf } from "../../scripts/publish/checks.ts";
 import * as fc from "fast-check";
-import { fakePublishGh, ghCallsOf, type PublishGh } from "./_fixture.ts";
+import { fakePublishGh, ghCallsOf, type PublishGh } from "./fixture.ts";
 import {
   BRANCH,
   CHANGED_BODY,
@@ -33,7 +33,7 @@ import {
   type Fixture,
   useLaunchFixture,
   worktreeOf,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 
@@ -140,12 +140,26 @@ test("only a nonempty list of passing checks with exit zero can pass verificatio
         });
         const actual = Array.isArray(result) ? "pass" : result.reason;
         assert.equal(actual, expected(items, status));
+        if (Array.isArray(result))
+          assert.deepEqual(
+            result,
+            items.map((bucket) => ({ name: bucket, bucket })),
+          );
+        else if (result.reason === "checks-failed")
+          assert.deepEqual(
+            result.failures,
+            items
+              .filter((b) => b === "fail")
+              .map((name) => ({ name, link: undefined })),
+          );
       },
     ),
     {
       numRuns: 1000,
       examples: [
         [["pass"], 0],
+        [["pending", "cancel", "fail", "fail", "skipping"], 8],
+        [["fail", "unknown"], 1],
         [["pending"], 0],
         [["pass", "cancel"], 1],
         [["skipping"], 0],
@@ -252,7 +266,7 @@ for (const [call, index] of [
     const commit = headOf(f);
     const ci = assertSucceeded(verify(f));
     assert.equal(ci.commit, commit);
-    assert.ok(ci.warning);
+    assert.match(String(ci.warning), /local worktree differs/i);
     assert.notEqual(headOf(f), commit);
   });
 }
@@ -307,7 +321,7 @@ test("CI stays bound to the PR commit across a local soft reset", () => {
   git(worktreeOf(f), "reset", "--soft", "HEAD^");
   const ci = assertSucceeded(verify(f));
   assert.equal(ci.commit, commit);
-  assert.ok(ci.warning);
+  assert.match(String(ci.warning), /local worktree differs/i);
 });
 
 test("cancelled or skipped checks do not authorize CI repair", () => {

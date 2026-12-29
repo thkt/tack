@@ -1,8 +1,8 @@
 import { dirname } from "node:path";
-import { nonEmpty, objectOf } from "../launch-state.ts";
+import { nonEmpty, objectOf } from "../launch/state.ts";
 import { isProofPath } from "../proof.ts";
-import { treeChanges } from "./tree-changes.ts";
-import type { MeasuredCase } from "./measurement.ts";
+import { treeChanges } from "./changes.ts";
+import type { MeasuredCase, Run as MeasuredRun } from "./measurement.ts";
 
 type Run = { path: string; cases: MeasuredCase[] };
 type Condition = { clause: string; method: "test" | "code" };
@@ -16,7 +16,7 @@ export function conditionsOf(value: unknown): value is Condition[] {
     )
   );
 }
-export const caseKey = (path: string, item: { suite?: string; name: string }) =>
+const caseKey = (path: string, item: { suite?: string; name: string }) =>
   JSON.stringify([path, item.suite ?? "", item.name]);
 
 export function auditCases(
@@ -26,9 +26,7 @@ export function auditCases(
   required: string[],
 ) {
   const index = (runs: Run[]) =>
-    new Map(
-      runs.flatMap((f) => f.cases.map((c) => [caseKey(f.path, c), c] as const)),
-    );
+    new Map(entries(runs).map(({ key, item }) => [key, item] as const));
   const left = index(independent),
     right = index(branch);
   const state = (item?: MeasuredCase) => {
@@ -37,23 +35,17 @@ export function auditCases(
     return item.failed ? "F" : "P";
   };
   const wanted = new Set(required);
-  return files
-    .flatMap(({ path, cases }) =>
-      cases.map((item) => {
-        const key = caseKey(path, item);
-        return {
-          path,
-          name: item.name,
-          suite: item.suite,
-          assertions: item.assertions,
-          nodeAssertions: item.nodeAssertions,
-          diagnostic: item.diagnostic,
-          required: wanted.has(path),
-          status: state(left.get(key)) + state(right.get(key)) + state(item),
-        };
-      }),
-    )
-    .map((c, id) => ({ ...c, id }));
+  return Array.from(entries(files), ({ path, item, key }, id) => ({
+    path,
+    name: item.name,
+    suite: item.suite,
+    assertions: item.assertions,
+    nodeAssertions: item.nodeAssertions,
+    diagnostic: item.diagnostic,
+    required: wanted.has(path),
+    status: state(left.get(key)) + state(right.get(key)) + state(item),
+    id,
+  }));
 }
 
 export function auditChanges(
@@ -177,13 +169,7 @@ export function decideAudit(
   const shared = failed.filter((f) => f.verdict === "shared");
   if (shared.some((f) => cases[f.id]?.status !== "FFF" || covered.has(f.id)))
     return null;
-  const required = cases.filter(
-    (c) =>
-      c.required &&
-      !c.status.endsWith("?") &&
-      !shared.some((f) => f.id === c.id),
-  );
-  if (!required.some((c) => covered.has(c.id))) return null;
+  if (!cases.some((c) => c.required && covered.has(c.id))) return null;
   const findings = [...checks, ...failed];
   const defects = [
     ...checks
@@ -230,4 +216,69 @@ export function auditOutcome(
   if (unknown) return "unknown" as const;
   if (shared) return "shared" as const;
   return "review" as const;
+}
+
+function* entries(runs: Run[]) {
+  for (const { path, cases } of runs)
+    for (const item of cases) yield { path, item, key: caseKey(path, item) };
+}
+
+export const compareCases = (
+  files: MeasuredRun[],
+  originals: Record<string, MeasuredRun[]>,
+) => {
+  for (const { path, cases, code } of files) {
+    const failed = cases.some((c) => c.failed);
+    if (!cases.length || cases.some((c) => c.error) || (code !== 0) !== failed)
+      return "Invalid joined result: " + path;
+  }
+  const joined = new Map<string, MeasuredCase>();
+  for (const { key, item } of entries(files)) {
+    if (joined.has(key)) return "Duplicate joined case: " + key;
+    joined.set(key, item);
+  }
+  const reductions: Reduction[] = [];
+  for (const [source, side] of Object.entries(originals)) {
+    const error = compareSide(joined, source, side, reductions);
+    if (error) return error;
+  }
+  return reductions;
+};
+
+type Reduction = {
+  source: string;
+  path: string;
+  suite?: string;
+  name: string;
+  kind: "expect" | "assert";
+  before: number;
+  after: number;
+};
+
+function compareSide(
+  joined: Map<string, MeasuredCase>,
+  source: string,
+  side: Run[],
+  reductions: Reduction[],
+) {
+  const seen = new Set<string>();
+  for (const { path, key, item: original } of entries(side)) {
+    if (original.skipped || original.error) continue;
+    const result = joined.get(key);
+    if (!result || result.skipped || seen.has(key))
+      return source + " to joined: " + key;
+    seen.add(key);
+    if (result.failed) continue;
+    const compare = (field: "assertions" | "nodeAssertions") => {
+      const before = Number(original[field] ?? 0);
+      const after = Number(result[field] ?? 0);
+      if (before <= after) return;
+      if (!after) return source + " lost " + field + ": " + key;
+      const kind = field === "assertions" ? "expect" : "assert";
+      const { suite, name } = result;
+      reductions.push({ source, path, suite, name, kind, before, after });
+    };
+    const error = compare("assertions") ?? compare("nodeAssertions");
+    if (error) return error;
+  }
 }

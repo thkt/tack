@@ -1,11 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { compareCases } from "../../../scripts/verification/join.ts";
-import { junitReport } from "../../../scripts/proof.ts";
 import {
+  checkedPackage,
   roundWorker,
   sampleTest,
   assertStopped,
@@ -13,17 +13,18 @@ import {
   CLEAN_REVIEWS,
   fakeRounds,
   IMPLEMENTED,
+  resolution,
   ISSUE_REPLY,
   launchRecord,
   useLaunchFixture,
   assertNoReview,
-} from "../../fixtures/_launch-fixture.ts";
-import { verified } from "../_replies.ts";
-import { stubBun, setup, boundary, limitSource } from "../_verification.ts";
+} from "../../fixtures/launcher.ts";
+import { verified } from "../fixtures/replies.ts";
+import { stubBun, setup, boundary, limitSource } from "../fixtures/setup.ts";
 
 useLaunchFixture();
 
-for (const mode of ["pass", "skip", "missing", "duplicate", "load"]) {
+for (const mode of ["pass", "modified copy", "load"]) {
   test("independent test imports new API: " + mode, () => {
     const path = "limit.test.ts";
     const testSource = boundary.replace("./value", "./limit");
@@ -36,25 +37,23 @@ for (const mode of ["pass", "skip", "missing", "duplicate", "load"]) {
         },
       ],
     });
-    if (mode !== "pass" && mode !== "load") {
-      const replacement = (
-        {
-          skip: testSource.replace('test("', 'test.skip("'),
-          missing: "",
-          duplicate: testSource + 'test("limit",()=>{});',
-        } as Record<string, string>
-      )[mode];
+    if (mode === "modified copy")
       stubBun(
         f,
-        'if [ -f .git/implementation.patch ] && [ "$2" = ./limit.test.ts ]; then echo ' +
-          JSON.stringify(replacement) +
-          " > limit.test.ts; fi",
+        'if [ -f .git/implementation.patch ] && [ "$2" = ./limit.test.ts ]; then echo >> limit.test.ts; fi',
       );
-    }
     const result = start();
     if (mode === "pass") assertSucceeded(result);
     else {
-      assertStopped(result, "verification-technical");
+      const stop = assertStopped(result, "verification-technical");
+      assert.ok(
+        String(stop.detail).endsWith(
+          mode === "load"
+            ? "Invalid joined result: limit.test.ts"
+            : "Tests changed the copy.",
+        ),
+        String(stop.detail),
+      );
       assertNoReview(roles());
     }
   });
@@ -77,7 +76,10 @@ test("resume resolves competing edits in a copy and preserves both inputs exactl
     /verify 0/,
   );
   assert.equal(read(path), original);
-  fakeRounds(f, { resolve: [{ files: { [path]: merged } }], ...CLEAN_REVIEWS });
+  fakeRounds(f, {
+    resolve: [resolution(path, original, merged)],
+    ...CLEAN_REVIEWS,
+  });
   assertSucceeded(resume());
   assert.equal(read(path), merged);
   const mapping = JSON.parse(
@@ -259,72 +261,37 @@ test("original branch cannot disappear from a resolution accepted by the mapper"
   const merged = original + 'test("verify 0", () => {});';
   const { start, roles, read, f, resume } = setup({
     implement: [{ ...IMPLEMENTED, files: { [path]: original } }],
-    resolve: [{ files: { [path]: sampleTest("verify 0") } }],
+    resolve: [resolution(path, original, sampleTest("verify 0"))],
   });
   const failure = assertStopped(start(), "verification-technical");
   assert.match(String(failure.detail), /implementation to joined: .*branch/);
   assertNoReview(roles());
   assert.equal(read(path), original);
-  fakeRounds(f, { resolve: [{ files: { [path]: merged } }], ...CLEAN_REVIEWS });
+  fakeRounds(f, {
+    resolve: [resolution(path, original, merged)],
+    ...CLEAN_REVIEWS,
+  });
   assertSucceeded(resume());
   assert.equal(read(path), merged);
 });
 
-for (const mode of ["skip", "joined duplicate", "duplicate"]) {
-  test(
-    "original existing case in another file with the same name: " + mode,
-    () => {
-      const path = "existing & other_test.ts";
-      const xml =
-        '<testcase file="existing &amp; other_test.ts" name="verify 0"';
-      const run = (body: string) => ({
-        path,
-        code: 0,
-        output: "",
-        cases: junitReport(`<testsuite>${body}</testsuite>`, path).cases,
-      });
-      const one = run(xml + "/>");
-      const two = run((xml + "/>").repeat(2));
-      const originals = {
-        independent: [one],
-        implementation: [mode === "duplicate" ? two : one],
-      };
-      const joined =
-        mode === "skip" ? run(xml + "><skipped/></testcase>") : two;
-      assert.deepEqual(
-        joined.cases.map((item) => item.skipped),
-        mode === "skip" ? [true] : [false, false],
-      );
-      const other = { ...one, path: "result.test.ts" };
-      assert.deepEqual(
-        compareCases([other, one], {
-          independent: [one],
-          implementation: [one],
-        }),
-        [],
-      );
-      assert.equal(
-        compareCases([other, joined], originals),
-        (mode === "skip"
-          ? "independent to joined: "
-          : "Duplicate joined case: ") +
-          '["existing & other_test.ts","","verify 0"]',
-      );
-    },
-  );
-}
-
-for (const mode of ["missing", "branch duplicate", "unchanged"]) {
+for (const [mode, reason] of [
+  ["missing", "independent to joined"],
+  ["skip", "independent to joined"],
+  ["joined duplicate", "Duplicate joined case"],
+  ["branch duplicate", "implementation to joined"],
+  ["unchanged", null],
+] as const) {
   test(
     "original existing case in another file with the same name: " + mode,
     () => {
       const path = "existing & other_test.ts";
       const original = `import {test} from "bun:test"; import {mode} from "./helper";
         test("always",()=>{});
-        if(mode!=="missing") test("verify 0",()=>{});
+        if(mode!=="missing") test.skipIf(mode==="skip")("verify 0",()=>{});
         import {existsSync} from "node:fs";
         const merged = existsSync(new URL("./result.test.ts", import.meta.url));
-        if(!merged && mode==="branch duplicate") test("verify 0",()=>{});`;
+        if(merged && mode==="joined duplicate" || !merged && mode==="branch duplicate") test("verify 0",()=>{});`;
       const { start, roles } = setup(
         {
           implement: [
@@ -341,18 +308,14 @@ for (const mode of ["missing", "branch duplicate", "unchanged"]) {
         ISSUE_REPLY.body,
         { "helper.ts": 'export const mode = "base";', [path]: original },
       );
-      if (mode === "unchanged") assertSucceeded(start());
+      if (!reason) assertSucceeded(start());
       else {
         const stop = assertStopped(start(), "verification-technical");
-        const source =
-          mode === "branch duplicate" ? "implementation" : "independent";
         assert.ok(
-          String(stop.detail).includes(source + " to joined:"),
+          String(stop.detail).endsWith(
+            reason + ': ["existing & other_test.ts","","verify 0"]',
+          ),
           String(stop.detail),
-        );
-        assert.match(
-          String(stop.detail),
-          /existing & other_test\.ts.*verify 0/,
         );
         assertNoReview(roles());
       }
@@ -482,4 +445,343 @@ test("two slots overlap the baselines, lend a slot to implementation and keep jo
       ],
     );
   }
+});
+
+const conflictPath = "result.test.ts";
+const clause = "Change limit from 9 to 10.";
+const oldBoundary = boundary.replace("toBe(10)", "toBe(9)");
+
+function conflictingLimit(side: string, reply: Record<string, unknown>) {
+  return setup(
+    {
+      verify: [
+        {
+          files: {
+            [conflictPath]: side === "independent" ? oldBoundary : boundary,
+          },
+          reply: verified,
+        },
+      ],
+      implement: [
+        {
+          ...IMPLEMENTED,
+          files: {
+            "value.ts": limitSource,
+            [conflictPath]: side === "implementation" ? oldBoundary : boundary,
+          },
+        },
+      ],
+      resolve: [{ reply }],
+    },
+    false,
+    ISSUE_REPLY.body + "\n- " + clause,
+    { "value.ts": "export const limit = 9;" },
+  );
+}
+
+test("a reported contradiction waits for a decision across resume without another resolver", () => {
+  const { start, resume, f, roles } = conflictingLimit("independent", {
+    files: {},
+    findings: [{ path: conflictPath, conflicting_expectations: "9 versus 10" }],
+  });
+  const first = assertStopped(start(), "test-conflict", "ask");
+  assert.deepEqual(first.next, { action: "ask", condition: "expected-result" });
+  assert.match(String(first.detail), /9 versus 10/);
+  fakeRounds(f, {
+    resolve: [resolution(conflictPath, oldBoundary, boundary)],
+    ...CLEAN_REVIEWS,
+  });
+  const second = assertStopped(resume(), "test-conflict", "ask");
+  assert.equal(second.detail, first.detail);
+  assertNoReview(roles());
+});
+
+for (const side of ["implementation", "independent"]) {
+  test(
+    "audit a corrected " +
+      side +
+      " expectation after interruption even when base agrees with the error",
+    () => {
+      const correction = {
+        path: conflictPath,
+        side,
+        clause,
+        evidence: "limit: 9 at base, agreement requires 10",
+      };
+      const { start, resume, f, read, roles, worktree } = conflictingLimit(
+        side,
+        {
+          files: {
+            [conflictPath]:
+              side === "independent"
+                ? null
+                : [{ before: "toBe(9)", after: "toBe(10)" }],
+          },
+          corrections: [correction],
+          findings: [],
+        },
+      );
+      writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
+      assertStopped(start(), "verification-failed");
+      assertNoReview(roles());
+      fakeRounds(f, CLEAN_REVIEWS);
+      assertSucceeded(resume());
+      const mapping = JSON.parse(
+        readFileSync(join(f.logs, "mapping-input"), "utf8"),
+      );
+      assert.equal(mapping.base, launchRecord(worktree).base);
+      assert.ok(
+        mapping.changes.some((row: { correction?: unknown }) =>
+          isDeepStrictEqual(row.correction, correction),
+        ),
+      );
+      assert.equal(read(conflictPath), boundary);
+      for (const role of ["verify", "implement"])
+        assert.equal(roles().filter((r) => r === role).length, 1);
+    },
+  );
+}
+
+test("a resolver cannot replace an existing file with full source", () => {
+  const { start, read } = conflictingLimit("implementation", {
+    files: { [conflictPath]: boundary },
+    corrections: [],
+    findings: [],
+  });
+  assert.match(
+    String(assertStopped(start(), "test-conflict").detail),
+    /Invalid resolution:/,
+  );
+  assert.equal(read(conflictPath), oldBoundary);
+});
+test("a passing corrected test still requires evidence and independent approval", () => {
+  const correction = {
+    path: conflictPath,
+    side: "independent",
+    clause,
+    evidence: "limit 9 becomes 10",
+  };
+  const proposal = {
+    files: { [conflictPath]: null },
+    findings: [],
+    corrections: [correction],
+  };
+  const { start, resume, f, roles, worktree } = conflictingLimit(
+    "independent",
+    {
+      ...proposal,
+      corrections: [{ ...correction, clause: "not in the agreement" }],
+    },
+  );
+  const conflict = assertStopped(start(), "test-conflict", "resume");
+  assert.match(String(conflict.detail), /Invalid expectation correction/);
+  fakeRounds(f, { resolve: [{ reply: proposal }], ...CLEAN_REVIEWS });
+  roundWorker(f, {
+    mapping: "data.changes = data.changes.filter(row => !row.correction);",
+  });
+  const incomplete = assertStopped(resume(), "verification-technical");
+  assert.match(String(incomplete.detail), /Incomplete audit or invalid tests/);
+  assertNoReview(roles());
+  assert.equal(launchRecord(worktree).integration, undefined);
+});
+
+test("Git keeps identical and disjoint changes; resolver must answer every remaining conflict", () => {
+  const line = (n: number) => `test("case ${n}",()=>{});\n`;
+  const base =
+    sampleTest("base") + Array.from({ length: 12 }, (_, i) => line(i)).join("");
+  const left = base.replace('test("case 1"', line(21) + 'test("case 1"');
+  const right = base.replace('test("case 9"', line(29) + 'test("case 9"');
+  const names = ["one.test.ts", "two.test.ts"];
+  const files = (text: string) => ({
+    "same.test.ts": sampleTest("same"),
+    ...Object.fromEntries(names.map((path) => [path, sampleTest(text)])),
+  });
+  const merged = sampleTest("left") + 'test("right",()=>{});\n';
+  const { start, resume, f, read } = setup(
+    {
+      verify: [
+        { files: { ...files("left"), "both.test.ts": left }, reply: verified },
+      ],
+      implement: [
+        { ...IMPLEMENTED, files: { ...files("right"), "both.test.ts": right } },
+      ],
+      resolve: [resolution("one.test.ts", sampleTest("right"), merged)],
+    },
+    false,
+    ISSUE_REPLY.body,
+    { "both.test.ts": base },
+  );
+  assert.match(
+    String(assertStopped(start(), "test-conflict").detail),
+    /Invalid resolution reply/,
+  );
+  assert.equal(read("one.test.ts"), sampleTest("right"));
+  fakeRounds(f, {
+    resolve: [
+      {
+        reply: {
+          files: {
+            "one.test.ts": [
+              {
+                before: 'test("right", () => {});',
+                after: 'test("left", () => {});\ntest("right",()=>{});',
+              },
+            ],
+            "two.test.ts": [{ before: sampleTest("right"), after: merged }],
+          },
+          corrections: [],
+          findings: [],
+        },
+      },
+    ],
+    ...CLEAN_REVIEWS,
+  });
+  assertSucceeded(resume());
+  assert.equal(
+    read("both.test.ts"),
+    left.replace('test("case 9"', line(29) + 'test("case 9"'),
+  );
+  assert.equal(read("same.test.ts"), sampleTest("same"));
+  assert.equal(read("one.test.ts"), merged);
+  assert.equal(read("two.test.ts"), merged);
+});
+
+for (const mode of [
+  "valid",
+  "ambiguous",
+  "same session",
+  "interrupt",
+  "reject",
+  "static",
+  "drift",
+])
+  test("audit corrects an uncontested expectation once: " + mode, () => {
+    const pkg = checkedPackage("exit 0");
+    const manifest = JSON.parse(pkg["package.json"]);
+    manifest.scripts["check:static"] =
+      "if grep -q 'toBe(10)' result.test.ts 2>/dev/null; then echo 'value.ts:1: error'; exit 1; fi";
+    const { start, resume, worktree, f, read, roles } = setup(
+      {
+        verify: [{ files: { [conflictPath]: oldBoundary }, reply: verified }],
+        implement: [{ ...IMPLEMENTED, files: { "value.ts": limitSource } }],
+      },
+      mode === "static",
+      ISSUE_REPLY.body + "\n- " + clause,
+      {
+        "value.ts": "export const limit = 9;",
+        ...(mode === "static" && {
+          ...pkg,
+          "package.json": JSON.stringify(manifest),
+        }),
+      },
+    );
+    const correction = {
+      path: conflictPath,
+      side: "independent",
+      clause,
+      evidence: "limit: agreement changes 9 to 10",
+      before: mode === "ambiguous" ? "t" : "toBe(9)",
+      after: mode === "reject" ? "toBe(11)" : "toBe(10)",
+    };
+    roundWorker(f, {
+      mapping: `
+ const second=data.changes.some(c=>c.correction);
+ fs.appendFileSync(logs+"/audit-count","x");
+ if(!second||${mode === "reject"}){
+
+ fs.writeFileSync(logs+"/first-audit-dir",process.cwd());
+ const id=cases.find(c=>c.status.endsWith("F")).id;
+ const row={id,verdict:"verification",evidence:"obsolete value"};
+ process.stdout.write(JSON.stringify({type:"result",session_id:second?"audit-2":"${mode === "same session" ? "mapper" : "initial-audit"}",result:JSON.stringify({
+ conditions:[{...row,id:0,caseIds:[id]}],failures:[row],changes:data.changes.map((_,id)=>({id,verdict:"preserved",evidence:"unchanged"})),corrections:[${JSON.stringify(correction)}],evidence:"obsolete value"})}));
+ process.exit(0);
+ }
+ if(${mode === "interrupt"}) fs.writeFileSync(logs+"/interrupt-mapping","implement");
+ `,
+    });
+    if (mode === "drift") {
+      stubBun(
+        f,
+        `if [ -f .git/implementation.patch ] && [ "$1" = test ] && grep -q 'toBe(10)' result.test.ts; then echo concurrent > "${worktree}/CHANGE.md"; fi`,
+      );
+      assertStopped(start(), "verification-technical");
+      assert.equal(read("CHANGE.md"), "concurrent\n");
+      assertNoReview(roles());
+      return;
+    }
+    if (mode === "static") {
+      assertStopped(start(), "test-conflict");
+      assertNoReview(roles());
+      return;
+    }
+    if (mode === "reject") {
+      for (const run of [start, resume]) {
+        assertStopped(run(), "test-conflict", "ask");
+        assert.equal(readFileSync(join(f.logs, "audit-count"), "utf8"), "xx");
+      }
+      assertNoReview(roles());
+      return;
+    }
+    if (mode === "interrupt") {
+      assertStopped(start(), "verification-failed");
+      assertNoReview(roles());
+    } else if (mode !== "valid") {
+      assertStopped(
+        start(),
+        mode === "ambiguous" ? "verification-conflict" : "verification-failed",
+      );
+      assertNoReview(roles());
+      return;
+    }
+    assertSucceeded(mode === "interrupt" ? resume() : start());
+    assert.equal(
+      readFileSync(join(f.logs, "audit-count"), "utf8"),
+      mode === "interrupt" ? "xxx" : "xx",
+    );
+    assert.equal(read(conflictPath), boundary);
+    const initial = readFileSync(join(f.logs, "first-audit-dir"), "utf8");
+    assert.equal(
+      readFileSync(join(initial, conflictPath), "utf8"),
+      oldBoundary,
+    );
+    const input = JSON.parse(
+      readFileSync(join(f.logs, "mapping-input"), "utf8"),
+    );
+    assert.ok(
+      input.changes.some((row: { correction: unknown }) =>
+        isDeepStrictEqual(row.correction, correction),
+      ),
+    );
+  });
+
+test("a test-only change can join an empty implementation and replace a renamed test", () => {
+  const { start, f, read, worktree } = setup(
+    {
+      verify: [
+        {
+          files: {
+            "new.test.ts": sampleTest("existing") + 'test("new",()=>{});\n',
+          },
+          reply: verified,
+        },
+      ],
+      implement: [{ ...IMPLEMENTED, change: false }],
+    },
+    false,
+    ISSUE_REPLY.body,
+    { "old.test.ts": sampleTest("existing") },
+  );
+  roundWorker(f, {
+    beforeReply: 'if(role==="verify") fs.unlinkSync("old.test.ts");',
+  });
+  assertSucceeded(start());
+  assert.equal(existsSync(join(worktree, "old.test.ts")), false);
+  assert.match(read("new.test.ts"), /existing/);
+  const mapping = JSON.parse(
+    readFileSync(join(f.logs, "mapping-input"), "utf8"),
+  );
+  assert.deepEqual(mapping.required, ["new.test.ts"]);
+  assert.ok(
+    mapping.changes.some((r: { path: string }) => r.path === "old.test.ts"),
+  );
 });

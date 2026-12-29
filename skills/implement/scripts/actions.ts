@@ -9,7 +9,7 @@ import {
   separateReviewer,
 } from "./review/history.ts";
 
-import { stageTimingOf } from "./stage-timing.ts";
+import { stageTimingOf } from "./timing.ts";
 import { createTempDir, removeTempDir } from "../../_lib/sweep-temp-dirs.ts";
 import { correctionPrompt, prepareEvaluation } from "./review/evaluation.ts";
 import { existsSync } from "node:fs";
@@ -20,7 +20,7 @@ import {
   parallelTiming,
   parallelRun,
   resumeTree,
-} from "./verification/parallel-run.ts";
+} from "./verification/parallel.ts";
 import {
   type Ask,
   type Checkout,
@@ -29,7 +29,6 @@ import {
   reviewTree,
   passedIntegration,
   pendingVerification,
-  reservedTests,
   verify,
 } from "./verification/independent.ts";
 import {
@@ -54,7 +53,7 @@ import {
   readJson,
   treeHash,
   treeMatches,
-} from "../../_lib/gate_record.ts";
+} from "../../_lib/gate.ts";
 import { agyChild } from "./child/agy.ts";
 import {
   type Outcome,
@@ -111,13 +110,13 @@ import {
   failedCheckStep,
   captureUnavailable,
   unverifiedCheck,
-} from "./launch-state.ts";
+} from "./launch/state.ts";
 import {
   available,
   checkPlan,
   implementationBlock,
   preflight,
-} from "./preflight.ts";
+} from "./launch/preflight.ts";
 import {
   reportSchema,
   type Report as WorkReport,
@@ -169,7 +168,7 @@ import {
   rerunByProof,
   suppressionOf,
 } from "./review/rechecks.ts";
-import { together } from "./test-pool.ts";
+import { together } from "./pool.ts";
 import { reviewProofs } from "./proof.ts";
 import {
   faultWithoutProof,
@@ -711,8 +710,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const prompt =
       promptFor(launch.issue, launch.repository, issueText) +
       "\n" +
-      preflight("implement", launch) +
-      "\nIndependent verification runs concurrently. Explain edits to existing tests.";
+      preflight("implement", launch);
     const outcome = await runChild(
       provider,
       {
@@ -734,7 +732,6 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const earlier = objectOf(stored.implement) ?? {};
     const prompt =
       resumePrompt(launch.issue, launch.repository, issueText, launch.base) +
-      reservedTests(stored) +
       "\n" +
       preflight("implement", launch, objectOf(prior?.implementation));
     const baseline = baselineOf(stored, earlier.session_id);
@@ -1413,13 +1410,6 @@ export const review = async (
       );
       const validate = (output: unknown) => {
         const answers = prepared.answers(output, defaults);
-        if (
-          answers.some((vote) =>
-            vote.waivers?.some((w) => w.applies !== undefined),
-          )
-        )
-          throw Error("Return only the applicable waiver, without applies.");
-
         checkAssessment(
           side,
           answers,
@@ -1897,7 +1887,7 @@ export const reread = async (call: WorktreeCall): Promise<Result> => {
 
   const prepared = childAt(call);
   if ("reason" in prepared) return stop(prepared);
-  const { gate, stored, launch } = prepared;
+  const { gate, launch } = prepared;
   if (!needsReread(prepared)) {
     return stop({
       reason: "nothing-to-reread",
@@ -1925,9 +1915,12 @@ export const reread = async (call: WorktreeCall): Promise<Result> => {
       { ...pending, before: pending.before ?? before },
       copies.checkout,
     );
-  const prompt =
-    rereadPrompt(launch.issue, launch.repository, issueText, launch.base) +
-    reservedTests(stored);
+  const prompt = rereadPrompt(
+    launch.issue,
+    launch.repository,
+    issueText,
+    launch.base,
+  );
   return await runRound(
     prepared,
     prompt,

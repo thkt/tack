@@ -1,6 +1,6 @@
 {
   "module": "skills/implement/scripts/verification/audit.ts",
-  "test": "skills/implement/tests/verification/integration/loop-rejections.test.ts",
+  "test": "skills/implement/tests/verification/integration/rejections.test.ts",
   "faults": [
     {
       "from": "reviewed.some((r) => r.verdict === \"weakened\")",

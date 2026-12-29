@@ -3,29 +3,14 @@
   "test": "skills/implement/tests/verification/integration/join.test.ts",
   "faults": [
     {
-      "from": "    independent,\n    implementation: branch,",
-      "to": "    independent:[],\n    implementation: branch,",
+      "from": "    independent,\n    implementation: retained(branch),",
+      "to": "    independent: [],\n    implementation: retained(branch),",
       "filter": "original existing case.*missing"
     },
     {
-      "from": "    implementation: branch,",
+      "from": "    implementation: retained(branch),",
       "to": "    implementation: [],",
       "filter": "original branch cannot disappear"
-    },
-    {
-      "from": "joined.set(key, item.skipped ? null : item);",
-      "to": "joined.set(key, item);",
-      "filter": "original existing case.*skip"
-    },
-    {
-      "from": "if (joined.has(key))",
-      "to": "if (false)",
-      "filter": "original existing case.*joined duplicate"
-    },
-    {
-      "from": "if (!result || seen.has(key))",
-      "to": "if (!result)",
-      "filter": "original existing case.*branch duplicate"
     }
   ]
 }

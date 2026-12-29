@@ -1,7 +1,7 @@
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { git, readJson } from "./gate_record.ts";
+import { git, readJson } from "./gate.ts";
 
 export const oneLine = (text: string): string =>
   text.trim().replace(/\s+/g, " ");

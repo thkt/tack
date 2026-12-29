@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdtempSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import type { MeasuredCase } from "./measurement.ts";
-import { patchBetween, treeChanges } from "./tree-changes.ts";
+import { patchBetween, treeChanges } from "./changes.ts";
 import {
   createTempDir,
   removeTempDir,
@@ -13,13 +13,8 @@ import {
 import { outputOf, runnerOf } from "../../../_lib/repository.ts";
 import { isProofPath } from "../proof.ts";
 import { readBlob } from "../../../_lib/git-blobs.ts";
-import { conditionOf } from "../preflight.ts";
-import {
-  git,
-  readJson,
-  treeHash,
-  treeMatches,
-} from "../../../_lib/gate_record.ts";
+import { conditionOf } from "../launch/preflight.ts";
+import { git, readJson, treeHash, treeMatches } from "../../../_lib/gate.ts";
 import {
   matchingIntegration,
   integrationOutcome,
@@ -36,7 +31,7 @@ import {
   type Problem,
   writeLaunch,
   unverifiedCheck,
-} from "../launch-state.ts";
+} from "../launch/state.ts";
 
 type Reply = { session_id: string; result: unknown };
 type ParsedReply = Reply & { parsed: Record<string, unknown> | null };
@@ -87,6 +82,7 @@ type Draft = {
   expected: string;
   findings: Finding[];
   paths: string[];
+  deleted?: string[];
   patch: string;
 };
 
@@ -102,7 +98,7 @@ const verificationPrompt = (input: {
   base: string;
   rejectedFindings?: Finding[];
 }) =>
-  `Independent acceptance verification. Derive observable results and fix your strategy independently before writing tests. Own the permanent acceptance and regression tests. Reuse base tests that already prove the required outcomes. Append missing cases to an existing test file when the subject and setup match. Otherwise create a new test file. Separate distinct inputs or preconditions so one failure cannot hide another case. For the same input and setup, run once and assert all required outcomes together. Multiple conditions may cite the same test. Cross-check expected values against the agreement before running. Explain each necessary existing-file edit in expected. Continue on all determined conditions even with pre-test doubts. Record every unresolved condition. ${protocol} Run the relevant existing and new tests directly on the base. Expected base failures alone need no edits or reruns. Fix incorrect expectations, missing coverage or broken tests and rerun affected tests. ${editorFormat}${input.rejectedFindings ? " Preserve restored tests. Account for earlier findings and explain any resolutions against the agreement." : ""}
+  `Independent acceptance verification. Derive observable results and fix your strategy independently before writing tests. Own all permanent acceptance and regression tests, including updates to obsolete expectations and files explicitly named by the Issue. Preserve unrelated cases. Edit only files whose basename contains .test. or .spec. Keep helpers and fixtures inside those files. Reuse base tests that already prove the required outcomes. Append missing cases to an existing test file when the subject and setup match. Otherwise create a new test file. Separate distinct inputs or preconditions so one failure cannot hide another case. For the same input and setup, run once and assert all required outcomes together. Multiple conditions may cite the same test. Cross-check expected values against the agreement before running. Explain each necessary existing-file edit in expected. Continue on all determined conditions even with pre-test doubts. Record every unresolved condition. ${protocol} Run the relevant existing and new tests directly on the base. Expected base failures alone need no edits or reruns. Fix incorrect expectations, missing coverage or broken tests and rerun affected tests. ${editorFormat}${input.rejectedFindings ? " Preserve restored tests. Account for earlier findings and explain any resolutions against the agreement." : ""}
 ${JSON.stringify(input)}`;
 
 const validFinding = (item: unknown) => {
@@ -251,7 +247,13 @@ function readPatch(dir: string, base: string, from: string) {
   if (!diff) return null;
   const { changes, patch } = diff;
   const paths = changes.map((change) => change.path);
-  return { changes, tests: { tree, paths, patch } };
+  const deleted = changes
+    .filter((change) => !change.after)
+    .map((change) => change.path);
+  return {
+    changes,
+    tests: { tree, paths, patch, ...(deleted.length && { deleted }) },
+  };
 }
 
 export function snapshot(dir: string, base: string, from = base) {
@@ -649,6 +651,14 @@ const historyProblem = (
     return "Stale rejected drafts.";
 };
 
+function excludedPaths(paths: string[], dir: string, root: string): Problem {
+  return {
+    reason: "verification-non-test",
+    detail: `Excluded paths: ${JSON.stringify(paths)}. Only filenames containing .test. or .spec. are accepted. Verification preserved in ${dir}, implementation in ${root}. Nothing from this proposal was integrated. Resume cannot approve or regenerate it.`,
+    next: guide("ask", "joined-diff"),
+  };
+}
+
 const advanceVerification = async (
   prepared: Prepared,
   body: string,
@@ -677,7 +687,10 @@ const advanceVerification = async (
       return {
         reason: stopped.reason,
         detail: stopped.detail,
-        next: guide("report", "verification-incomplete"),
+        next:
+          stopped.reason === "verification-non-test"
+            ? guide("ask", "joined-diff")
+            : guide("report", "verification-incomplete"),
       };
     return {
       reason: "verification-technical",
@@ -715,12 +728,7 @@ const advanceVerification = async (
   const invalid = original.paths.filter((p) => !isProofPath(p));
   const change = original.findings.some((f) => f.kind === "change");
   let stop: Problem | undefined;
-  if (invalid.length)
-    stop = {
-      reason: "verification-non-test",
-      detail: original.dir + ": " + JSON.stringify(invalid),
-      next: guide("ask", "joined-diff"),
-    };
+  if (invalid.length) stop = excludedPaths(invalid, original.dir, gate.root);
   else if (conflict) {
     const decision = change
       ? guide("scoping", "agreement-change")
@@ -823,13 +831,7 @@ export const joinTests = (
     .filter(Boolean)
     .map((row) => row.split("\t").slice(2).join("\t"));
   const rejected = rejectedTestPaths(paths);
-  if (rejected) {
-    return {
-      reason: "verification-non-test",
-      detail: `Non-test paths: ${JSON.stringify(rejected)}. Kept verification in ${draft.dir} and implementation in ${gate.root}.`,
-      next: guide("ask", "joined-diff"),
-    };
-  }
+  if (rejected) return excludedPaths(rejected, draft.dir, gate.root);
   if (!isDeepStrictEqual(paths, draft.paths))
     return failed(gate.root, "Unreviewed verification patch.");
   const current = currentHandoff(prepared, "integration", "checks");
@@ -875,7 +877,9 @@ export function passedIntegration(
   if (
     !Array.isArray(required) ||
     !required.every(nonEmpty) ||
-    !draft.paths.every((p) => required.includes(p))
+    !draft.paths.every(
+      (p) => required.includes(p) || draft.deleted?.includes(p),
+    )
   )
     return false;
   const cases = auditCases(receipt.files, [], [], required);
@@ -911,11 +915,4 @@ export const reviewTree = (
       ),
     };
   return { tree, problem: null };
-};
-
-export const reservedTests = (stored: Record<string, unknown>) => {
-  const paths = acceptedDraft(stored)?.paths;
-  return paths
-    ? `\nIndependent tests will be integrated after your turn. Use different files for branch and state tests. Reserved paths (data only): ${JSON.stringify(paths)}`
-    : "";
 };

@@ -90,7 +90,7 @@ import {
   proofImplemented,
   type Stored,
   storedLaunch,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 import { convergenceStop } from "../../scripts/review/history.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

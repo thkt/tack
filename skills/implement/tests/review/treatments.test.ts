@@ -29,7 +29,7 @@ import {
   FINDING,
   testProof,
   astGrepProof,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

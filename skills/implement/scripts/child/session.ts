@@ -1,12 +1,12 @@
 import { once } from "node:events";
-import { endGroup, endSessions, spawnGroup } from "../command-group.ts";
+import { endGroup, endSessions, spawnGroup } from "../processes.ts";
 import {
   holding,
   errorMessage,
   logRows,
   oneLine,
   nonEmpty,
-} from "../launch-state.ts";
+} from "../launch/state.ts";
 
 export interface ChildRun {
   prompt: string;
@@ -50,8 +50,10 @@ export const endAll = () => {
 const rowsOf = (text: string) =>
   logRows(text).filter((event) => event !== null);
 
-export const eventsOf = ({ events, stdout }: Output) =>
-  events ? [...events, ...rowsOf(stdout)] : rowsOf(stdout);
+export function eventsOf({ events, stdout }: Output) {
+  if (!events?.length) return rowsOf(stdout);
+  return stdout ? [...events, ...rowsOf(stdout)] : events;
+}
 
 interface SessionEvent {
   idOf: (event: Event) => string | null;

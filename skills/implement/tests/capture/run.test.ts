@@ -45,7 +45,7 @@ import {
   type RunOut,
   ranOk,
   actionsOf,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 import assert from "node:assert/strict";
 import {
   unlinkSync,
@@ -58,7 +58,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { panelContext } from "../../scripts/review/decisions.ts";
 import { captureStateOf } from "../../scripts/capture/capture.ts";
-import { preparedAt } from "../../scripts/launch-state.ts";
+import { preparedAt } from "../../scripts/launch/state.ts";
 import { inspect } from "../../scripts/actions.ts";
 
 useLaunchFixture();

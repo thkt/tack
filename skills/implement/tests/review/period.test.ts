@@ -6,7 +6,7 @@ import {
   reviewReferences,
 } from "../../scripts/review/decisions.ts";
 import { convergenceStop } from "../../scripts/review/history.ts";
-import { finding, failed } from "./_evidence.ts";
+import { finding, failed } from "./fixtures/evidence.ts";
 
 const item = (key: string) => ({
   ...finding,

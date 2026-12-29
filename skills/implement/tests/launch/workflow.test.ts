@@ -7,7 +7,7 @@ import {
   fakePublishGh,
   ghCallsOf,
   originBranchOf,
-} from "../publish/_fixture.ts";
+} from "../publish/fixture.ts";
 import {
   assertSucceeded,
   fakeReviewer,
@@ -47,9 +47,9 @@ import {
   useLaunchFixture,
   worktreeOf,
   type Fixture,
-} from "../fixtures/_launch-fixture.ts";
-import { stubBun, passing } from "../verification/_verification.ts";
-import { draft } from "../verification/_replies.ts";
+} from "../fixtures/launcher.ts";
+import { stubBun, passing } from "../verification/fixtures/setup.ts";
+import { draft } from "../verification/fixtures/replies.ts";
 
 useLaunchFixture();
 
@@ -268,7 +268,7 @@ test("resume requests Markdown, publishes once and leaves CI to a separate verif
   assert.equal(ghCallsOf(f, "checks").length, 1);
   assert.deepEqual(ghCallsOf(f, "ready"), []);
   const { stage_timing } = details(f) as ReturnType<
-    typeof import("../../scripts/stage-timing.ts").stageTimingOf
+    typeof import("../../scripts/timing.ts").stageTimingOf
   >;
   assert.deepEqual(
     stage_timing.history
@@ -573,7 +573,7 @@ test("publication inspection only reports, and recovery records the existing PR 
   const history = (summary: Record<string, unknown>) =>
     (
       summary.stage_timing as ReturnType<
-        typeof import("../../scripts/stage-timing.ts").stageTimingOf
+        typeof import("../../scripts/timing.ts").stageTimingOf
       >["stage_timing"]
     ).history;
   const added = history(afterSummary).slice(history(beforeSummary).length);

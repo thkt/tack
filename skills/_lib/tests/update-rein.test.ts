@@ -10,7 +10,7 @@ import {
 import { join } from "node:path";
 import test from "node:test";
 import { probe } from "../../../bin/update-rein.ts";
-import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
+import { GIT_ENV, withTempRepo } from "./fixtures/repository.ts";
 
 const home = join(import.meta.dirname, "../../..");
 const script = join(home, "bin/update-rein.ts");

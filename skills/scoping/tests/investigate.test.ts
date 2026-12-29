@@ -14,7 +14,7 @@ import {
   interceptGit,
   REPO_REPLY,
   useLaunchFixture,
-} from "../../implement/tests/fixtures/_launch-fixture.ts";
+} from "../../implement/tests/fixtures/launcher.ts";
 
 useLaunchFixture();
 

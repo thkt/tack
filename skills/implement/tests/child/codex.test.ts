@@ -7,7 +7,7 @@ import {
   childRun,
   checkSessionCleanup,
   checkSessionStop,
-} from "./_session-fixture.ts";
+} from "./fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

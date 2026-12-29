@@ -1,6 +1,6 @@
 import * as repository from "../skills/_lib/repository.ts";
-import { verifiedAgreement } from "../skills/implement/tests/fixtures/_verified-agreement.ts";
-import { runFiles } from "../skills/implement/scripts/test-pool.ts";
+import { verifiedAgreement } from "../skills/implement/tests/fixtures/agreement.ts";
+import { runFiles } from "../skills/implement/scripts/pool.ts";
 import {
   progressStep,
   totalsAfter,
@@ -12,14 +12,14 @@ import { cpSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 // oxlint-disable-next-line no-restricted-imports
 import { mock } from "bun:test";
-import * as gate from "../skills/_lib/gate_record.ts";
+import * as gate from "../skills/_lib/gate.ts";
 import {
   createTempDir,
   removeTempDir,
 } from "../skills/_lib/sweep-temp-dirs.ts";
 import * as capture from "../skills/implement/scripts/capture/capture.ts";
 import * as verificationModule from "../skills/implement/scripts/verification/independent.ts";
-import * as state from "../skills/implement/scripts/launch-state.ts";
+import * as state from "../skills/implement/scripts/launch/state.ts";
 import { recordUsage, usageOf } from "../skills/implement/scripts/usage.ts";
 import { decision, increment, separate, timeoutRetry } from "./tla/rules.ts";
 
@@ -64,7 +64,7 @@ try {
 
 let agreed = false;
 let command = false;
-await mock.module("../skills/_lib/gate_record.ts", () => ({
+await mock.module("../skills/_lib/gate.ts", () => ({
   ...gate,
   treeHash: () => "tree",
 }));
@@ -75,7 +75,7 @@ await mock.module(
     passedIntegration: () => true,
   }),
 );
-await mock.module("../skills/implement/scripts/launch-state.ts", () => ({
+await mock.module("../skills/implement/scripts/launch/state.ts", () => ({
   ...state,
   worktreeStateOf: () => ({ done: true, tree: "tree", head: "head" }),
   agreedIssueOf: () =>

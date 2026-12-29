@@ -9,8 +9,8 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { readJson, treeHash } from "../../../_lib/gate_record.ts";
-import { logTailOf, runInGroup } from "../command-group.ts";
+import { readJson, treeHash } from "../../../_lib/gate.ts";
+import { logTailOf, runInGroup } from "../processes.ts";
 import {
   implementedAt,
   isPositiveSafeInteger,
@@ -28,7 +28,7 @@ import {
   sha256,
   writeLaunch,
   captureUnavailable,
-} from "../launch-state.ts";
+} from "../launch/state.ts";
 
 const ADAPTER = join(import.meta.dirname, "runner.ts");
 const MEDIA_PREFIX = "media-";
@@ -192,8 +192,8 @@ export const captureStateOf = (
 ): CaptureState => {
   const input = captureInput(prepared, tree);
   if (!input) return { decision: "not_required" };
-  const { current, ...source } = input;
-  const execute = { decision: "execute", ...source } as const;
+  const { current, script, digest } = input;
+  const execute = { decision: "execute", script, digest } as const;
   if (current?.outcome !== "passed") return execute;
   const media = verifiedCapture(prepared, current, purpose);
   return typeof media === "string"

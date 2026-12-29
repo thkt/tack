@@ -1,13 +1,9 @@
 import { fullCheckEnv } from "./rein.ts";
 import { join } from "node:path";
-import { StageTiming } from "./stage-timing.ts";
+import { StageTiming } from "./timing.ts";
 import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
-import { git, readJson, treeMatches } from "../../_lib/gate_record.ts";
-import {
-  type DevelopmentGate,
-  logTailOf,
-  runInGroup,
-} from "./command-group.ts";
+import { git, readJson, treeMatches } from "../../_lib/gate.ts";
+import { type DevelopmentGate, logTailOf, runInGroup } from "./processes.ts";
 import {
   integrationOutcome,
   objectOf,
@@ -18,7 +14,7 @@ import {
   type Problem,
   failedCheckStep,
   unverifiedCheck,
-} from "./launch-state.ts";
+} from "./launch/state.ts";
 
 const CHECK_TIMEOUT_MS = 600_000;
 

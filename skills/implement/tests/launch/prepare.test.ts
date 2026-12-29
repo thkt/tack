@@ -27,7 +27,7 @@ import {
   launchPathOf,
   interceptGit,
   useLaunchFixture,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

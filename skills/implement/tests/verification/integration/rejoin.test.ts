@@ -1,9 +1,9 @@
-import { gateLocation } from "../../../../_lib/gate_record.ts";
+import { gateLocation } from "../../../../_lib/gate.ts";
 import { integrateCopy } from "../../../scripts/verification/join.ts";
-import { pendingWork, preparedAt } from "../../../scripts/launch-state.ts";
+import { pendingWork, preparedAt } from "../../../scripts/launch/state.ts";
 import { resumePlan } from "../../../scripts/workflow.ts";
-import { stageTimingOf } from "../../../scripts/stage-timing.ts";
-import { realGit } from "../../../../_lib/tests/_real-git.ts";
+import { stageTimingOf } from "../../../scripts/timing.ts";
+import { realGit } from "../../../../_lib/tests/fixtures/git.ts";
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -38,21 +38,22 @@ import {
   git,
   IMPLEMENTED,
   interceptGit,
+  resolution,
   ISSUE_REPLY,
   launchPathOf,
   launchRecord,
   useLaunchFixture,
   roundWorker,
   assertNoReview,
-} from "../../fixtures/_launch-fixture.ts";
-import { readLog } from "../_workers.ts";
-import { verified } from "../_replies.ts";
+} from "../../fixtures/launcher.ts";
+import { readLog } from "../fixtures/workers.ts";
+import { verified } from "../fixtures/replies.ts";
 import {
   verificationRun,
   setup,
   boundary,
   limitSource,
-} from "../_verification.ts";
+} from "../fixtures/setup.ts";
 
 useLaunchFixture();
 const allSides = ["implementation", "independent", "joined"];
@@ -141,7 +142,9 @@ test("continue resumes integration without repeating work or resolving the same 
         files: { [path]: original, "value.ts": "export const limit = 9;" },
       },
     ],
-    resolve: [{ files: { [path]: boundary + '\ntest("branch",()=>{});' } }],
+    resolve: [
+      resolution(path, original, boundary + '\ntest("branch",()=>{});'),
+    ],
     continue: [{ ...IMPLEMENTED, files: { "value.ts": limitSource } }],
   });
   writeFileSync(join(f.logs, "interrupt-mapping"), "continue");
@@ -279,7 +282,7 @@ function conflictingTests(files?: Record<string, string>) {
     ...setup(
       {
         implement: [{ ...IMPLEMENTED, files: { [path]: original } }],
-        resolve: [{ files: { [path]: merged } }],
+        resolve: [resolution(path, original, merged)],
       },
       false,
       ISSUE_REPLY.body,
@@ -294,13 +297,20 @@ test("a crashing resolution can be replaced on resume", () => {
   const { start, resume, f, read } = setup({
     implement: [{ ...IMPLEMENTED, files: { [path]: original } }],
     resolve: [
-      { files: { [path]: merged + 'process.kill(process.pid,"SIGKILL");' } },
+      resolution(
+        path,
+        original,
+        merged + 'process.kill(process.pid,"SIGKILL");',
+      ),
     ],
   });
   const first = assertStopped(start(), "verification-technical");
   assert.match(String(first.detail), /result.test.ts.*SIGKILL/);
   assert.equal(read(path), original);
-  fakeRounds(f, { resolve: [{ files: { [path]: merged } }], ...CLEAN_REVIEWS });
+  fakeRounds(f, {
+    resolve: [resolution(path, original, merged)],
+    ...CLEAN_REVIEWS,
+  });
   assertSucceeded(resume());
   assert.equal(read(path), merged);
 });

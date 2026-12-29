@@ -24,7 +24,7 @@ import {
   stopped,
   type WorktreeCall,
   sha256,
-} from "../launch-state.ts";
+} from "../launch/state.ts";
 import { type BuiltBody, matchBody } from "./media.ts";
 
 export interface ReviewedChange {
@@ -141,11 +141,9 @@ function branchPullOf(
     const detail = `gh could not list the open pull requests of ${repository} for the branch ${branch}: ${outputOf(listed)}`;
     return { reason: "pulls-unreadable", next: retryRead, detail };
   }
-  const selected = pulls
-    .map(objectOf)
-    .filter((pull): pull is Record<string, unknown> =>
-      sameBranch(pull, launch),
-    );
+  const selected = pulls.filter((pull): pull is Record<string, unknown> =>
+    sameBranch(objectOf(pull), launch),
+  );
   if (selected.length > 1) {
     const detail = `${selected.length} open pull requests of ${repository} use the branch ${branch}: ${selected.map(urlOf).join(", ")}.`;
     return { reason: "several-prs", detail };

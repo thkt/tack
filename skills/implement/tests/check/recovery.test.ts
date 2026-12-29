@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { treeHash } from "../../../_lib/gate_record.ts";
+import { treeHash } from "../../../_lib/gate.ts";
 import {
   implementAndFinalize,
   acceptAndFinalize,
@@ -48,7 +48,7 @@ import {
   type Turn,
   worktreeOf,
   useLaunchFixture,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 import {
   MANIFEST,
@@ -56,7 +56,7 @@ import {
   checkExits,
   checksOf,
   assertOneCommitOnBase,
-} from "./_check.ts";
+} from "./fixture.ts";
 
 useLaunchFixture();
 

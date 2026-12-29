@@ -1,11 +1,11 @@
-import { realGit } from "./_real-git.ts";
+import { realGit } from "./fixtures/git.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { git, treeHash, treeMatches } from "../gate_record.ts";
-import { withTempRepo } from "./_git-repo.ts";
+import { git, treeHash, treeMatches } from "../gate.ts";
+import { withTempRepo } from "./fixtures/repository.ts";
 
 for (const stage of ["add", "update-index", "write-tree"]) {
   for (const fault of [
@@ -56,7 +56,7 @@ process.exit(result.status??1);
             `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(worker)} "$@"\n`,
             { mode: 0o755 },
           );
-          const source = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(JSON.stringify(treeHash(process.argv[1])));`;
+          const source = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate.ts"))}; console.log(JSON.stringify(treeHash(process.argv[1])));`;
           const result = spawnSync(process.execPath, ["-e", source, root], {
             encoding: "utf8",
             env: { ...process.env, PATH: shim + ":" + process.env.PATH },
@@ -117,8 +117,8 @@ for (const setting of ["index.skipHash", "core.splitIndex"]) {
       const source = join(root, ".git", "alias.ts");
       writeFileSync(
         source,
-        `import {treeHash, git} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))};
-import {referenceTree} from ${JSON.stringify(resolve(import.meta.dirname, "./_reference-tree.ts"))};
+        `import {treeHash, git} from ${JSON.stringify(resolve(import.meta.dirname, "../gate.ts"))};
+import {referenceTree} from ${JSON.stringify(resolve(import.meta.dirname, "./fixtures/tree.ts"))};
 const root = process.cwd();
 console.log(JSON.stringify([git(["config","--get",${JSON.stringify(setting)}],root), referenceTree(root), treeHash(root)]));`,
       );

@@ -21,7 +21,7 @@ import {
   endGroup,
   ISOLATION_READY,
   sessionGroups,
-} from "../skills/implement/scripts/command-group.ts";
+} from "../skills/implement/scripts/processes.ts";
 
 function sourceOrigin(root: string) {
   const result = spawnSync("git", ["config", "--get", "remote.origin.url"], {

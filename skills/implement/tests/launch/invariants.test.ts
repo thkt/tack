@@ -16,7 +16,7 @@ import {
   finishedSessionOf,
   implementStateOf,
   lastOf,
-} from "../../scripts/launch-state.ts";
+} from "../../scripts/launch/state.ts";
 import {
   introducedMatches,
   type Judgment,

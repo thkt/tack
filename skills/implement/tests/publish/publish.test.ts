@@ -10,7 +10,7 @@ import {
   onOrigin,
   originBranchOf,
   publish,
-} from "./_fixture.ts";
+} from "./fixture.ts";
 import {
   ASSET_A,
   acceptedWithChanges,
@@ -63,7 +63,7 @@ import {
   interceptGit,
   reused,
   useLaunchFixture,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

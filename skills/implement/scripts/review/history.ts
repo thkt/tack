@@ -23,7 +23,7 @@ import {
   listOf,
   lastOf,
   objectOf,
-} from "../launch-state.ts";
+} from "../launch/state.ts";
 interface Stop extends Problem {
   kind: "stop";
 }

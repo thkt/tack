@@ -1,5 +1,5 @@
-import { treeHash } from "../../../_lib/gate_record.ts";
-import type { WorktreeStep } from "../fixtures/_launch-step.ts";
+import { treeHash } from "../../../_lib/gate.ts";
+import type { WorktreeStep } from "../fixtures/step.ts";
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import {
@@ -79,7 +79,7 @@ import {
   assertIncludesAll,
   assertIssueInPrompt,
   useLaunchFixture,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

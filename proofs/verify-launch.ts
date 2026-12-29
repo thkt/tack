@@ -1,5 +1,5 @@
 import * as repository from "../skills/_lib/repository.ts";
-import { verifiedAgreement } from "../skills/implement/tests/fixtures/_verified-agreement.ts";
+import { verifiedAgreement } from "../skills/implement/tests/fixtures/agreement.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,10 +15,10 @@ import { execFile, execFileSync } from "node:child_process";
 import { mock } from "bun:test";
 import { canJoin, canReuse } from "./tla/rules.ts";
 import * as fc from "fast-check";
-import { hold } from "../skills/implement/scripts/launch-lock.ts";
-import * as gate from "../skills/_lib/gate_record.ts";
+import { hold } from "../skills/implement/scripts/launch/lock.ts";
+import * as gate from "../skills/_lib/gate.ts";
 import * as verificationModule from "../skills/implement/scripts/verification/independent.ts";
-import * as state from "../skills/implement/scripts/launch-state.ts";
+import * as state from "../skills/implement/scripts/launch/state.ts";
 import * as checks from "../skills/implement/scripts/check.ts";
 import * as capture from "../skills/implement/scripts/capture/capture.ts";
 
@@ -501,7 +501,7 @@ if (enabled("resume") || enabled("capture")) {
   const route = enabled("capture") ? table("route", plans.length * 128) : [];
   const mediaCase = () => mask >= primary;
   const reviewedMedia = () => mediaCase() && mask >= primary + 128;
-  await mock.module("../skills/_lib/gate_record.ts", () => ({
+  await mock.module("../skills/_lib/gate.ts", () => ({
     ...gate,
     treeHash: () => "tree",
   }));
@@ -520,7 +520,7 @@ if (enabled("resume") || enabled("capture")) {
         joined(stored, session, tree),
     }),
   );
-  await mock.module("../skills/implement/scripts/launch-state.ts", () => ({
+  await mock.module("../skills/implement/scripts/launch/state.ts", () => ({
     ...state,
     worktreeStateOf: () => ({
       done: !mediaCase() || bit(4),
@@ -679,7 +679,7 @@ if (enabled("resume") || enabled("capture")) {
         "test",
         "-t",
         "^resume after interrupted audit reuses the frozen draft$",
-        "./skills/implement/tests/verification/parallel-failures.test.ts",
+        "./skills/implement/tests/verification/parallel/failures.test.ts",
       ],
       { stdio: "inherit" },
     );
@@ -687,9 +687,9 @@ if (enabled("resume") || enabled("capture")) {
   const { appendReview, tracked } =
     await import("../skills/implement/scripts/review/decisions.ts");
   const { finding, initialPanel, required } =
-    await import("../skills/implement/tests/review/_evidence.ts");
+    await import("../skills/implement/tests/review/fixtures/evidence.ts");
   const { emptyProof } =
-    await import("../skills/implement/tests/review/_panel.ts");
+    await import("../skills/implement/tests/review/fixtures/panel.ts");
   const key = "1-self-1";
   const cache = new Map<string, Record<string, unknown>[]>();
   function history(

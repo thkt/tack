@@ -11,8 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { gateLocation, git, treeHash } from "../gate_record.ts";
-import { withTempRepo } from "./_git-repo.ts";
+import { gateLocation, git, treeHash } from "../gate.ts";
+import { withTempRepo } from "./fixtures/repository.ts";
 
 test("helper repositories disable automatic GC and maintenance", () => {
   withTempRepo((repo) => {

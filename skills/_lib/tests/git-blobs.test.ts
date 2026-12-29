@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { readBlobs } from "../git-blobs.ts";
-import { withTempRepo } from "./_git-repo.ts";
+import { withTempRepo } from "./fixtures/repository.ts";
 
 test("Git batch preserves large multibyte blobs, embedded NULs and empty files", () =>
   withTempRepo((root) => {

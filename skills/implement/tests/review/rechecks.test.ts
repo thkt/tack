@@ -44,7 +44,7 @@ import {
   testProof,
   astGrepProof,
   logLines,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

@@ -1,0 +1,11 @@
+{
+  "module": "skills/implement/scripts/verification/join.ts",
+  "test": "skills/implement/tests/verification/integration/loops.test.ts",
+  "faults": [
+    {
+      "from": "previous: Array.isArray(prior?.files) ? retained(prior.files) : [],",
+      "to": "previous: [],",
+      "filter": "joined loop counts expect after repair disappear"
+    }
+  ]
+}

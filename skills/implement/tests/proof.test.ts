@@ -1,5 +1,5 @@
-import { realGit } from "../../_lib/tests/_real-git.ts";
-import { snapshotFixture } from "../../_lib/tests/_snapshot-fixture.ts";
+import { realGit } from "../../_lib/tests/fixtures/git.ts";
+import { snapshotFixture } from "../../_lib/tests/fixtures/snapshot.ts";
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -23,17 +23,14 @@ import {
   runProof,
   junitReport,
 } from "../scripts/proof.ts";
-import {
-  assertGrandchildEnded,
-  killRecordedProcess,
-} from "./child/_session-fixture.ts";
+import { assertGrandchildEnded, killRecordedProcess } from "./child/fixture.ts";
 import {
   git,
   groupRunning,
   isolatedEnv,
   useLaunchFixture,
   waitFor,
-} from "./fixtures/_launch-fixture.ts";
+} from "./fixtures/launcher.ts";
 
 useLaunchFixture();
 

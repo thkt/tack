@@ -1,6 +1,6 @@
 {
   "module": "skills/implement/scripts/verification/independent.ts",
-  "test": "skills/implement/tests/verification/changed-base-after-acceptance.test.ts",
+  "test": "skills/implement/tests/verification/base.test.ts",
   "faults": [
     {
       "from": "reviewedDraft(record, stored.base, stored.issue_digest)",

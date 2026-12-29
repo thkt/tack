@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { runCli, withTempHome } from "../../_lib/tests/_cli-fixture.ts";
+import { runCli, withTempHome } from "../../_lib/tests/fixtures/cli.ts";
 import {
   checkedDraft,
   issueDraftOf,

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, unlinkSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { hold } from "../../scripts/launch-lock.ts";
-import { holding, setHolding } from "../../scripts/launch-state.ts";
+import { hold } from "../../scripts/launch/lock.ts";
+import { holding, setHolding } from "../../scripts/launch/state.ts";
 import {
   callsFor,
   ndjson,
@@ -12,7 +12,7 @@ import {
   checkSessionCleanup,
   checkSessionStop,
   withProvider,
-} from "./_session-fixture.ts";
+} from "./fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ChildOutcome } from "../../scripts/child/session.ts";

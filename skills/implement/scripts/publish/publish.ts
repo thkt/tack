@@ -24,7 +24,7 @@ import {
   type WorktreeCall,
   sha256,
   writeLaunch,
-} from "../launch-state.ts";
+} from "../launch/state.ts";
 import { type BuiltBody, matchBody } from "./media.ts";
 import {
   type PublishFacts,

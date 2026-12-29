@@ -1,4 +1,4 @@
-import { treeHash } from "../../../_lib/gate_record.ts";
+import { treeHash } from "../../../_lib/gate.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -31,7 +31,7 @@ import {
   testProof,
   useLaunchFixture,
   worktreeOf,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

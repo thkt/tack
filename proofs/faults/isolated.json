@@ -1,14 +1,14 @@
 {
-  "module": "skills/implement/scripts/check.ts",
-  "test": "skills/implement/tests/check/isolated-final.test.ts",
+  "module": "skills/implement/scripts/rein.ts",
+  "test": "skills/implement/tests/check/isolation/final.test.ts",
   "faults": [
     {
-      "from": "REIN_FULL: \"1\", REIN_BASE: \"HEAD\"",
+      "from": "REIN_FULL: \"1\",\n  REIN_BASE: \"HEAD\"",
       "to": "REIN_BASE: \"HEAD\"",
       "filter": "isolated Rein runs all quality tests with configured base HEAD"
     },
     {
-      "from": "REIN_FULL: \"1\", REIN_BASE: \"HEAD\"",
+      "from": "REIN_FULL: \"1\",\n  REIN_BASE: \"HEAD\"",
       "to": "REIN_FULL: \"1\"",
       "filter": "isolated Rein runs all quality tests with configured base unset and override main"
     }

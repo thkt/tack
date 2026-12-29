@@ -4,7 +4,7 @@ import {
   waitFor,
   useLaunchFixture,
   writeBunCommand,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 import {
   childRun,
   checkSessionCleanup,
@@ -12,7 +12,7 @@ import {
   killRecordedProcess,
   isAlive,
   spawnGrandchild,
-} from "./_session-fixture.ts";
+} from "./fixture.ts";
 import { test } from "node:test";
 import * as fc from "fast-check";
 import assert from "node:assert/strict";
@@ -30,8 +30,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { claudeArgv, claudeChild } from "../../scripts/child/claude.ts";
 import { type ChildRun, endAll } from "../../scripts/child/session.ts";
-import { sessionGroups } from "../../scripts/command-group.ts";
-import { errorMessage } from "../../scripts/launch-state.ts";
+import { sessionGroups } from "../../scripts/processes.ts";
+import { errorMessage } from "../../scripts/launch/state.ts";
 
 checkSessionCleanup();
 

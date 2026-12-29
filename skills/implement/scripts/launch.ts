@@ -1,5 +1,5 @@
-import { exactRoot, workspaceOf, sourceOf } from "./workspace.ts";
-import { timeWorkflow } from "./stage-timing.ts";
+import { exactRoot, workspaceOf, sourceOf } from "./launch/workspace.ts";
+import { timeWorkflow } from "./timing.ts";
 import { warningOf } from "./usage.ts";
 import {
   existsSync,
@@ -11,9 +11,9 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
-import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate_record.ts";
+import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate.ts";
 import { endAll } from "./child/session.ts";
-import { type HolderStop, hold } from "./launch-lock.ts";
+import { type HolderStop, hold } from "./launch/lock.ts";
 import {
   runShown,
   exitOf,
@@ -44,8 +44,8 @@ import {
   confirmation,
   mismatch,
   writeLaunch,
-} from "./launch-state.ts";
-import { endCommands } from "./command-group.ts";
+} from "./launch/state.ts";
+import { endCommands } from "./processes.ts";
 import {
   fetchBase,
   checkDetailsOf,

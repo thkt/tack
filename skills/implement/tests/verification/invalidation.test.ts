@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { preparedAt } from "../../scripts/launch-state.ts";
+import { preparedAt } from "../../scripts/launch/state.ts";
 import { verify } from "../../scripts/verification/independent.ts";
 import {
   startIssue,
@@ -18,7 +18,7 @@ import {
   sampleTest,
   useLaunchFixture,
   worktreeOf,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

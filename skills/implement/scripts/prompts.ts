@@ -6,7 +6,7 @@ import {
   parseObject,
   type Launch,
   proofTimeoutMs,
-} from "./launch-state.ts";
+} from "./launch/state.ts";
 
 export interface IssueText {
   title: string;
@@ -38,6 +38,9 @@ export const commitMessageOf = (issue: number, title: string): string =>
 
 const LEAVE_COMMIT =
   "Run focused checks only. After each cohesive edit, run the file-level checks documented by this repository on the files just edited, including new tests. If the repository uses bun check and those checks did not cover the changed TypeScript files, run bun check --no-script --no-follow-imports on the remaining files before submitting. Fix errors you introduced without suppressing diagnostics. Leave repository checks and their prerequisites to the launcher. Do not commit. After your turn ends, launch.ts runs integration and review. Only after acceptance does it run the repository's `check:feedback` script if defined with a root `bun.lock` or `package-lock.json`, and commit the accepted tree when all required checks pass.";
+
+const BEFORE_JOIN = `Independent verification owns all permanent .test. and .spec. files before integration, including files explicitly named by the Issue. Leave them untouched. Implement product, docs and shared helpers or fixtures outside those files. For a tests-only Issue an empty implementation diff is valid. Use existing tests or temporary probes and report boundary cases. Run assigned checks. Report obsolete expectations explained by the agreed change for integration; fix other implementation failures. Never restore obsolete behavior to pass a test.
+${LEAVE_COMMIT} Do not push or open a pull request. Do not edit files outside this worktree.`;
 
 const IMPLEMENTATION_RULES = `Stay within the agreed scope. Independent verification supplies the permanent acceptance tests for the combined change. Use existing tests or temporary probes to confirm failure before a fix and success afterward. Run assigned checks. Report the results. Add a lasting test only for a specific regression beyond those acceptance criteria or when explicitly assigned to write one. Preserve independent tests.
 
@@ -99,7 +102,7 @@ ${implementationBlock(issueText)}
 2. Make the change the Issue asks for, following the repository's rules that apply to the files you touch.
 3. The coordinating agent handles screen capture outside this checkout. Do not add capture-only dependencies, scripts or media here. Report how to start the app and reach any changed screen.
 
-${IMPLEMENTATION_RULES}
+${BEFORE_JOIN}
 
 ${firstReply}
 `;
@@ -117,7 +120,7 @@ ${implementationBlock(issueText)}
 1. Find where the work stopped. Read \`git status --short\` and \`git diff ${base}\`, and recall what you had done and what was left. Keep the changes that are in the worktree. If you had not read the Issue yet, read it between the markers. ${AGREED_SCOPE}
 2. Finish the change the Issue asks for, following the repository's rules that apply to the files you touch.
 
-${IMPLEMENTATION_RULES}
+${BEFORE_JOIN}
 
 ${firstReply}
 `;
@@ -158,11 +161,11 @@ export const rereadPrompt = (
 ${implementationBlock(issueText)}
 
 1. Read the Issue as it is now between the markers, and find what changed from the version you read before.
-2. Compare every requirement, done condition, and out-of-scope item of the Issue with your change. The change is everything in this worktree that differs from commit ${base}, committed or not. Read it with \`git diff ${base}\` and \`git status --short\`. Change the code, the tests, and the documents that no longer match the Issue. Do not change what the Issue does not ask for.
+2. Compare every requirement, done condition, and out-of-scope item of the Issue with your change. The change is everything in this worktree that differs from commit ${base}, committed or not. Read it with \`git diff ${base}\` and \`git status --short\`. Change the code and the documents that no longer match the Issue. Do not change what the Issue does not ask for.
 
 ${NO_SUPPRESSION}
 
-${IMPLEMENTATION_RULES}
+${BEFORE_JOIN}
 
 ${laterReply("what changed in the Issue; for each change, what you changed or why you changed nothing")}
 `;

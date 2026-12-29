@@ -8,9 +8,9 @@ import {
   assertSucceeded,
   IMPLEMENTED,
   useLaunchFixture,
-} from "../../fixtures/_launch-fixture.ts";
-import { verified } from "../_replies.ts";
-import { setup } from "../_verification.ts";
+} from "../../fixtures/launcher.ts";
+import { verified } from "../fixtures/replies.ts";
+import { setup } from "../fixtures/setup.ts";
 
 useLaunchFixture();
 

@@ -1,4 +1,4 @@
-import { fakePublishGh } from "./_fixture.ts";
+import { fakePublishGh } from "./fixture.ts";
 import {
   finalize,
   assertSucceeded,
@@ -52,7 +52,7 @@ import {
   reused,
   useLaunchFixture,
   sha256,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

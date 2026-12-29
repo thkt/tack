@@ -1,0 +1,73 @@
+import {
+  panelContext,
+  appendReview,
+  tracked,
+} from "../../../scripts/review/decisions.ts";
+import assert from "node:assert/strict";
+
+import { recordProblem } from "../../../scripts/review/history.ts";
+import { type Report, type Vote } from "../../../scripts/review/evidence.ts";
+import { initialPanel, finding, missing } from "../fixtures/evidence.ts";
+export function dependencyHistory() {
+  const history: (Record<string, unknown> & { required: unknown[] })[] = [],
+    bad = missing.self.treatments[0],
+    good = {
+      ...bad,
+      current: { verdict: "passes" as const, output: "ok" },
+      treatment: "not-shown" as const,
+    };
+  const fresh = (key: string, check: Report["check"] = bad) => ({
+    key,
+    origin: "new" as const,
+    side: "self" as const,
+    finding: { ...finding, condition: key },
+    check,
+  });
+  function add(
+    cases: Report[],
+    choices: Partial<Vote>[],
+    monitored: Report[] = [],
+  ) {
+    const news = cases.filter((c) => c.origin === "new");
+    const src = {
+      issue_digest: "d",
+      independent: missing.independent,
+      round: history.length + 1,
+      tree: "t" + history.length,
+      self: {
+        findings: news.map((c) => c.finding),
+        treatments: news.map((c) => c.check),
+      },
+    };
+    const panel = initialPanel(cases, choices, monitored);
+    const { updated, saved, problem } = appendReview(
+      ".",
+      { reviews: history },
+      history,
+      src,
+      panel,
+    );
+    assert.equal(problem, null);
+    assert.equal(recordProblem(".", updated), null);
+    assert.ok(Array.isArray(saved.required));
+    const record = { ...saved, required: saved.required };
+    history.push(record);
+    return tracked(record, "d");
+  }
+  return { add, history, bad, good, fresh };
+}
+
+export function cleanReview(issue_digest: string) {
+  const side = { findings: [], treatments: [], previous: [] };
+  const record = {
+    round: 2,
+    issue_digest,
+    self: side,
+    independent: side,
+    tree: "other",
+    required: [],
+    verdict: "accepted",
+    rechecks: [],
+  };
+  return { ...record, empty_seal: panelContext(".", {}, record) };
+}

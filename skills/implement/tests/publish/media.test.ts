@@ -1,10 +1,10 @@
-import { confirmation } from "../../scripts/launch-state.ts";
+import { confirmation } from "../../scripts/launch/state.ts";
 import { matchBody } from "../../scripts/publish/media.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { fakePublishGh, ghCallsOf, onOrigin } from "./_fixture.ts";
+import { fakePublishGh, ghCallsOf, onOrigin } from "./fixture.ts";
 import {
   ASSET_A,
   run,
@@ -54,7 +54,7 @@ import {
   worktreeOf,
   writeBody,
   useLaunchFixture,
-} from "../fixtures/_launch-fixture.ts";
+} from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

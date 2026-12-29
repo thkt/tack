@@ -5,17 +5,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { once } from "node:events";
 import { createTempDir, removeTempDir } from "../../../_lib/sweep-temp-dirs.ts";
-import {
-  gatedCommand,
-  runInGroup,
-  endGroup,
-} from "../../scripts/command-group.ts";
-import { hold } from "../../scripts/launch-lock.ts";
-import {
-  isRunning,
-  useLaunchFixture,
-  waitFor,
-} from "../fixtures/_launch-fixture.ts";
+import { gatedCommand, runInGroup, endGroup } from "../../scripts/processes.ts";
+import { hold } from "../../scripts/launch/lock.ts";
+import { isRunning, useLaunchFixture, waitFor } from "../fixtures/launcher.ts";
 
 useLaunchFixture();
 

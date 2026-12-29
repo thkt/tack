@@ -5,7 +5,7 @@ import {
   sha256,
   SIDES,
   type Side,
-} from "../launch-state.ts";
+} from "../launch/state.ts";
 import type { Fault, Judgment } from "../proof.ts";
 import {
   proofUnaccepted,
@@ -41,7 +41,6 @@ export interface Reference {
 type Priority = "required" | "pending" | "optional";
 
 interface Waiver extends Reference {
-  applies?: boolean;
   reason: string;
 }
 
@@ -127,21 +126,8 @@ function waiverProblem(
   if (!Array.isArray(selected)) return invalid;
   if (!selected.length) return;
   const [choice] = selected;
-  if (choice?.applies !== undefined) {
-    if (selected.length !== sources.length) return invalid;
-    return sources.every(({ key, round }, i) => {
-      const entry = selected[i];
-      return (
-        entry?.key === key &&
-        entry.round === round &&
-        typeof entry.applies === "boolean" &&
-        nonEmpty(entry.reason)
-      );
-    })
-      ? undefined
-      : invalid;
-  }
-  if (selected.length !== 1 || !nonEmpty(choice?.reason)) return invalid;
+  if (selected.length !== 1 || !nonEmpty(choice?.reason) || "applies" in choice)
+    return invalid;
   const source = sources.find(
     ({ key, round }) => key === choice.key && round === choice.round,
   );
@@ -356,7 +342,7 @@ const decision = (v: Vote) =>
     v.quote,
     v.expected.trim(),
     v.depends_on.toSorted(),
-    v.waivers.map(({ round, key, applies }) => [round, key, applies]),
+    v.waivers.map(({ round, key }) => [round, key]),
   ]);
 
 export function competing(votes: Pair, i: number) {
@@ -399,11 +385,7 @@ const duplicateDecision = (vote: Vote) => ({
   quote: vote.quote,
   priority: vote.priority,
   valid: vote.valid,
-  waivers: vote.waivers.map(({ round, key, applies }) => ({
-    round,
-    key,
-    applies: applies ?? true,
-  })),
+  waivers: vote.waivers.map(({ round, key }) => ({ round, key })),
 });
 
 interface Conflicts {
@@ -539,7 +521,7 @@ export function consensus(
       !conflict && answered.has(key)
         ? "required"
         : priorityOf(a.priority, b.priority, conflict);
-    const waiver = !conflict && a.waivers.find((w) => w.applies !== false);
+    const waiver = !conflict && a.waivers[0];
     const inherited = waiver
       ? { round: waiver.round, key: waiver.key }
       : undefined;

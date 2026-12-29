@@ -14,9 +14,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { testJobs } from "./test-pool.ts";
-import { runInGroup } from "./command-group.ts";
-import { errorMessage, msFromEnv, proofTimeoutMs } from "./launch-state.ts";
+import { testJobs } from "./pool.ts";
+import { runInGroup } from "./processes.ts";
+import { errorMessage, msFromEnv, proofTimeoutMs } from "./launch/state.ts";
 
 export type Proof =
   | { kind: "test"; path: string; content: string }

@@ -1,37 +1,85 @@
 import {
   required,
-  assessment as assessReport,
   assess,
   failed,
+  assessment,
   finding,
-} from "../_evidence.ts";
+  optional,
+} from "../fixtures/evidence.ts";
 import { runProof } from "../../../scripts/proof.ts";
 import {
   commitFile,
   fixture,
   useLaunchFixture,
-} from "../../fixtures/_launch-fixture.ts";
+} from "../../fixtures/launcher.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
 useLaunchFixture();
 
-test("another assertion failing does not measure the cited condition", () => {
-  const proof = {
-    ...finding.proof,
-    content:
-      'test("queue", () => { expect(read(0)).toBe(2); expect(read(1)).toBe(2); });',
-  };
-  const input = { condition: "read(0)", quote: "read(0) => 2", proof };
-  const failure = {
-    ...failed,
-    output: "expect(read(1)).toBe(2)\n" + failed.output,
-  };
-  assert.equal(assess(input, failure, failure).priority, "pending");
-  assert.equal(
-    assess(input, failure, { verdict: "passes", output: "" }).priority,
-    "pending",
+test("a failure alone cannot turn an invalid or incomplete review into an obligation", () => {
+  assert.equal(assess().priority, "pending");
+  assert.equal(assess({}, failed, failed, required).priority, "required");
+  assert.throws(
+    () => assess({}, failed, failed, { ...required, valid: false }),
+    /unsupported obligation: invalid proof/,
   );
+  assert.throws(
+    () =>
+      assess({}, failed, failed, {
+        ...required,
+        missing: ["observed difference"],
+      }),
+    /unsupported obligation: missing evidence/,
+  );
+});
+
+test("agreement evidence must cite a complete supplied line, even without a runnable proof", () => {
+  const line = "guide.txt に「Keep locks」を追記する。";
+  const item = {
+    ...finding,
+    proof: { kind: "none", path: "", content: "", rule: "" },
+  };
+  const cite = (quote: string) =>
+    assessment(
+      item,
+      { treatment: "quoted", quote_valid: true, current: null, base: null },
+      { ...required, quote },
+      [line],
+    );
+  const result = cite(line);
+  assert.equal(result.priority, "required");
+  assert.equal(result.specification, line);
+  assert.deepEqual(
+    result.confirmed.map((v) => v.quote),
+    [line, line],
+  );
+  assert.throws(
+    () => cite("Keep locks"),
+    /quote must match a full citable line/,
+  );
+  assert.throws(() => cite(""), /missing agreement quote/);
+});
+
+test("an agreed finding can stand without a runnable base, a regression needs a passing base", () => {
+  const base = {
+    verdict: "unrunnable" as const,
+    reason: "not-bun" as const,
+    output: "",
+  };
+  const passing = { verdict: "passes" as const, output: "ok" };
+  const regression = { ...required, support: "regression" as const };
+  assert.equal(assess({}, failed, base, required).priority, "required");
+  assert.equal(assess({}, failed, passing, regression).priority, "required");
+  assert.equal(assess({}, failed, passing, optional).priority, "optional");
+  const unresolved = assess({}, failed, passing);
+  assert.equal(unresolved.priority, "pending");
+  assert.deepEqual(unresolved.missing, ["observed difference"]);
+  for (const prior of [failed, base])
+    assert.throws(
+      () => assess({}, failed, prior, regression),
+      /regression needs base passing/,
+    );
 });
 
 test("only the failing assertion on the same source line supplies a measurement", async () => {
@@ -47,18 +95,9 @@ test("only the failing assertion on the same source line supplies a measurement"
   };
   const current = await runProof(repo, "HEAD", proof);
   assert.equal(current.verdict, "fails");
-  if (current.verdict !== "fails") throw Error("expected failure");
   assert.equal(
     current.failures?.[0].column,
     proof.content.lastIndexOf("toBe") + 1,
   );
   assert.equal(current.failures?.[0].line, 1);
-  const check = (condition: string, matches: boolean) =>
-    assessReport(
-      { ...finding, condition, proof, quote: condition + " => 2" },
-      { treatment: "quoted", quote_valid: true, current, base: current },
-      matches ? required : { valid: false },
-    );
-  assert.equal(check("read(0)", false).priority, "pending");
-  assert.equal(check("read(1)", true).priority, "required");
 });

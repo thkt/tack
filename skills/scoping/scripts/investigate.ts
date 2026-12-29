@@ -2,7 +2,7 @@ import { YAML } from "bun";
 import { promisify } from "node:util";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { readJson } from "../../_lib/gate_record.ts";
+import { readJson } from "../../_lib/gate.ts";
 import { readBlobs } from "../../_lib/git-blobs.ts";
 import {
   checkDetailsFromTree,

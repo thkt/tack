@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { dirname } from "node:path";
-import { git } from "../../../_lib/gate_record.ts";
+import { git } from "../../../_lib/gate.ts";
 import {
   agreementKey,
   confirmation,
@@ -14,7 +14,7 @@ import {
   resumeWith,
   stopped,
   writeLaunch,
-} from "../launch-state.ts";
+} from "../launch/state.ts";
 import { type BuiltBody, type ExpectedBody, mediaSection } from "./media.ts";
 import { markdown } from "bun";
 import { PASSED_CHECK, passedCheckFor } from "../check.ts";

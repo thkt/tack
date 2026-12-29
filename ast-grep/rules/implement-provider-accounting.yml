@@ -3,7 +3,7 @@ language: TypeScript
 severity: error
 message: Use countsTokens(provider) to select token or cost accounting.
 files: [skills/implement/scripts/**/*.ts]
-ignores: [skills/implement/scripts/launch-state.ts]
+ignores: [skills/implement/scripts/launch/state.ts]
 rule:
   any:
     - pattern: provider !== "claude"

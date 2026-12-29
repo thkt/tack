@@ -1,4 +1,4 @@
-import { realGit } from "./_real-git.ts";
+import { realGit } from "./fixtures/git.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
@@ -18,9 +18,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { sameIndexEntries } from "../git-index.ts";
-import { git, treeHash, treeMatches } from "../gate_record.ts";
-import { referenceTree } from "./_reference-tree.ts";
-import { GIT_ENV, withTempRepo } from "./_git-repo.ts";
+import { git, treeHash, treeMatches } from "../gate.ts";
+import { referenceTree } from "./fixtures/tree.ts";
+import { GIT_ENV, withTempRepo } from "./fixtures/repository.ts";
 
 const userIndex = (root: string) => readFileSync(join(root, ".git", "index"));
 
@@ -76,7 +76,7 @@ test("tree paths match recursive Git inventory including ignored tracked and unt
     const env = { ...GIT_ENV, GIT_INDEX_FILE: alternate };
     assert.equal(git(["add", "-f", "ignored.test.ts"], root, env), "");
     checkedGit(root, "rm", "--cached", "tracked.test.ts");
-    const script = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))};
+    const script = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate.ts"))};
       const paths = []; const tree = treeHash(process.argv[1], paths);
       console.log(JSON.stringify({tree, paths}));`;
     const result = spawnSync(process.execPath, ["-e", script, root], {
@@ -252,7 +252,7 @@ test("separate processes do not share temporary indexes", async () => {
   checkedGit(root, "add", ".");
   const index = userIndex(root);
   const expected = treeHash(root);
-  const script = `import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(treeHash(process.argv[1]));`;
+  const script = `import { treeHash } from ${JSON.stringify(resolve(import.meta.dirname, "../gate.ts"))}; console.log(treeHash(process.argv[1]));`;
   const results = await Promise.all(
     Array.from({ length: 4 }, () =>
       promisify(execFile)(process.execPath, ["-e", script, root]),
@@ -301,7 +301,7 @@ exec ${quote(realGit)} "$@"
 `,
         { mode: 0o755 },
       );
-      const script = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate_record.ts"))}; console.log(JSON.stringify(treeHash(process.argv[1])));`;
+      const script = `import {treeHash} from ${JSON.stringify(resolve(import.meta.dirname, "../gate.ts"))}; console.log(JSON.stringify(treeHash(process.argv[1])));`;
       const invoke = (extra: NodeJS.ProcessEnv) => {
         const result = spawnSync(process.execPath, ["-e", script, root], {
           env: {

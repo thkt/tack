@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { preparedAt } from "../../scripts/launch-state.ts";
+import { preparedAt } from "../../scripts/launch/state.ts";
 import { joinTests } from "../../scripts/verification/independent.ts";
 import {
   assertStopped,
@@ -9,8 +9,8 @@ import {
   useLaunchFixture,
   roundWorker,
   assertNoReview,
-} from "../fixtures/_launch-fixture.ts";
-import { setup } from "./_verification.ts";
+} from "../fixtures/launcher.ts";
+import { setup } from "./fixtures/setup.ts";
 useLaunchFixture();
 test("a verification patch without history cannot authorize integration", () => {
   const { f, start, resume, worktree } = setup({});

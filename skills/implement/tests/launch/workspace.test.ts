@@ -5,7 +5,11 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { exactRoot, workspaceOf, sourceOf } from "../../scripts/workspace.ts";
+import {
+  exactRoot,
+  workspaceOf,
+  sourceOf,
+} from "../../scripts/launch/workspace.ts";
 
 test("independent targets keep same issue separate and reject inherited Git roots", () => {
   using directory = mkdtempDisposableSync(

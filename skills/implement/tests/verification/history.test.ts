@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { preparedAt } from "../../scripts/launch-state.ts";
+import { preparedAt } from "../../scripts/launch/state.ts";
 import {
   assertStopped,
   assertSucceeded,
@@ -18,9 +18,9 @@ import {
   useLaunchFixture,
   startIssue,
   worktreeOf,
-} from "../fixtures/_launch-fixture.ts";
-import { finding, draft } from "./_replies.ts";
-import { completedVerification, setup, passing } from "./_verification.ts";
+} from "../fixtures/launcher.ts";
+import { finding, draft } from "./fixtures/replies.ts";
+import { completedVerification, setup, passing } from "./fixtures/setup.ts";
 
 useLaunchFixture();
 

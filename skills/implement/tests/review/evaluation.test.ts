@@ -19,9 +19,10 @@ import {
   checkVotes,
   consensus,
 } from "../../scripts/review/evidence.ts";
-import { finding, required, failed } from "./_evidence.ts";
-import { answer, scriptedVotes } from "./_panel.ts";
-import { readEvaluation } from "./_evaluation.ts";
+import { finding, required, failed } from "./fixtures/evidence.ts";
+import { reviewReferences } from "../../scripts/review/decisions.ts";
+import { answer } from "./fixtures/panel.ts";
+import { readEvaluation } from "./fixtures/evaluation.ts";
 
 const sample = (count: number, size: number) =>
   Array.from({ length: count }, (_, i) => ({
@@ -526,9 +527,7 @@ test("required assessments explain the missing evidence and retain supported jud
   assert.throws(
     () =>
       independent({
-        waivers: [
-          { round: 1, key: "1-self-1", applies: true, reason: "invented" },
-        ],
+        waivers: [{ round: 1, key: "1-self-1", reason: "invented" }],
       }),
     /independent 1-self-1: missing or invalid waiver reference/,
   );
@@ -613,15 +612,37 @@ test("only one agreed waiver with unchanged measured verdicts may carry", () => 
     },
   };
   const token = tokenFor("ctx", "initial", report);
-  const refs = [1, 2].map((round) => ({
-    key: "1-self-1",
+  const key = "1-self-1";
+  const reason = "only mocks encounter this condition";
+  const history = [1, 2].map((round) => ({
     round,
-    target: {
-      current: { ...failed, verdict: "fails" },
-      base: failed,
-    },
+    issue_digest: "d",
+    pending: [
+      {
+        key,
+        ...finding,
+        current: { ...failed, verdict: "fails" },
+        base: failed,
+      },
+    ],
+    self: { verified: "read(null) returned 1" },
+    independent: { verified: "found no production calls" },
+    decisions: [{ key, judgment: "waive", reason }],
   }));
-  const choices = refs.map(({ round, key }) => ({
+  const refs = reviewReferences(history, "d").waivers;
+  assert.deepEqual(
+    refs.map((r) => [r.round, r.key, r.reason]),
+    [
+      [1, key, reason],
+      [2, key, reason],
+    ],
+  );
+  assert.deepEqual(refs[0].verified, [
+    "read(null) returned 1",
+    "found no production calls",
+  ]);
+  assert.deepEqual(refs[0].target, history[0].pending[0]);
+  const choices = [1, 2].map((round) => ({
     round,
     key,
     reason: "same counterexample",
@@ -636,6 +657,7 @@ test("only one agreed waiver with unchanged measured verdicts may carry", () => 
   };
   const check = () => checkVotes(stage, "ctx", [finding.quote], refs);
   check();
+  assert.equal(consensus(stage)[0].inherited, undefined);
   for (const side of ["self", "independent"] as const)
     stage.votes[side][0].waivers = [choices[0]];
   check();
@@ -647,32 +669,17 @@ test("only one agreed waiver with unchanged measured verdicts may carry", () => 
   check();
   assert.equal(consensus(stage)[0].inherited, undefined);
   assert.equal(consensus(stage)[0].priority, "pending");
+  const rejected = choices.map((choice) => ({ ...choice, applies: false }));
+  stage.votes.independent[0].waivers = rejected.slice(0, 1);
+  assert.throws(check, /invalid waiver reference/);
+  stage.votes.independent[0].waivers = rejected;
+  assert.throws(check, /invalid waiver reference/);
   stage.votes.independent[0].waivers = choices;
   assert.throws(check, /waiver/);
+  stage.votes.independent[0].waivers = [{ ...choices[0], round: 4 }];
+  assert.throws(check, /invalid waiver reference/);
   stage.votes.independent[0].waivers = [choices[0]];
-  const scripted = () =>
-    scriptedVotes({
-      lines: [finding.quote],
-      cases: [{ ...report, token: tokenFor("ctx", "initial", report) }],
-      phase: "initial",
-      waivers: [
-        {
-          ...refs[0],
-          target: { ...refs[0].target, condition: finding.condition },
-          evidence: { confirmed: [stage.votes.self[0]] },
-          verified: [],
-          tree: "tree",
-          reason: "accepted",
-          recheck: undefined,
-        },
-      ],
-      previous: [],
-      verified: [],
-      confirmations: [],
-    })[0].waivers;
-  assert.equal(scripted().length, 1);
   refs[0].target.current = { verdict: "passes", output: "ok" };
-  assert.deepEqual(scripted(), []);
   assert.throws(
     check,
     /self 3-self-1: waiver 1-self-1 current verdict changed: passes -> fails/,
@@ -685,7 +692,6 @@ test("only one agreed waiver with unchanged measured verdicts may carry", () => 
   };
   const updated = { ...report, token: tokenFor("ctx", "initial", report) };
   stage.votes.self[0] = answer(updated, { waivers: [choices[0]] });
-  assert.deepEqual(scripted(), []);
   assert.throws(
     check,
     /waiver 1-self-1 base verdict changed: fails -> unrunnable \(no-testcase\)/,

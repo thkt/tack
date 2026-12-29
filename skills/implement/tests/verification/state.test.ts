@@ -40,7 +40,10 @@ test("case ids isolate confirmed defects from shared failures in the same file",
   );
   const result = decideAudit(input, reply);
   assert.equal(result?.outcome, "repair");
-  assert.ok(result?.defects?.every((d) => !d.includes("shared")));
+  assert.deepEqual(result?.defects, [
+    "condition 0: implementation evidence",
+    'case 1 ["one.test.ts","","boundary"]: implementation evidence',
+  ]);
   assert.equal(
     decideAudit(
       {
@@ -70,12 +73,14 @@ test("incomplete, duplicate, unsupported or contradictory answers cannot authori
     [row(0, "shared"), row(1, "shared")],
   ])
     assert.equal(decideAudit(input, { ...reply, failures }), null);
-  for (const verdict of ["code", "test"])
+  for (const condition of [
+    { ...row(0, "code"), caseIds: [1] },
+    { ...row(0, "test"), caseIds: [1] },
+    { ...row(0, "implementation"), caseIds: [0, 1] },
+    { ...row(0, "implementation"), caseIds: [] },
+  ])
     assert.equal(
-      decideAudit(input, {
-        ...reply,
-        conditions: [{ ...row(0, verdict), caseIds: [1] }],
-      }),
+      decideAudit(input, { ...reply, conditions: [condition] }),
       null,
     );
   assert.equal(

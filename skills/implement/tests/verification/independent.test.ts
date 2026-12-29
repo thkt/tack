@@ -1,4 +1,4 @@
-import { sha256 } from "../../scripts/launch-state.ts";
+import { sha256 } from "../../scripts/launch/state.ts";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,9 +24,9 @@ import {
   startIssue,
   plannedFixture,
   worktreeOf,
-} from "../fixtures/_launch-fixture.ts";
-import { verified } from "./_replies.ts";
-import { setup, freshVerification } from "./_verification.ts";
+} from "../fixtures/launcher.ts";
+import { verified } from "./fixtures/replies.ts";
+import { setup, freshVerification } from "./fixtures/setup.ts";
 
 useLaunchFixture();
 function assertSequence(roles: string[], ...expected: string[]) {
@@ -191,7 +191,14 @@ test("mixed verification preserves the reviewed test and reports excluded files 
   assert.ok(String(stopped.detail).includes(dir));
   for (const [path, text] of Object.entries(files))
     assert.equal(readFileSync(join(dir, path), "utf8"), text);
-  assertStopped(run(f, ["resume", worktree]), "verification-non-test");
+  const resumed = assertStopped(
+    run(f, ["resume", worktree]),
+    "verification-non-test",
+    "ask",
+  );
+  assert.deepEqual(resumed.next, { action: "ask", condition: "joined-diff" });
+  assert.equal(resumed.detail, stopped.detail);
+  assert.ok(String(stopped.detail).includes(worktree));
   assert.ok(!existsSync(join(worktree, "accepted.test.ts")));
   assert.equal(roles().filter((role) => role === "verify").length, 1);
   assert.equal(read("implementation.ts"), "kept");
@@ -219,7 +226,8 @@ test("resume checks the saved patch even when its path list claims only tests", 
     );
     return { ...stored, verification: { ...record, seal } };
   });
-  const stopped = assertStopped(resume(), "verification-non-test");
+  const stopped = assertStopped(resume(), "verification-non-test", "ask");
+  assert.deepEqual(stopped.next, { action: "ask", condition: "joined-diff" });
   assert.match(String(stopped.detail), /other.ts/);
   assert.equal(read("CHANGE.md"), "implement 1\n");
 });

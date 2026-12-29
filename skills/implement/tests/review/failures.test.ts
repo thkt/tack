@@ -1,7 +1,7 @@
+import { replayProblem } from "./fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { project, sealPanel } from "../../scripts/review/decisions.ts";
-import { recordProblem } from "../../scripts/review/history.ts";
 import { tokenFor } from "../../scripts/review/evidence.ts";
 import { answer } from "./fixtures/panel.ts";
 import { finding, missing, optional } from "./fixtures/evidence.ts";
@@ -43,7 +43,7 @@ test("a passing test measurement cannot contain assertion failures", () => {
     const r = { ...src, panel, ...project(panel, [], src) };
     return (
       r.verdict === "accepted" &&
-      recordProblem(".", {
+      replayProblem({
         reviews: [{ ...r, panel_seal: sealPanel(".", {}, r) }],
       }) === null
     );

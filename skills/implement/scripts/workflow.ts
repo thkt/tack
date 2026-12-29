@@ -4,28 +4,31 @@ import { reviewedAt } from "./review/decisions.ts";
 
 import {
   type Prepared,
-  type WorktreeState,
   type SavedWork,
   notPrepared,
-  unverifiedCheck,
   lastOf,
-  implementStateOf,
   pendingWork,
   finishedSessionOf,
-  worktreeStateOf,
-  unfinishedWork,
-  recoverWith,
-  resumeWith,
   type ChildCall,
-  type Result,
-  type Problem,
   type WorktreeCall,
-  guide,
   writeLaunch,
   listOf,
-  providerOf,
-  stopped,
 } from "./launch/state.ts";
+import {
+  type WorktreeState,
+  worktreeStateOf,
+  unfinishedWork,
+} from "./launch/commit.ts";
+import {
+  unverifiedCheck,
+  recoverWith,
+  resumeWith,
+  type Result,
+  type Problem,
+  guide,
+  stopped,
+} from "./launch/recovery.ts";
+import { providerOf } from "./child/provider.ts";
 import { runLog } from "./usage.ts";
 import {
   type CurrentReview,
@@ -49,19 +52,12 @@ import {
   startIsolation,
   type Isolation,
 } from "./check.ts";
-import {
-  type Finalization,
-  finalize,
-  runFields,
-  implement,
-  review,
-  repair,
-  reread,
-  continueTurn,
-  rejoin,
-  agreedTextOf,
-  needsReread,
-} from "./actions.ts";
+import { type Finalization, finalize } from "./finalize.ts";
+import { runFields } from "./inspect.ts";
+import { implement } from "./implement.ts";
+import { review } from "./review/run.ts";
+import { repair, reread, continueTurn, rejoin, needsReread } from "./rounds.ts";
+import { agreedTextOf } from "./launch/context.ts";
 const stepsByAction = {
   integrate: rejoin,
   implement,
@@ -102,7 +98,7 @@ function unfinishedStep(
 
 export function resumePlan(prepared: SavedWork): Action | null {
   const { stored } = prepared;
-  if (implementStateOf(stored) !== "finished")
+  if (finishedSessionOf(stored) === null)
     return { kind: "call", action: "implement" };
   if (needsReread(prepared)) return { kind: "call", action: "reread" };
   const turn = pendingWork(prepared).turn?.round;
@@ -156,7 +152,8 @@ export function nextOf(
       running &&
       ((!failed.joined && failed.timed_out) ||
         failed.action === "continue" ||
-        (!failed.joined && checkCommandOf(worktree) === null))
+        (!failed.joined &&
+          checkCommandOf(worktree, launch.required_scripts) === null))
     ) {
       return { kind: "stop", ...checkFailure(worktree, failed) };
     }
@@ -322,7 +319,10 @@ function afterStep(
   return result.reason === "check-failed" ? "advance" : "stop";
 }
 
-export type RoundResult = Result & { target?: Accepted };
+export type RoundResult = Result & {
+  target?: Accepted;
+  summarize?: () => Result;
+};
 
 export const runRounds = async (
   call: WorktreeCall,

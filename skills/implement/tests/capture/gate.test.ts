@@ -4,38 +4,24 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import {
   CLEAN,
-  WRITE_SCREEN,
-  captureReady,
-  PNG,
   type Fixture,
   SESSION_CHANGE,
   SESSION_REPLY,
-  WRITE_PNG,
-  reportMedia,
-  assertAllEnded,
-  assertChildEnded,
-  BACKGROUND_CHILD,
   assertStopped,
   callOf,
   flagValue,
-  captureAt,
-  capturing,
+  gateDir,
+  implementAt,
   commitToBase,
-  fakeCapture,
   fakeClaude,
   fakeReviewer,
   fixture,
   git,
-  killPids,
-  spawnLaunch,
-  waitFor,
   agree,
   launchFile,
-  signalWhileCommandWaits,
   launchRecord,
   assertSucceeded,
   commitChange,
-  pidsIn,
   prepare,
   review,
   reviewOut,
@@ -45,20 +31,49 @@ import {
   worktreeOf,
   useLaunchFixture,
   callCount,
-  logLines,
 } from "../fixtures/launcher.ts";
+import {
+  WAIT_FOR_CAPTURE,
+  writeCaptureScript,
+  captureReady,
+  PNG,
+  WRITE_PNG,
+  reportMedia,
+  captureAt,
+  capturing,
+  fakeCapture,
+} from "../fixtures/capture.ts";
+import {
+  assertAllEnded,
+  assertChildEnded,
+  BACKGROUND_CHILD,
+  killPids,
+  spawnLaunch,
+  waitFor,
+  signalWhileCommandWaits,
+  pidsIn,
+} from "../fixtures/process.ts";
+import { logLines } from "../fixtures/command.ts";
 
 useLaunchFixture();
 
-function assertCaptureStop(f: Fixture, out: Record<string, unknown>) {
+function failedShot(
+  f: Fixture,
+  reason: string,
+  outcome: string,
+  env?: Record<string, string>,
+) {
+  const out = assertStopped(captureAt(f, env), reason);
   assert.equal(out.action, "capture");
   const record = capturesOf(f).at(-1)!;
+  assert.equal(record.outcome, outcome);
   assert.equal(typeof out.tree, "string");
   for (const field of ["tree", "n", "output", "exit_code", "log_tail"])
     assert.equal(out[field], record[field], field);
   assert.ok(Number.isSafeInteger(out.n) && Number(out.n) > 0);
   assert.ok(typeof out.output === "string" && existsSync(out.output));
   assert.equal(typeof out.log_tail, "string");
+  return out;
 }
 
 const TREE_DETAIL =
@@ -72,33 +87,23 @@ function changeView(f: Fixture) {
   commitChange(f);
 }
 
-function succeeded(
-  f: Fixture,
-  env: Record<string, string> = {},
-): Record<string, unknown> {
-  return assertSucceeded(captureAt(f, env));
-}
-
 test("capture stops before starting the adapter and keeps launch.json when the session has not finished or the joined tree changed", () => {
   const f = fixture();
   commitToBase(f, { "playwright.config.ts": "export default {}" });
   assertSucceeded(prepare(f));
   fakeCapture(f, "exit 0\n");
-  let text = launchFile(f);
+  const before = launchFile(f);
   const early = assertStopped(captureAt(f), "not-implemented");
   assert.equal(
     early.detail,
     `launch.json of ${worktreeOf(f)} has no implement.session_id.`,
   );
-  assert.equal(launchFile(f), text);
+  assert.equal(launchFile(f), before);
 
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  assert.equal(
-    run(f, { action: "implement", worktree: worktreeOf(f) }).status,
-    0,
-  );
+  assertSucceeded(implementAt(f));
   writeFileSync(join(worktreeOf(f), "README.md"), "edited without a commit\n");
-  text = launchFile(f);
+  const text = launchFile(f);
   assertStopped(captureAt(f), "check-unverified");
   assert.equal(launchFile(f), text);
   assert.equal(callCount(f, "capture"), 0);
@@ -106,8 +111,7 @@ test("capture stops before starting the adapter and keeps launch.json when the s
 
 test("a failed capture records both streams and retries in a fresh directory", () => {
   const f = capturing("echo out-line\necho err-line >&2\nexit 1\n");
-  const out = assertStopped(captureAt(f), "capture-failed");
-  assertCaptureStop(f, out);
+  const out = failedShot(f, "capture-failed", "failed");
   assert.equal(out.exit_code, 1);
   assert.equal(out.detail, "The capture command exited 1.");
   assert.ok(
@@ -115,10 +119,10 @@ test("a failed capture records both streams and retries in a fresh directory", (
       String(out.log_tail).includes("err-line"),
     String(out.log_tail),
   );
-  const [record] = capturesOf(f);
-  assert.equal(record.outcome, "failed");
+  const [first] = capturesOf(f);
   assert.equal(out.n, 1);
-  const retry = assertStopped(captureAt(f), "capture-failed");
+  const retry = failedShot(f, "capture-failed", "failed");
+  assert.deepEqual(capturesOf(f).slice(0, -1), [first]);
   assert.equal(retry.n, 2);
   assert.notEqual(retry.output, out.output);
 });
@@ -142,8 +146,7 @@ test("log_tail keeps the last 80 lines and at most the last 6000 characters", ()
 
 test("exit 78 stops with capture-unavailable and records unavailable, also when the adapter wrote into the worktree", () => {
   const f = capturing("exit 78\n");
-  const out = assertStopped(captureAt(f), "capture-unavailable");
-  assertCaptureStop(f, out);
+  const out = failedShot(f, "capture-unavailable", "unavailable");
   assert.equal(
     out.detail,
     "The capture command reported that the capture cannot run here (exit 78).",
@@ -158,23 +161,15 @@ test("exit 78 stops with capture-unavailable and records unavailable, also when 
 });
 
 test("an adapter that writes a file git does not ignore into the worktree stops with source-changed naming both trees, whether it exits 0 or 1", () => {
-  const f = capturing("echo written > written-0.txt\nexit 0\n");
   for (const exit of [0, 1]) {
-    if (exit === 1) {
-      commitChange(f);
-      fakeCapture(f, "echo written > written-1.txt\nexit 1\n");
-    }
-    const out = assertStopped(captureAt(f), "source-changed");
-    assert.match(
-      (out.next as { condition: string }).condition,
-      /^capture-diff$/,
-    );
+    const f = capturing(`echo written > written.txt\nexit ${exit}\n`);
+    const out = failedShot(f, "source-changed", "source_changed");
+    assert.equal((out.next as { condition: string }).condition, "capture-diff");
     const match = TREE_DETAIL.exec(String(out.detail));
     assert.ok(match, String(out.detail));
     assert.equal(match[1], out.tree);
     assert.notEqual(match[2], match[1]);
     assert.equal(out.exit_code, exit);
-    assert.equal(capturesOf(f).at(-1)?.outcome, "source_changed");
   }
 });
 
@@ -182,38 +177,26 @@ test(
   "a capture past the time limit stops with capture-timeout and leaves no adapter or child, also when it wrote into the worktree or its child ignores SIGTERM",
   { timeout: 60_000 },
   async () => {
-    const waiting =
-      'echo $$ >> "$LOGS/capture-pids"\nsleep 60 &\necho $! >> "$LOGS/capture-pids"\nwait\n';
-    const f = capturing(waiting);
     const env = { LAUNCH_CAPTURE_TIMEOUT_MS: "2000" };
-    const bodies = [
-      waiting,
-      `echo written > written.txt\n${waiting}`,
-      `sh -c 'trap "" TERM; echo $$ >> "$LOGS/capture-pids"; sleep 60 & echo $! >> "$LOGS/capture-pids"; wait' &\n${waiting}`,
-    ];
-    for (const [index, body] of bodies.entries()) {
-      if (index === 2) commitChange(f);
-      writeFileSync(join(f.logs, "capture-pids"), "");
-      fakeCapture(f, body);
+    for (const [body, count] of [
+      [WAIT_FOR_CAPTURE, 2],
+      [`echo written > written.txt\n${WAIT_FOR_CAPTURE}`, 2],
+      [`sh -c 'trap "" TERM; ${WAIT_FOR_CAPTURE}' &\n${WAIT_FOR_CAPTURE}`, 4],
+    ] as const) {
+      const f = capturing(body);
       const started = Date.now();
-      const out = assertStopped(captureAt(f, env), "capture-timeout");
+      const out = failedShot(f, "capture-timeout", "timed_out", env);
       assert.ok(
         Date.now() - started < 20_000,
-        `capture ${index + 1} took ${Date.now() - started} ms`,
+        `capture took ${Date.now() - started} ms`,
       );
-      assertCaptureStop(f, out);
       assert.equal(out.exit_code, null);
       assert.equal(
         out.detail,
         `The capture did not end within ${env.LAUNCH_CAPTURE_TIMEOUT_MS} ms.`,
       );
-      assert.equal(capturesOf(f).at(-1)?.outcome, "timed_out");
       const pids = pidsIn(f, "capture-pids");
-      assert.equal(
-        pids.length,
-        index === 2 ? 4 : 2,
-        `capture ${index + 1} started its processes`,
-      );
+      assert.equal(pids.length, count, "capture started its processes");
       await assertAllEnded(() => pids);
     }
   },
@@ -224,7 +207,8 @@ test("invalid timeout overrides do not prematurely terminate a capture", () => {
   for (const value of ["0", "abc", "1.5", "2147483648"]) {
     rewriteLaunch(f, (stored) => ({ ...stored, captures: [] }));
     assert.equal(
-      succeeded(f, { LAUNCH_CAPTURE_TIMEOUT_MS: value }).decision,
+      assertSucceeded(captureAt(f, { LAUNCH_CAPTURE_TIMEOUT_MS: value }))
+        .decision,
       "execute",
       value,
     );
@@ -232,9 +216,7 @@ test("invalid timeout overrides do not prematurely terminate a capture", () => {
 });
 
 test("launch.ts ended by SIGTERM during a capture exits 143 with nothing on stdout, ends the adapter and its child, and keeps captures", async () => {
-  const f = capturing(
-    'trap "" TERM\necho $$ >> "$LOGS/capture-pids"\nsleep 60 &\necho $! >> "$LOGS/capture-pids"\nwait\n',
-  );
+  const f = capturing(`trap "" TERM\n${WAIT_FOR_CAPTURE}`);
   const text = launchFile(f);
   const result = await signalWhileCommandWaits(
     f,
@@ -269,23 +251,16 @@ test("a harness script captures a TypeScript-only change outside the target with
     `echo '\x1e["debug.log"]'\n${WRITE_PNG}`,
     "echo view > view.ts\n",
   );
-  const gate = git(
-    worktreeOf(f),
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-path",
-    "agent-gate",
-  );
-  writeFileSync(join(gate, "capture.ts"), "export default () => {}");
+  const gate = gateDir(worktreeOf(f));
   const head = headOf(f);
   const status = git(worktreeOf(f), "status", "--porcelain");
-  const result = succeeded(f);
+  const result = assertSucceeded(captureAt(f));
   assert.equal(result.decision, "execute");
   assert.equal(dirname(String(result.output)), gate);
-  assert.equal(
-    logLines(f, "capture-args").at(-1),
+  assert.deepEqual(logLines(f, "capture-args"), [
+    join(gate, "capture.ts"),
     join(String(result.output), "review"),
-  );
+  ]);
   assert.deepEqual(
     readFileSync(join(String(result.output), "review", "list.png")),
     PNG,
@@ -294,15 +269,15 @@ test("a harness script captures a TypeScript-only change outside the target with
   assert.equal(git(worktreeOf(f), "status", "--porcelain"), status);
   assert.ok(!existsSync(join(worktreeOf(f), "capture-media")));
   const before = launchFile(f);
-  const reused = succeeded(f);
+  const reused = assertSucceeded(captureAt(f));
   assert.equal(reused.decision, "reused");
   assert.equal(reused.n, 1);
   assert.equal(callCount(f, "capture"), 1);
   assert.equal(launchFile(f), before);
   changeView(f);
-  assert.equal(succeeded(f).n, 2);
-  writeFileSync(join(gate, "capture.ts"), "export default async () => {}");
-  assert.equal(succeeded(f).n, 3);
+  assert.equal(assertSucceeded(captureAt(f)).n, 2);
+  writeCaptureScript(f, "export default async () => {}");
+  assert.equal(assertSucceeded(captureAt(f)).n, 3);
 });
 
 test("a fresh capture is required before review and both reviews receive the same external paths", () => {
@@ -310,22 +285,22 @@ test("a fresh capture is required before review and both reviews receive the sam
   fakeReviewer(f, CLEAN);
   assertStopped(review(f), "not-captured");
   assert.deepEqual(logLines(f, "calls"), []);
-  const { output } = succeeded(f);
+  const { output } = assertSucceeded(captureAt(f));
   writeFileSync(join(String(output), "private.txt"), "not part of the capture");
   assert.equal(reviewOut(f).ok, true);
   const dir = flagValue(callOf(f, "self").args, "--add-dir");
+  const media = join(String(output), "review");
   for (const side of ["self", "independent"]) {
     const { args, stdin, files } = callOf(f, side);
     assert.equal(flagValue(args, "--add-dir"), dir);
-    const media = join(String(output), "review");
     assert.equal(args[args.indexOf("--add-dir") + 2], media);
     assert.ok(!args.includes(String(output)));
     assert.ok(stdin.includes(join(media, "list.png")));
     assert.ok(!stdin.includes("capture.ts"));
     assert.deepEqual(files, ["changes.diff"]);
-    assert.deepEqual(readdirSync(media), ["list.png"]);
-    assert.deepEqual(readFileSync(join(media, "list.png")), PNG);
   }
+  assert.deepEqual(readdirSync(media), ["list.png"]);
+  assert.deepEqual(readFileSync(join(media, "list.png")), PNG);
   assert.ok(!existsSync(dir));
   changeView(f);
   assertStopped(review(f), "not-captured");
@@ -334,7 +309,7 @@ test("a fresh capture is required before review and both reviews receive the sam
 for (const name of ["private.txt", "capture.ts"]) {
   test(`review refuses a changed evidence directory before sharing it: ${name}`, () => {
     const f = capturing();
-    const { output } = succeeded(f);
+    const { output } = assertSucceeded(captureAt(f));
     writeFileSync(join(String(output), "review", name), "unexpected");
     fakeReviewer(f, CLEAN);
     assertStopped(review(f), "not-captured");
@@ -383,9 +358,8 @@ ln -s "$LOGS/redirect.json" "$last.json"`,
 ]) {
   test(`review rejects invalid capture output: ${scenario ?? detail}`, () => {
     const f = capturing(command);
-    const out = assertStopped(captureAt(f), "invalid-capture");
+    const out = failedShot(f, "invalid-capture", "invalid_media");
     assert.equal(out.detail, "Error: " + detail);
-    assert.equal(capturesOf(f)[0].outcome, "invalid_media");
     assertStopped(review(f), "not-captured");
   });
 }
@@ -394,17 +368,16 @@ test("capture rejects a redirected review directory and retries in a fresh one",
   const f = capturing(`mv "$last" "$last.saved"
 ln -s "$last.saved" "$last"
 ${WRITE_PNG}`);
-  const out = assertStopped(captureAt(f), "invalid-capture");
+  const out = failedShot(f, "invalid-capture", "invalid_media");
   assert.equal(out.detail, "Error: Invalid review directory");
-  assert.equal(capturesOf(f)[0].outcome, "invalid_media");
   fakeCapture(f, WRITE_PNG);
-  const retry = succeeded(f);
+  const retry = assertSucceeded(captureAt(f));
   assert.notEqual(retry.output, out.output);
   assert.equal(retry.n, 2);
 });
 
 test("the tack adapter reports unavailable when Chromium is not installed", () => {
-  const f = captureReady(WRITE_SCREEN);
+  const f = captureReady();
   const out = assertStopped(
     captureAt(f, {
       PLAYWRIGHT_BROWSERS_PATH: join(f.logs, "empty"),
@@ -417,7 +390,7 @@ test("the tack adapter reports unavailable when Chromium is not installed", () =
 
 test("a successful capture ends background children even when they closed both output streams", async () => {
   const f = capturing(`${BACKGROUND_CHILD}\n${WRITE_PNG}`);
-  const result = succeeded(f);
+  const result = assertSucceeded(captureAt(f));
   await assertChildEnded(f);
   assert.equal(result.decision, "execute");
 });

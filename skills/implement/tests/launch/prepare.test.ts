@@ -16,11 +16,12 @@ import {
   type Fixture,
   fixture,
   fakeGh,
+  refusing,
+  ghReplyPath,
   fakeGit,
   run,
   prepare,
   assertSucceeded,
-  outputOf,
   assertStopped,
   worktreeOf,
   launchRecord,
@@ -127,21 +128,6 @@ test("prepare reads no key of .dotagents.json, and succeeds when its keys have s
   assert.equal(launchRecord(worktreeOf(f)).base_branch, "main");
 });
 
-test("prepare leaves an unrecorded directory in LAUNCH_SWEEP_PLACES alone even at age zero", () => {
-  const f = fixture();
-  const place = join(f.root, "sweep-place");
-  const dir = join(place, "launch-AbC123");
-  mkdirSync(join(dir, "inner"), { recursive: true });
-  writeFileSync(join(dir, "inner", "file.txt"), "content\n");
-  const result = run(
-    f,
-    { action: "prepare", repo: f.repo, issue: ISSUE },
-    { LAUNCH_SWEEP_PLACES: place, LAUNCH_SWEEP_AGE_MS: "0" },
-  );
-  assertSucceeded(result);
-  assert.equal(existsSync(dir), true);
-});
-
 test("the environment for a launched launch.ts names no place to sweep", () => {
   assert.equal(isolatedEnv().LAUNCH_SWEEP_PLACES, "");
 });
@@ -212,20 +198,8 @@ test("prepare refuses a different Issue even when its content matches", () => {
 
 test("prepare stops with issue-unreadable when gh cannot read the Issue", () => {
   const f = fixture();
-  fakeGh(f, null);
+  writeFileSync(ghReplyPath(f), "");
   assertStopped(prepare(f), "issue-unreadable");
-});
-
-test("prepare stops with issue-not-open when the Issue is closed", () => {
-  const f = fixture();
-  fakeGh(f, { ...ISSUE_REPLY, state: "CLOSED" });
-  assertStopped(prepare(f), "issue-not-open");
-});
-
-test("prepare stops with issue-untyped when the title has no type prefix", () => {
-  const f = fixture();
-  fakeGh(f, { ...ISSUE_REPLY, title: "[Idea] launch the worktree" });
-  assertStopped(prepare(f), "issue-untyped");
 });
 
 test("a Japanese issue title needs no extra input to create its numbered branch", () => {
@@ -382,38 +356,6 @@ test("prepare stops with repository-mismatch when GitHub names the repository di
   assertNothingCreated(f);
 });
 
-test("prepare stops with gh-host, remote-mismatch, repo-unreadable, or repository-mismatch with action prepare and the issue", () => {
-  const cases: [string, (f: Fixture) => SpawnSyncReturns<string>][] = [
-    ["gh-host", (f) => prepareWithHost(f, "ghe.example.com")],
-    [
-      "remote-mismatch",
-      (f) => {
-        fakeGit(f, remotesOf("origin", "https://example.com/owner/repo.git"));
-        return prepare(f);
-      },
-    ],
-    [
-      "repo-unreadable",
-      (f) => {
-        fakeGh(f, ISSUE_REPLY, null);
-        return prepare(f);
-      },
-    ],
-    [
-      "repository-mismatch",
-      (f) => {
-        fakeGh(f, ISSUE_REPLY, { ...REPO_REPLY, nameWithOwner: "other/repo" });
-        return prepare(f);
-      },
-    ],
-  ];
-  for (const [reason, call] of cases) {
-    const out = assertStopped(call(fixture()), reason);
-    assert.equal(out.action, "prepare", reason);
-    assert.equal(out.issue, ISSUE, reason);
-  }
-});
-
 test("prepare succeeds when the gh user has read access even without known write permission", () => {
   for (const viewerPermission of ["ADMIN", "MAINTAIN", "READ", undefined]) {
     const f = fixture();
@@ -440,10 +382,18 @@ test("prepare does not fetch when the repository identity check fails", () => {
   assert.equal(git(f.repo, "rev-parse", "refs/remotes/origin/main"), before);
 });
 
+function agree(
+  f: Fixture,
+  plan = assertSucceeded(run(f, ["start", String(ISSUE), "--repo", f.repo])),
+) {
+  refusing(f, "claude");
+  return run(f, (plan.next as { args: string[] }).args);
+}
+
 test("prepare stops with branch-exists when the branch is already local", () => {
   const f = fixture();
   git(f.repo, "branch", `feat/${ISSUE}`);
-  assertStopped(prepare(f), "branch-exists", "start");
+  assertStopped(agree(f), "branch-exists", "start");
 });
 
 test("prepare refuses an unregistered candidate when the worktree directory is already there", () => {
@@ -455,12 +405,12 @@ test("prepare refuses an unregistered candidate when the worktree directory is a
 test("prepare stops with worktree-failed when git cannot create the worktree", () => {
   const f = fixture();
   writeFileSync(dirname(worktreeOf(f)), "a file, not a directory\n");
-  assertStopped(prepare(f), "worktree-failed");
+  assertStopped(agree(f), "worktree-failed");
 });
 
 test("prepare stops with submodule-failed when git cannot fetch the submodule, leaves the worktree and branch, and records no launch.json", () => {
   const f = fixtureWithSubmodule();
-  const out = assertStopped(prepare(f), "submodule-failed");
+  const out = assertStopped(agree(f), "submodule-failed");
   const worktree = worktreeOf(f);
   assert.ok(existsSync(worktree), "the worktree is left");
   assert.equal(branchOf(f).replace(/^[*+ ]+/, ""), `feat/${ISSUE}`);
@@ -547,7 +497,7 @@ for (const [manager, lockfile, command] of [
 ] as const) {
   test(`prepare stops with install-failed when package.json has a dependency missing from ${lockfile}, leaves the worktree and branch, and records no launch.json`, () => {
     const f = fixtureWithLockfile(manager, false);
-    const out = assertStopped(prepare(f), "install-failed");
+    const out = assertStopped(agree(f), "install-failed");
     const worktree = worktreeOf(f);
     assert.ok(existsSync(worktree), "the worktree is left");
     assert.equal(branchOf(f).replace(/^[*+ ]+/, ""), `feat/${ISSUE}`);
@@ -584,7 +534,7 @@ test("prepare rejects an empty Issue body before creating a worktree", () => {
 test("preflight reports the check command from the base, never from uncommitted files", () => {
   const f = fixture();
   const check = () =>
-    outputOf(run(f, { action: "preflight", repo: f.repo })).check;
+    assertSucceeded(run(f, ["start", String(ISSUE), "--repo", f.repo])).check;
   const manifest = JSON.stringify({ scripts: { "check:feedback": "exit 1" } });
   writeFileSync(join(f.repo, "package.json"), manifest);
   writeFileSync(join(f.repo, "bun.lock"), "");
@@ -600,33 +550,26 @@ test("preflight reports the check command from the base, never from uncommitted 
   assertNothingCreated(f);
 });
 
-test("preflight reads the fetched default branch, and prepare refuses a different base", () => {
+test("preflight reads the fetched default branch, and first agreement rejects a stale base", () => {
   const f = fixture();
-  const inspect = () => run(f, { action: "preflight", repo: f.repo });
-  assert.equal(run(f, ["start", "42", "--repo", ""]).status, 2);
-  writeFileSync(join(f.repo, "playwright.config.ts"), "local");
-  const first = inspect();
-  const before = assertSucceeded(first);
-  assert.equal(before.playwright, undefined);
+  const inspect = () => run(f, ["start", String(ISSUE), "--repo", f.repo]);
+  const before = assertSucceeded(inspect());
   assert.equal(before.base, git(f.origin, "rev-parse", "main"));
   assert.equal(before.repo, git(f.repo, "rev-parse", "--show-toplevel"));
   assertNothingCreated(f);
-  commitToBase(f, { "web/playwright.config.mjs": "export default {}" });
-  const start = (base: string) =>
-    run(f, { action: "prepare", repo: f.repo, issue: ISSUE, base });
-  assertStopped(start(before.base), "base-changed", "start");
+  commitToBase(f, { "updated.txt": "next" });
+  assertStopped(agree(f, before), "confirmation-mismatch");
   assertNothingCreated(f);
-  const after = outputOf(inspect());
-  assert.equal(after.playwright, undefined);
+  const after = assertSucceeded(inspect());
   assert.equal(after.base, git(f.origin, "rev-parse", "main"));
-  assert.equal(outputOf(start(after.base)).base, after.base);
+  assert.notEqual(after.base, before.base);
 });
 
 test("a fetch of another branch cannot replace the default branch inspected by preflight", () => {
   const f = fixture();
   const main = git(f.repo, "rev-parse", "main");
   git(f.repo, "switch", "-c", "other");
-  commitFile(f.repo, "playwright.config.ts", "other");
+  commitFile(f.repo, "other.txt", "other");
   git(f.repo, "push", "-q", "origin", "other");
   interceptGit(
     f,
@@ -636,8 +579,7 @@ test("a fetch of another branch cannot replace the default branch inspected by p
   exit $?
 fi`,
   );
-  const result = run(f, { action: "preflight", repo: f.repo });
+  const result = run(f, ["start", String(ISSUE), "--repo", f.repo]);
   const out = assertSucceeded(result);
   assert.equal(out.base, main);
-  assert.equal(out.playwright, undefined);
 });

@@ -17,18 +17,20 @@ import {
   lastOf,
   msFromEnv,
   listOf,
-  objectOf,
   type Prepared,
+  type WorktreeCall,
+  sha256,
+  writeLaunch,
+} from "../launch/state.ts";
+import { objectOf } from "../../../_lib/repository.ts";
+import {
   type Problem,
   type Result,
   guide,
   resumeWith,
   stopped,
-  type WorktreeCall,
-  sha256,
-  writeLaunch,
   captureUnavailable,
-} from "../launch/state.ts";
+} from "../launch/recovery.ts";
 
 const ADAPTER = join(import.meta.dirname, "runner.ts");
 const MEDIA_PREFIX = "media-";

@@ -6,16 +6,20 @@ import * as fc from "fast-check";
 import { fakePublishGh, ghCallsOf, type PublishGh } from "./fixture.ts";
 import {
   BRANCH,
+  PR_URL,
+  agreedAfterChange,
+  builtBodyAt,
+  publishedOnce,
+  published,
+} from "../fixtures/publish.ts";
+import {
   CHANGED_BODY,
   ghReplyPath,
   CLEAN,
   ISSUE,
-  PR_URL,
   REREAD_REPLY,
   agree,
-  agreedAfterChange,
   assertStopped,
-  builtBodyAt,
   fakeRereader,
   fakeReviewer,
   git,
@@ -23,8 +27,6 @@ import {
   launchFile,
   reused,
   outputOf,
-  publishedOnce,
-  published,
   assertSucceeded,
   reread,
   review,

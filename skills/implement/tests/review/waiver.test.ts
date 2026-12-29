@@ -1,10 +1,7 @@
+import { replayProblem } from "./fixtures/replay.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  decisionProblem,
-  effective,
-  reviewReferences,
-} from "../../scripts/review/decisions.ts";
+import { effective, reviewReferences } from "../../scripts/review/decisions.ts";
 import { assess, failed } from "./fixtures/evidence.ts";
 
 test("a waiver for a changed or unknown recheck cannot exclude the original result", () => {
@@ -67,7 +64,7 @@ test("a recheck observation cannot authorize its own waiver in a saved review", 
   const record = { round: 2, required, carried_evidence: [copied] };
   assert.deepEqual(effective(record).required, required);
   assert.equal(
-    decisionProblem(".", { reviews: [record] })?.reason,
+    replayProblem({ reviews: [record] })?.reason,
     "review-inconsistent",
   );
 });

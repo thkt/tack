@@ -6,29 +6,22 @@ import {
   git,
   verifiedWork,
   reused,
-  planCapture,
-  withMedia,
-  publishable,
   CONTINUE_REPLY,
   type Fixture,
   IMPLEMENTED,
-  PNG,
   REJECTED,
   type Turn,
-  WRITE_PNG,
   allStates,
   assertStopped,
-  captureAt,
-  capturing,
   continueWork,
-  fakeCapture,
   fakeContinuer,
   fakeRounds,
   fixture,
   judging,
   launchRecord,
   assertSucceeded,
-  outputOf,
+  callCount,
+  REPAIRED,
   commitChange,
   prepare,
   prepared,
@@ -36,7 +29,6 @@ import {
   rewriteLaunch,
   run,
   runLaunch,
-  signalWhileCommandWaits,
   shaped,
   worktreeOf,
   assertIncludesAll,
@@ -46,6 +38,18 @@ import {
   ranOk,
   actionsOf,
 } from "../fixtures/launcher.ts";
+import {
+  WAIT_FOR_CAPTURE,
+  planCapture,
+  writeCaptureScript,
+  PNG,
+  WRITE_PNG,
+  captureAt,
+  capturing,
+  fakeCapture,
+} from "../fixtures/capture.ts";
+import { withMedia, publishable } from "../fixtures/publish.ts";
+import { signalWhileCommandWaits } from "../fixtures/process.ts";
 import assert from "node:assert/strict";
 import {
   unlinkSync,
@@ -59,7 +63,7 @@ import test from "node:test";
 import { panelContext } from "../../scripts/review/decisions.ts";
 import { captureStateOf } from "../../scripts/capture/capture.ts";
 import { preparedAt } from "../../scripts/launch/state.ts";
-import { inspect } from "../../scripts/actions.ts";
+import { inspect } from "../../scripts/inspect.ts";
 
 useLaunchFixture();
 
@@ -98,19 +102,34 @@ const SCREEN_IMPLEMENTED: Turn = { ...IMPLEMENTED, screen: true };
 
 const ALWAYS_FAIL = "echo failing\nexit 1\n";
 
-function capturedFixture(body: string, planned = true): Fixture {
-  const f = prepared({ check: "true" });
+function plannedCapture(body: string, f = prepared({ check: "true" })) {
+  planCapture(f);
   writeFileSync(join(f.logs, "shot.png"), PNG);
-  if (planned) planCapture(f);
   fakeCapture(f, body);
   return f;
 }
 
-test("both reviews follow the planned capture on the implemented tree", () => {
-  const f = capturedFixture(WRITE_PNG);
+function screenRun(body: string, source?: Fixture) {
+  const f = plannedCapture(body, source);
   fakeRounds(f, { implement: [SCREEN_IMPLEMENTED], ...CLEAN_REVIEWS });
+  return f;
+}
+
+function assertNeedsScript(f: Fixture) {
+  const out = assertStopped(runLaunch(f), "capture-unavailable", "resume");
+  assert.deepEqual(out.next, {
+    action: "resume",
+    condition: "capture-script",
+    args: ["resume", worktreeOf(f)],
+  });
+  assert.equal(launchRecord(worktreeOf(f)).capture_required, true);
+  assert.equal(callCount(f, "capture"), 0);
+}
+
+test("both reviews follow the planned capture on the implemented tree", () => {
+  const f = screenRun(WRITE_PNG);
   const out = ranOk(f);
-  const summary = outputOf(
+  const summary = assertSucceeded(
     run(f, { action: "inspect", worktree: worktreeOf(f) }),
   );
   assert.deepEqual(summary.verified, {
@@ -128,23 +147,27 @@ test("both reviews follow the planned capture on the implemented tree", () => {
 });
 
 test("an internal TSX refactor ignores a leftover capture script", () => {
-  const f = capturedFixture(ALWAYS_FAIL, false);
-  writeFileSync(
-    join(preparedAt(worktreeOf(f))!.gate.dir, "capture.ts"),
-    "export default () => {}",
-  );
+  const f = prepared({ check: "true" });
+  fakeCapture(f, ALWAYS_FAIL);
+  writeCaptureScript(f);
   fakeRounds(f, {
     implement: [{ ...SCREEN_IMPLEMENTED, reply: reported(false) }],
     ...CLEAN_REVIEWS,
   });
   const out = ranOk(f);
+  assert.equal(callCount(f, "capture"), 0);
   assert.deepEqual(actionsOf(out), ["implement", "review"]);
   assert.equal(out.verdict, "accepted");
 });
 
-test("a failed capture without a current requirement cannot trigger retry or recovery", () => {
+const failedCapture = reused(() => {
   const f = capturing(ALWAYS_FAIL);
   assertStopped(captureAt(f), "capture-failed");
+  return f;
+});
+
+test("a failed capture without a current requirement cannot trigger retry or recovery", () => {
+  const f = failedCapture();
   rewriteLaunch(f, ({ capture_required: _, ...stored }) => stored);
   const root = worktreeOf(f);
   const before = launchRecord(root);
@@ -154,19 +177,18 @@ test("a failed capture without a current requirement cannot trigger retry or rec
 });
 
 test("a repair can require the first capture before reviewers see the fix", () => {
-  const f = capturedFixture(WRITE_PNG, false);
+  const f = prepared({ check: "true" });
   fakeRounds(f, {
     implement: [IMPLEMENTED],
     self: [REJECTED.self as Turn],
     independent: [REJECTED.independent as Turn],
     repair: [{ change: true, reply: reported(true) }],
   });
-  assertStopped(runLaunch(f), "capture-unavailable", "resume");
-  assert.equal(launchRecord(worktreeOf(f)).capture_required, true);
+  assertNeedsScript(f);
 });
 
 test("after a repair that changes a screen file, run captures again before the next review", () => {
-  const f = capturedFixture(WRITE_PNG);
+  const f = plannedCapture(WRITE_PNG);
   fakeRounds(f, {
     implement: [SCREEN_IMPLEMENTED],
     self: [
@@ -177,18 +199,7 @@ test("after a repair that changes a screen file, run captures again before the n
       REJECTED.independent as Turn,
       { reply: judging("ind-2", allStates("fixed")) },
     ],
-    repair: [
-      {
-        screen: true,
-        change: true,
-        reply: {
-          session_id: "s-1",
-          result: "repaired",
-          total_cost_usd: 0.25,
-          duration_ms: 900,
-        },
-      },
-    ],
+    repair: [{ screen: true, change: true, reply: REPAIRED.reply }],
   });
   const out = ranOk(f);
   assert.deepEqual(actionsOf(out), [
@@ -203,11 +214,7 @@ test("after a repair that changes a screen file, run captures again before the n
 });
 
 test("capture failure stops for diagnosis and retry captures before review without restarting implementation", () => {
-  const f = prepareResume();
-  writeFileSync(join(f.logs, "shot.png"), PNG);
-  planCapture(f);
-  fakeCapture(f, ALWAYS_FAIL);
-  fakeRounds(f, { implement: [SCREEN_IMPLEMENTED], ...CLEAN_REVIEWS });
+  const f = screenRun(ALWAYS_FAIL, prepareResume());
   const worktree = worktreeOf(f);
   for (const actions of [["implement", "capture"], ["capture"]]) {
     const out = assertStopped(
@@ -221,16 +228,16 @@ test("capture failure stops for diagnosis and retry captures before review witho
       args: ["resume", worktree],
     });
     assert.equal(out.detail, "The capture command exited 1.");
-    const { last_capture } = out.summary as Record<string, unknown>;
-    assert.match(
-      String((last_capture as Record<string, unknown>).log_tail),
-      /failing/,
-    );
-    assert.equal(launchRecord(worktree).continues, undefined);
-    assert.equal(launchRecord(worktree).reviews, undefined);
+    assert.partialDeepStrictEqual(out.summary, {
+      last_capture: { log_tail: "failing" },
+    });
+    const stored = launchRecord(worktree);
+    assert.equal(stored.continues, undefined);
+    assert.equal(stored.reviews, undefined);
   }
   fakeCapture(f, WRITE_PNG);
   assert.deepEqual(actionsOf(ranOk(f)), ["capture", "review"]);
+  assert.equal(callCount(f, "capture"), 3);
 });
 
 for (const [reason, body] of [
@@ -238,8 +245,7 @@ for (const [reason, body] of [
   ["invalid-capture", "exit 0\n"],
 ]) {
   test(`when the capture stops with ${reason}, run stops with ${reason} and its last step is the capture`, () => {
-    const f = capturedFixture(body);
-    fakeRounds(f, { implement: [SCREEN_IMPLEMENTED], ...CLEAN_REVIEWS });
+    const f = screenRun(body);
     const out = assertStopped(runLaunch(f), reason) as RunOut;
     assert.deepEqual(actionsOf(out), ["implement", "capture"]);
     assert.equal(out.steps[1].reason, reason);
@@ -265,12 +271,6 @@ test("explicit recovery sends the current capture failure to the implementation 
   assert.equal((launchRecord(worktree).continues as unknown[]).length, 1);
 });
 
-const failedCapture = reused(() => {
-  const f = capturing(ALWAYS_FAIL);
-  assertStopped(captureAt(f), "capture-failed");
-  return f;
-});
-
 function assertRecapture(f: Fixture) {
   fakeContinuer(f, CONTINUE_REPLY);
   assertStopped(continueWork(f), "nothing-to-continue");
@@ -282,7 +282,7 @@ function assertRecapture(f: Fixture) {
 
 test("a changed script invalidates the previous capture failure", () => {
   const f = failedCapture();
-  planCapture(f, "export default async () => {}");
+  writeCaptureScript(f, "export default async () => {}");
   assertRecapture(f);
 });
 
@@ -328,10 +328,7 @@ test("continue after a capture command that ended by a signal says the command f
 });
 
 test("run ended by SIGTERM during a capture exits 143 with nothing on stdout and leaves no capture command or child", async () => {
-  const f = capturedFixture(
-    'echo $$ >> "$LOGS/capture-pids"\nsleep 60 &\necho $! >> "$LOGS/capture-pids"\nwait\n',
-  );
-  fakeRounds(f, { implement: [SCREEN_IMPLEMENTED], ...CLEAN_REVIEWS });
+  const f = screenRun(WAIT_FOR_CAPTURE);
   const result = await signalWhileCommandWaits(
     f,
     { action: "run", worktree: worktreeOf(f) },
@@ -353,12 +350,12 @@ test("prepare --capture requires a harness script before review, even without sc
     implement: [{ ...IMPLEMENTED, edit: true, reply: reported(false) }],
     ...CLEAN_REVIEWS,
   });
-  assertStopped(runLaunch(f), "capture-unavailable", "resume");
+  assertNeedsScript(f);
   assert.equal(launchRecord(worktreeOf(f)).reviews, undefined);
 });
 
 test("an unplanned screen change needs a script and damaged media require a new capture and review", () => {
-  const f = capturedFixture(WRITE_PNG, false);
+  const f = prepared({ check: "true" });
   fakeRounds(f, {
     implement: [
       {
@@ -370,9 +367,10 @@ test("an unplanned screen change needs a script and damaged media require a new 
     self: [{ reply: shaped("self-1") }, { reply: shaped("self-2") }],
     independent: [{ reply: shaped("ind-1") }, { reply: shaped("ind-2") }],
   });
-  assertStopped(runLaunch(f), "capture-unavailable");
-  assert.equal(launchRecord(worktreeOf(f)).capture_required, true);
-  planCapture(f);
+  assertNeedsScript(f);
+  writeFileSync(join(f.logs, "shot.png"), PNG);
+  fakeCapture(f, WRITE_PNG);
+  writeCaptureScript(f);
   assert.deepEqual(actionsOf(ranOk(f)), ["capture", "review"]);
   const [first] = launchRecord(worktreeOf(f)).captures as { output: string }[];
   writeFileSync(join(first.output, ".DS_Store"), "");
@@ -382,6 +380,19 @@ test("an unplanned screen change needs a script and damaged media require a new 
   assert.ok(existsSync(join(first.output, ".DS_Store")));
   assert.deepEqual(actionsOf(ranOk(f)), []);
 });
+
+function reviewedMedia() {
+  const f = withMedia();
+  const {
+    captures: [shot],
+    reviews: [review],
+  } = launchRecord(worktreeOf(f)) as {
+    captures: Record<string, unknown>[];
+    reviews: Record<string, unknown>[];
+  };
+  assert.ok(shot && review);
+  return { f, shot, review };
+}
 
 function reviewedCapture(
   root: string,
@@ -405,7 +416,7 @@ function reviewedCapture(
 test("a duplicate capture number cannot transfer approval to a new script", () => {
   const f = withMedia();
   assertSucceeded(publishable(f));
-  planCapture(f, "export default async () => {}");
+  writeCaptureScript(f, "export default async () => {}");
   assert.equal(assertSucceeded(captureAt(f)).n, 2);
   assertStopped(publishable(f), "not-accepted");
   rewriteLaunch(f, (stored) => {
@@ -419,15 +430,11 @@ test("a duplicate capture number cannot transfer approval to a new script", () =
 });
 
 test("changing the reviewed number to match a replacement capture cannot authorize publication", () => {
-  const f = withMedia();
-  const { captures, reviews } = launchRecord(worktreeOf(f)) as {
-    captures: Record<string, unknown>[];
-    reviews: Record<string, unknown>[];
-  };
+  const { f, shot, review } = reviewedMedia();
   rewriteLaunch(f, (stored) => ({
     ...stored,
-    captures: [{ ...captures[0], n: 2 }],
-    reviews: [{ ...reviews[0], capture: 2 }],
+    captures: [{ ...shot, n: 2 }],
+    reviews: [{ ...review, capture: 2 }],
   }));
   assertStopped(publishable(f), "review-inconsistent");
 });
@@ -471,8 +478,7 @@ test("reuse accepts a direct media directory and releases attachments only after
 });
 
 test("only a positive safe capture number and zero exit code allow reuse", () => {
-  const f = withMedia();
-  const prepared = preparedAt(worktreeOf(f))!;
+  const prepared = preparedAt(worktreeOf(withMedia()))!;
   const [shot] = prepared.stored.captures as { tree: string }[];
   const state = (n: unknown, exit_code: unknown) =>
     captureStateOf(
@@ -524,19 +530,15 @@ test("losing the capture requirement and reviewed media blocks commit before che
 });
 
 test("publication rejects missing capture numbers and failed exits even when the review agrees", () => {
-  const f = withMedia();
-  const { captures, reviews } = launchRecord(worktreeOf(f)) as {
-    captures: Record<string, unknown>[];
-    reviews: Record<string, unknown>[];
-  };
+  const { f, shot, review } = reviewedMedia();
   for (const [n, exit_code] of [
     [undefined, 0],
     [1, 1],
   ]) {
     rewriteLaunch(f, (stored) => ({
       ...stored,
-      captures: [{ ...captures[0], n, exit_code }],
-      reviews: [reviewedCapture(worktreeOf(f), stored, reviews[0], n)],
+      captures: [{ ...shot, n, exit_code }],
+      reviews: [reviewedCapture(worktreeOf(f), stored, review, n)],
     }));
     const before = launchRecord(worktreeOf(f));
     assertStopped(publishable(f), "invalid-capture");
@@ -551,22 +553,18 @@ test("publication rejects missing capture numbers and failed exits even when the
 });
 
 test("recapture cannot inherit an earlier review when a capture lost its number or reached the safe integer limit", () => {
-  const f = withMedia();
-  const { captures, reviews } = launchRecord(worktreeOf(f)) as {
-    captures: Record<string, unknown>[];
-    reviews: Record<string, unknown>[];
-  };
+  const { f, shot, review } = reviewedMedia();
   for (const n of [undefined, Number.MAX_SAFE_INTEGER]) {
     const capture = n ?? 1;
     rewriteLaunch(f, (stored) => ({
       ...stored,
-      captures: [{ ...captures[0], n, exit_code: 1 }],
-      reviews: [reviewedCapture(worktreeOf(f), stored, reviews[0], capture)],
+      captures: [{ ...shot, n, exit_code: 1 }],
+      reviews: [reviewedCapture(worktreeOf(f), stored, review, capture)],
     }));
-    const shot = assertSucceeded(captureAt(f));
-    assert.equal(shot.decision, "execute");
+    const { n: next, decision } = assertSucceeded(captureAt(f));
+    assert.equal(decision, "execute");
     assert.ok(
-      Number.isSafeInteger(shot.n) && Number(shot.n) > 0 && shot.n !== capture,
+      Number.isSafeInteger(next) && Number(next) > 0 && next !== capture,
     );
     assertStopped(publishable(f), "not-accepted");
   }

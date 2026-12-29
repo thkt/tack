@@ -1,3 +1,4 @@
+import * as conflict from "../fixtures/conflict.ts";
 import { gateLocation } from "../../../../_lib/gate.ts";
 import { integrateCopy } from "../../../scripts/verification/join.ts";
 import { pendingWork, preparedAt } from "../../../scripts/launch/state.ts";
@@ -23,6 +24,7 @@ import {
   rewriteLaunch,
   run,
   worktreeOf,
+  callCount,
   checkedPackage,
   REJECTED,
   REPAIRED,
@@ -49,6 +51,7 @@ import {
 import { readLog } from "../fixtures/workers.ts";
 import { verified } from "../fixtures/replies.ts";
 import {
+  twoReviews,
   verificationRun,
   setup,
   boundary,
@@ -271,52 +274,21 @@ test("repair resumes its pending integration before the next review", async () =
   assert.equal(launchRecord(worktree).pending_turn, undefined);
 });
 
-function conflictingTests(files?: Record<string, string>) {
-  const path = "result.test.ts";
-  const original = sampleTest("branch");
-  const merged = original + 'test("verify 0",()=>{});';
-  return {
-    path,
-    original,
-    merged,
-    ...setup(
-      {
-        implement: [{ ...IMPLEMENTED, files: { [path]: original } }],
-        resolve: [resolution(path, original, merged)],
-      },
-      false,
-      ISSUE_REPLY.body,
-      files,
-    ),
-  };
-}
 test("a crashing resolution can be replaced on resume", () => {
-  const path = "result.test.ts";
-  const original = sampleTest("branch");
-  const merged = original + 'test("verify 0",()=>{});';
-  const { start, resume, f, read } = setup({
-    implement: [{ ...IMPLEMENTED, files: { [path]: original } }],
-    resolve: [
-      resolution(
-        path,
-        original,
-        merged + 'process.kill(process.pid,"SIGKILL");',
-      ),
-    ],
-  });
+  const { start, resume, f, read } = conflict.setup(
+    conflict.merged + 'process.kill(process.pid,"SIGKILL");',
+  );
   const first = assertStopped(start(), "verification-technical");
   assert.match(String(first.detail), /result.test.ts.*SIGKILL/);
-  assert.equal(read(path), original);
-  fakeRounds(f, {
-    resolve: [resolution(path, original, merged)],
-    ...CLEAN_REVIEWS,
-  });
+  assert.equal(read(conflict.path), conflict.original);
+  fakeRounds(f, conflict.resolved);
   assertSucceeded(resume());
-  assert.equal(read(path), merged);
+  assert.equal(read(conflict.path), conflict.merged);
+  assert.equal(callCount(f, "resolve"), 2);
 });
 
 test("a resolved copy survives interruption before mapping without requesting another solution", () => {
-  const { path, original, merged, start, resume, f, read } = conflictingTests({
+  const { start, resume, f, read } = conflict.setup(conflict.merged, {
     "z-interrupt.test.ts":
       sampleTest("interrupt") +
       `
@@ -331,18 +303,14 @@ test("a resolved copy survives interruption before mapping without requesting an
     "verification-technical",
   );
   assert.match(String(failure.detail), /z-interrupt.test.ts.*SIGKILL/);
-  assert.equal(read(path), original);
+  assert.equal(read(conflict.path), conflict.original);
   unlinkSync(marker);
   fakeRounds(f, CLEAN_REVIEWS);
   writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
   const mapping = assertStopped(resume(), "verification-failed");
   assert.match(String(mapping.detail), /Independent audit required/);
-  assert.equal(read(path), original);
-  const dir = dirname(launchPathOf(f));
-  const file = join(
-    dir,
-    readdirSync(dir).find((name) => name.startsWith("resolution-"))!,
-  );
+  assert.equal(read(conflict.path), conflict.original);
+  const file = checkpoint(f, "resolution");
   const saved = readFileSync(file, "utf8");
   writeFileSync(
     file,
@@ -350,11 +318,11 @@ test("a resolved copy survives interruption before mapping without requesting an
   );
   const rejected = assertStopped(resume(), "verification-failed");
   assert.match(String(rejected.detail), /Cannot read joined tree/);
-  assert.equal(read(path), original);
+  assert.equal(read(conflict.path), conflict.original);
   writeFileSync(file, saved);
-  fakeRounds(f, CLEAN_REVIEWS);
   assertSucceeded(resume());
-  assert.equal(read(path), merged);
+  assert.equal(read(conflict.path), conflict.merged);
+  assert.equal(callCount(f, "resolve"), 1);
 });
 
 test("removing the required project command during repair cannot turn a join into check evidence", () => {
@@ -376,10 +344,7 @@ test("removing the required project command during repair cannot turn a join int
 });
 
 test("a replaced commit gets a standalone integration without rerunning implementation", () => {
-  const { start, resume, worktree, roles } = setup({
-    self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
-    independent: [...CLEAN_REVIEWS.independent, ...CLEAN_REVIEWS.independent],
-  });
+  const { start, resume, worktree, roles } = setup(twoReviews);
   assertSucceeded(start());
   const previous = launchRecord(worktree).integration;
   writeFileSync(join(worktree, "CHANGE.md"), "replacement\n");
@@ -390,6 +355,15 @@ test("a replaced commit gets a standalone integration without rerunning implemen
   assert.equal(roles().filter((r) => r === "implement").length, 1);
 });
 
+function checkpoint(f: Fixture, kind: "resolution" | "applied") {
+  const dir = dirname(launchPathOf(f));
+  const matches = readdirSync(dir).filter((name) =>
+    name.startsWith(kind + "-"),
+  );
+  assert.equal(matches.length, 1, kind);
+  return join(dir, matches[0]);
+}
+
 function interruptApply(f: Fixture, worktree: string) {
   interceptGit(
     f,
@@ -398,31 +372,28 @@ function interruptApply(f: Fixture, worktree: string) {
 }
 
 const interruptedApply = replayFixture(() => {
-  const { path, merged, start, f, worktree, read, resume } = conflictingTests();
+  const { start, f, worktree, read, resume } = conflict.setup();
   interruptApply(f, worktree);
   assertStopped(start(), "verification-failed");
-  assert.equal(read(path), merged);
+  assert.equal(read(conflict.path), conflict.merged);
   assert.equal(launchRecord(worktree).integration, undefined);
   unlinkSync(join(f.bin, "git"));
-  return { ...f, worktree, path, merged, read, resume };
+  return { ...f, read, resume };
 });
 
 test("interruption just after applying the resolution does not apply it twice", () => {
   const f = interruptedApply();
-  const { path, merged, read, resume } = f;
+  const { read, resume } = f;
   fakeRounds(f, CLEAN_REVIEWS);
   assertSucceeded(resume());
-  assert.equal(read(path), merged);
+  assert.equal(read(conflict.path), conflict.merged);
+  assert.equal(callCount(f, "resolve"), 1);
 });
 
 test("resume rejects a changed archive and requires the applied checkpoint digest", () => {
   const f = interruptedApply();
-  const { resume, worktree, path, merged, read } = f;
-  const dir = gateLocation(worktree)!.dir;
-  const file = join(
-    dir,
-    readdirSync(dir).find((name) => name.startsWith("applied-"))!,
-  );
+  const { resume, read } = f;
+  const file = checkpoint(f, "applied");
   const saved = JSON.parse(readFileSync(file, "utf8"));
   const archive = join(saved.dir, ".git", "integration.json");
   const original = readFileSync(archive, "utf8");
@@ -441,7 +412,8 @@ test("resume rejects a changed archive and requires the applied checkpoint diges
   writeFileSync(file, JSON.stringify(saved));
   fakeRounds(f, CLEAN_REVIEWS);
   assertSucceeded(resume());
-  assert.equal(read(path), merged);
+  assert.equal(read(conflict.path), conflict.merged);
+  assert.equal(callCount(f, "resolve"), 1);
 });
 
 for (const keep of [true, false]) {
@@ -453,11 +425,7 @@ for (const keep of [true, false]) {
       const fixed = sampleTest("acceptance");
       const { start, read, worktree } = setup(
         {
-          self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
-          independent: [
-            ...CLEAN_REVIEWS.independent,
-            ...CLEAN_REVIEWS.independent,
-          ],
+          ...twoReviews,
           verify: [
             {
               files: { [path]: 'const workerPath = "/local/only";\n' + fixed },
@@ -502,7 +470,7 @@ for (const keep of [true, false]) {
 }
 
 test("format a conflict resolution before measuring and applying it", () => {
-  const { start, read, path } = conflictingTests({
+  const { start, read } = conflict.setup(conflict.merged, {
     "package.json": JSON.stringify({
       scripts: {
         format: "bun fmt --no-script .",
@@ -512,7 +480,7 @@ test("format a conflict resolution before measuring and applying it", () => {
   });
   assertSucceeded(start());
   assert.equal(
-    read(path),
+    read(conflict.path),
     'import test from "node:test";\ntest("branch", () => {});\ntest("verify 0", () => {});\n',
   );
 });

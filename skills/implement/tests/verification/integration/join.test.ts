@@ -1,3 +1,4 @@
+import * as conflict from "../fixtures/conflict.ts";
 import { isDeepStrictEqual } from "node:util";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -5,6 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  callCount,
   checkedPackage,
   roundWorker,
   sampleTest,
@@ -19,6 +21,7 @@ import {
   useLaunchFixture,
   assertNoReview,
 } from "../../fixtures/launcher.ts";
+import { readLog } from "../fixtures/workers.ts";
 import { verified } from "../fixtures/replies.ts";
 import { stubBun, setup, boundary, limitSource } from "../fixtures/setup.ts";
 
@@ -59,12 +62,7 @@ for (const mode of ["pass", "modified copy", "load"]) {
   });
 }
 test("resume resolves competing edits in a copy and preserves both inputs exactly once", () => {
-  const path = "result.test.ts";
-  const original = sampleTest("branch");
-  const merged = original + 'test("verify 0", () => {});\n';
-  const { start, resume, f, roles, worktree, read } = setup({
-    implement: [{ ...IMPLEMENTED, files: { [path]: original } }],
-  });
+  const { start, resume, f, roles, worktree, read } = conflict.setup(null);
   const failure = assertStopped(start(), "test-conflict");
   const archive = join(String(failure.detail).split(": ")[0], ".git");
   assert.match(
@@ -75,16 +73,11 @@ test("resume resolves competing edits in a copy and preserves both inputs exactl
     readFileSync(join(archive, "independent.patch"), "utf8"),
     /verify 0/,
   );
-  assert.equal(read(path), original);
-  fakeRounds(f, {
-    resolve: [resolution(path, original, merged)],
-    ...CLEAN_REVIEWS,
-  });
+  assert.equal(read(conflict.path), conflict.original);
+  fakeRounds(f, conflict.resolved);
   assertSucceeded(resume());
-  assert.equal(read(path), merged);
-  const mapping = JSON.parse(
-    readFileSync(join(f.logs, "mapping-input"), "utf8"),
-  );
+  assert.equal(read(conflict.path), conflict.merged);
+  const mapping = JSON.parse(readLog(f, "mapping-input"));
   assert.deepEqual(
     mapping.changes
       .filter((c: { blob?: string }) => c.blob)
@@ -100,6 +93,7 @@ test("resume resolves competing edits in a copy and preserves both inputs exactl
     "verify 0",
   ]);
   assert.equal(roles().filter((r) => r === "implement").length, 1);
+  assert.equal(roles().filter((r) => r === "verify").length, 1);
 });
 
 test("shared setup can disable implementation checks while the project command succeeds", () => {
@@ -160,7 +154,7 @@ test("shared failures outside the agreement stop until the environment is repair
     "verification-technical",
     "retry",
   );
-  const input = readFileSync(join(f.logs, "mapping-input"), "utf8");
+  const input = readLog(f, "mapping-input");
   const [, [row]] = JSON.parse(input).files.find(
     ([path]: [string]) => path === "existing.test.ts",
   );
@@ -185,7 +179,7 @@ test("shared failures outside the agreement stop until the environment is repair
     );
   }
   assertSucceeded(resume({ JOIN_READY: "yes" }));
-  const next = JSON.parse(readFileSync(join(f.logs, "mapping-runs"), "utf8"));
+  const next = JSON.parse(readLog(f, "mapping-runs"));
   for (const side of ["independent", "implementation", "joined"]) {
     assert.notEqual(next[side], references[side].file);
     const runs = JSON.parse(readFileSync(next[side], "utf8"));
@@ -256,23 +250,16 @@ test("a joined assertion returns to implementation even without a project check 
 });
 
 test("original branch cannot disappear from a resolution accepted by the mapper", () => {
-  const path = "result.test.ts";
-  const original = sampleTest("branch");
-  const merged = original + 'test("verify 0", () => {});';
-  const { start, roles, read, f, resume } = setup({
-    implement: [{ ...IMPLEMENTED, files: { [path]: original } }],
-    resolve: [resolution(path, original, sampleTest("verify 0"))],
-  });
+  const { start, roles, read, f, resume } = conflict.setup(
+    sampleTest("verify 0"),
+  );
   const failure = assertStopped(start(), "verification-technical");
   assert.match(String(failure.detail), /implementation to joined: .*branch/);
   assertNoReview(roles());
-  assert.equal(read(path), original);
-  fakeRounds(f, {
-    resolve: [resolution(path, original, merged)],
-    ...CLEAN_REVIEWS,
-  });
+  assert.equal(read(conflict.path), conflict.original);
+  fakeRounds(f, conflict.resolved);
   assertSucceeded(resume());
-  assert.equal(read(path), merged);
+  assert.equal(read(conflict.path), conflict.merged);
 });
 
 for (const [mode, reason] of [
@@ -361,9 +348,7 @@ for (const disabled of [true, false]) {
         assertStopped(start(), "verification-conflict");
         assertNoReview(roles());
       } else assertSucceeded(start());
-      const data = JSON.parse(
-        readFileSync(join(f.logs, "mapping-input"), "utf8"),
-      );
+      const data = JSON.parse(readLog(f, "mapping-input"));
       const [path, rows] = data.files[0];
       assert.equal(path, "limit.test.ts");
       assert.deepEqual(rows[0].slice(0, 3), [0, "F-P", "limit"]);
@@ -428,7 +413,7 @@ test("two slots overlap the baselines, lend a slot to implementation and keep jo
     },
   );
   assertSucceeded(start({ LAUNCH_TEST_JOBS: "2" }));
-  const paths = JSON.parse(readFileSync(join(f.logs, "mapping-runs"), "utf8"));
+  const paths = JSON.parse(readLog(f, "mapping-runs"));
   for (const key of ["independent", "implementation", "joined"]) {
     const runs = JSON.parse(readFileSync(paths[key], "utf8"));
     assert.deepEqual(
@@ -493,6 +478,7 @@ test("a reported contradiction waits for a decision across resume without anothe
   });
   const second = assertStopped(resume(), "test-conflict", "ask");
   assert.equal(second.detail, first.detail);
+  assert.equal(callCount(f, "resolve"), 1);
   assertNoReview(roles());
 });
 
@@ -526,9 +512,7 @@ for (const side of ["implementation", "independent"]) {
       assertNoReview(roles());
       fakeRounds(f, CLEAN_REVIEWS);
       assertSucceeded(resume());
-      const mapping = JSON.parse(
-        readFileSync(join(f.logs, "mapping-input"), "utf8"),
-      );
+      const mapping = JSON.parse(readLog(f, "mapping-input"));
       assert.equal(mapping.base, launchRecord(worktree).base);
       assert.ok(
         mapping.changes.some((row: { correction?: unknown }) =>
@@ -744,9 +728,7 @@ for (const mode of [
       readFileSync(join(initial, conflictPath), "utf8"),
       oldBoundary,
     );
-    const input = JSON.parse(
-      readFileSync(join(f.logs, "mapping-input"), "utf8"),
-    );
+    const input = JSON.parse(readLog(f, "mapping-input"));
     assert.ok(
       input.changes.some((row: { correction: unknown }) =>
         isDeepStrictEqual(row.correction, correction),
@@ -777,9 +759,7 @@ test("a test-only change can join an empty implementation and replace a renamed 
   assertSucceeded(start());
   assert.equal(existsSync(join(worktree, "old.test.ts")), false);
   assert.match(read("new.test.ts"), /existing/);
-  const mapping = JSON.parse(
-    readFileSync(join(f.logs, "mapping-input"), "utf8"),
-  );
+  const mapping = JSON.parse(readLog(f, "mapping-input"));
   assert.deepEqual(mapping.required, ["new.test.ts"]);
   assert.ok(
     mapping.changes.some((r: { path: string }) => r.path === "old.test.ts"),

@@ -1,9 +1,9 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { dependencyHistory } from "../fixture.ts";
 import { optional, required } from "../../fixtures/evidence.ts";
 import { effective } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 for (let mask = 0; mask < 32; mask++)
   test("direct dependencies survive watch and replay " + mask, () => {
     const { history, bad, good, add, fresh } = dependencyHistory();
@@ -26,7 +26,7 @@ for (let mask = 0; mask < 32; mask++)
       [pa ? {} : required, pb ? {} : required, required],
     );
     const stored = JSON.parse(JSON.stringify({ reviews: history }));
-    assert.equal(recordProblem(".", stored), null);
+    assert.equal(replayProblem(stored), null);
     for (const record of [history[1], stored.reviews[1]]) {
       assert.equal(
         effective(record).repairable.some((item) => item.key === c),

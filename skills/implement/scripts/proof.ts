@@ -53,8 +53,6 @@ export type Judgment =
       output: string;
       matches?: Match[];
       failures?: AssertionFailure[];
-      coverage?: string[];
-      coverage_reason?: string;
       failure_reason?: string;
     }
   | { verdict: "unrunnable"; reason: UnrunnableReason; output: string };

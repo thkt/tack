@@ -1,12 +1,11 @@
 import { spawnSync } from "node:child_process";
+import { flagValue, useLaunchFixture } from "../fixtures/launcher.ts";
+import { waitFor } from "../fixtures/process.ts";
 import {
-  flagValue,
-  waitFor,
-  useLaunchFixture,
-  writeBunCommand,
-} from "../fixtures/launcher.ts";
-import {
+  callsFor,
   childRun,
+  outcomeOf,
+  withProvider,
   checkSessionCleanup,
   checkSessionStop,
   killRecordedProcess,
@@ -18,16 +17,12 @@ import * as fc from "fast-check";
 import assert from "node:assert/strict";
 import {
   existsSync,
-  mkdirSync,
   mkdtempDisposableSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { claudeArgv, claudeChild } from "../../scripts/child/claude.ts";
 import { type ChildRun, endAll } from "../../scripts/child/session.ts";
 import { sessionGroups } from "../../scripts/processes.ts";
@@ -60,19 +55,14 @@ test("claudeArgv puts --fork-session right after --resume <id> when fork and res
 });
 
 test("claudeArgv passes --session-id with the sessionId value when it is given, and no --session-id when it is not", () => {
-  const given = argvOf({ sessionId: "0b5c1f3e-2a4d-4e6f-8a9b-1c2d3e4f5a6b" });
-  const at = given.indexOf("--session-id");
-  assert.deepEqual(given.slice(at, at + 2), [
-    "--session-id",
-    "0b5c1f3e-2a4d-4e6f-8a9b-1c2d3e4f5a6b",
-  ]);
+  const sessionId = "0b5c1f3e-2a4d-4e6f-8a9b-1c2d3e4f5a6b";
+  assert.equal(flagValue(argvOf({ sessionId }), "--session-id"), sessionId);
   assert.ok(!argvOf({}).includes("--session-id"));
 });
 
 test("Claude API failures preserve charges without treating error text as a completed answer", () => {
   const turn = claudeChild.decode(
-    {
-      code: 0,
+    outcomeOf({
       stdout: JSON.stringify({
         type: "result",
         subtype: "success",
@@ -80,15 +70,14 @@ test("Claude API failures preserve charges without treating error text as a comp
         result: "rate limited",
         total_cost_usd: 0.12,
       }),
-      stderr: "",
       durationMs: 24,
-      timedOut: false,
-    },
+    }),
     childRun({}),
   );
   assert.equal(turn.parsed, "rate limited");
   assert.equal(turn.completedWithoutSession, false);
   assert.equal(turn.charge.cost_usd, 0.12);
+  assert.equal(turn.charge.duration_ms, 24);
 });
 
 test("implementation and verification can use the shell without granting blanket Bash permission", () => {
@@ -114,49 +103,54 @@ for (const role of ["mapping", "resolve"])
 
 test("Claude can read the assigned evaluation directory", () => {
   const argv = argvOf({ schema: {}, evidenceDirs: ["/evidence for self"] });
-  assert.equal(argv[argv.indexOf("--add-dir") + 1], "/evidence for self");
+  assert.equal(flagValue(argv, "--add-dir"), "/evidence for self");
   assert.ok(!argvOf({ schema: {} }).includes("--add-dir"));
 });
 
-const withPath = async <T>(
-  path: string,
-  body: () => Promise<T>,
-): Promise<T> => {
-  const before = {
-    PATH: process.env.PATH,
-    settings: process.env.CLAUDE_RUN_SETTINGS,
-  };
-  process.env.PATH = path;
+async function withEnv<T>(
+  name: "PATH" | "CLAUDE_RUN_SETTINGS",
+  value: string | undefined,
+  run: () => Promise<T>,
+) {
+  const before = process.env[name];
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
   try {
-    return await body();
+    return await run();
   } finally {
-    process.env.PATH = before.PATH;
-    if (before.settings === undefined) delete process.env.CLAUDE_RUN_SETTINGS;
-    else process.env.CLAUDE_RUN_SETTINGS = before.settings;
+    if (before === undefined) delete process.env[name];
+    else process.env[name] = before;
   }
-};
+}
 
-const hangingClaude = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "claude-child-hang-"));
-  const bin = join(dir, "bin");
-  mkdirSync(bin);
-  writeBunCommand(
-    bin,
+const invoke = callsFor("claude");
+const hangingClaude = (run: (dir: string) => Promise<void>) =>
+  withProvider(
     "claude",
-    'require("node:fs").writeFileSync("pid", String(process.pid)); setTimeout(() => {}, 60_000);',
+    'fs.writeFileSync("pid", String(process.pid)); setTimeout(() => {}, 60_000);',
+    async (dir) => {
+      try {
+        await run(dir);
+      } finally {
+        const pid = killRecordedProcess(join(dir, "pid"));
+        if (pid) assert.ok(await waitFor(() => !isAlive(pid), 2000));
+      }
+    },
   );
-  return bin;
-};
 
 test("runClaudeOnce sends the prompt in cwd with the requested schema, effort and enforced sandbox", async () => {
   const schema = { type: "object", properties: { status: { type: "string" } } };
-  const call = await runWithSettings('{"sandbox":{"enabled":false}}', {
-    prompt: "implement 本文",
-    effort: "high",
-    schema,
-  });
-  assert.equal(call.outcome.code, 0, call.outcome.stderr);
-  assert.ok(call.argv);
+  const call = await withEnv(
+    "CLAUDE_RUN_SETTINGS",
+    '{"sandbox":{"enabled":false}}',
+    () =>
+      invoke({
+        prompt: "implement 本文",
+        model: "opus",
+        effort: "high",
+        schema,
+      }),
+  );
   assert.ok(call.argv.includes("-p"));
   assert.equal(flagValue(call.argv, "--effort"), "high");
   assert.deepEqual(JSON.parse(flagValue(call.argv, "--json-schema")), schema);
@@ -166,21 +160,14 @@ test("runClaudeOnce sends the prompt in cwd with the requested schema, effort an
     true,
   );
   assert.equal(call.stdin, "implement 本文");
-  assert.equal(call.cwd, call.expectedCwd);
+  assert.equal(call.cwd, call.dir);
 });
 
 test("runClaudeOnce with no claude on PATH returns code -1, an stderr naming ENOENT, and timedOut false", async () => {
   using directory = mkdtempDisposableSync(join(tmpdir(), "claude-child-none-"));
   const dir = directory.path;
-  const outcome = await withPath("/nonexistent", () =>
-    claudeChild.once({
-      prompt: "p",
-      model: "opus",
-      effort: undefined,
-      schema: undefined,
-      cwd: dir,
-      timeoutMs: 60_000,
-    }),
+  const outcome = await withEnv("PATH", "/nonexistent", () =>
+    claudeChild.once(childRun({ cwd: dir, model: "opus" })),
   );
   assert.equal(outcome.code, -1);
   assert.match(outcome.stderr, /ENOENT/);
@@ -190,119 +177,43 @@ test("runClaudeOnce with no claude on PATH returns code -1, an stderr naming ENO
 
 for (const timedOut of [true, false]) {
   test(`${timedOut ? "timeout" : "endAll"} ends a running claude with code null and timedOut ${timedOut}`, async () => {
-    const bin = hangingClaude();
-    try {
-      const outcome = await withPath(`${bin}:${process.env.PATH}`, async () => {
-        const result = claudeChild.once(
-          childRun({
-            cwd: bin,
-            model: "opus",
-            timeoutMs: timedOut ? 1000 : 60_000,
-          }),
-        );
-        if (!timedOut) {
-          const ready = await waitFor(() => existsSync(join(bin, "pid")), 5000);
-          endAll();
-          assert.ok(ready);
-        }
-        return result;
-      });
+    await hangingClaude(async (cwd) => {
+      const result = claudeChild.once(
+        childRun({ cwd, model: "opus", timeoutMs: timedOut ? 1000 : 60_000 }),
+      );
+      const ready = await waitFor(() => existsSync(join(cwd, "pid")), 5000);
+      if (!timedOut) endAll();
+      assert.ok(ready);
+      const outcome = await result;
       assert.equal(outcome.code, null);
       assert.equal(outcome.timedOut, timedOut);
-    } finally {
-      rmSync(dirname(bin), { recursive: true, force: true });
-    }
-  });
-}
-
-const SANDBOX_TABLE = {
-  enabled: true,
-  failIfUnavailable: true,
-  allowUnsandboxedCommands: false,
-};
-const GITHUB_HOSTS = ["github.com", "api.github.com", "*.github.com"];
-
-const runWithSettings = async (
-  settings?: string,
-  extra: Partial<ChildRun> = {},
-) => {
-  using directory = mkdtempDisposableSync(
-    join(tmpdir(), "claude-child-settings-"),
-  );
-  const dir = directory.path;
-  const bin = join(dir, "bin");
-  mkdirSync(bin);
-  const called = join(dir, "called");
-  writeBunCommand(
-    bin,
-    "claude",
-    `
-const fs = require("node:fs");
-fs.writeFileSync(${JSON.stringify(called)}, JSON.stringify({
-  argv: process.argv.slice(2), stdin: fs.readFileSync(0, "utf8"), cwd: process.cwd(),
-}));
-`,
-  );
-  const outcome = await withPath(`${bin}:${process.env.PATH}`, () => {
-    if (settings === undefined) delete process.env.CLAUDE_RUN_SETTINGS;
-    else process.env.CLAUDE_RUN_SETTINGS = settings;
-    return claudeChild.once({
-      prompt: "p",
-      model: "opus",
-      effort: undefined,
-      schema: undefined,
-      cwd: dir,
-      timeoutMs: 60_000,
-      ...extra,
     });
   });
-  const call: {
-    argv?: string[];
-    stdin?: string;
-    cwd?: string;
-  } = existsSync(called) ? JSON.parse(readFileSync(called, "utf8")) : {};
-  return { outcome, ...call, expectedCwd: realpathSync(dir) };
-};
-
-interface PassedSettings {
-  env?: Record<string, string>;
-  sandbox: {
-    [key: string]: unknown;
-    network: {
-      strictAllowlist: boolean;
-      deniedDomains: string[];
-      allowedDomains?: string[];
-    };
-  };
 }
 
-const passedSettingsOf = async (
-  settings: string | undefined,
-): Promise<PassedSettings> => {
-  const { outcome, argv } = await runWithSettings(settings);
-  assert.equal(outcome.code, 0, outcome.stderr);
-  assert.ok(argv, "claude was not started");
-  assert.equal(argv.at(-2), "--settings");
-  return JSON.parse(argv.at(-1)!);
-};
+const GITHUB_HOSTS = ["github.com", "api.github.com", "*.github.com"];
 
-const assertSandboxTable = (passed: PassedSettings): void => {
-  for (const [key, value] of Object.entries(SANDBOX_TABLE))
-    assert.equal(passed.sandbox[key], value, `sandbox.${key}`);
-  assert.equal(
-    passed.sandbox.network.strictAllowlist,
-    true,
-    "sandbox.network.strictAllowlist",
+async function passedSettingsOf(settings?: string) {
+  const { argv } = await withEnv("CLAUDE_RUN_SETTINGS", settings, () =>
+    invoke({ model: "opus" }),
   );
+  assert.equal(argv.at(-2), "--settings");
+  const passed = JSON.parse(flagValue(argv, "--settings"));
+  assert.partialDeepStrictEqual(passed.sandbox, {
+    enabled: true,
+    failIfUnavailable: true,
+    allowUnsandboxedCommands: false,
+    network: { strictAllowlist: true },
+  });
+  const { deniedDomains } = passed.sandbox.network;
+  assert.ok(Array.isArray(deniedDomains));
   for (const host of GITHUB_HOSTS)
-    assert.ok(
-      passed.sandbox.network.deniedDomains.includes(host),
-      `deniedDomains lacks ${host}`,
-    );
-};
+    assert.ok(deniedDomains.includes(host), host);
+  return passed;
+}
 
 test("runClaudeOnce without CLAUDE_RUN_SETTINGS passes --settings with the sandbox enabled, failIfUnavailable, no unsandboxed commands, strictAllowlist, and the three GitHub hosts denied", async () => {
-  assertSandboxTable(await passedSettingsOf(undefined));
+  await passedSettingsOf();
 });
 
 test("runClaudeOnce keeps the sandbox values when CLAUDE_RUN_SETTINGS sets each of them to the opposite value", async () => {
@@ -314,7 +225,7 @@ test("runClaudeOnce keeps the sandbox values when CLAUDE_RUN_SETTINGS sets each 
       network: { strictAllowlist: false, deniedDomains: [] },
     },
   };
-  assertSandboxTable(await passedSettingsOf(JSON.stringify(opposite)));
+  await passedSettingsOf(JSON.stringify(opposite));
 });
 
 test("runClaudeOnce keeps the other keys and the deniedDomains entries of CLAUDE_RUN_SETTINGS in the JSON it passes with --settings", async () => {
@@ -334,11 +245,8 @@ test("runClaudeOnce keeps the other keys and the deniedDomains entries of CLAUDE
   assert.deepEqual(passed.sandbox.network.allowedDomains, ["example.com"]);
   assert.deepEqual(passed.sandbox.network.deniedDomains, [
     "evil.example",
-    "github.com",
-    "api.github.com",
-    "*.github.com",
+    ...GITHUB_HOSTS,
   ]);
-  assertSandboxTable(passed);
 });
 
 for (const [label, settings] of [
@@ -347,11 +255,23 @@ for (const [label, settings] of [
   ["a path to a JSON file", join(import.meta.dir, "../../../package.json")],
 ] as const) {
   test(`runClaudeOnce does not start claude and returns a nonzero code with the reason in stderr when CLAUDE_RUN_SETTINGS is ${label}`, async () => {
-    const { outcome, argv } = await runWithSettings(settings);
-    assert.notEqual(outcome.code, 0);
-    assert.match(outcome.stderr, /CLAUDE_RUN_SETTINGS is not a JSON object/);
-    assert.equal(outcome.timedOut, false);
-    assert.equal(argv, undefined, "claude was started");
+    await withProvider(
+      "claude",
+      'fs.writeFileSync("started","")',
+      async (cwd) => {
+        const outcome = await withEnv("CLAUDE_RUN_SETTINGS", settings, () =>
+          claudeChild.once(childRun({ cwd, model: "opus" })),
+        );
+        assert.notEqual(outcome.code, 0);
+        assert.equal(outcome.launchFailed, true);
+        assert.match(
+          outcome.stderr,
+          /CLAUDE_RUN_SETTINGS is not a JSON object/,
+        );
+        assert.equal(outcome.timedOut, false);
+        assert.ok(!existsSync(join(cwd, "started")), "claude was started");
+      },
+    );
   });
 }
 
@@ -398,31 +318,25 @@ test(
   "runClaudeOnce times out and ends claude when ps exits 1",
   { timeout: 12_000 },
   async () => {
-    const bin = hangingClaude();
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      preparePs(bin, ': > "$0.called"\nexit 1\n');
-      const outcome = await withPath(`${bin}:${process.env.PATH}`, async () => {
-        const result = claudeChild.once(
-          childRun({ cwd: bin, timeoutMs: 1000 }),
-        );
+    await hangingClaude(async (cwd) => {
+      preparePs(cwd, ': > "$0.called"\nexit 1\n');
+      const result = claudeChild.once(childRun({ cwd, timeoutMs: 1000 }));
+      let timer: NodeJS.Timeout | undefined;
+      try {
         const deadline = new Promise<never>((_, reject) => {
           timer = setTimeout(
             () => reject(new Error("claude survived the timeout")),
             6_000,
           );
         });
-        return Promise.race([result, deadline]);
-      });
-      assert.ok(existsSync(join(bin, "ps.called")), "the failing ps ran");
-      assert.equal(outcome.timedOut, true);
-      assert.equal(outcome.code, null);
-    } finally {
-      clearTimeout(timer);
-      const pid = killRecordedProcess(join(bin, "pid"));
-      if (pid) await waitFor(() => !isAlive(pid), 2000);
-      rmSync(dirname(bin), { recursive: true, force: true });
-    }
+        const outcome = await Promise.race([result, deadline]);
+        assert.ok(existsSync(join(cwd, "ps.called")), "the failing ps ran");
+        assert.equal(outcome.timedOut, true);
+        assert.equal(outcome.code, null);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
   },
 );
 
@@ -463,7 +377,10 @@ test(
   "the failing-ps test cleans up claude when its group signal is lost",
   { timeout: 20_000 },
   () => {
-    const dir = mkdtempSync(join(tmpdir(), "claude-timeout-cleanup-"));
+    using temp = mkdtempDisposableSync(
+      join(tmpdir(), "claude-timeout-cleanup-"),
+    );
+    const dir = temp.path;
     const pidFile = join(dir, "pid");
     try {
       const preload = join(dir, "drop-group-signal.ts");
@@ -505,11 +422,7 @@ process.kill = (pid, signal) => {
       );
       assert.ok(!isAlive(Number(pid)), "the detached claude survived cleanup");
     } finally {
-      if (existsSync(pidFile)) {
-        const pid = Number(readFileSync(pidFile, "utf8"));
-        if (isAlive(pid)) process.kill(pid, "SIGKILL");
-      }
-      rmSync(dir, { recursive: true, force: true });
+      killRecordedProcess(pidFile);
     }
   },
 );
@@ -518,7 +431,8 @@ test(
   "a missing grandchild group fails the five-second check and the test stops the survivor",
   { timeout: 20_000 },
   async () => {
-    const dir = mkdtempSync(join(tmpdir(), "missed-grandchild-"));
+    using temp = mkdtempDisposableSync(join(tmpdir(), "missed-grandchild-"));
+    const dir = temp.path;
     const pidFile = join(dir, "pid");
     try {
       writeFileSync(
@@ -561,7 +475,6 @@ exit 0
       );
     } finally {
       killRecordedProcess(pidFile);
-      rmSync(dir, { recursive: true, force: true });
     }
   },
 );
@@ -602,29 +515,28 @@ test(
   "a timed out session cannot start a detached child while ps returns its snapshot",
   { timeout: 15000 },
   async () => {
-    const dir = mkdtempSync(join(tmpdir(), "session-race-"));
-    const file = join(dir, "grandchild");
-    try {
-      preparePs(dir, '/bin/ps "$@"\n: > "${0%/*}/snapshot"\nsleep 0.5\n');
-      writeBunCommand(
-        dir,
-        "claude",
-        `
+    await withProvider(
+      "claude",
+      `
 console.log("ready");
-while (!require("node:fs").existsSync("snapshot")) await Bun.sleep(5);
-${spawnGrandchild(file)}
+while (!fs.existsSync("snapshot")) await Bun.sleep(5);
+${spawnGrandchild("grandchild")}
 await Bun.sleep(20000);`,
-      );
-      const result = await withPath(`${dir}:${process.env.PATH}`, () =>
-        claudeChild.once(childRun({ cwd: dir, prompt: "", timeoutMs: 2000 })),
-      );
-      assert.equal(result.stdout.trim(), "ready");
-      assert.ok(existsSync(join(dir, "snapshot")));
-      assert.ok(result.timedOut);
-      assert.ok(!existsSync(file));
-    } finally {
-      killRecordedProcess(file);
-      rmSync(dir, { recursive: true, force: true });
-    }
+      async (dir) => {
+        const file = join(dir, "grandchild");
+        preparePs(dir, '/bin/ps "$@"\n: > "${0%/*}/snapshot"\nsleep 0.5\n');
+        try {
+          const result = await claudeChild.once(
+            childRun({ cwd: dir, prompt: "", timeoutMs: 2000 }),
+          );
+          assert.equal(result.stdout.trim(), "ready");
+          assert.ok(existsSync(join(dir, "snapshot")));
+          assert.ok(result.timedOut);
+          assert.ok(!existsSync(file));
+        } finally {
+          killRecordedProcess(file);
+        }
+      },
+    );
   },
 );

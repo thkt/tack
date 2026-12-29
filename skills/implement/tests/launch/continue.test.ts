@@ -1,16 +1,15 @@
+import { notDone, twoCommits } from "./fixture.ts";
 import { treeHash } from "../../../_lib/gate.ts";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  commitAll,
   assertSucceeded,
   assertInvalidated,
   ISSUE_REPLY,
   type Fixture,
   git,
-  commitFile,
   fixture,
   fakeGh,
   SESSION_CHANGE,
@@ -133,26 +132,15 @@ test("continue stops with not-done and appends a record with done false and chan
   const f = unfinished();
   fakeContinuer(f, CONTINUE_REPLY);
   const out = assertStopped(continueWork(f), "not-done", "ask");
-  assert.match(
-    String(out.detail),
-    /^HEAD of the worktree |^The worktree .* has uncommitted changes: /,
-  );
-  assert.deepEqual(Object.keys(out).sort(), [
-    "action",
-    "changed",
-    "cost_usd",
-    "detail",
-    "duration_ms",
-    "next",
-    "ok",
-    "reason",
-    "result",
-    "round",
-    "session_id",
-    "tree",
-  ]);
-  assert.equal(out.action, "continue");
-  assert.equal(out.changed, false);
+  assert.deepEqual(out, {
+    ...notDone(f),
+    action: "continue",
+    changed: false,
+    result: "continued",
+    cost_usd: 0.4,
+    duration_ms: 800,
+    next: { action: "ask", condition: "human-decision" },
+  });
   const { continues } = launchRecord(worktreeOf(f)) as Continued;
   assert.equal(continues.length, 1);
   assert.equal(continues[0].done, false);
@@ -188,12 +176,7 @@ test("continue on a worktree whose status is done stops with nothing-to-continue
 });
 
 test("continue on a finished worktree with two commits on the base leaves both commits for review and stops with nothing-to-continue before starting claude", () => {
-  const f = implemented();
-  const worktree = worktreeOf(f);
-  commitAll(f, "first");
-  commitFile(worktree, "SECOND.md", "second commit\n");
-  assert.equal(git(worktree, "rev-list", "--count", `${baseOf(f)}..HEAD`), "2");
-  const tree = git(worktree, "rev-parse", "HEAD^{tree}");
+  const { f, worktree, tree } = twoCommits();
   fakeContinuer(f, SESSION_CHANGE + CONTINUE_REPLY);
   assertStopped(continueWork(f), "nothing-to-continue");
   assert.equal(callCount(f, "continue"), 0);

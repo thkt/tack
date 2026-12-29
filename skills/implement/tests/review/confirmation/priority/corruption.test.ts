@@ -1,33 +1,37 @@
-import {
-  assessment as assessReport,
-  required,
-  missing,
-  finding,
-  failed,
-} from "../../fixtures/evidence.ts";
+import { replayProblem } from "../../fixtures/replay.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordProblem } from "../../../../scripts/review/history.ts";
+import { sealPanel } from "../../../../scripts/review/decisions.ts";
+import { dependencyHistory } from "../../dependency/fixture.ts";
+import { required } from "../../fixtures/evidence.ts";
 
-test("a saved confirmed regression cannot be changed to optional without a decision", () => {
-  const treatment = {
-    treatment: "quoted" as const,
-    quote_valid: true,
-    current: failed,
-    base: { verdict: "passes" as const, output: "ok" },
-  };
-  const assessment = assessReport(finding, treatment, {
-    ...required,
-    support: "regression",
+for (const priority of ["pending", "required"]) {
+  test(`a ${priority} assessment cannot be relabeled optional`, () => {
+    const { add, fresh, bad, history } = dependencyHistory();
+    const regression = priority === "required";
+    const check = regression
+      ? { ...bad, base: { verdict: "passes" as const, output: "ok" } }
+      : bad;
+    add(
+      [fresh("1-self-1", check)],
+      [regression ? { ...required, support: "regression" } : {}],
+    );
+    const { panel_seal: _, ...record } = history[0];
+    const [item] = record.evidence as Record<string, unknown>[];
+    assert.equal(item.priority, priority);
+    const validate = (evidence: unknown[]) => {
+      const changed = { ...record, evidence };
+      return replayProblem({
+        reviews: [{ ...changed, panel_seal: sealPanel(".", {}, changed) }],
+      });
+    };
+    assert.equal(validate([item]), null);
+    const optional = { ...item, priority: "optional" };
+    assert.equal(validate([optional])?.reason, "review-inconsistent");
+    if (!regression)
+      assert.equal(
+        validate([{ ...optional, question: null }])?.reason,
+        "review-inconsistent",
+      );
   });
-  assert.equal(assessment.priority, "required");
-  const record = {
-    ...missing,
-    self: { ...missing.self, treatments: [treatment] },
-    evidence: [{ key: "1-self-1", ...assessment, priority: "optional" }],
-  };
-  assert.equal(
-    recordProblem(".", { reviews: [record] })?.reason,
-    "review-inconsistent",
-  );
-});
+}

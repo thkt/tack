@@ -2,12 +2,8 @@ import { testJobs, type Slots, runFiles } from "../pool.ts";
 import { readJson, treeMatches } from "../../../_lib/gate.ts";
 import { trackNewDirectory } from "../../../_lib/sweep-temp-dirs.ts";
 import { logTailOf, runInGroup } from "../processes.ts";
-import {
-  objectOf,
-  proofTimeoutMs,
-  sha256,
-  writeLaunch,
-} from "../launch/state.ts";
+import { objectOf } from "../../../_lib/repository.ts";
+import { proofTimeoutMs, sha256, writeLaunch } from "../launch/state.ts";
 import { comparisonRunner } from "./independent.ts";
 import type { StageTiming, Variant } from "../timing.ts";
 import {

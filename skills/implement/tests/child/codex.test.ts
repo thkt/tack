@@ -1,5 +1,6 @@
 import {
   callsFor,
+  SCHEMA,
   ndjson,
   outcomeOf,
   type ChildOverrides,
@@ -15,12 +16,6 @@ import { codexChild } from "../../scripts/child/codex.ts";
 
 checkSessionCleanup();
 
-const SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["findings"],
-  properties: { findings: { type: "array" } },
-};
 const invoke = callsFor("codex");
 
 const COMMON = [
@@ -211,13 +206,11 @@ test("codex keeps the session and final reply across malformed JSONL rows", () =
 test("when one codex exec prints turn.completed twice, the reply usage is the usage of the second", () => {
   const first = { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 };
   const second = { input_tokens: 25, cached_input_tokens: 9, output_tokens: 7 };
-  const stdout = [
+  const stdout = ndjson([
     { type: "thread.started", thread_id: "t-1" },
     { type: "turn.completed", usage: first },
     { type: "turn.completed", usage: second },
-  ]
-    .map((event) => JSON.stringify(event))
-    .join("\n");
+  ]);
   const { parsed, event } = codexChild.decode(
     outcomeOf({ stdout }),
     childRun({}),

@@ -19,6 +19,8 @@ import { hold } from "../skills/implement/scripts/launch/lock.ts";
 import * as gate from "../skills/_lib/gate.ts";
 import * as verificationModule from "../skills/implement/scripts/verification/independent.ts";
 import * as state from "../skills/implement/scripts/launch/state.ts";
+import * as commitsModule from "../skills/implement/scripts/launch/commit.ts";
+import * as issue from "../skills/implement/scripts/launch/issue.ts";
 import * as checks from "../skills/implement/scripts/check.ts";
 import * as capture from "../skills/implement/scripts/capture/capture.ts";
 
@@ -470,7 +472,7 @@ try {
       for (const publication of [undefined, { commit: commits[1] }]) {
         for (const commit of commits) {
           git("update-ref", "HEAD", commit);
-          const result = state.worktreeStateOf(
+          const result = commitsModule.worktreeStateOf(
             cwd,
             { publication },
             { ...launch, base: commits[0] },
@@ -520,13 +522,16 @@ if (enabled("resume") || enabled("capture")) {
         joined(stored, session, tree),
     }),
   );
-  await mock.module("../skills/implement/scripts/launch/state.ts", () => ({
-    ...state,
+  await mock.module("../skills/implement/scripts/launch/commit.ts", () => ({
+    ...commitsModule,
     worktreeStateOf: () => ({
       done: !mediaCase() || bit(4),
       unreadable: bit(5),
       head: "head",
     }),
+  }));
+  await mock.module("../skills/implement/scripts/launch/issue.ts", () => ({
+    ...issue,
     agreedIssueOf: () =>
       mediaCase() || bit(11)
         ? { found: { title: "title", body: "body" } }
@@ -684,14 +689,16 @@ if (enabled("resume") || enabled("capture")) {
       { stdio: "inherit" },
     );
   }
-  const { appendReview, tracked } =
+  const { appendReview, tracked, restoreReviews } =
     await import("../skills/implement/scripts/review/decisions.ts");
+  const { savedReviews } =
+    await import("../skills/implement/tests/review/fixtures/replay.ts");
   const { finding, initialPanel, required } =
     await import("../skills/implement/tests/review/fixtures/evidence.ts");
   const { emptyProof } =
     await import("../skills/implement/tests/review/fixtures/panel.ts");
   const key = "1-self-1";
-  const cache = new Map<string, Record<string, unknown>[]>();
+  const cache = new Map<string, Record<string, unknown>>();
   function history(
     open: boolean,
     current: boolean,
@@ -766,15 +773,16 @@ if (enabled("resume") || enabled("capture")) {
           const { saved, problem } = appendReview(
             ".",
             { ...agreed, reviews },
-            reviews,
             source,
             panel,
           );
           assert.equal(problem, null);
           reviews.push(saved);
         }
-        reviews.at(-1)!.verdict = verdict;
-        return reviews;
+        const stored = savedReviews({ reviews });
+        restoreReviews(stored);
+        stored.reviews.at(-1).verdict = verdict;
+        return stored;
       },
     );
   }
@@ -797,7 +805,7 @@ if (enabled("resume") || enabled("capture")) {
       bit(9) && bit(8)
         ? [1, 2].map((review_round) => ({ review_round, targets: [key] }))
         : [];
-    verify({ implement, checks: [check], reviews, repairs }, bit(4));
+    verify({ implement, checks: [check], ...reviews, repairs }, bit(4));
     verify(
       {
         agreement_generation: 2,
@@ -807,7 +815,7 @@ if (enabled("resume") || enabled("capture")) {
           agreement_generation: bit(2) ? 2 : 0,
         },
         checks: [check],
-        reviews: history(bit(8), bit(7), bit(9), 2),
+        ...history(bit(8), bit(7), bit(9), 2),
         repairs,
       },
       bit(4),
@@ -816,7 +824,7 @@ if (enabled("resume") || enabled("capture")) {
   for (mask = primary; mask < primary + route.length; mask++) {
     const stored = {
       implement: { session_id: "s", at: "now", issue_digest: "d" },
-      reviews: history(bit(2), bit(0), false, undefined, bit(1) ? "d" : "old"),
+      ...history(bit(2), bit(0), false, undefined, bit(1) ? "d" : "old"),
       repairs: bit(2) ? [{ review_round: 1, targets: [key] }] : [],
       continues: [{ done: false, tree: bit(6) ? "tree" : "old" }],
     };
@@ -826,7 +834,7 @@ if (enabled("resume") || enabled("capture")) {
         ...stored,
         agreement_generation: 2,
         implement: { ...stored.implement, agreement_generation: 2 },
-        reviews: history(bit(2), bit(0), false, bit(1) ? 2 : 0),
+        ...history(bit(2), bit(0), false, bit(1) ? 2 : 0),
       },
       bit(3),
     );

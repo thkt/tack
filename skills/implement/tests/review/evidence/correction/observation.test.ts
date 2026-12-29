@@ -1,3 +1,4 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answer } from "../../fixtures/panel.ts";
@@ -12,7 +13,6 @@ import {
   tracked,
   sealPanel,
 } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import {
   type Report,
   type Vote,
@@ -46,7 +46,7 @@ test("a correction cannot conceal contradictory initial measurements", () => {
   };
   const one = { ...missing, panel: initial, ...project(initial, [], missing) };
   const history = [{ ...one, panel_seal: sealPanel(".", {}, one) }];
-  assert.equal(recordProblem(".", { reviews: history }), null);
+  assert.equal(replayProblem({ reviews: history }), null);
   const src = {
     round: 2,
     tree: "b",
@@ -96,7 +96,7 @@ test("a correction cannot conceal contradictory initial measurements", () => {
     const r = { ...source, panel, ...project(panel, history, source) };
     return (
       r.verdict === "accepted" &&
-      recordProblem(".", {
+      replayProblem({
         reviews: [...history, { ...r, panel_seal: sealPanel(".", {}, r) }],
       }) === null
     );

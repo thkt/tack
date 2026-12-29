@@ -50,9 +50,6 @@ import {
   REPAIRED,
   prepared,
   CHANGED_BODY,
-  pidsIn,
-  signalWhileClaudeWaits,
-  assertEndedBySignal,
   launchFile,
   agree,
   accepted,
@@ -65,14 +62,6 @@ import {
   implementRecordOf,
   interrupted,
   interruptedId,
-  holdersOf,
-  recordFilesOf,
-  holderFile,
-  readHolder,
-  implementWaiting,
-  HELD_CALLS,
-  unrecordedPull,
-  published,
   TWO_TURNS,
   JOINED_REPLY,
   printing,
@@ -80,6 +69,18 @@ import {
   assertIssueInPrompt,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
+import {
+  pidsIn,
+  signalWhileClaudeWaits,
+  assertEndedBySignal,
+  holdersOf,
+  recordFilesOf,
+  holderFile,
+  readHolder,
+  implementWaiting,
+  HELD_CALLS,
+} from "../fixtures/process.ts";
+import { unrecordedPull, published } from "../fixtures/publish.ts";
 
 useLaunchFixture();
 

@@ -1,3 +1,4 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answer } from "../../fixtures/panel.ts";
@@ -7,7 +8,6 @@ import {
   project,
   sealPanel,
 } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import {
   tokenFor,
   type Stage,
@@ -47,14 +47,15 @@ test("an immediate fault needs a passing normal control to demonstrate detection
   };
   const record = { ...missing, panel, ...project(panel, [], missing) };
   const saved = { ...record, panel_seal: sealPanel(".", {}, record) };
-  assert.equal(recordProblem(".", { reviews: [saved] }), null);
-  const live = appendReview(".", {}, [], missing, {
+  assert.equal(replayProblem({ reviews: [saved] }), null);
+  const live = appendReview(".", {}, missing, {
     ...panel,
   });
   assert.equal(live.problem, null);
   assert.equal(live.saved.verdict, "rejected");
+  assert.ok("evidence" in record);
   assert.deepEqual(live.saved.evidence, record.evidence);
-  assert.equal(recordProblem(".", live.updated), null);
+  assert.equal(replayProblem(live.updated), null);
   assert.equal(record.verdict, "rejected");
   assert.deepEqual(record.evidence?.[0].pending_faults, [fault]);
 });

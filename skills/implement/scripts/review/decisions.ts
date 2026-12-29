@@ -17,28 +17,29 @@ import {
   type Report,
   type Stage,
 } from "./evidence.ts";
-import { readJson, treeHash } from "../../../_lib/gate.ts";
+import { type GateLocation, readJson, treeHash } from "../../../_lib/gate.ts";
 import {
   SIDES,
   type Side,
-  agreedIssueOf,
-  guide,
   lastOf,
   listOf,
-  nonEmpty,
-  objectOf,
   type Prepared,
-  type Problem,
-  type Result,
-  resumeWith,
   sha256,
-  stopped,
   writeLaunch,
   launchStorage,
   reviewFields,
   projectedReviews,
   preparedAt,
 } from "../launch/state.ts";
+import { agreedIssueOf } from "../launch/issue.ts";
+import {
+  guide,
+  type Problem,
+  type Result,
+  resumeWith,
+  stopped,
+} from "../launch/recovery.ts";
+import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
 import type { Judgment } from "../proof.ts";
 
 type Item = Record<string, unknown>;
@@ -274,8 +275,8 @@ export const needsReview = (record: Item | null) =>
   (record.verdict === "rejected" ||
     items(record, "decisions").some((item) => item.judgment === "waive"));
 
-export const decisionHistory = (earlier: unknown[], review: Item) => {
-  const last = objectOf(earlier.at(-1));
+export const decisionHistory = (previous: unknown, review: Item) => {
+  const last = objectOf(previous);
   const { decision_history: _, decisions: _decisions, ...original } = review;
   return last?.decisions || last?.decision_history
     ? { decision_history: digest(last, original) }
@@ -454,45 +455,30 @@ export function decisionProblem(
   return replayReviews(worktree, stored, reviews);
 }
 
-function validStoredPanel(
-  worktree: string,
-  stored: Item,
-  record: Item,
-  history: unknown[],
-) {
-  if (record.empty_seal !== undefined || !hasReviews(record)) return false;
-  try {
-    const {
-      decisions: _,
-      decision_history: _history,
-      panel_seal,
-      ...original
-    } = record;
-    if (panel_seal !== sealPanel(worktree, stored, original)) return false;
-    if (projectedReviews in stored) return true;
-    const projected = project(record.panel as Panel, history, record);
-    if (
-      ["dependency_links", "evidence", "pending"].some(
-        (field) => !(field in projected) && listOf(record, field).length > 0,
-      )
-    )
-      return false;
-    return Object.entries(projected).every(([name, value]) =>
-      isDeepStrictEqual(value, record[name]),
-    );
-  } catch {
+function validStoredPanel(worktree: string, stored: Item, record: Item) {
+  if (
+    !(projectedReviews in stored) ||
+    record.empty_seal !== undefined ||
+    !hasReviews(record)
+  )
     return false;
-  }
+  const {
+    decisions: _,
+    decision_history: _history,
+    panel_seal,
+    ...original
+  } = record;
+  return panel_seal === sealPanel(worktree, stored, original);
 }
 
 function replayReviews(
   worktree: string,
   stored: Item,
   reviews: unknown[],
-  earlier: Item[] = [],
+  start = 0,
 ): Problem | null {
-  for (const value of reviews) {
-    const record = objectOf(value) ?? {};
+  for (let index = start; index < reviews.length; index++) {
+    const record = objectOf(reviews[index]) ?? {};
     const bad = {
       reason: "review-inconsistent",
       detail:
@@ -500,7 +486,7 @@ function replayReviews(
     };
     if (
       record.decision_history !==
-      decisionHistory(earlier, record).decision_history
+      decisionHistory(reviews[index - 1], record).decision_history
     )
       return bad;
     if (
@@ -509,14 +495,15 @@ function replayReviews(
       !nonEmpty(record.verdict)
     )
       return bad;
-    const history = reviewHistory(stored, earlier.length);
-    if (record.panel !== undefined || record.panel_seal !== undefined) {
-      if (!validStoredPanel(worktree, stored, record, history)) return bad;
-    } else if (
-      !validEmptyReview(worktree, stored, record) ||
-      tracked(objectOf(history.at(-1)), String(record.issue_digest)).length
-    )
-      return bad;
+    const valid =
+      record.panel !== undefined || record.panel_seal !== undefined
+        ? validStoredPanel(worktree, stored, record)
+        : validEmptyReview(worktree, stored, record) &&
+          !tracked(
+            objectOf(reviewHistory(stored, index).at(-1)),
+            String(record.issue_digest),
+          ).length;
+    if (!valid) return bad;
     if (record.decisions !== undefined) {
       if (!Array.isArray(record.decisions) || !record.decisions.length)
         return bad;
@@ -538,7 +525,6 @@ function replayReviews(
         replay.decisions = [...items(replay, "decisions"), decision];
       }
     }
-    earlier.push(record);
   }
   return null;
 }
@@ -1099,8 +1085,8 @@ export function restoreReviews(stored: Item) {
   }
 }
 
-export function reviewedAt(worktree: string) {
-  const prepared = preparedAt(worktree);
+export function reviewedAt(worktree: string, gate?: GateLocation) {
+  const prepared = preparedAt(worktree, gate);
   if (prepared) restoreReviews(prepared.stored);
   return prepared;
 }
@@ -1108,32 +1094,26 @@ export function reviewedAt(worktree: string) {
 export function appendReview(
   worktree: string,
   stored: Item,
-  history: unknown[],
   source: Item,
   panel?: Panel,
 ) {
   const earlier = listOf(stored, "reviews") as Item[];
   const record = projectedReview(
     panel ? { ...source, panel } : source,
-    history,
+    reviewHistory(stored),
   );
   const sealed = panel
     ? { ...record, panel_seal: sealPanel(worktree, stored, record) }
     : { ...record, empty_seal: panelContext(worktree, stored, record) };
-  const saved: Item = { ...sealed, ...decisionHistory(earlier, sealed) };
+  const saved: Item = { ...sealed, ...decisionHistory(earlier.at(-1), sealed) };
   const updated = {
     ...stored,
     reviews: [...earlier, saved],
   };
-  if (
-    !validPeriods(updated, updated.reviews) ||
-    !isDeepStrictEqual(history, reviewHistory(updated, earlier.length))
-  )
-    return { updated, saved, problem: decisionProblem(worktree, updated) };
   const problem =
     panel && hasReviews(record) && nonEmpty(source.tree)
       ? null
-      : replayReviews(worktree, updated, [saved], [...earlier]);
+      : replayReviews(worktree, updated, updated.reviews, earlier.length);
   return { updated, saved, problem };
 }
 

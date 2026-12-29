@@ -1,7 +1,7 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import {
   tokenFor,
   type Stage,
@@ -65,7 +65,7 @@ test("a corrected executable proof cannot retain the absent measurements of the 
   const pass = { verdict: "passes" as const, output: "ok" };
   const valid = result(pass, pass);
   assert.equal(valid.verdict, "accepted");
-  assert.equal(recordProblem(".", { reviews: [valid] }), null);
+  assert.equal(replayProblem({ reviews: [valid] }), null);
   const unavailable = {
     verdict: "unrunnable" as const,
     output: "",
@@ -82,7 +82,7 @@ test("a corrected executable proof cannot retain the absent measurements of the 
   const damaged = { ...valid, panel, panel_seal: undefined };
   const { panel_seal: _, ...original } = damaged;
   assert.equal(
-    recordProblem(".", {
+    replayProblem({
       reviews: [{ ...original, panel_seal: sealPanel(".", {}, original) }],
     })?.reason,
     "review-inconsistent",

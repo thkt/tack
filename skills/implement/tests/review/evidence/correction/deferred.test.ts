@@ -1,3 +1,4 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answer, emptyProof } from "../../fixtures/panel.ts";
@@ -7,7 +8,6 @@ import {
   tracked,
   sealPanel,
 } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import {
   tokenFor,
   type Stage,
@@ -70,7 +70,7 @@ test("a deferred executable correction cannot disappear because the original pro
   };
   const result = { ...src, panel: second, ...project(second, [first], src) };
   const saved = { ...result, panel_seal: sealPanel(".", {}, result) };
-  assert.equal(recordProblem(".", { reviews: [first, saved] }), null);
+  assert.equal(replayProblem({ reviews: [first, saved] }), null);
   assert.equal(result.verdict, "rejected");
   const corrected = {
     ...next,

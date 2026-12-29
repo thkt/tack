@@ -13,10 +13,8 @@ import {
   fakeReviewer,
   git,
   lastReview,
-  logLines,
   repair,
   run,
-  publishable,
   REPAIR_REPLY,
   reviewOut,
   runLaunch,
@@ -24,6 +22,8 @@ import {
   useLaunchFixture,
   worktreeOf,
 } from "../../fixtures/launcher.ts";
+import { logLines } from "../../fixtures/command.ts";
+import { publishable } from "../../fixtures/publish.ts";
 
 import {
   signature,

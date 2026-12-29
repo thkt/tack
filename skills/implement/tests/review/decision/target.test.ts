@@ -1,7 +1,7 @@
+import { replayProblem } from "../fixtures/replay.ts";
 import { sealPanel } from "../../../scripts/review/decisions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordProblem } from "../../../scripts/review/history.ts";
 import { finding } from "../fixtures/evidence.ts";
 import { dependencyHistory } from "../dependency/fixture.ts";
 test("the pending target must describe the assessed finding", () => {
@@ -11,7 +11,7 @@ test("the pending target must describe the assessed finding", () => {
   const [target] = record.pending as Record<string, unknown>[];
   const check = (item: object) => {
     const changed = { ...record, pending: [item] };
-    return recordProblem(".", {
+    return replayProblem({
       reviews: [{ ...changed, panel_seal: sealPanel(".", {}, changed) }],
     });
   };

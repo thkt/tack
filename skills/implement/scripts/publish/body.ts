@@ -7,19 +7,19 @@ import {
   type Prepared,
   isDigest,
   lastOf,
-  nonEmpty,
-  objectOf,
+  writeLaunch,
+} from "../launch/state.ts";
+import { nonEmpty, objectOf, parseObject } from "../../../_lib/repository.ts";
+import {
   type Problem,
   type Result,
   resumeWith,
   stopped,
-  writeLaunch,
-} from "../launch/state.ts";
+} from "../launch/recovery.ts";
 import { type BuiltBody, type ExpectedBody, mediaSection } from "./media.ts";
 import { markdown } from "bun";
-import { PASSED_CHECK, passedCheckFor } from "../check.ts";
+import { passedCheckText, passedCheckFor } from "../check.ts";
 import { mediaPath } from "../capture/capture.ts";
-import { parseObject } from "../../../_lib/repository.ts";
 import { type ReviewedChange } from "./pulls.ts";
 
 const HOME_OR_DRIVE = /(?<![\w/:])(?:file:\/\/\/|~\/|[A-Za-z]:\\)/;
@@ -72,10 +72,14 @@ const publicationInput = (facts: ReviewedChange) => {
     const detail = `The media path ${JSON.stringify(unsupported)} has a character that launch.ts does not write into a pull request body.`;
     return { reason: "media-path-unsupported", detail };
   }
-  const passed = passedCheckFor(lastOf(stored, "checks"), facts.tree);
+  const passed = passedCheckFor(
+    lastOf(stored, "checks"),
+    facts.tree,
+    launch.required_scripts,
+  );
   const evidence = {
     tree: facts.tree,
-    check: passed ? PASSED_CHECK : "unconfirmed",
+    check: passed ? passedCheckText(launch.required_scripts) : "unconfirmed",
     self: objectOf(review.self)?.verified,
     independent: objectOf(review.independent)?.verified,
   };
@@ -131,7 +135,7 @@ function compose(
       "Remove local paths and NUL characters. Use code spans for mentions and Issue references. Check Markdown delimiters.",
     );
   const sections = [`Closes #${issue}`, text, `Reviewed commit: ${facts.head}`];
-  if (evidence.check === PASSED_CHECK) sections.push(PASSED_CHECK);
+  if (evidence.check !== "unconfirmed") sections.push(evidence.check);
   sections.push(...mediaSection(media));
   return sections.join("\n\n").replaceAll("\\u0000", "\\^@") + "\n";
 }

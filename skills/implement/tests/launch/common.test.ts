@@ -44,9 +44,6 @@ import {
   lastReview,
   REQUIRED_FIELDS,
   prepared,
-  pidsIn,
-  isRunning,
-  waitFor,
   launchFile,
   launchPathOf,
   agree,
@@ -54,21 +51,26 @@ import {
   fakeImplementer,
   implementCalls,
   implementAt,
+  type Fixture,
+  implemented,
+  unfinished,
+  useLaunchFixture,
+  storedLaunch,
+} from "../fixtures/launcher.ts";
+import {
+  pidsIn,
+  isRunning,
+  waitFor,
   holdersOf,
   recordFilesOf,
   holderFile,
   groupRunning,
   HELD_CALLS,
   implementWaiting,
-  type Fixture,
-  implemented,
-  agreedAfterChange,
-  unfinished,
   signalWhileClaudeWaits,
   assertEndedBySignal,
-  useLaunchFixture,
-  storedLaunch,
-} from "../fixtures/launcher.ts";
+} from "../fixtures/process.ts";
+import { agreedAfterChange } from "../fixtures/publish.ts";
 
 useLaunchFixture();
 
@@ -269,6 +271,15 @@ test("inspect reports a missing panel without reconstructing judgments or cleari
   );
 });
 
+function assertUsageErrors(f: Fixture, calls: string[][]) {
+  for (const args of calls) {
+    const result = run(f, args);
+    assert.equal(result.status, 2, args.join(" "));
+    assert.equal(result.stdout, "", args.join(" "));
+    assert.match(result.stderr, /^usage: /, args.join(" "));
+  }
+}
+
 test("a call the script cannot read prints the usage and nothing on stdout, and exits 2", () => {
   const f = fixture();
   const w = worktreeOf(f);
@@ -277,23 +288,18 @@ test("a call the script cannot read prints the usage and nothing on stdout, and 
     ["start"],
     ["start", "x"],
     ["start", "42", "--repo", ""],
-    ["publish", "42", "--repo", w],
+    ["prepare", "--repo", w, "--issue", "42"],
+    ["publish", "--worktree", w, "--body-digest", "a".repeat(64)],
     ["resume"],
     ["resume", "relative"],
     ["resume", w, "--worktree", w],
     ["resume", w, "--publish", "a".repeat(63)],
     ["resume", w, "--verify", "x"],
-    ["resume", w, "--ready", "a".repeat(64)],
     ["resume", w, "--inspect", "unknown"],
     ["resume", w, "--allow-publish"],
-    ["resume", w, "--agree", "a".repeat(64), "--description", "custom-name"],
+    ["resume", w, "--agree", "a".repeat(64), "--unknown", "value"],
   ];
-  for (const args of calls) {
-    const result = run(f, args);
-    assert.equal(result.status, 2, args.join(" "));
-    assert.equal(result.stdout, "", args.join(" "));
-    assert.match(result.stderr, /^usage: /, args.join(" "));
-  }
+  assertUsageErrors(f, calls);
   assert.ok(!existsSync(worktreeOf(f)));
 });
 
@@ -545,12 +551,7 @@ test("invalid recovery choices cannot reset a session", () => {
     ["resume", w, "--recover", "fresh", "--agree", "a".repeat(64)],
   ];
   fakeImplementer(f, []);
-  for (const args of calls) {
-    const result = run(f, args);
-    assert.equal(result.status, 2, args.join(" "));
-    assert.equal(result.stdout, "", args.join(" "));
-    assert.match(result.stderr, /^usage: /, args.join(" "));
-  }
+  assertUsageErrors(f, calls);
   assert.deepEqual(implementCalls(f), []);
   assert.ok(run(f, []).stderr.includes("--recover "));
 });

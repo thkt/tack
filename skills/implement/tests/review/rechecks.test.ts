@@ -1,3 +1,5 @@
+import { REVIEW_SCHEMA, JUDGING_SCHEMA } from "./fixtures/schema.ts";
+import { historyRows } from "./fixtures/history.ts";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +19,6 @@ import {
   git,
   ISSUE_REPLY,
   judging,
-  JUDGING_SCHEMA,
   lastReview,
   launchRecord,
   NO_PROOF,
@@ -31,7 +32,6 @@ import {
   REPAIR_REPLY,
   accepted,
   review,
-  REVIEW_SCHEMA,
   reviewOut,
   run,
   SCOPE_LINE,
@@ -43,8 +43,8 @@ import {
   FINDING,
   testProof,
   astGrepProof,
-  logLines,
 } from "../fixtures/launcher.ts";
+import { logLines } from "../fixtures/command.ts";
 
 useLaunchFixture();
 
@@ -142,16 +142,6 @@ const nextRound = (f: Fixture, plan = CLEAN): Out => {
   return reviewOut(f) as unknown as Out;
 };
 
-type Schema = { required: string[]; properties: Record<string, unknown> };
-
-const schemaOf = (f: Fixture, side: "self" | "independent"): Schema =>
-  JSON.parse(flagValue(callOf(f, side).args, "--json-schema"));
-
-const RECHECKED_OPENING =
-  "launch.ts ran the proofs of the earlier findings below again";
-const EARLIER_OPENING =
-  "An earlier review round reported the findings below as required";
-
 const callCount = (f: Fixture) => logLines(f, "calls").length;
 
 test("a proven test finding whose proof passes after the repair is fixed in rechecks, leaves required, and is shown to both reviews only in the rechecked paragraph under the review schema", () => {
@@ -175,16 +165,17 @@ test("a proven test finding whose proof passes after the repair is fixed in rech
   );
   assert.deepEqual(lastReview(f).rechecks, out.rechecks);
   for (const side of ["self", "independent"] as const) {
-    const stdin = callOf(f, side).stdin;
-    assert.ok(stdin.includes(RECHECKED_OPENING), stdin);
-    assert.ok(
-      stdin.includes('"key":"1-self-1"') && stdin.includes('"state":"fixed"'),
-      stdin,
+    const { stdin, args } = callOf(f, side);
+    assert.deepEqual(
+      historyRows(stdin, "rechecked").map(({ key, state }) => [key, state]),
+      [["1-self-1", "fixed"]],
     );
-    assert.ok(!stdin.includes(EARLIER_OPENING), stdin);
-    assert.ok(!("previous" in schemaOf(f, side).properties));
+    assert.deepEqual(historyRows(stdin, "earlier"), []);
+    assert.deepEqual(
+      JSON.parse(flagValue(args, "--json-schema")),
+      REVIEW_SCHEMA,
+    );
   }
-  assert.deepEqual(schemaOf(f, "self"), REVIEW_SCHEMA);
   assert.ok(
     callOf(f, "independent").stdin.includes(
       "The implementing session replied to the earlier findings",
@@ -327,12 +318,11 @@ test("a quoted finding without a proof and a quoted finding whose proof could no
   });
   assert.deepEqual(out.rechecks, []);
   assert.deepEqual(out.required, []);
-  assert.deepEqual(schemaOf(f, "self"), JUDGING_SCHEMA);
-  assert.deepEqual(schemaOf(f, "independent").required, [
-    "findings",
-    "verified",
-    "previous",
-  ]);
+  for (const side of ["self", "independent"])
+    assert.deepEqual(
+      JSON.parse(flagValue(callOf(f, side).args, "--json-schema")),
+      JUDGING_SCHEMA,
+    );
 });
 
 test("a rerun proof that cannot run within LAUNCH_PROOF_TIMEOUT_MS goes to the reviews as an earlier finding and is settled by their judgment", () => {
@@ -368,11 +358,11 @@ test("a rerun proof that cannot run within LAUNCH_PROOF_TIMEOUT_MS goes to the r
     [["1-self-1", "unrunnable", "timeout"]],
   );
   const stdin = callOf(f, "self").stdin;
-  assert.ok(
-    stdin.includes(EARLIER_OPENING) && stdin.includes('"key":"1-self-1"'),
-    stdin,
+  assert.deepEqual(
+    historyRows(stdin, "earlier").map((row) => row.key),
+    ["1-self-1"],
   );
-  assert.ok(!stdin.includes(RECHECKED_OPENING), stdin);
+  assert.deepEqual(historyRows(stdin, "rechecked"), []);
   assert.deepEqual(out.required, []);
   assert.deepEqual(
     (lastReview(f).pending as { key: string }[]).map((entry) => entry.key),
@@ -405,18 +395,13 @@ test("after the Issue changes and agree is called, the reviews judge a quoted fi
     ["1-self-2"],
   );
   const stdin = callOf(f, "self").stdin;
-  const earlierPart = stdin.slice(
-    stdin.indexOf(EARLIER_OPENING),
-    stdin.indexOf(RECHECKED_OPENING),
+  assert.deepEqual(
+    historyRows(stdin, "earlier").map((row) => row.key),
+    ["1-self-1"],
   );
-  assert.ok(
-    earlierPart.includes('"key":"1-self-1"') &&
-      !earlierPart.includes('"key":"1-self-2"'),
-    earlierPart,
-  );
-  assert.ok(
-    stdin.slice(stdin.indexOf(RECHECKED_OPENING)).includes('"key":"1-self-2"'),
-    stdin,
+  assert.deepEqual(
+    historyRows(stdin, "rechecked").map(({ key, state }) => [key, state]),
+    [["1-self-2", "open"]],
   );
 });
 

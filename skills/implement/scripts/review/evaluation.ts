@@ -7,7 +7,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { objectOf, sha256, type Side } from "../launch/state.ts";
+import { objectOf } from "../../../_lib/repository.ts";
+import { sha256, type Side } from "../launch/state.ts";
 import type { Vote } from "./evidence.ts";
 
 interface Input {

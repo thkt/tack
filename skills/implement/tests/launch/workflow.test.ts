@@ -13,30 +13,19 @@ import {
   fakeReviewer,
   checkedPackage,
   commitToBase,
-  logLines,
   rewriteLaunch,
   shaped,
-  verifiedCommit,
-  submitBody,
-  PUBLISHED,
-  matchingPull,
-  withPulls,
-  PR_URL,
   git,
   headOf,
   CLEAN_REVIEWS,
+  CLEAN_RUN,
   IMPLEMENTED,
   ISSUE_REPLY,
   REPO_REPLY,
   assertStopped,
   fakeGh,
   fakeRounds,
-  holdersOf,
-  planCapture,
   prepare,
-  fakeCapture,
-  PNG,
-  WRITE_PNG,
   fixture,
   refusing,
   launchRecord,
@@ -48,6 +37,22 @@ import {
   worktreeOf,
   type Fixture,
 } from "../fixtures/launcher.ts";
+import { logLines } from "../fixtures/command.ts";
+import {
+  verifiedCommit,
+  submitBody,
+  PUBLISHED,
+  matchingPull,
+  withPulls,
+  PR_URL,
+} from "../fixtures/publish.ts";
+import { holdersOf } from "../fixtures/process.ts";
+import {
+  planCapture,
+  fakeCapture,
+  PNG,
+  WRITE_PNG,
+} from "../fixtures/capture.ts";
 import { stubBun, passing } from "../verification/fixtures/setup.ts";
 import { draft } from "../verification/fixtures/replies.ts";
 
@@ -75,13 +80,6 @@ const resume = (
   result: Record<string, unknown>,
   ...flags: string[]
 ) => assertSucceeded(run(f, [...args(result), ...flags]));
-const clean = (f: Fixture) =>
-  fakeRounds(f, {
-    implement: [IMPLEMENTED],
-    self: [{ reply: shaped("self-1") }],
-    independent: [{ reply: shaped("ind-1") }],
-  });
-
 test("start asks before reopening or correcting the Issue title", () => {
   const f = fresh();
   for (const [change, reason] of [
@@ -112,7 +110,7 @@ test("the verified Issue URL carries the agreed checks into local implementation
   const f = fresh();
   commitToBase(f, checkedPackage("echo checked"));
   stubBun(f);
-  clean(f);
+  fakeRounds(f, CLEAN_RUN);
   const issue = {
     ...ISSUE_REPLY,
     body:
@@ -201,7 +199,7 @@ test("start shows comments before preparation and refuses another repository or 
 
 test("read access alone is enough to start, agree and finish local work", () => {
   const f = fresh();
-  clean(f);
+  fakeRounds(f, CLEAN_RUN);
   fakeGh(
     f,
     { ...ISSUE_REPLY, comments: [] },
@@ -215,7 +213,7 @@ test("read access alone is enough to start, agree and finish local work", () => 
 
 test("resume requests Markdown, publishes once and leaves CI to a separate verification", () => {
   const f = fresh();
-  clean(f);
+  fakeRounds(f, CLEAN_RUN);
   const plan = start(f);
   const request = resume(f, plan);
   assert.equal(condition(request), "publication-body");
@@ -361,7 +359,7 @@ test("a tampered delivery digest cannot be used for recovery or replace the subm
 
 test("local-only stays local on existing work and capture pauses before the next review", () => {
   const f = fresh();
-  clean(f);
+  fakeRounds(f, CLEAN_RUN);
   const local = resume(f, start(f, "--no-publish"));
   assert.equal((local.next as { action: string }).action, "report");
   assert.equal(local.body, undefined);
@@ -643,7 +641,7 @@ fi
   writeFileSync(changed.capture_script, "export default () => '360px'");
   writeFileSync(join(f.logs, "shot.png"), PNG);
   fakeCapture(f, WRITE_PNG);
-  clean(f);
+  fakeRounds(f, CLEAN_RUN);
   const result = resume(f, start(f));
   assert.equal(result.capture_script, undefined);
   assert.ok((result.summary as Record<string, unknown>).last_capture);
@@ -655,7 +653,7 @@ test("resume saves stricter limits before waiting for the capture script", () =>
   const f = fresh();
   commitToBase(f, checkedPackage("echo checked"));
   stubBun(f);
-  clean(f);
+  fakeRounds(f, CLEAN_RUN);
   resume(f, start(f), "--capture");
   const root = worktreeOf(f);
   const waiting = assertSucceeded(
@@ -784,4 +782,132 @@ test("CI repair returns through review and updates the same PR exactly once", ()
   assert.equal(verified.commit, headOf(f));
   assert.equal(originBranchOf(f), headOf(f));
   assertStopped(continuePublished(f, failure.commit), "confirmation-mismatch");
+});
+
+test("an advanced base stops start, preserves local work and permits a separate local checkout", () => {
+  const f = fresh();
+  stubBun(f);
+  assertSucceeded(prepare(f, { restrictions: { no_publish: true } }));
+  const old = worktreeOf(f);
+  const before = launchRecord(old);
+  const agreed = start(f);
+  writeFileSync(join(old, "pending"), "keep");
+  commitToBase(f, checkedPackage("exit 0"));
+  const latest = git(f.repo, "rev-parse", "HEAD");
+  const stop = assertStopped(
+    run(f, ["start", "42", "--repo", f.repo]),
+    "base-changed",
+    "ask",
+  );
+  assert.equal(stop.base, latest);
+  assert.equal(stop.worktree, old);
+  assert.equal(stop.existing_base, before.base);
+  assert.equal(stop.no_publish, true);
+  assertStopped(run(f, args(agreed)), "base-changed");
+  assertSucceeded(run(f, ["resume", old, "--inspect", "local"]));
+  const repo = join(f.root, "fresh");
+  git(f.root, "clone", "-q", f.origin, repo);
+  fakeRounds(f, CLEAN_RUN);
+  const plan = assertSucceeded(
+    run(f, ["start", "42", "--repo", repo, "--no-publish"]),
+  );
+  assert.deepEqual(plan.check, ["bun", "run", "check:feedback"]);
+  resume(f, plan);
+  const record = launchRecord(String(plan.worktree));
+  assert.equal(record.base, latest);
+  assert.equal(record.no_publish, true);
+  assert.deepEqual(launchRecord(old), before);
+  assert.equal(readFileSync(join(old, "pending"), "utf8"), "keep");
+});
+
+const names = ["lint", "test:run", "test:dom", "typecheck", "build:check"];
+function submission(failure?: string) {
+  const f = fresh();
+  stubBun(f);
+  const pkg = checkedPackage("exit 0");
+  const manifest = JSON.parse(pkg["package.json"]);
+  delete manifest.scripts["check:feedback"];
+  manifest.scripts["check:development"] = "exit 0";
+  for (const name of names)
+    manifest.scripts[name] =
+      `echo ${name} >> "${f.logs}/submission"; echo "$REIN_FULL $PWD" >> "${f.logs}/copies"; exit ${name === failure ? 5 : 0}`;
+  commitToBase(f, {
+    ...pkg,
+    ".gitignore": "node_modules/\n",
+    "package.json": JSON.stringify(manifest),
+  });
+  fakeRounds(f, {
+    implement: [IMPLEMENTED],
+    ...CLEAN_REVIEWS,
+    continue: [{ reply: { session_id: "s-1", result: "unchanged" } }],
+  });
+  const plan = start(f, "--no-publish", "--checks", names.join(","));
+  assert.deepEqual(plan.required_scripts, names);
+  const before = git(f.repo, "rev-parse", "HEAD");
+  const result = run(f, args(plan));
+  const root = worktreeOf(f);
+  const checks = launchRecord(root).checks as {
+    script?: string;
+    results: Record<string, number | null>;
+  }[];
+  return {
+    f,
+    before,
+    result,
+    root,
+    checks,
+    calls: () => logLines(f, "submission"),
+  };
+}
+test("submission rejects shell syntax in check names", () => {
+  const f = fresh();
+  const pkg = checkedPackage("exit 0");
+  const manifest = JSON.parse(pkg["package.json"]);
+  manifest.scripts["lint"] = manifest.scripts["lint;true"] = "exit 0";
+  commitToBase(f, { ...pkg, "package.json": JSON.stringify(manifest) });
+  const command = ["start", "42", "--repo", f.repo, "--no-publish", "--checks"];
+  assertSucceeded(run(f, [...command, "lint"]));
+  assertStopped(run(f, [...command, "lint;true"]), "check-unverified");
+});
+
+test("a failed typecheck stops submission before commit after one retry", () => {
+  const { result, root, before, checks, calls } = submission("typecheck");
+  const stop = assertStopped(result, "check-failed");
+  assert.ok(String(stop.detail).startsWith("typecheck exited 5 "));
+  assert.equal(git(root, "rev-parse", "HEAD"), before);
+  assert.equal(checks.length, 2);
+  for (const check of checks)
+    assert.deepEqual(check.results, {
+      lint: 0,
+      "test:run": 0,
+      "test:dom": 0,
+      typecheck: 5,
+      "build:check": null,
+    });
+  assert.equal(checks.at(-1)?.script, "typecheck");
+  const ran = names.slice(0, 4);
+  assert.deepEqual(calls(), [...ran, ...ran]);
+});
+test("submission runs in one isolated copy and only repeats when the order changes", () => {
+  const { f, result, root, before, checks, calls } = submission();
+  assertSucceeded(result);
+  assert.notEqual(git(root, "rev-parse", "HEAD"), before);
+  assert.equal(checks.length, 1);
+  assert.deepEqual(
+    checks[0].results,
+    Object.fromEntries(names.map((name) => [name, 0])),
+  );
+  assert.deepEqual(calls(), names);
+  const copies = logLines(f, "copies");
+  assert.equal(copies.length, names.length);
+  assert.equal(new Set(copies).size, 1);
+  assert.match(copies[0], /^1 \/./);
+  assert.notEqual(copies[0], "1 " + root);
+  assert.notEqual(copies[0], "1 " + f.repo);
+  resume(f, start(f));
+  assert.deepEqual(calls(), names);
+  const reversed = names.toReversed();
+  resume(f, start(f, "--checks", reversed.join(",")));
+  assert.deepEqual(calls(), [...names, ...reversed]);
+  assert.equal((launchRecord(root).checks as unknown[]).length, 2);
 });

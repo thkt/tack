@@ -15,8 +15,8 @@ import {
   headOf,
   worktreeOf,
   reused,
-  logLines,
 } from "../fixtures/launcher.ts";
+import { logLines } from "../fixtures/command.ts";
 
 export const MANIFEST = `${JSON.stringify({ name: "target", private: true, scripts: { "check:feedback": "echo checked" } })}\n`;
 

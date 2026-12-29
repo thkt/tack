@@ -16,7 +16,6 @@ import {
   implementAt,
   ISSUE_REPLY,
   lastReview,
-  logLines,
   NO_PROOF,
   prepare,
   repair,
@@ -29,6 +28,7 @@ import {
   testProof,
   worktreeOf,
 } from "../../fixtures/launcher.ts";
+import { logLines } from "../../fixtures/command.ts";
 
 export const quote = "Keep doubling finite integers.";
 export const signature = "export function double(n: number) {";

@@ -6,6 +6,10 @@ import { preparedAt } from "../../../scripts/launch/state.ts";
 import { verify } from "../../../scripts/verification/independent.ts";
 import {
   assertAllEnded,
+  spawnLaunch,
+  waitFor,
+} from "../../fixtures/process.ts";
+import {
   assertStopped,
   assertSucceeded,
   IMPLEMENTED,
@@ -14,8 +18,6 @@ import {
   rewriteLaunch,
   run,
   sampleTest,
-  spawnLaunch,
-  waitFor,
   useLaunchFixture,
   roundWorker,
 } from "../../fixtures/launcher.ts";
@@ -243,25 +245,30 @@ if (role === "verify") {
     },
   );
 
-test("a legacy empty pending reply cannot be delivered", () => {
-  const { start, worktree, f, resume, roles } = setup({
-    verify: [{ exit: 1 }],
+for (const pending of [
+  { session_id: "s-1", result: "" },
+  { result: "finished" },
+]) {
+  test(`an incomplete saved reply cannot be delivered: ${JSON.stringify(pending)}`, () => {
+    const { start, worktree, f, resume, roles } = setup({
+      verify: [{ exit: 1 }],
+    });
+    assertStopped(start(), "verification-failed");
+    rewriteLaunch(f, ({ parallel_runs: _, ...stored }) => ({
+      ...stored,
+      pending_implementation: pending,
+    }));
+    const problem = assertStopped(resume(), "child-failed", "ask");
+    assert.deepEqual((problem.next as { args: string[] }).args, [
+      "resume",
+      worktree,
+      "--recover",
+      "fresh",
+    ]);
+    assert.equal(launchRecord(worktree).integration, undefined);
+    assert.deepEqual(roles().sort(), ["implement", "verify"]);
   });
-  assertStopped(start(), "verification-failed");
-  rewriteLaunch(f, ({ parallel_runs: _, ...stored }) => ({
-    ...stored,
-    pending_implementation: { session_id: "s-1", result: "" },
-  }));
-  const problem = assertStopped(resume(), "child-failed", "ask");
-  assert.deepEqual((problem.next as { args: string[] }).args, [
-    "resume",
-    worktree,
-    "--recover",
-    "fresh",
-  ]);
-  assert.equal(launchRecord(worktree).integration, undefined);
-  assert.deepEqual(roles().sort(), ["implement", "verify"]);
-});
+}
 
 test(
   "SIGKILL during a resumed implementation requires confirmation of the exact interrupted tree",

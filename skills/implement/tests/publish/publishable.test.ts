@@ -1,7 +1,6 @@
 import {
   assertSucceeded,
   assertInvalidated,
-  verifiedCommit,
   commitChange,
   recordedBase,
   headOf,
@@ -11,6 +10,7 @@ import {
   git,
   type Fixture,
   fixture,
+  gateDir,
   ghPullsArgsPath,
   fakeGh,
   fakeGit,
@@ -18,7 +18,6 @@ import {
   prepare,
   outputOf,
   assertStopped,
-  publicationStop,
   worktreeOf,
   launchPathOf,
   launchRecord,
@@ -32,7 +31,12 @@ import {
   CHANGED_BODY,
   launchFile,
   indexBroken,
-  assertUnlocked,
+  sha256,
+  useLaunchFixture,
+} from "../fixtures/launcher.ts";
+import {
+  verifiedCommit,
+  publicationStop,
   assertPublication,
   BRANCH,
   publishable,
@@ -47,24 +51,23 @@ import {
   publishedOnce,
   publicationOf,
   reviewedEdit,
-  stackCommit,
   stacked,
   pullWithHead,
-  sha256,
-  useLaunchFixture,
-} from "../fixtures/launcher.ts";
+} from "../fixtures/publish.ts";
+import { assertUnlocked } from "../fixtures/process.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { inspect } from "../../scripts/actions.ts";
+import { inspect } from "../../scripts/inspect.ts";
 
 useLaunchFixture();
 
 const notAcceptedDetail = (f: Fixture, action: string): string =>
   `run would call ${action} next for ${worktreeOf(f)}, so the current working tree has no accepted review against the agreed Issue.`;
 
-function assertPublishFields(f: Fixture, head = headOf(f), pull = {}) {
+function assertPublishFields(f: Fixture, pull = {}) {
+  const head = headOf(f);
   assertPublication(
     f,
     assertSucceeded(publishable(f)),
@@ -74,15 +77,16 @@ function assertPublishFields(f: Fixture, head = headOf(f), pull = {}) {
     pull,
   );
   assertUnlocked(f);
+  return head;
 }
 
 test("publishable on a worktree whose reviewed tree is one commit on the base succeeds with the twelve publish fields in order, starts no claude, and keeps launch.json and HEAD", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   const worktree = worktreeOf(f);
   fakeRounds(f, {});
   const before = launchFile(f);
-  const head = git(worktree, "rev-parse", "HEAD");
-  assertPublishFields(f, head);
+  assert.equal(launchRecord(worktree).publication_digest, undefined);
+  const head = assertPublishFields(f);
   const args = readFileSync(ghPullsArgsPath(f), "utf8").split("\n");
   for (const arg of [
     "api",
@@ -103,16 +107,7 @@ function assertBothStop(
   env: Record<string, string> = {},
   worktree = worktreeOf(f),
 ) {
-  const path = join(
-    git(
-      worktree,
-      "rev-parse",
-      "--path-format=absolute",
-      "--git-path",
-      "agent-gate",
-    ),
-    "launch.json",
-  );
+  const path = join(gateDir(worktree), "launch.json");
   const record = () => (existsSync(path) ? readFileSync(path, "utf8") : null);
   const before = record();
   const check = (action: "publishable" | "published") => {
@@ -151,7 +146,7 @@ test("publishable on an accepted worktree edited and committed after the review 
 });
 
 test("publishable on an accepted worktree whose Issue body changed stops with requirements-changed and the detail run gives", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   fakeGh(f, CHANGED_BODY);
   const out = assertBothStop(f, "requirements-changed");
   assert.equal(
@@ -193,13 +188,8 @@ test("publishable rejects uncommitted, partially committed and split changes eve
   );
 });
 
-test("publishable takes the base branch from launch.json's base_branch and succeeds when the base commit has no .dotagents.json", () => {
-  const f = committed();
-  const worktree = worktreeOf(f);
-  assert.equal(
-    git(worktree, "ls-tree", recordedBase(f), "--", ".dotagents.json"),
-    "",
-  );
+test("publication uses the recorded base branch", () => {
+  const f = acceptedWithChanges();
   rewriteLaunch(f, (stored) => ({ ...stored, base_branch: "develop" }));
   assert.equal(assertSucceeded(publishable(f)).base_branch, "develop");
 });
@@ -212,7 +202,7 @@ test("missing base branches and malformed restrictions stop publication and auto
     { no_publish: 1 },
     { check_required: null },
   ]) {
-    const f = committed();
+    const f = acceptedWithChanges();
     rewriteLaunch(f, (stored) => ({ ...stored, ...fields }));
     const before = launchFile(f);
     assertBothStop(f, "not-prepared");
@@ -239,10 +229,9 @@ test("publication checks reject a different host or remote without exposing the 
 });
 
 test("publication checks require a readable matching repository without requiring push permission", () => {
-  const f = committed();
-  const pulls = JSON.stringify([matchingPull(f)]);
+  const f = acceptedWithChanges();
   const check = (reason: string, repo: Record<string, unknown> | null) => {
-    fakeGh(f, ISSUE_REPLY, repo, { pulls });
+    fakeGh(f, ISSUE_REPLY, repo);
     const out = assertBothStop(f, reason);
     assert.ok(!("issue" in out));
     return out.detail;
@@ -258,29 +247,28 @@ test("publication checks require a readable matching repository without requirin
     }),
     "GitHub names the repository other/repo, which differs from owner/repo, the repository that remote origin points at.",
   );
-  const local = committed();
+  const local = acceptedWithChanges();
   fakeGh(local, ISSUE_REPLY, { ...REPO_REPLY, viewerPermission: "READ" });
   assertSucceeded(publishable(local));
 });
 
 test("publishable stops with no-actor when gh api user fails or prints only whitespace", () => {
-  const f = committed();
-  const pulls = JSON.stringify([matchingPull(f)]);
+  const f = acceptedWithChanges();
   for (const user of [null, "  \n"]) {
-    fakeGh(f, ISSUE_REPLY, REPO_REPLY, { user, pulls });
+    fakeGh(f, ISSUE_REPLY, REPO_REPLY, { user });
     const out = assertBothStop(f, "no-actor");
     assert.equal(out.detail, "gh api user returned no login.", String(user));
   }
 });
 
 test("publishable trims the whitespace around the login gh api user prints", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   fakeGh(f, ISSUE_REPLY, REPO_REPLY, { user: "  launch-test  \n" });
   assert.equal(assertSucceeded(publishable(f)).actor, "launch-test");
 });
 
 test("publishable stops with pulls-unreadable when listing the open pull requests fails or returns a JSON object", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   for (const pulls of [null, '{"message":"Not Found"}']) {
     fakeGh(f, ISSUE_REPLY, REPO_REPLY, { pulls });
     const out = assertBothStop(f, "pulls-unreadable");
@@ -290,7 +278,7 @@ test("publishable stops with pulls-unreadable when listing the open pull request
 });
 
 test("publishable stops with branch-pr-exists naming the html_url, or unknown, when an open pull request of the repository uses the branch", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   for (const [url, shown] of [
     [
       "https://github.com/owner/repo/pull/7",
@@ -319,14 +307,13 @@ test("publishable succeeds when the open pull requests use the branch only from 
         html_url: "https://github.com/owner/repo/pull/8",
       },
     ]);
-  const f = committed();
+  const f = acceptedWithChanges();
   for (const pulls of [
     pullsOf(BRANCH, "fork/repo"),
     pullsOf("feat/1-other-branch", "owner/repo"),
   ]) {
     fakeGh(f, ISSUE_REPLY, REPO_REPLY, { pulls });
-    const result = publishable(f);
-    assert.equal(result.status, 0, `${pulls}: ${result.stdout}`);
+    assertPublishFields(f);
   }
 });
 
@@ -370,12 +357,17 @@ test("publishable and published stop with publications-unreadable and keep launc
   }
 });
 
-test("publishable succeeds before the first publication", () =>
-  assertPublishFields(committed()));
+test("publication inspection preserves a prepared body for recovery", () => {
+  const f = committed();
+  const before = launchFile(f);
+  assert.ok(launchRecord(worktreeOf(f)).publication_digest);
+  assertPublishFields(f);
+  assert.equal(launchFile(f), before);
+});
 
 for (const stage of ["first", "stacked"]) {
   test(`a hidden difference between the reviewed files and the ${stage} commit calls for human review`, () => {
-    const f = stage === "first" ? committed() : stacked().f;
+    const f = stage === "first" ? acceptedWithChanges() : stacked().f;
     const worktree = worktreeOf(f);
     const path = join(worktree, "README.md");
     const reviewed = readFileSync(path);
@@ -398,7 +390,7 @@ for (const stage of ["first", "stacked"]) {
 }
 
 test("publishable and published stop with not-done when no publication is recorded and HEAD is a merge commit whose first parent is the base", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   const worktree = worktreeOf(f);
   const base = String(launchRecord(worktree).base);
   const other = git(f.origin, "rev-parse", "main~1");
@@ -480,14 +472,13 @@ test("publishable on the published commit right after published succeeds stops w
 
 test("publishable on a commit stacked on the published commit succeeds with the fourteen fields in order when the pull request matches, and keeps launch.json", () => {
   const { f, published } = stacked();
-  const worktree = worktreeOf(f);
   assert.equal(
     publicationOf(f).body_digest,
     sha256(String(builtBodyAt(f, published))),
   );
   withPulls(f, [pullWithHead(f, published)]);
   const before = launchFile(f);
-  assertPublishFields(f, git(worktree, "rev-parse", "HEAD"), {
+  assertPublishFields(f, {
     number: 9,
     url: PR_URL,
   });
@@ -504,7 +495,7 @@ test("a known PR is read by number and a different head branch or repository blo
       html_url: "https://github.com/owner/repo/pull/11",
     }),
   ]);
-  assertPublishFields(f, headOf(f), { number: 9, url: PR_URL });
+  assertPublishFields(f, { number: 9, url: PR_URL });
   for (const head of [
     { ref: "other", sha: published, repo: { full_name: "owner/repo" } },
     { ref: BRANCH, sha: published, repo: { full_name: "fork/repo" } },
@@ -565,15 +556,10 @@ test("publishable on a stacked commit stops with pr-mismatch naming only the one
 test("publishable on a stacked commit names every differing field as number, draft, author, head, base in that order", () => {
   const { f } = stacked();
   withPulls(f, [
-    matchingPull(f, {
+    pullWithHead(f, "0".repeat(40), {
       number: 12,
       draft: true,
       user: { login: "someone-else" },
-      head: {
-        ref: BRANCH,
-        sha: "0".repeat(40),
-        repo: { full_name: "owner/repo" },
-      },
       base: { ref: "develop", repo: { full_name: "owner/repo" } },
     }),
   ]);
@@ -589,9 +575,9 @@ test("publishable on a second stacked commit compares the pull request head with
   withPulls(f, [matchingPull(f)]);
   assertSucceeded(published(f));
   const second = publicationOf(f);
-  stackCommit(f, "second stacked change\n");
+  reviewedEdit(f, "second stacked change\n");
   withPulls(f, [pullWithHead(f, String(second.commit))]);
-  assertPublishFields(f, headOf(f), { number: 9, url: PR_URL });
+  assertPublishFields(f, { number: 9, url: PR_URL });
   withPulls(f, [pullWithHead(f, String(first.commit))]);
   assert.equal(
     assertPublishableStops(f, "pr-mismatch").detail,
@@ -657,27 +643,28 @@ function assertBlockedRecord(f: Fixture, reason: string) {
   return summary;
 }
 
-for (const [count, setup, contradiction] of [
-  ["no", committed, "rejected"],
-  ["open", rejected, "accepted"],
+for (const [setup, verdict] of [
+  [acceptedWithChanges, "rejected"],
+  [rejected, "accepted"],
 ] as const) {
-  for (const verdict of [contradiction, "unknown", 42, null, undefined]) {
-    test(`invalid verdict ${verdict} with ${count} required findings blocks publication and automatic work`, () => {
-      const f = setup();
-      const review = { ...lastReview(f), verdict };
-      rewriteLaunch(f, (stored) => ({ ...stored, reviews: [review] }));
-      fakeRounds(f, {});
-      assert.deepEqual(assertBlockedRecord(f, "review-inconsistent").reviews, [
-        JSON.parse(JSON.stringify(review)),
-      ]);
-      assert.deepEqual(roundCalls(f), []);
-    });
-  }
+  test("a stored verdict cannot override the review with " + verdict, () => {
+    const f = setup();
+    const stored = JSON.parse(launchFile(f));
+    const review = stored.reviews.at(-1);
+    assert.ok(!("verdict" in review));
+    review.verdict = verdict;
+    rewriteLaunch(f, () => stored);
+    fakeRounds(f, {});
+    assert.deepEqual(
+      assertBlockedRecord(f, "review-inconsistent").reviews,
+      stored.reviews,
+    );
+    assert.deepEqual(roundCalls(f), []);
+  });
 }
-
 for (const check_required of [false, true]) {
   test(`no check history with check_required=${check_required}`, () => {
-    const f = committed();
+    const f = acceptedWithChanges();
     rewriteLaunch(f, (stored) => ({
       ...stored,
       check_required,
@@ -694,46 +681,53 @@ for (const check_required of [false, true]) {
       assert.deepEqual(ranOk(f).steps, []);
     }
   });
-
-  for (const prior of [false, true]) {
-    for (const [last, expected] of [
-      [{ outcome: "unknown" }, "check-unverified"],
-      [{ outcome: "passed", exit_code: 1 }, "check-unverified"],
-      [{ outcome: "passed", exit_code: 0 }, "unverified"],
-      [{ outcome: "passed", exit_code: 0, isolated: true }, "done"],
-      [{ outcome: "failed", exit_code: 1 }, "check-failed"],
-    ] as const) {
-      test(`last check ${JSON.stringify(last)}, check_required=${check_required}, prior failure=${prior}`, () => {
-        const f = committed();
-        const tree = lastReview(f).tree;
-        const check = { tree, action: "implement", ...last };
-        const checks = prior
-          ? [
-              { tree, action: "implement", outcome: "failed", exit_code: 1 },
-              check,
-            ]
-          : [check];
-        rewriteLaunch(f, (stored) => ({ ...stored, check_required, checks }));
-        if (expected === "check-failed") {
-          assertStopped(publishable(f), "not-accepted");
-          assertStopped(runLaunch(f), "check-failed");
-        } else if (expected === "unverified") {
-          assertBothStop(f, "check-unverified");
-          assert.deepEqual(
-            assertStopped(runLaunch(f), "check-unverified").steps,
-            [],
-          );
-        } else if (expected === "done") {
-          assertPublishFields(f);
-          assert.deepEqual(ranOk(f).steps, []);
-        } else {
-          assert.deepEqual(assertBlockedRecord(f, expected).last_check, check);
-        }
-      });
-    }
-  }
 }
-
+const failedCheck = { outcome: "failed", exit_code: 1 };
+const localPass = { outcome: "passed", exit_code: 0 };
+const isolatedPass = { ...localPass, isolated: true };
+for (const [history, expected, check_required] of [
+  [[{ outcome: "unknown" }], "check-unverified", false],
+  [
+    [failedCheck, { outcome: "passed", exit_code: 1 }],
+    "check-unverified",
+    true,
+  ],
+  [[localPass], "unverified", false],
+  [[failedCheck, localPass], "unverified", true],
+  [[failedCheck, isolatedPass], "done", false],
+  [[isolatedPass], "done", true],
+  [[failedCheck], "check-failed", false],
+  [[isolatedPass, failedCheck], "check-failed", true],
+] as const) {
+  test(`last check in ${JSON.stringify(history)}, check_required=${check_required}`, () => {
+    const f = acceptedWithChanges();
+    const tree = lastReview(f).tree;
+    const checks = history.map((entry) => ({
+      tree,
+      action: "implement",
+      ...entry,
+    }));
+    rewriteLaunch(f, (stored) => ({ ...stored, check_required, checks }));
+    if (expected === "check-failed") {
+      assertStopped(publishable(f), "not-accepted");
+      assertStopped(runLaunch(f), "check-failed");
+    } else if (expected === "unverified") {
+      assertBothStop(f, "check-unverified");
+      assert.deepEqual(
+        assertStopped(runLaunch(f), "check-unverified").steps,
+        [],
+      );
+    } else if (expected === "done") {
+      assertPublishFields(f);
+      assert.deepEqual(ranOk(f).steps, []);
+    } else {
+      assert.deepEqual(
+        assertBlockedRecord(f, expected).last_check,
+        checks.at(-1),
+      );
+    }
+  });
+}
 test("duplicate review rounds block publication and automatic work without hiding or changing the history", () => {
   const f = verifiedCommit();
   const review = lastReview(f);

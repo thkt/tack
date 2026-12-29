@@ -150,7 +150,7 @@ test(
       assert.equal(hook(repo, command), "");
       const source = `
       import { checkTurn, checkForTree } from "./skills/implement/scripts/check.ts";
-      import { commitAll } from "./skills/implement/scripts/launch/state.ts";
+      import { commitAll, headOf } from "./skills/implement/scripts/launch/commit.ts";
       import { git, treeHash } from "./skills/_lib/gate.ts";
       const app = process.argv[1];
       const prepared = { gate: { root: app, dir: app + "/.git" }, stored: {}, launch: { check_required: true } };
@@ -159,7 +159,7 @@ test(
       if (!Array.isArray(command)) throw Error(JSON.stringify(command));
       const check = await checkTurn(prepared, tree, command);
       if (check?.outcome !== "passed" || !check.isolated || check.development.outcome !== "passed") throw Error(JSON.stringify(check));
-      const problem = commitAll(app, git(["rev-parse", "HEAD"], app), "joined", check.tree);
+      const problem = commitAll(app, git(["rev-parse", "HEAD"], app), "joined", check.tree, headOf(app));
       if (problem) throw Error(JSON.stringify(problem));
     `;
       execFileSync(process.execPath, ["-e", source, app], {

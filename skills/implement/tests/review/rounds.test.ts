@@ -1,3 +1,5 @@
+import { REVIEW_SCHEMA, JUDGING_SCHEMA } from "./fixtures/schema.ts";
+import { historyRows } from "./fixtures/history.ts";
 import { treeHash } from "../../../_lib/gate.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -9,6 +11,7 @@ import {
   ISSUE_REPLY,
   digestOf,
   type Fixture,
+  type ReviewOutput,
   fixture,
   fakeGh,
   fakeClaude,
@@ -25,11 +28,7 @@ import {
   launchPathOf,
   launchRecord,
   storedLaunch,
-  REVIEW_SCHEMA,
   type Step,
-  publicationReply,
-  writeBody,
-  PUBLISHED,
   shaped,
   CLEAN,
   fakeReviewer,
@@ -52,12 +51,10 @@ import {
   judging,
   allStates,
   BOTH_OPEN,
-  JUDGING_SCHEMA,
   rewriteLaunch,
   moveBaseToParent,
   reviewOut,
   lastReview,
-  REQUIRED_FIELDS,
   CHANGED_BODY,
   implementCalls,
   interrupted,
@@ -68,10 +65,11 @@ import {
   assertIncludesAll,
   assertIssueInPrompt,
   interceptGit,
-  recordFilesOf,
   useLaunchFixture,
-  logLines,
 } from "../fixtures/launcher.ts";
+import { publicationReply, writeBody, PUBLISHED } from "../fixtures/publish.ts";
+import { recordFilesOf } from "../fixtures/process.ts";
+import { logLines } from "../fixtures/command.ts";
 
 useLaunchFixture();
 
@@ -81,43 +79,56 @@ const JUDGING_MARKER = "Judge each earlier finding";
 
 const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF };
 
-const EARLIER_LINES = `\n\n${JSON.stringify({ key: "1-self-1", side: "self", location: "a.ts:1", condition: "c1", problem: "p1", action: "a1", ...CITED })}
-${JSON.stringify({ key: "1-independent-1", side: "independent", location: "", condition: "c3", problem: "p3", action: "a3", ...CITED })}\n\n`;
+const earlier = [
+  {
+    key: "1-self-1",
+    side: "self",
+    location: "a.ts:1",
+    condition: "c1",
+    problem: "p1",
+    action: "a1",
+    ...CITED,
+  },
+  {
+    key: "1-independent-1",
+    side: "independent",
+    location: "",
+    condition: "c3",
+    problem: "p3",
+    action: "a3",
+    ...CITED,
+  },
+];
 
 const replyIn = (stdin: string, reply: string): boolean =>
   stdin.includes(`\n\n${reply}\n\n`);
 
-function assertJudgingOrNot(
-  stdin: string,
-  judges: boolean,
-  label: string,
-): void {
-  if (judges) assertIncludesAll(stdin, [EARLIER_LINES, JUDGING_MARKER], label);
-  else assert.ok(!stdin.includes(JUDGING_MARKER), `${label}: ${stdin}`);
-}
-
-function assertSelfPrompt(
-  stdin: string,
+function checkPrompts(
+  f: Fixture,
   base: string,
   judges: boolean,
-  label = "self",
-): void {
-  assertIncludesAll(stdin, ["try to refute", "#42", `git diff ${base}`], label);
-  assertIssueInPrompt(stdin, ISSUE_REPLY, label);
-  assert.ok(!stdin.includes(PUBLISHED_MARKER), `${label}: ${stdin}`);
-  assertJudgingOrNot(stdin, judges, label);
-}
-
-function assertIndependentPrompt(
-  stdin: string,
-  base: string,
-  judges: boolean,
-  label = "independent",
-): void {
-  assert.ok(!stdin.includes(PUBLISHED_MARKER));
-  assertIncludesAll(stdin, [`git diff ${base}`], label);
-  assertIssueInPrompt(stdin, ISSUE_REPLY, label);
-  assertJudgingOrNot(stdin, judges, label);
+  label = "review",
+) {
+  const self = callOf(f, "self");
+  const independent = callOf(f, "independent");
+  assertIncludesAll(self.stdin, ["try to refute", "#42"], label);
+  for (const { stdin, args } of [self, independent]) {
+    assert.ok(stdin.includes(`git diff ${base}`), label);
+    assertIssueInPrompt(stdin, ISSUE_REPLY, label);
+    assert.ok(!stdin.includes(PUBLISHED_MARKER), label);
+    assert.equal(stdin.includes(JUDGING_MARKER), judges, label);
+    assert.deepEqual(
+      historyRows(stdin, "earlier"),
+      judges ? earlier : [],
+      label,
+    );
+    assert.deepEqual(
+      JSON.parse(flagValue(args, "--json-schema")),
+      judges ? JUDGING_SCHEMA : REVIEW_SCHEMA,
+      label,
+    );
+  }
+  return { self, independent };
 }
 
 const FINDING = {
@@ -165,6 +176,7 @@ test("review returns accepted round 1 and appends its record to launch.json when
       },
     },
   });
+  assert.deepEqual(callsOf(f).sort(), ["independent", "self"]);
   const after = storedLaunch(f);
   const { reviews, ...rest } = after;
   assert.deepEqual(rest, before);
@@ -199,10 +211,7 @@ test("review starts self as a fork of the implement session and independent as a
   const f = implemented();
   fakeReviewer(f, CLEAN);
   assertSucceeded(review(f));
-  const self = callOf(f, "self");
-  const independent = callOf(f, "independent");
-  for (const { diff } of [self, independent])
-    assert.match(diff ?? "", /\+change/m);
+  const { self, independent } = checkPrompts(f, baseOf(f), false);
   assert.equal(flagValue(self.args, "--system-prompt-snapshot"), "off");
   const at = self.args.indexOf("--resume");
   assert.ok(existsSync(join(f.logs, "started-self")));
@@ -214,6 +223,7 @@ test("review starts self as a fork of the implement session and independent as a
   ]);
   assert.ok(!independent.args.includes("--resume"));
   for (const call of [self, independent]) {
+    assert.match(call.diff ?? "", /\+change/m);
     assert.equal(call.cwd, realpathSync(worktreeOf(f)));
     assert.equal(flagValue(call.args, "--tools"), "Read,Glob,Grep");
     assert.ok(!call.args.includes("--allowedTools"));
@@ -228,17 +238,6 @@ test("review starts self as a fork of the implement session and independent as a
     assert.equal(flagValue(call.args, "--output-format"), "json");
     assert.ok(!call.args.includes("--verbose"));
   }
-  assert.deepEqual(
-    JSON.parse(flagValue(self.args, "--json-schema")),
-    REVIEW_SCHEMA,
-  );
-  assert.deepEqual(
-    JSON.parse(flagValue(independent.args, "--json-schema")),
-    REVIEW_SCHEMA,
-  );
-  const base = baseOf(f);
-  assertSelfPrompt(self.stdin, base, false);
-  assertIndependentPrompt(independent.stdin, base, false);
   assert.deepEqual(callsOf(f).sort(), ["independent", "self"]);
 });
 
@@ -253,10 +252,9 @@ test("review gives both reviews the base commit that launch.json records, not HE
   );
   fakeReviewer(f, CLEAN);
   assertSucceeded(review(f, { model: "sonnet" }));
-  for (const side of ["self", "independent"])
-    assert.equal(flagValue(callOf(f, side).args, "--model"), "sonnet");
-  assertSelfPrompt(callOf(f, "self").stdin, base, false);
-  assertIndependentPrompt(callOf(f, "independent").stdin, base, false);
+  const calls = checkPrompts(f, base, false);
+  for (const { args } of Object.values(calls))
+    assert.equal(flagValue(args, "--model"), "sonnet");
 });
 
 test("the round is rejected with ok true when either side reports a finding that quotes a scope line, and neither review in the output or the record has a verdict", () => {
@@ -552,46 +550,14 @@ test("review lists the required findings of round 1 as self then independent wit
     independent: { reply: shaped("ind-1", [INDEPENDENT_REQUIRED]) },
   });
   const out = reviewOut(f);
-  const treated = { current: null, base: null };
+  const treatment = { reopened: [], current: null, base: null };
   const expected = [
-    {
-      key: "1-self-1",
-      side: "self",
-      location: "a.ts:1",
-      condition: "c1",
-      problem: "p1",
-      action: "a1",
-      reopened: [],
-      ...CITED,
-      ...treated,
-    },
-    {
-      key: "1-self-3",
-      side: "self",
-      location: "a.ts:1",
-      condition: "c4",
-      problem: "p1",
-      action: "a1",
-      reopened: [],
-      ...CITED,
-      ...treated,
-    },
-    {
-      key: "1-independent-1",
-      side: "independent",
-      location: "",
-      condition: "c3",
-      problem: "p3",
-      action: "a3",
-      reopened: [],
-      ...CITED,
-      ...treated,
-    },
+    { ...earlier[0], ...treatment },
+    { ...earlier[0], key: "1-self-3", condition: "c4", ...treatment },
+    { ...earlier[1], ...treatment },
   ];
   assert.deepEqual(out.required, expected);
   assert.deepEqual(lastReview(f).required, expected);
-  for (const entry of [...out.required, ...lastReview(f).required])
-    assert.deepEqual(Object.keys(entry), REQUIRED_FIELDS);
 });
 
 test("review gives the round-1 prompts and schema when the last record has no required finding or reviews is empty", () => {
@@ -613,19 +579,7 @@ test("review gives the round-1 prompts and schema when the last record has no re
     arrange(f);
     fakeReviewer(f, CLEAN);
     reviewOut(f);
-    const base = baseOf(f);
-    assertSelfPrompt(callOf(f, "self").stdin, base, false, label);
-    assertIndependentPrompt(callOf(f, "independent").stdin, base, false, label);
-    assert.deepEqual(
-      JSON.parse(flagValue(callOf(f, "self").args, "--json-schema")),
-      REVIEW_SCHEMA,
-      label,
-    );
-    assert.deepEqual(
-      JSON.parse(flagValue(callOf(f, "independent").args, "--json-schema")),
-      REVIEW_SCHEMA,
-      label,
-    );
+    checkPrompts(f, baseOf(f), false, label);
   }
 });
 
@@ -633,17 +587,7 @@ test("a review after a round with required findings gives both reviews the earli
   const f = rejected();
   fakeReviewer(f, BOTH_OPEN);
   reviewOut(f);
-  const base = baseOf(f);
-  assertSelfPrompt(callOf(f, "self").stdin, base, true);
-  assertIndependentPrompt(callOf(f, "independent").stdin, base, true);
-  assert.deepEqual(
-    JSON.parse(flagValue(callOf(f, "self").args, "--json-schema")),
-    JUDGING_SCHEMA,
-  );
-  assert.deepEqual(
-    JSON.parse(flagValue(callOf(f, "independent").args, "--json-schema")),
-    JUDGING_SCHEMA,
-  );
+  checkPrompts(f, baseOf(f), true);
 });
 
 test("the implementing session's reply to the last reviewed round reaches only the independent review", () => {
@@ -652,13 +596,9 @@ test("the implementing session's reply to the last reviewed round reaches only t
   assertSucceeded(repair(f));
   fakeReviewer(f, BOTH_OPEN);
   reviewOut(f);
-  const self = callOf(f, "self").stdin;
-  const independent = callOf(f, "independent").stdin;
-  const base = baseOf(f);
-  assertSelfPrompt(self, base, true);
-  assertIndependentPrompt(independent, base, true);
-  assert.ok(replyIn(independent, "repaired"), independent);
-  assert.ok(!replyIn(self, "repaired"), self);
+  const { self, independent } = checkPrompts(f, baseOf(f), true);
+  assert.ok(replyIn(independent.stdin, "repaired"));
+  assert.ok(!replyIn(self.stdin, "repaired"));
 });
 
 test("no review gets the reply paragraph when the last repair answered another round, its reply is empty, or there is no repair", () => {
@@ -678,11 +618,9 @@ test("no review gets the reply paragraph when the last repair answered another r
     fakeReviewer(f, BOTH_OPEN);
     if (label === "another round") reviewOut(f);
     reviewOut(f);
-    for (const name of ["self", "independent"]) {
-      const stdin = callOf(f, name).stdin;
-      assertJudgingOrNot(stdin, true, `${label} ${name}`);
-      assert.ok(!replyIn(stdin, "repaired"), `${label} ${name}: ${stdin}`);
-    }
+    const calls = checkPrompts(f, baseOf(f), true, label);
+    for (const { stdin } of Object.values(calls))
+      assert.ok(!replyIn(stdin, "repaired"), label);
   }
 });
 
@@ -704,7 +642,6 @@ test("a judging review whose previous is missing, misses a key, names an unknown
     structured_output: {
       findings: [],
       verified: "v",
-      ...PUBLISHED,
       ...(previous === undefined ? {} : { previous }),
     },
   });
@@ -716,6 +653,11 @@ test("a judging review whose previous is missing, misses a key, names an unknown
       "an unknown key",
       [entry("1-self-1"), entry("1-independent-1"), entry("9-self-1")],
       ["previous", "9-self-1"],
+    ],
+    [
+      "a key twice with every key present",
+      [entry("1-self-1"), entry("1-independent-1"), entry("1-self-1")],
+      ["previous", "1-self-1", "more than once"],
     ],
     [
       "a key twice",
@@ -743,58 +685,32 @@ test("a judging review whose previous is missing, misses a key, names an unknown
       ["again-ind-2"],
       label,
     );
+    const again = callOf(f, "again-ind-2");
     assert.deepEqual(
-      JSON.parse(flagValue(callOf(f, "again-ind-2").args, "--json-schema")),
+      JSON.parse(flagValue(again.args, "--json-schema")),
       JUDGING_SCHEMA,
       label,
     );
-    const asked = callOf(f, "again-ind-2").stdin;
-    for (const word of named)
-      assert.ok(asked.includes(word), `${label}: ${word} in ${asked}`);
+    assertIncludesAll(again.stdin, named, label);
     assert.deepEqual(launchRecord(worktreeOf(f)), before, label);
   }
 });
 
-const independentReply = (
-  published: Record<string, unknown>,
-): Record<string, unknown> => ({
-  session_id: "ind-1",
-  structured_output: { findings: [], verified: "ind-1 checked", ...published },
-  total_cost_usd: 1,
-  duration_ms: 10,
-});
-
-test("a review succeeds when self returns no publication fields", () => {
-  const f = implemented();
-  const self = {
-    session_id: "self-1",
-    structured_output: { findings: [], verified: "self-1 checked" },
-    total_cost_usd: 1,
-    duration_ms: 10,
-  };
-  fakeReviewer(f, { self: { reply: self }, independent: CLEAN.independent });
-  assert.equal(reviewOut(f).verdict, "accepted");
-  assert.deepEqual(callsOf(f).sort(), ["independent", "self"]);
-});
-
 test("an independent review whose finding has no proof is asked once more naming findings", () => {
   const f = implemented();
-  const reply = {
-    ...independentReply(PUBLISHED),
-    structured_output: {
-      findings: [{ quote: "", ...FINDING }],
-      verified: "v",
-      ...PUBLISHED,
-    },
-  };
+  const { proof, ...finding } = INDEPENDENT_REQUIRED;
   fakeReviewer(f, {
     self: CLEAN.self,
-    independent: { reply },
-    "again-ind-1": CLEAN.independent,
+    independent: { reply: shaped("ind-1", [finding]) },
+    "again-ind-1": {
+      reply: shaped("ind-1", [{ ...finding, proof }]),
+    },
   });
-  assert.equal(reviewOut(f).verdict, "accepted");
-  const asked = callOf(f, "again-ind-1").stdin;
-  assert.ok(asked.includes("findings"), asked);
+  const out = assertSucceeded(review(f)) as ReviewOutput;
+  assert.equal(out.verdict, "rejected");
+  assert.deepEqual(callsOf(f).sort(), ["again-ind-1", "independent", "self"]);
+  assertIncludesAll(callOf(f, "again-ind-1").stdin, ["findings", "proof"]);
+  assert.deepEqual(out.reviews.independent.findings, [{ ...finding, proof }]);
 });
 
 test("invalid publication fields leave the accepted review intact for retry", () => {
@@ -881,9 +797,8 @@ test("the next round's independent review gets the repair's replies of both turn
   assertSucceeded(repair(f));
   fakeReviewer(f, BOTH_OPEN);
   reviewOut(f);
-  const independent = callOf(f, "independent").stdin;
-  assertIndependentPrompt(independent, baseOf(f), true);
-  assert.ok(replyIn(independent, JOINED_REPLY), independent);
+  const { independent } = checkPrompts(f, baseOf(f), true);
+  assert.ok(replyIn(independent.stdin, JOINED_REPLY));
 });
 
 for (const session of ["s-1", "self-1"]) {

@@ -19,7 +19,8 @@ import {
 } from "../skills/_lib/sweep-temp-dirs.ts";
 import * as capture from "../skills/implement/scripts/capture/capture.ts";
 import * as verificationModule from "../skills/implement/scripts/verification/independent.ts";
-import * as state from "../skills/implement/scripts/launch/state.ts";
+import * as commit from "../skills/implement/scripts/launch/commit.ts";
+import * as issue from "../skills/implement/scripts/launch/issue.ts";
 import { recordUsage, usageOf } from "../skills/implement/scripts/usage.ts";
 import { decision, increment, separate, timeoutRetry } from "./tla/rules.ts";
 
@@ -75,9 +76,12 @@ await mock.module(
     passedIntegration: () => true,
   }),
 );
-await mock.module("../skills/implement/scripts/launch/state.ts", () => ({
-  ...state,
+await mock.module("../skills/implement/scripts/launch/commit.ts", () => ({
+  ...commit,
   worktreeStateOf: () => ({ done: true, tree: "tree", head: "head" }),
+}));
+await mock.module("../skills/implement/scripts/launch/issue.ts", () => ({
+  ...issue,
   agreedIssueOf: () =>
     agreed
       ? { found: { title: "title", body: "body" } }

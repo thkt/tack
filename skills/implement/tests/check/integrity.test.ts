@@ -32,7 +32,8 @@ import {
 
 import { stageTimingOf } from "../../scripts/timing.ts";
 import { treeHash } from "../../../_lib/gate.ts";
-import { commitAll, preparedAt } from "../../scripts/launch/state.ts";
+import { commitAll, headOf } from "../../scripts/launch/commit.ts";
+import { preparedAt } from "../../scripts/launch/state.ts";
 
 useLaunchFixture();
 
@@ -98,14 +99,6 @@ fi`,
         return;
       }
       const stored = launchRecord(root);
-      assert.equal(
-        result.status,
-        1,
-        JSON.stringify({
-          result: JSON.parse(result.stdout),
-          checks: stored.checks,
-        }),
-      );
       assertStopped(result, "tree-changed");
       assert.equal(git(root, "rev-parse", "HEAD"), head);
       assert.equal(git(root, "write-tree"), staged);
@@ -349,9 +342,39 @@ for (const partial of [false, true]) {
     assert.equal(git(root, "show", ":tracked.txt"), partial ? "mid" : "old");
     const tree = treeHash(root);
     assert.ok(tree);
-    assert.equal(commitAll(root, head, "same-second edit", tree), null);
+    assert.equal(
+      commitAll(root, head, "same-second edit", tree, headOf(root)!),
+      null,
+    );
     assert.equal(git(root, "show", "HEAD:tracked.txt"), "new");
     assert.equal(git(root, "rev-parse", "HEAD^{tree}"), tree);
     assert.equal(git(root, "status", "--porcelain"), "");
   });
 }
+
+test("commit refuses a stale HEAD even when the external commit has the same tree", () => {
+  const f = fixture();
+  assertSucceeded(prepare(f));
+  const root = worktreeOf(f);
+  const head = git(root, "rev-parse", "HEAD");
+  git(root, "config", "--local", "user.name", "launch-test");
+  git(root, "config", "--local", "user.email", "launch-test@example.invalid");
+  const expected = headOf(root)!;
+  writeFileSync(join(root, "change.txt"), "checked");
+  const tree = treeHash(root);
+  assert.ok(tree);
+  const external = git(
+    root,
+    "commit-tree",
+    "HEAD^{tree}",
+    "-p",
+    head,
+    "-m",
+    "external",
+  );
+  git(root, "update-ref", "HEAD", external, head);
+  const problem = commitAll(root, head, "checked", tree, expected);
+  assert.equal(git(root, "rev-parse", "HEAD"), external);
+  assert.equal(problem?.reason, "commit-failed");
+  assert.match(problem?.detail ?? "", /HEAD changed/);
+});

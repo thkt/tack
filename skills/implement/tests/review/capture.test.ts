@@ -20,7 +20,6 @@ test("an empty review cannot be reassigned to a later capture", () => {
     const { saved, problem } = appendReview(
       ".",
       stored,
-      [],
       capture === undefined ? source : { ...source, capture },
     );
     assert.equal(problem, null);

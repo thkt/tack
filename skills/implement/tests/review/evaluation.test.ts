@@ -379,7 +379,6 @@ const report: Report = {
 
 test("a single executable case needs only applicable answers and keeps its verdict after verification", () => {
   const input = { cases: [report], waivers: [], confirmations: [] };
-  const vote = answer({ ...report, token: "index" }, required);
   for (const phase of ["initial", "verification"] as const) {
     const { schema, defaults } = evaluationContract({ ...input, phase });
     const fields = schema.properties.votes.items;
@@ -389,9 +388,6 @@ test("a single executable case needs only applicable answers and keeps its verdi
       fields.properties.valid.description,
       /proof.*true.*optional.*no proof/i,
     );
-    assert.equal(fields.required.includes("question_answered"), false);
-    assert.equal(fields.required.includes("correction"), phase === "initial");
-    assert.equal(fields.required.includes("fault"), phase === "initial");
     const dir = createTempDir("evaluation-");
     try {
       const view = prepareEvaluation(dir, "self", "ctx", 1, 0, {
@@ -405,11 +401,24 @@ test("a single executable case needs only applicable answers and keeps its verdi
         ],
       });
       const token = readEvaluation(view.reference).cases[0].token;
-      const compact = Object.fromEntries(
-        Object.entries({ ...vote, token, quote_id: 2 }).filter(([name]) =>
-          fields.required.includes(name),
-        ),
-      );
+      const compact = {
+        key: report.key,
+        token,
+        quote_id: 2,
+        current: "fails",
+        base: "fails",
+        ...required,
+        ...finding.evidence,
+        valid: true,
+        verification: "Checked read(null) against the issue",
+        ...(phase === "initial"
+          ? {
+              correction: { kind: "none", path: "", content: "", rule: "" },
+              fault: { path: "", before: "", after: "" },
+            }
+          : {}),
+      };
+      assert.deepEqual(fields.required.toSorted(), Object.keys(compact).sort());
       const answers = view.answers(
         { read_error: "", votes: [compact] },
         defaults,

@@ -1,16 +1,14 @@
 import { treeHash } from "../../../_lib/gate.ts";
+import { guide, type Problem } from "../launch/recovery.ts";
 import {
-  guide,
   hasPendingImplementation,
   lastOf,
   sha256,
-  nonEmpty,
   listOf,
-  objectOf,
   type Prepared,
-  type Problem,
   writeLaunch,
 } from "../launch/state.ts";
+import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
 import { workerResponse, currentHandoff, type Ask } from "./independent.ts";
 
 const duration = (value: unknown): value is number =>

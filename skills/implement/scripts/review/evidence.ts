@@ -1,11 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import {
-  nonEmpty,
-  objectOf,
-  sha256,
-  SIDES,
-  type Side,
-} from "../launch/state.ts";
+import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
+import { sha256, SIDES, type Side } from "../launch/state.ts";
 import type { Fault, Judgment } from "../proof.ts";
 import {
   proofUnaccepted,
@@ -88,12 +83,7 @@ function sealedMeasurementNotes({ finding, check }: Report) {
     return "Static scan. Match ranges are recorded instead of executable coverage";
   return [check.current, check.base].map((outcome) => {
     if (outcome?.verdict === "unrunnable") return outcome.reason;
-    return (
-      outcome?.coverage_reason ??
-      (outcome?.coverage?.length
-        ? "see line coverage"
-        : "line coverage unavailable")
-    );
+    return "line coverage unavailable";
   });
 }
 

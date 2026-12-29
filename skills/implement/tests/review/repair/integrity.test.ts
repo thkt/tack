@@ -1,12 +1,10 @@
+import { replayProblem } from "../fixtures/replay.ts";
 import { required, finding } from "../fixtures/evidence.ts";
 import { dependencyHistory } from "../dependency/fixture.ts";
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  recordProblem,
-  convergenceStop,
-} from "../../../scripts/review/history.ts";
+import { convergenceStop } from "../../../scripts/review/history.ts";
 
 import { emptyProof } from "../fixtures/panel.ts";
 test("a repair claiming only an unknown target cannot erase a delivered attempt", () => {
@@ -57,16 +55,16 @@ test("a repair claiming only an unknown target cannot erase a delivered attempt"
   const { history, add, fresh } = dependencyHistory();
   add([fresh(key)], [required]);
   assert.equal(
-    recordProblem(".", { reviews: history, repairs: [repairs[0]] }),
+    replayProblem({ reviews: history, repairs: [repairs[0]] }),
     null,
   );
   const damaged = {
     reviews: history,
     repairs: [{ ...repairs[0], targets: ["unknown"] }],
   };
-  assert.equal(recordProblem(".", damaged)?.reason, "review-inconsistent");
+  assert.equal(replayProblem(damaged)?.reason, "review-inconsistent");
   assert.equal(
-    recordProblem(".", {
+    replayProblem({
       reviews: history,
       repairs: [{ ...repairs[0], review_round: 0 }],
     })?.reason,
@@ -74,7 +72,7 @@ test("a repair claiming only an unknown target cannot erase a delivered attempt"
   );
   for (const targets of [[], [key, key], null]) {
     assert.equal(
-      recordProblem(".", {
+      replayProblem({
         reviews: history,
         repairs: [{ ...repairs[0], targets }],
       })?.reason,
@@ -82,7 +80,7 @@ test("a repair claiming only an unknown target cannot erase a delivered attempt"
     );
   }
   assert.equal(
-    recordProblem(".", {
+    replayProblem({
       reviews: history,
       repairs: [{ review_round: 1, changed: true }],
     })?.reason,

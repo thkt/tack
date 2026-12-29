@@ -1,3 +1,4 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -12,7 +13,6 @@ import {
   type Report,
   type Vote,
 } from "../../../../scripts/review/evidence.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import { sha256 } from "../../../../scripts/launch/state.ts";
 import { answer, emptyProof } from "../../fixtures/panel.ts";
 import { finding, required } from "../../fixtures/evidence.ts";
@@ -93,7 +93,7 @@ test("an unrelated repair retains an established duplicate when both reports rem
     },
   ];
   const stored = JSON.parse(JSON.stringify({ reviews: history }));
-  assert.equal(recordProblem(".", stored), null);
+  assert.equal(replayProblem(stored), null);
   assert.deepEqual(
     effective(stored.reviews[1]).pending.map((c) => c.key),
     [],

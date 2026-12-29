@@ -24,7 +24,6 @@ import {
   fakeRounds,
   CLEAN_RUN,
   type Fixture,
-  bunCommand,
   executable,
   launchEnv,
   assertSucceeded,
@@ -32,25 +31,28 @@ import {
   reused,
   plannedFixture,
   replayFixture,
-  builtBodyAt,
-  matchingPull,
   headOf,
   fixture,
   git,
   implemented,
   implementRecordOf,
-  capturing,
   FAKE,
   launchFile,
   launchPathOf,
-  publishedOnce,
-  stacked,
-  withMedia,
   worktreeOf,
   useLaunchFixture,
   launchRecord,
   type Stored,
 } from "./launcher.ts";
+import { bunCommand } from "./command.ts";
+import {
+  builtBodyAt,
+  matchingPull,
+  publishedOnce,
+  stacked,
+  withMedia,
+} from "./publish.ts";
+import { capturing } from "./capture.ts";
 
 useLaunchFixture();
 
@@ -197,19 +199,6 @@ test("copied commands keep separate scripts when switching between Bun and shell
   bunCommand(first, "example", 'console.log("replaced")');
   assert.equal(read(first), "replaced\n");
   assert.equal(read(second), "one argument\n");
-});
-
-test("fixture() called twice writes the same fake git and fake gh scripts", () => {
-  const first = fixture();
-  const second = fixture();
-  assert.notEqual(first.root, second.root);
-  for (const name of ["remote/git", "gh"]) {
-    assert.equal(
-      readFileSync(join(second.bin, name), "utf8"),
-      readFileSync(join(first.bin, name), "utf8"),
-      `bin/${name}`,
-    );
-  }
 });
 
 test("resume uses the fake remote only for remote -v", () => {

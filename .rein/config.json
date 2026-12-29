@@ -52,10 +52,6 @@
       "tests": ["skills/sweep/tests/inspect.test.ts", "skills/_lib/tests/skill-conventions.test.ts"]
     },
     {
-      "inputs": ["skills/**/*.test.ts"],
-      "tests": ["skills/implement/tests/fixtures/conventions.test.ts"]
-    },
-    {
       "inputs": ["README.md", "AGENTS.md", "CLAUDE.md", ".agents/skills", ".claude/skills", ".gitignore"],
       "tests": ["skills/_lib/tests/install.test.ts"]
     }

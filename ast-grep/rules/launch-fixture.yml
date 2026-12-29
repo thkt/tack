@@ -1,0 +1,15 @@
+id: launch-fixture
+language: TypeScript
+severity: error
+message: Call useLaunchFixture() at the top level to clean up launcher fixtures.
+files: [skills/**/*.test.ts]
+rule:
+  kind: import_statement
+  has:
+    field: source
+    regex: '(^|/)launcher\.ts["'']$'
+  not:
+    inside:
+      kind: program
+      has:
+        pattern: useLaunchFixture();

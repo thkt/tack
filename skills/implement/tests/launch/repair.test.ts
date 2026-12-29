@@ -1,3 +1,4 @@
+import { notDone } from "./fixture.ts";
 import { treeHash } from "../../../_lib/gate.ts";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -42,7 +43,6 @@ import {
   launchFile,
   reread,
   fakeRereader,
-  agreedAfterChange,
   continueWork,
   fakeContinuer,
   unfinished,
@@ -54,6 +54,7 @@ import {
   useLaunchFixture,
   callCount,
 } from "../fixtures/launcher.ts";
+import { agreedAfterChange } from "../fixtures/publish.ts";
 
 useLaunchFixture();
 
@@ -197,24 +198,15 @@ test("repair stops with not-done and still records the round when the child drop
   const f = rejected();
   fakeRepairer(f, `rm -f CHANGE.md\n${REPAIR_REPLY}`);
   const out = assertStopped(repair(f), "not-done");
-  assert.equal(out.action, "repair");
-  assert.equal(out.changed, true);
-  assert.equal(out.round, 1);
-  assert.deepEqual(Object.keys(out).sort(), [
-    "action",
-    "changed",
-    "cost_usd",
-    "detail",
-    "duration_ms",
-    "next",
-    "ok",
-    "reason",
-    "result",
-    "review_round",
-    "round",
-    "session_id",
-    "tree",
-  ]);
+  assert.deepEqual(out, {
+    ...notDone(f),
+    action: "repair",
+    changed: true,
+    review_round: 1,
+    result: "repaired",
+    cost_usd: 0.7,
+    duration_ms: 900,
+  });
   const stored = launchRecord(worktreeOf(f)) as Stored;
   assert.equal(stored.repairs.length, 1);
   assert.equal(stored.repairs[0].changed, true);

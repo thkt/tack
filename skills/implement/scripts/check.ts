@@ -1,20 +1,30 @@
+import { spawnSync } from "node:child_process";
 import { fullCheckEnv } from "./rein.ts";
+import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { StageTiming } from "./timing.ts";
-import { checkDetailsOf, CHECK_SCRIPT } from "../../_lib/repository.ts";
+import {
+  checkDetailsOf,
+  CHECK_SCRIPT,
+  developmentScript,
+  objectOf,
+  nonEmpty,
+} from "../../_lib/repository.ts";
 import { git, readJson, treeMatches } from "../../_lib/gate.ts";
 import { type DevelopmentGate, logTailOf, runInGroup } from "./processes.ts";
 import {
   integrationOutcome,
-  objectOf,
   lastOf,
   listOf,
-  nonEmpty,
   type Prepared,
+} from "./launch/state.ts";
+import {
   type Problem,
   failedCheckStep,
   unverifiedCheck,
-} from "./launch/state.ts";
+} from "./launch/recovery.ts";
 
 const CHECK_TIMEOUT_MS = 600_000;
 
@@ -28,18 +38,21 @@ type CheckRecord = {
   development?: CheckRecord;
   joined?: false;
   script?: string;
+  scripts?: string[];
+  results?: Record<string, number | null>;
   n: number;
   outcome: "passed" | "failed";
   exit_code: number | null;
   log_tail: string;
 };
 
-export const PASSED_CHECK = `launch.ts: \`${CHECK_SCRIPT}\` passed for the reviewed tree (exit code 0).`;
+export const passedCheckText = (names = [CHECK_SCRIPT]) =>
+  "launch.ts: " +
+  names.map((name) => "`" + name + "`").join(", ") +
+  " passed for the reviewed tree (exit code 0).";
 
-export const checkCommandOf = (
-  worktree: string,
-  base?: string,
-): string[] | null => checkDetailsOf(worktree, base).command;
+export const checkCommandOf = (worktree: string, scripts?: string[]) =>
+  checkDetailsOf(worktree, undefined, scripts).command;
 
 const passed = (check: Record<string, unknown> | null): boolean =>
   check?.outcome === "passed" && check.exit_code === 0;
@@ -65,8 +78,14 @@ const hasIsolation = (check: Record<string, unknown>) =>
 export const passedCheckFor = (
   check: Record<string, unknown> | null,
   tree: unknown,
+  scripts?: string[],
 ): boolean =>
-  check !== null && check.tree === tree && hasIsolation(check) && passed(check);
+  check !== null &&
+  check.tree === tree &&
+  hasIsolation(check) &&
+  passed(check) &&
+  isDeepStrictEqual(check.scripts, scripts) &&
+  (!scripts || scripts.every((name) => objectOf(check.results)?.[name] === 0));
 
 export function checkForTree(
   { gate, stored, launch }: Prepared,
@@ -74,15 +93,16 @@ export function checkForTree(
   stage: "review" | "final",
 ): string[] | Problem | null {
   const last = lastOf(stored, "checks");
-  if (passedCheckFor(last, tree)) return null;
-  const command = checkCommandOf(gate.root);
+  if (passedCheckFor(last, tree, launch.required_scripts)) return null;
+  const command = checkCommandOf(gate.root, launch.required_scripts);
   if (command) return command;
   if (
+    launch.required_scripts ||
     launch.check_required ||
     (stage === "final" &&
       (last?.outcome === "failed" ||
         (last && passed(last) && !hasIsolation(last)))) ||
-    checkCommandOf(gate.root, launch.base)
+    checkDetailsOf(gate.root, launch.base).command
   )
     return unverifiedCheck("No passing local check for the reviewed tree.");
   return null;
@@ -141,6 +161,7 @@ type CheckInput = {
   n: number;
   command: string[];
   timing: StageTiming;
+  scripts?: string[];
 };
 
 const checkIdentity = ({ n, tree }: CheckInput) => ({
@@ -149,7 +170,64 @@ const checkIdentity = ({ n, tree }: CheckInput) => ({
   at: new Date().toISOString(),
 });
 
+function runScripts([file, tree, runner, ...names]: string[]) {
+  const results: Record<string, number> = {};
+  for (const name of names) {
+    const code =
+      spawnSync(runner, ["run", name], {
+        stdio: ["ignore", "inherit", "inherit"],
+      }).status ?? 1;
+    if (code === 0 && !treeMatches(process.cwd(), tree)) {
+      console.error("The working tree changed during " + name);
+      process.exit(1);
+    }
+    results[name] = code;
+    writeFileSync(file, JSON.stringify(results));
+    if (code !== 0) process.exit(code);
+  }
+}
+
+if (import.meta.main) runScripts(process.argv.slice(2));
+
 async function runCheck(
+  input: CheckInput,
+  development?: DevelopmentGate,
+  prefix: string[] = [],
+): Promise<CheckRecord> {
+  const run = (args: string[]) =>
+    execute(input, [...prefix, ...args], development);
+  if (!input.scripts) return run(input.command);
+  const names = input.scripts;
+  using dir = mkdtempDisposableSync(join(tmpdir(), "tack-checks-"));
+  const file = join(dir.path, "results.json");
+  const record = await run([
+    process.execPath,
+    import.meta.filename,
+    file,
+    input.tree,
+    input.command[0],
+    ...names,
+  ]);
+  const report = objectOf(readJson(file));
+  const results = Object.fromEntries(
+    names.map((name) => [
+      name,
+      typeof report?.[name] === "number" ? report[name] : null,
+    ]),
+  );
+  const failed = names.find((name) => results[name] !== 0);
+  if (failed && passed(record))
+    return {
+      ...record,
+      outcome: "failed",
+      exit_code: null,
+      log_tail: "Missing check result",
+      results,
+    };
+  return { ...record, results, ...(failed && { script: failed }) };
+}
+
+async function execute(
   input: CheckInput,
   command: string[],
   development?: DevelopmentGate,
@@ -194,7 +272,7 @@ async function isolatedCheck(
   allowed: Promise<boolean>,
   signal?: AbortSignal,
 ): Promise<CheckRecord> {
-  const { root, tree, command, timing } = input;
+  const { root, tree, timing } = input;
   const prepared = timing.start("isolated-prepare");
   const snapshot = git(
     [
@@ -222,27 +300,14 @@ async function isolatedCheck(
   }
   return runCheck(
     input,
-    [process.execPath, verify, snapshot, "--wait-for-development", ...command],
     {
       passed: allowed,
       signal,
       prepared,
       released: () => timing.start("isolated-check"),
     },
+    [process.execPath, verify, snapshot, "--wait-for-development"],
   );
-}
-
-function finalResult(
-  development: CheckRecord,
-  isolated: CheckRecord,
-  script: string,
-): CheckRecord {
-  if (!passed(development)) return { ...development, script };
-  return {
-    ...isolated,
-    isolated: passed(isolated),
-    development,
-  };
 }
 
 function checkInput(
@@ -256,6 +321,7 @@ function checkInput(
     command,
     n: listOf(stored, "checks").length + 1,
     timing: new StageTiming(gate.dir),
+    scripts: stored.required_scripts ? command.slice(2) : undefined,
   };
 }
 
@@ -276,7 +342,7 @@ export function startIsolation(
     exit_code: null,
     log_tail: String(error),
   }));
-  return { tree, command, n: input.n, result, controller };
+  return { ...input, result, controller };
 }
 
 export type Isolation = ReturnType<typeof startIsolation>;
@@ -286,13 +352,11 @@ async function finalCheck(
   isolation?: Isolation,
 ): Promise<CheckRecord> {
   const { root, tree, timing, command } = input;
-  const manifest = objectOf(readJson(join(root, "package.json")));
-  const script = nonEmpty(objectOf(manifest?.scripts)?.["check:development"])
-    ? "check:development"
-    : CHECK_SCRIPT;
+  const script = developmentScript(readJson(join(root, "package.json")));
   const checking = timing.run(
     "development-check",
-    () => runCheck(input, [command[0], "run", script]),
+    () =>
+      script ? execute(input, [command[0], "run", script]) : runCheck(input),
     passed,
   );
   const isolatedResult =
@@ -304,7 +368,10 @@ async function finalCheck(
   const development = await checking;
   if (!passed(development)) isolation?.controller.abort();
   const isolated = await isolatedResult;
-  const checked = finalResult(development, isolated, script);
+  const checked: CheckRecord = passed(development)
+    ? { ...isolated, isolated: passed(isolated), development }
+    : { ...development, script: development.script ?? script ?? command[2] };
+  if (input.scripts) checked.scripts = input.scripts;
   if (treeMatches(root, tree)) return checked;
   return {
     ...checked,
@@ -323,7 +390,7 @@ export async function checkTurn(
   command: string[],
   isolation?: Isolation,
 ): Promise<CheckRecord> {
-  const input = checkInput(prepared, tree, command);
+  const input = isolation ?? checkInput(prepared, tree, command);
   return input.timing.run(
     "final-check",
     () => finalCheck(input, isolation),

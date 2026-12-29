@@ -1,3 +1,4 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -5,7 +6,6 @@ import {
   tracked,
   sealPanel,
 } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import {
   tokenFor,
   type Stage,
@@ -85,7 +85,7 @@ test("a deferred fault can verify the unchanged passing proof", () => {
   const held = { ...src, panel: omitted, ...project(omitted, [saved], src) };
   assert.equal(held.verdict, "rejected");
   assert.equal(
-    recordProblem(".", {
+    replayProblem({
       reviews: [saved, { ...held, panel_seal: sealPanel(".", {}, held) }],
     }),
     null,
@@ -124,7 +124,7 @@ test("a deferred fault can verify the unchanged passing proof", () => {
   const result = project(second, [saved], src);
   const r2 = { ...src, panel: second, ...result };
   assert.equal(
-    recordProblem(".", {
+    replayProblem({
       reviews: [saved, { ...r2, panel_seal: sealPanel(".", {}, r2) }],
     }),
     null,

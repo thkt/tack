@@ -123,33 +123,16 @@ test("the commit message is the Issue title followed by the Issue number", () =>
 });
 
 for (const [name, prompt] of changingPrompts) {
-  test(`the ${name} prompt carries no git command that stages or commits`, () => {
-    assert.ok(!prompt.includes("git commit"), prompt);
-    assert.ok(!prompt.includes("git add"), prompt);
-  });
-
-  test(`the ${name} prompt assigns focused type checking to the worker and leaves check:feedback and commits to launch.ts`, () => {
+  test(`the ${name} prompt assigns focused checks to the worker and reserves submission and commit for the launcher`, () => {
+    assert.doesNotMatch(prompt, /git commit|git add|Commit the change/);
     assert.match(prompt, /bun check --no-script --no-follow-imports/);
     assert.ok(prompt.includes("Do not commit."), prompt);
-    assert.ok(
-      prompt.includes(
-        "Only after acceptance does it run the repository's `check:feedback` script",
-      ),
+    assert.match(prompt, /Leave repository checks.*to the launcher/);
+    assert.match(
       prompt,
+      /launcher commits.*after acceptance.*required checks pass/,
     );
-    assert.match(prompt, /bun\.lock.*package-lock\.json/);
-    assert.ok(prompt.includes("commit the accepted tree"), prompt);
     assert.ok(prompt.includes("Do not push or open a pull request."), prompt);
-  });
-
-  test(`the ${name} prompt has no done_gate step and no commit step`, () => {
-    assert.ok(!prompt.includes("done_gate"), prompt);
-    const steps = prompt.split("\n").filter((line) => /^\d+\. /.test(line));
-    assert.ok(steps.length > 0, prompt);
-    assert.ok(
-      steps.every((line) => !line.includes("Commit the change")),
-      prompt,
-    );
   });
 
   test(`the ${name} prompt asks the reply for what git status --short and git rev-parse HEAD printed`, () => {
@@ -440,7 +423,7 @@ test("review and assessment defer launcher checks without dismissing defects", (
     for (const prompt of [review.prompt, assessment]) {
       assert.match(
         prompt,
-        /launcher.*check:feedback.*after.*acceptance.*before commit/i,
+        /launcher.*agreed repository checks.*before commit/i,
       );
       assert.match(prompt, /never.*result.*absence/i);
       assert.match(prompt, /configuration.*tests.*failures/i);

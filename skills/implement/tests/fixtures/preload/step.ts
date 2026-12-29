@@ -1,3 +1,6 @@
+import { worktreeStateOf } from "../../../scripts/launch/commit.ts";
+import { objectOf } from "../../../../_lib/repository.ts";
+import { unverifiedCheck } from "../../../scripts/launch/recovery.ts";
 import type { Prepared } from "../../../scripts/launch/state.ts";
 // oxlint-disable-next-line no-restricted-imports
 import { mock } from "bun:test";
@@ -14,12 +17,12 @@ await mock.module("../../../scripts/verification/independent.ts", () => ({
   pendingVerification: () => false,
   reviewTree: ({ gate: { root }, stored, launch }: Prepared) => {
     const tree = treeHash(root);
-    const status = state.worktreeStateOf(root, stored, launch);
+    const status = worktreeStateOf(root, stored, launch);
     const problem =
       !status.done &&
       status.dirty &&
-      state.objectOf(stored.integration)?.tree !== tree
-        ? state.unverifiedCheck("Unjoined edit.")
+      objectOf(stored.integration)?.tree !== tree
+        ? unverifiedCheck("Unjoined edit.")
         : null;
     return { tree, problem };
   },
@@ -50,7 +53,7 @@ await mock.module("../../../scripts/launch/state.ts", () => ({
   },
   appliedImplementation: (stored: Record<string, unknown>) => ({
     tree: state.finishedSessionOf(stored)
-      ? state.objectOf(stored.implement)?.tree
+      ? objectOf(stored.implement)?.tree
       : stored.previous_implementation,
     base: stored.base,
   }),

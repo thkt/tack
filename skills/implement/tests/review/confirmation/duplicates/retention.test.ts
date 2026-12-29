@@ -1,3 +1,4 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answer, emptyProof } from "../../fixtures/panel.ts";
@@ -8,7 +9,6 @@ import {
   effective,
   sealPanel,
 } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import { tokenFor, type Report } from "../../../../scripts/review/evidence.ts";
 test("an independent repair cannot erase a disputed duplicate relationship", () => {
   const empty = { findings: [], treatments: [], previous: [] };
@@ -85,7 +85,7 @@ test("an independent repair cannot erase a disputed duplicate relationship", () 
   const q = panel(next);
   const r = { ...two, panel: q, ...project(q, [first], two) };
   assert.equal(
-    recordProblem(".", {
+    replayProblem({
       reviews: [first, { ...r, panel_seal: sealPanel(".", {}, r) }],
     }),
     null,

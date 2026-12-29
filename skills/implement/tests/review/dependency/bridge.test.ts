@@ -1,8 +1,8 @@
+import { replayProblem } from "../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { dependencyHistory } from "./fixture.ts";
 import { effective } from "../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../scripts/review/history.ts";
 import { emptyProof } from "../fixtures/panel.ts";
 import { finding, optional, required } from "../fixtures/evidence.ts";
 test("omitting a proofless optional case must not erase a transitive dependency", () => {
@@ -43,7 +43,7 @@ test("omitting a proofless optional case must not erase a transitive dependency"
   );
   add(active, [required, {}]);
   const stored = JSON.parse(JSON.stringify({ reviews: history }));
-  assert.equal(recordProblem(".", stored), null);
+  assert.equal(replayProblem(stored), null);
   assert.deepEqual(
     effective(stored.reviews[1]).pending.map((x) => x.key),
     ["1-self-1"],

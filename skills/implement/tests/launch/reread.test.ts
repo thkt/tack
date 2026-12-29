@@ -1,3 +1,5 @@
+import { notDone } from "./fixture.ts";
+import { treeHash } from "../../../_lib/gate.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,12 +28,12 @@ import {
   AGREED_DIGEST,
   REREAD_REPLY,
   fakeRereader,
-  agreedAfterChange,
   assertIncludesAll,
   assertIssueInPrompt,
   useLaunchFixture,
   callCount,
 } from "../fixtures/launcher.ts";
+import { agreedAfterChange } from "../fixtures/publish.ts";
 
 useLaunchFixture();
 
@@ -85,16 +87,22 @@ test("reread appends round 1 to rereads and reports it, with changed true when t
       ),
       "sonnet",
     );
+    const tree = treeHash(worktreeOf(f));
+    assert.ok(tree);
+    const round = {
+      round: 1,
+      session_id: "s-1",
+      tree,
+      changed,
+      issue_digest: AGREED_DIGEST,
+      agreement_generation: 1,
+    };
     assert.deepEqual(
       out,
       {
         action: "reread",
         ok: true,
-        round: 1,
-        session_id: "s-1",
-        tree: out.tree,
-        changed,
-        issue_digest: AGREED_DIGEST,
+        ...round,
         result: "reread",
         cost_usd: 0.3,
         duration_ms: 700,
@@ -107,23 +115,13 @@ test("reread appends round 1 to rereads and reports it, with changed true when t
     };
     assert.deepEqual(
       rest,
-      { ...before, integration: { action: "reread", tree: out.tree } },
+      { ...before, integration: { action: "reread", tree } },
       label,
     );
     assert.ok(!Number.isNaN(Date.parse(String(rereads[0]?.at))), label);
     assert.deepEqual(
       rereads,
-      [
-        {
-          round: 1,
-          session_id: "s-1",
-          tree: out.tree,
-          changed,
-          issue_digest: AGREED_DIGEST,
-          reply: "reread",
-          at: rereads[0].at,
-        },
-      ],
+      [{ ...round, reply: "reread", at: rereads[0].at }],
       label,
     );
   }
@@ -159,7 +157,7 @@ test("reread stops with requirements-changed and starts no claude when the Issue
   assertInvalidated(f, JSON.parse(before));
 });
 
-test("reread stops with not-prepared, not-implemented, issue-unreadable, child-failed, or not-done and leaves launch.json as it was", () => {
+test("reread stops with not-prepared, not-implemented, issue-unreadable, child-failed, or not-done and only records pending work for not-done", () => {
   const unprepared = fixture();
   fakeRereader(unprepared, REREAD_REPLY);
   assertStopped(
@@ -194,33 +192,29 @@ test("reread stops with not-prepared, not-implemented, issue-unreadable, child-f
     fakeRereader(f, body);
     const out = assertStopped(reread(f), reason);
     assert.equal(out.action, "reread", reason);
-    if (reason === "not-done") {
-      const { pending_turn, ...remaining } = JSON.parse(launchFile(f));
-      assert.equal(pending_turn.round.action, "reread");
-      assert.deepEqual(remaining, {
-        ...JSON.parse(before),
-        integration: { action: "reread", tree: out.tree },
-      });
-    } else assert.equal(launchFile(f), before, reason);
-    if (reason === "not-done") {
-      assert.deepEqual(Object.keys(out).sort(), [
-        "action",
-        "changed",
-        "cost_usd",
-        "detail",
-        "duration_ms",
-        "issue_digest",
-        "next",
-        "ok",
-        "reason",
-        "result",
-        "round",
-        "session_id",
-        "tree",
-      ]);
-      assert.equal(out.changed, true);
-      assert.equal(out.round, 1);
-      assert.equal(out.issue_digest, AGREED_DIGEST);
+    if (reason !== "not-done") {
+      assert.equal(launchFile(f), before, reason);
+      continue;
     }
+    const tree = treeHash(worktreeOf(f));
+    assert.ok(tree);
+    assert.equal(out.tree, tree);
+    const { pending_turn, ...remaining } = JSON.parse(launchFile(f));
+    assert.equal(pending_turn.round.action, "reread");
+    assert.deepEqual(remaining, {
+      ...JSON.parse(before),
+      integration: { action: "reread", tree },
+    });
+
+    assert.deepEqual(out, {
+      ...notDone(f),
+      action: "reread",
+      changed: true,
+      issue_digest: AGREED_DIGEST,
+      agreement_generation: 1,
+      result: "reread",
+      cost_usd: 0.3,
+      duration_ms: 700,
+    });
   }
 });

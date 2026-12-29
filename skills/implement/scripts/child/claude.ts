@@ -10,7 +10,7 @@ import {
   runOnce,
   lostSession,
 } from "./session.ts";
-import { objectOf, parseObject, nonEmpty } from "../launch/state.ts";
+import { objectOf, parseObject, nonEmpty } from "../../../_lib/repository.ts";
 
 const READ_TOOLS = "Read,Glob,Grep";
 const EDIT_TOOLS = READ_TOOLS + ",Write,Edit";

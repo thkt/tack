@@ -1,3 +1,4 @@
+import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -12,7 +13,6 @@ import {
   tracked,
   sealPanel,
 } from "../../../../scripts/review/decisions.ts";
-import { recordProblem } from "../../../../scripts/review/history.ts";
 import { type Report, type Vote } from "../../../../scripts/review/evidence.ts";
 test("a new watch conflict stays unresolved on replay", () => {
   const check = missing.self.treatments[0],
@@ -54,10 +54,10 @@ test("a new watch conflict stays unresolved on replay", () => {
       [optional, { ...optional, duplicate: "1-self-1" }],
     ),
   );
-  assert.equal(recordProblem(".", { reviews: history }), null);
+  assert.equal(replayProblem({ reviews: history }), null);
   const next = tracked(one, "d").map((t) => ({ ...t, check }));
   const second = make(next, [required, { ...required, expected: "3" }]);
   const saved = save(second);
   assert.equal(saved.verdict, "rejected");
-  assert.equal(recordProblem(".", { reviews: history }), null);
+  assert.equal(replayProblem({ reviews: history }), null);
 });

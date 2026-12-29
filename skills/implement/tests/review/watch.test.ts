@@ -1,13 +1,11 @@
+import { replayProblem } from "./fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { project, tracked, sealPanel } from "../../scripts/review/decisions.ts";
 import { tokenFor } from "../../scripts/review/evidence.ts";
 import { finding, missing, required, optional } from "./fixtures/evidence.ts";
 import { answer } from "./fixtures/panel.ts";
-import {
-  convergenceStop,
-  recordProblem,
-} from "../../scripts/review/history.ts";
+import { convergenceStop } from "../../scripts/review/history.ts";
 import { recheckOf } from "../../scripts/review/rechecks.ts";
 for (const relapse of [true, false])
   test(
@@ -80,7 +78,7 @@ for (const relapse of [true, false])
         };
         const r = { ...source, panel, ...project(panel, reviews, source) };
         reviews.push({ ...r, panel_seal: sealPanel(".", {}, r) });
-        assert.equal(recordProblem(".", { reviews }), null);
+        assert.equal(replayProblem({ reviews }), null);
       }
       const stop = convergenceStop(".", { reviews });
       if (relapse) assert.equal(stop, null);

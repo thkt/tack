@@ -23,13 +23,13 @@ import {
   reviewOut,
   SCOPE_LINE,
   shaped,
-  signalWhileCommandWaits,
   UNQUOTED,
   worktreeOf,
   FINDING,
   testProof,
   astGrepProof,
 } from "../fixtures/launcher.ts";
+import { signalWhileCommandWaits } from "../fixtures/process.ts";
 
 useLaunchFixture();
 

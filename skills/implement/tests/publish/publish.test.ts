@@ -9,69 +9,82 @@ import {
   pullReads,
   onOrigin,
   originBranchOf,
-  publish,
 } from "./fixture.ts";
 import {
   ASSET_A,
   acceptedWithChanges,
   BRANCH,
-  CHANGED_BODY,
-  CLEAN,
-  SELF_OPTIONAL,
-  shaped,
   CLIP,
-  FEATURE_TITLE,
-  REPO_REPLY,
-  type Fixture,
-  ISSUE,
   writeBody,
   LIST,
   PR_URL,
   mismatchDetail,
-  assertStopped,
-  bodyText,
+  expectedBody,
   bothAttached,
   builtBodyAt,
-  committed,
-  captureAt,
+  PUBLISHED,
+  assertPublication,
+  imageAttached,
+  publicationOf,
+  published,
+  publishedOnce,
+  publicationReply,
+  stacked,
+  twoMedia,
+  withMedia,
+} from "../fixtures/publish.ts";
+import {
+  CHANGED_BODY,
+  CLEAN,
+  SELF_OPTIONAL,
+  shaped,
+  FEATURE_TITLE,
+  REPO_REPLY,
+  type Fixture,
+  ISSUE,
+  assertStopped,
   fakeGit,
   fakeReviewer,
   git,
   headOf,
-  assertUnlocked,
-  assertPublication,
-  imageAttached,
   launchRecord,
   assertSucceeded,
   outputOf,
   commitChange,
-  publicationOf,
-  published,
-  publishedOnce,
   rejected,
   remotesOf,
   replaceAfterPreparation,
   review,
-  publicationReply,
   run,
   rewriteLaunch,
   sha256,
-  stacked,
-  twoMedia,
-  withMedia,
   worktreeOf,
   interceptGit,
   reused,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
+import { captureAt } from "../fixtures/capture.ts";
+import { assertUnlocked } from "../fixtures/process.ts";
 
 useLaunchFixture();
 
 const OTHER_SHA = "0".repeat(40);
 
-const succeeded = (f: Fixture): Record<string, unknown> => {
-  return assertSucceeded(publish(f));
-};
+const requestBody = (f: Fixture) =>
+  assertSucceeded(run(f, { action: "body", worktree: worktreeOf(f) }));
+
+function publish(f: Fixture, request = requestBody(f)) {
+  const { args } = request.next as { args: string[] };
+  assert.equal(args[2], "--publish");
+  return run(f, {
+    action: "publish",
+    worktree: worktreeOf(f),
+    submission: {
+      id: args[3],
+      input: JSON.stringify(f.submission ?? PUBLISHED),
+    },
+  });
+}
 
 const flagsOf = (args: string[], flag: string): string[] =>
   args.flatMap((arg, at) => (arg === flag ? [args[at + 1]] : []));
@@ -84,28 +97,20 @@ const addNotes = (f: Fixture): void => {
   assert.equal(outputOf(review(f)).verdict, "accepted");
 };
 
-const stackedOnOrigin = (): { f: Fixture; published: string } => {
+function stackedOnOrigin(pushed = false, plan: PublishGh = {}, body?: string) {
   const { f, published } = stacked();
-  fakePublishGh(f);
-  onOrigin(f, published, {
-    number: 9,
-    body: String(builtBodyAt(f, published)),
-  });
-  return { f, published };
-};
-
-const stackedAndPushed = (prBody: (f: Fixture) => string): Fixture => {
-  const { f } = stacked();
-  fakePublishGh(f);
-  onOrigin(f, headOf(f), { number: 9, body: prBody(f) });
+  fakePublishGh(f, plan);
+  const previous = body ?? builtBodyAt(f, published);
+  assert.ok(previous);
+  onOrigin(f, pushed ? headOf(f) : published, { number: 9, body: previous });
   return f;
-};
+}
 
 test("publish opens the pull request into launch.json's base_branch, and recovery confirms the same base branch", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   rewriteLaunch(f, (stored) => ({ ...stored, base_branch: "develop" }));
   fakePublishGh(f);
-  const out = succeeded(f);
+  const out = assertSucceeded(publish(f));
   assert.equal(out.base_branch, "develop");
   const [{ args }] = ghCallsOf(f, "create");
   assert.deepEqual(flagsOf(args, "--base"), ["develop"]);
@@ -115,14 +120,15 @@ test("publish opens the pull request into launch.json's base_branch, and recover
 });
 
 test("publish on a committed accepted worktree pushes the commit to the branch, opens one regular pull request, records the publication, and prints the published fields with pushed and created", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   fakePublishGh(f);
   const commit = headOf(f);
-  const out = succeeded(f);
+  const out = assertSucceeded(publish(f));
   assert.equal(originBranchOf(f), commit);
   const creates = ghCallsOf(f, "create");
   assert.equal(creates.length, 1);
-  const { args } = creates[0];
+  const { args, body } = creates[0];
+  assert.equal(body, expectedBody({ commit }));
   assert.ok(!args.includes("--draft"));
   assert.equal(flagsOf(args, "--repo")[0], "owner/repo");
   assert.equal(flagsOf(args, "--base")[0], "main");
@@ -132,7 +138,7 @@ test("publish on a committed accepted worktree pushes the commit to the branch, 
   assert.deepEqual(ghCallsOf(f, "edit"), []);
   const publication = publicationOf(f);
   assert.equal(publication.commit, commit);
-  assert.equal(publication.body_digest, sha256(creates[0].body!));
+  assert.equal(publication.body_digest, sha256(body));
   assertPublication(
     f,
     out,
@@ -152,7 +158,7 @@ test("publish on a committed accepted worktree pushes the commit to the branch, 
 
 for (const call of ["repo", "pulls"] as const) {
   test(`publish keeps the reviewed commit when HEAD moves during the ${call} lookup`, () => {
-    const f = committed();
+    const f = acceptedWithChanges();
     const commit = headOf(f);
     fakePublishGh(f, {
       during: {
@@ -162,7 +168,7 @@ for (const call of ["repo", "pulls"] as const) {
           "echo later >> later.md && git add later.md && git commit -q -m later",
       },
     });
-    const out = succeeded(f);
+    const out = assertSucceeded(publish(f));
     assert.notEqual(headOf(f), commit);
     assert.equal(originBranchOf(f), commit);
     assert.equal(publicationOf(f).commit, commit);
@@ -181,76 +187,66 @@ test("body uses the reviewed commit and media when HEAD moves during Issue looku
         'mkdir -p capture-media && cp "$LOGS/shot.png" capture-media/extra.png && git add capture-media/extra.png && git commit -q -m extra',
     },
   });
-  const out = assertSucceeded(
-    run(f, { action: "body", worktree: worktreeOf(f) }),
-  );
+  const out = requestBody(f);
   assert.notEqual(headOf(f), commit);
   assert.equal(out.commit, commit);
   assert.deepEqual(out.media, [LIST]);
 });
 
 test("a read-only account can request publication instructions but cannot publish", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   fakePublishGh(f, { repo: { ...REPO_REPLY, viewerPermission: "READ" } });
-  const request = assertSucceeded(
-    run(f, { action: "body", worktree: worktreeOf(f) }),
-  );
+  const request = requestBody(f);
   assert.equal(request.commit, headOf(f));
-  const id = (request.next as { args: string[] }).args[3];
-  const denied = assertStopped(publish(f, {}, id), "no-permission");
+  const denied = assertStopped(publish(f, request), "no-permission");
   assert.match(String(denied.detail), /READ, which cannot push/);
   assert.equal(originBranchOf(f), null);
   assert.deepEqual(ghCallsOf(f, "create"), []);
 });
 
 test("failed publication checks leave the remote branch and PR untouched", () => {
-  const cases: [
-    string,
-    () => Fixture,
-    Record<string, string>,
-    (f: Fixture) => void,
-  ][] = [
-    ["not-accepted", rejected, {}, () => {}],
-    [
-      "remote-mismatch",
-      committed,
-      {},
-      (f) =>
-        fakeGit(f, remotesOf("origin", "https://github.com/other/repo.git")),
-    ],
-    ["gh-host", committed, { GH_HOST: "example.com" }, () => {}],
+  for (const [reason, arrange, env, plan] of [
+    ["not-accepted", rejected],
+    ["remote-mismatch", acceptedWithChanges],
+    ["gh-host", acceptedWithChanges, { GH_HOST: "example.com" }],
     [
       "no-permission",
-      committed,
+      acceptedWithChanges,
       {},
-      (f) =>
-        fakePublishGh(f, {
-          repo: { ...REPO_REPLY, viewerPermission: undefined },
-        }),
+      { repo: { ...REPO_REPLY, viewerPermission: undefined } },
     ],
-    ["already-published", publishedOnce, {}, () => {}],
-  ];
-  for (const [reason, arrange, env, change] of cases) {
+    ["already-published", publishedOnce],
+  ] satisfies [string, () => Fixture, Record<string, string>?, PublishGh?][]) {
     const f = arrange();
-    fakePublishGh(f);
-    change(f);
-    const before = launchRecord(worktreeOf(f)).publication;
-    assertStopped(
-      publish(
-        f,
-        env,
-        reason === "already-published" ? undefined : "0".repeat(64),
-      ),
-      reason,
-    );
+    fakePublishGh(f, plan);
+    if (reason === "remote-mismatch")
+      fakeGit(f, remotesOf("origin", "https://github.com/other/repo.git"));
+    const before = publicationOf(f);
+    const result =
+      reason === "already-published"
+        ? publish(f)
+        : run(
+            f,
+            {
+              action: "publish",
+              worktree: worktreeOf(f),
+              submission: {
+                id: "0".repeat(64),
+                input: JSON.stringify(PUBLISHED),
+              },
+            },
+            env,
+          );
+    assertStopped(result, reason);
+    assert.deepEqual(ghCallsOf(f, "edit"), [], reason);
     assert.equal(originBranchOf(f), null, reason);
     assert.deepEqual(ghCallsOf(f, "create"), [], reason);
-    assert.deepEqual(launchRecord(worktreeOf(f)).publication, before, reason);
+    assert.deepEqual(publicationOf(f), before, reason);
   }
 });
 
 test("publish stops with branch-pr-exists with recovery arguments when an open pull request already uses the branch", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   fakePublishGh(f, { pr: { number: 9, body: "opened elsewhere\n" } });
   const out = assertStopped(publish(f), "branch-pr-exists");
   assert.deepEqual((out.next as { args: string[] }).args, [
@@ -267,7 +263,7 @@ test("publish stops with branch-pr-exists with recovery arguments when an open p
 });
 
 test("publish stops with push-failed when the remote branch is not an ancestor of the commit, and opens no pull request", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   fakePublishGh(f);
   git(f.repo, "checkout", "-q", "-b", "diverged", "main");
   writeFileSync(join(f.repo, "diverged.md"), "diverged\n");
@@ -289,7 +285,7 @@ test("publish stops with push-failed when the remote branch is not an ancestor o
 });
 
 test("publish stops with pr-create-failed when gh pr create fails without opening a pull request, and a second call succeeds without pushing", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   fakePublishGh(f, { failCreate: [1] });
   const out = assertStopped(publish(f), "pr-create-failed");
   assert.equal(
@@ -298,15 +294,15 @@ test("publish stops with pr-create-failed when gh pr create fails without openin
   );
   assert.equal(originBranchOf(f), headOf(f));
   assert.equal(publicationOf(f), undefined);
-  const again = succeeded(f);
+  const again = assertSucceeded(publish(f));
   assert.equal(again.pushed, false);
   assert.equal(again.created, true);
   assert.equal(ghCallsOf(f, "create").length, 2);
-  assert.ok(publicationOf(f));
+  assert.equal(publicationOf(f).commit, headOf(f));
 });
 
 test("publish stops with pr-create-failed when gh pr create prints no pull request URL", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   fakePublishGh(f, { createStdout: "created\n" });
   const out = assertStopped(publish(f), "pr-create-failed");
   assert.equal(
@@ -368,11 +364,8 @@ test("publish preserves an edited PR and its branch when the stored body digest 
 
 for (const pushed of [false, true])
   test(`a human edit before gh pr edit stops the update (already pushed: ${pushed})`, () => {
-    const { f, published } = stacked();
-    fakePublishGh(f, { pulls: ["live", { live: { body: "human edit" } }] });
-    onOrigin(f, pushed ? headOf(f) : published, {
-      number: 9,
-      body: String(builtBodyAt(f, published)),
+    const f = stackedOnOrigin(pushed, {
+      pulls: ["live", { live: { body: "human edit" } }],
     });
     const before = publicationOf(f);
     assertStopped(publish(f), "body-changed");
@@ -382,8 +375,8 @@ for (const pushed of [false, true])
   });
 
 test("publish on one commit stacked on the published commit pushes it, edits the pull request once, and opens none", () => {
-  const { f } = stackedOnOrigin();
-  const out = succeeded(f);
+  const f = stackedOnOrigin();
+  const out = assertSucceeded(publish(f));
   assert.equal(originBranchOf(f), headOf(f));
   assert.deepEqual(ghCallsOf(f, "create"), []);
   const edits = ghCallsOf(f, "edit");
@@ -394,12 +387,12 @@ test("publish on one commit stacked on the published commit pushes it, edits the
   assert.equal(pullReads(f), 3);
   assert.equal(out.created, false);
   assert.equal(out.attached, false);
-  assert.ok(publicationOf(f));
   assert.equal(publicationOf(f).commit, headOf(f));
 });
 
 test("publish on a stacked commit already pushed stops with body-changed and edits nothing when the body matches neither the recorded digest nor the new body", () => {
-  const f = stackedAndPushed(() => "someone rewrote the body\n");
+  const f = stackedOnOrigin(true, {}, "someone rewrote the body\n");
+  const previous = publicationOf(f);
   const before = launchRecord(worktreeOf(f)).publication_digest;
   f.submission = { body: "Replacement text" };
   const out = assertStopped(publish(f), "body-changed", "ask");
@@ -409,26 +402,21 @@ test("publish on a stacked commit already pushed stops with body-changed and edi
     `The body of the pull request ${PR_URL} changed after launch.ts recorded it. launch.ts does not overwrite a change someone else made. A human decides how to keep it.`,
   );
   assert.deepEqual(ghCallsOf(f, "edit"), []);
-  assert.ok(publicationOf(f));
+  assert.deepEqual(publicationOf(f), previous);
 });
 
 test("publish on a stacked commit already pushed edits the pull request once without pushing when the body has the recorded digest", () => {
-  const f = stackedAndPushed((g) =>
-    String(builtBodyAt(g, String(publicationOf(g).commit))),
-  );
-  const out = succeeded(f);
+  const f = stackedOnOrigin(true);
+  const out = assertSucceeded(publish(f));
   assert.equal(ghCallsOf(f, "edit").length, 1);
   assert.equal(out.pushed, false);
   assert.equal(out.created, false);
-  assert.ok(publicationOf(f));
+  assert.equal(publicationOf(f).commit, headOf(f));
 });
 
 test("publish on a stacked commit already pushed stops with pr-mismatch when the pull request is a draft", () => {
-  const { f } = stacked();
-  fakePublishGh(f, { pulls: ["live", { live: { draft: true } }] });
-  onOrigin(f, headOf(f), {
-    number: 9,
-    body: String(builtBodyAt(f, String(publicationOf(f).commit))),
+  const f = stackedOnOrigin(true, {
+    pulls: ["live", { live: { draft: true } }],
   });
   const out = assertStopped(publish(f), "pr-mismatch");
   assert.ok(
@@ -443,10 +431,9 @@ test("publish on a stacked commit already pushed stops with pr-mismatch when the
 test("the first publication of a commit with an image and a video opens the pull request, then attaches every media with one edit from a temporary directory, and records the digest of the attached body", () => {
   const f = twoMedia();
   fakePublishGh(f);
-  const built = bodyText(f);
-  const out = succeeded(f);
+  const built = expectedBody({ commit: headOf(f), media: [CLIP, LIST] });
+  const out = assertSucceeded(publish(f));
   assert.equal(ghCallsOf(f, "create")[0].body, built);
-  assert.ok(built.includes("## Media"));
   assert.equal(ghCallsOf(f, "create").length, 1);
   const edits = ghCallsOf(f, "edit");
   assert.equal(edits.length, 1);
@@ -464,14 +451,14 @@ test("the first publication of a commit with an image and a video opens the pull
 const mediaStackedAndPushed = reused((): Fixture => {
   const f = withMedia();
   fakePublishGh(f);
-  succeeded(f);
+  assertSucceeded(publish(f));
   addNotes(f);
   return f;
 });
 
 test("a media pull request stacked with a Markdown-only commit is edited once with every media attached", () => {
   const f = mediaStackedAndPushed();
-  const out = succeeded(f);
+  const out = assertSucceeded(publish(f));
   const edits = ghCallsOf(f, "edit");
   assert.equal(edits.length, 2);
   assert.deepEqual(flagsOf(edits[1].args, "--attach"), [
@@ -480,19 +467,19 @@ test("a media pull request stacked with a Markdown-only commit is edited once wi
   assert.equal(out.pushed, true);
   assert.equal(out.created, false);
   assert.equal(out.attached, true);
-  assert.ok(publicationOf(f));
+  assert.equal(publicationOf(f).commit, headOf(f));
 });
 
 test("publish on a media commit already pushed edits nothing when the pull request body already has every media attached", () => {
   const f = mediaStackedAndPushed();
   const attached = imageAttached(
-    bodyText(f),
+    expectedBody({ commit: headOf(f), media: [LIST] }),
     "capture-media/list.png",
     ASSET_A,
   );
   onOrigin(f, headOf(f), { number: 9, body: attached });
   const reads = pullReads(f);
-  const out = succeeded(f);
+  const out = assertSucceeded(publish(f));
   assert.equal(ghCallsOf(f, "edit").length, 1);
   assert.equal(out.pushed, false);
   assert.equal(out.attached, false);
@@ -502,7 +489,10 @@ test("publish on a media commit already pushed edits nothing when the pull reque
 
 test("an update with unresolved media stops without resending attachments", () => {
   const f = mediaStackedAndPushed();
-  onOrigin(f, headOf(f), { number: 9, body: bodyText(f) });
+  onOrigin(f, headOf(f), {
+    number: 9,
+    body: expectedBody({ commit: headOf(f), media: [LIST] }),
+  });
   const before = publicationOf(f);
   assertStopped(publish(f), "media-unattached", "ask");
   assert.equal(ghCallsOf(f, "edit").length, 1);
@@ -512,17 +502,22 @@ test("an update with unresolved media stops without resending attachments", () =
 test("a partially uploaded update reports the missing attachment without re-sending any files", () => {
   const f = twoMedia();
   fakePublishGh(f);
-  succeeded(f);
+  assertSucceeded(publish(f));
   addNotes(f);
   onOrigin(f, headOf(f), {
     number: 9,
-    body: imageAttached(bodyText(f), LIST, ASSET_A),
+    body: imageAttached(
+      expectedBody({ commit: headOf(f), media: [CLIP, LIST] }),
+      LIST,
+      ASSET_A,
+    ),
   });
+  const previous = publicationOf(f);
   const out = assertStopped(publish(f), "media-unattached", "ask");
   assert.ok(String(out.detail).includes(CLIP));
   assert.ok(!String(out.detail).includes(LIST));
   assert.equal(ghCallsOf(f, "edit").length, 1);
-  assert.ok(publicationOf(f));
+  assert.deepEqual(publicationOf(f), previous);
 });
 
 test("failed attachment leaves the PR unrecorded until recovery confirms the uploaded media without resending", () => {
@@ -546,7 +541,6 @@ test("failed attachment leaves the PR unrecorded until recovery confirms the upl
   const body = bothAttached(sent);
   onOrigin(f, headOf(f), { number: 9, body });
   assertSucceeded(published(f));
-  assert.ok(publicationOf(f));
   assert.equal(publicationOf(f).body_digest, sha256(body));
   assert.equal(ghCallsOf(f, "create").length, 1);
   assert.equal(ghCallsOf(f, "edit").length, 1);
@@ -564,7 +558,7 @@ test("publish attaches the reviewed bytes when the image changes during reposito
     },
   });
   const commit = headOf(f);
-  assert.equal(succeeded(f).commit, commit);
+  assert.equal(assertSucceeded(publish(f)).commit, commit);
   assert.notEqual(headOf(f), commit);
   assert.deepEqual(
     readFileSync(join(f.logs, "attached-list.png")),
@@ -583,7 +577,7 @@ test("a commit that adds a media to HEAD while publish runs is left out of the M
     },
   });
   const commit = headOf(f);
-  const out = succeeded(f);
+  const out = assertSucceeded(publish(f));
   assert.notEqual(headOf(f), commit);
   const created = String(ghCallsOf(f, "create")[0].body);
   assert.ok(
@@ -602,7 +596,7 @@ test("an Issue changed or unreadable during PR selection stops publication befor
     ["issue-unreadable", "{}"],
   ];
   for (const [reason, reply] of cases) {
-    const f = committed();
+    const f = acceptedWithChanges();
     writeFileSync(join(f.logs, "next-issue.json"), reply);
     fakePublishGh(f, {
       during: {
@@ -626,7 +620,7 @@ test("publish stops with the reason published gives when the pull request read b
     number: { number: 12 },
   };
   for (const [label, live] of Object.entries(cases)) {
-    const f = committed();
+    const f = acceptedWithChanges();
     fakePublishGh(f, { pulls: ["live", { live }] });
     const out = assertStopped(publish(f), "pr-mismatch");
     assert.equal(out.detail, mismatchDetail(label), label);
@@ -635,13 +629,13 @@ test("publish stops with the reason published gives when the pull request read b
 });
 
 test("publish records the digest and preserves quoted references and normalizes NUL escapes in the PR body", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   publicationReply(f, (independent) => ({
     ...independent,
     body: "keeps \\u0000list as is\n\nsee `someone#7` and `a/#7` for `@someone@other`",
   }));
   fakePublishGh(f);
-  const out = succeeded(f);
+  const out = assertSucceeded(publish(f));
   const publication = publicationOf(f);
   assert.equal(out.body_digest, publication.body_digest);
   const body = ghCallsOf(f, "create")[0].body!;
@@ -654,7 +648,7 @@ test("publish records the digest and preserves quoted references and normalizes 
 
 test("the submitted Markdown is validated before any push or attachment", () => {
   for (const first of [true, false]) {
-    const f = first ? twoMedia() : stackedOnOrigin().f;
+    const f = first ? twoMedia() : stackedOnOrigin();
     if (first) fakePublishGh(f);
     const before = originBranchOf(f);
     publicationReply(f, () => ({ body: "@someone" }));
@@ -670,14 +664,11 @@ test("the submitted Markdown is validated before any push or attachment", () => 
 });
 
 test("a publication request cannot be replayed after recording the same commit", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   fakePublishGh(f);
-  const { next } = assertSucceeded(
-    run(f, { action: "body", worktree: worktreeOf(f) }),
-  );
-  const id = (next as { args: string[] }).args[3];
-  assertSucceeded(publish(f, {}, id));
-  assertStopped(publish(f, {}, id), "confirmation-mismatch");
+  const request = requestBody(f);
+  assertSucceeded(publish(f, request));
+  assertStopped(publish(f, request), "confirmation-mismatch");
   assertStopped(publish(f), "already-published");
   assert.equal(ghCallsOf(f, "create").length, 1);
   assert.equal(ghCallsOf(f, "edit").length, 0);
@@ -691,16 +682,16 @@ test("publish confirms the sent body and attachments even if a later media diff 
   fakePublishGh(f, {
     during: { call: "edit", index: 1, shell: 'touch "$LOGS/uploaded"' },
   });
-  const reviewed = bodyText(f);
+  const reviewed = expectedBody({ commit: headOf(f), media: [CLIP, LIST] });
   const digest = sha256(bothAttached(reviewed));
   assert.equal(assertSucceeded(publish(f)).body_digest, digest);
   assert.deepEqual(publicationOf(f).body_digest, digest);
-  assert.equal(outputOf(published(f)).body_digest, digest);
-  assert.ok(publicationOf(f));
+  assert.equal(assertSucceeded(published(f)).body_digest, digest);
+  assert.equal(publicationOf(f).body_digest, digest);
 });
 
 test("a changed review invalidates the publication request before sending", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   publicationReply(f, (review) => ({
     ...review,
     body: "First accepted review",
@@ -718,12 +709,12 @@ test("a changed review invalidates the publication request before sending", () =
 });
 
 test("optional findings never trigger issue filing, including on retries", () => {
-  const f = committed(null, {
+  const f = acceptedWithChanges(null, {
     ...CLEAN,
     self: { reply: shaped("self-1", [SELF_OPTIONAL]) },
   });
   fakePublishGh(f);
-  assert.equal(publish(f).status, 0);
+  assertSucceeded(publish(f));
   assertStopped(publish(f), "already-published");
   assertSucceeded(published(f));
   for (const call of ["search", "issue-list", "issue-create"] as const)
@@ -746,11 +737,11 @@ test("a lost create response requires explicit read-only confirmation without cr
   assert.equal(ghCallsOf(f, "create").length, 1);
   assert.equal(ghCallsOf(f, "edit").length, 0);
   assertSucceeded(published(f));
-  assert.ok(publicationOf(f));
+  assert.equal(publicationOf(f).commit, headOf(f));
 });
 
 test("an unreadable closing Issue after creation leaves the PR for read-only recovery", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   fakePublishGh(f, { view: { stdout: "bad json" } });
   assertStopped(publish(f), "pulls-unreadable", "verify");
   assert.equal(publicationOf(f), undefined);
@@ -760,7 +751,7 @@ test("an unreadable closing Issue after creation leaves the PR for read-only rec
     pr: { number: 9, body: String(ghCallsOf(f, "create")[0].body) },
   });
   assertSucceeded(published(f));
-  assert.ok(publicationOf(f));
+  assert.equal(publicationOf(f).commit, headOf(f));
   assert.equal(ghCallsOf(f, "create").length, 1);
   assert.deepEqual(ghCallsOf(f, "edit"), []);
 });

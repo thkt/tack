@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { investigationMarker } from "../../../../_lib/issue.ts";
 import {
+  CLEAN,
   CLEAN_RUN,
   checkedPackage,
   type Fixture,
@@ -98,6 +99,11 @@ export const completedVerification = (script: Script) =>
     assertSucceeded(start());
     return f;
   });
+
+export const twoReviews = {
+  self: [CLEAN.self, CLEAN.self],
+  independent: [CLEAN.independent, CLEAN.independent],
+};
 
 export const passing = 'import test from "node:test";test("check",()=>{});';
 export const boundary =

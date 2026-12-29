@@ -11,51 +11,61 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
-import { gateLocation, git, LAUNCH_FILE } from "../../_lib/gate.ts";
+import {
+  type GateLocation,
+  gateLocation,
+  git,
+  LAUNCH_FILE,
+} from "../../_lib/gate.ts";
 import { endAll } from "./child/session.ts";
-import { type HolderStop, hold } from "./launch/lock.ts";
+import { type HolderStop, hold, setHolding } from "./launch/lock.ts";
 import {
   runShown,
   exitOf,
   fetchSubmodules,
   installDependencies,
+} from "./launch/setup.ts";
+import {
   objectOf,
   parseObject,
   nonEmpty,
-  digestOf,
+  fetchBase,
+  checkDetailsOf,
+  remoteRepository,
+} from "../../_lib/repository.ts";
+import { digestOf, repositoryTargetOf, openIssueOf } from "./launch/issue.ts";
+import {
   gateAt,
   isDigest,
-  isProvider,
   type Launch,
   type Restrictions,
+  validScripts,
   msFromEnv,
-  repositoryTargetOf,
   preparedAt,
+  type WorktreeCall,
+  confirmation,
+  writeLaunch,
+} from "./launch/state.ts";
+import { isProvider } from "./child/provider.ts";
+import {
+  unverifiedCheck,
   type Result,
-  setHolding,
   guide,
   resumeWith,
   type Recovery,
   retryRead,
   type Problem,
   stopped,
-  openIssueOf,
-  type WorktreeCall,
-  confirmation,
   mismatch,
-  writeLaunch,
-} from "./launch/state.ts";
+} from "./launch/recovery.ts";
 import { endCommands } from "./processes.ts";
-import {
-  fetchBase,
-  checkDetailsOf,
-  remoteRepository,
-} from "../../_lib/repository.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
 import { decide, reviewedAt } from "./review/decisions.ts";
 import { recordProblem, reviewOrderProblem } from "./review/history.ts";
-import { implement, inspect, repair, runFields } from "./actions.ts";
-import { agree } from "./agreement.ts";
+import { implement } from "./implement.ts";
+import { inspect, runFields } from "./inspect.ts";
+import { repair } from "./rounds.ts";
+import { agree, type AgreementInput } from "./agreement.ts";
 import {
   publicationTarget,
   publishable,
@@ -101,6 +111,8 @@ function restrictionsOf(
   requirements?: Result,
 ): Restrictions {
   const limits: Restrictions = {};
+  if (validScripts(requirements?.required_scripts))
+    limits.required_scripts = requirements.required_scripts;
   if ("--no-publish" in flags) limits.no_publish = true;
   if ("--allow-publish" in flags) limits.no_publish = false;
   for (const [key, flag] of verificationOptions)
@@ -108,14 +120,10 @@ function restrictionsOf(
   return limits;
 }
 
-export interface PrepareCall {
-  restrictions?: Restrictions;
+interface Plan {
   repo: string;
   issue: number;
-  base?: string;
-}
-
-interface Plan {
+  base: string;
   body: string;
   repository: string;
   baseBranch: string;
@@ -127,95 +135,24 @@ interface Plan {
 const prepareStop = (issue: number, problem: Problem): Result =>
   stopped("prepare", problem, { issue });
 
-type OpenIssue = Exclude<ReturnType<typeof openIssueOf>, Problem>;
-type Agreement = { plan: Result; opened: OpenIssue };
-
-const planOf = (
-  { repo, issue }: PrepareCall,
-  agreement?: Agreement,
-): Plan | Result => {
-  const source = remoteRepository(repo);
-  if ("reason" in source) return prepareStop(issue, source);
-  const { repository } = source;
-  if (agreement && agreement.plan.repository !== repository) return mismatch();
-  const confirmed = agreement?.opened;
-  if (confirmed && confirmed.found.number !== issue) return mismatch();
-  const opened = confirmed ?? openIssueOf(issue, repository, repo);
-  if ("reason" in opened) return prepareStop(issue, opened);
-  const { found, type } = opened;
-  const target = repositoryTargetOf(repository, repo);
-  if ("reason" in target) return prepareStop(issue, target);
-  const branch = `${type}/${issue}`;
-  const worktree = workspaceOf(repo, issue);
-  if (!worktree) return mismatch();
-  return {
-    repository,
-    baseBranch: target.defaultBranch,
-    branch,
-    worktree,
-    body: String(found.body),
-    issueDigest: digestOf(found),
-  };
-};
-
-export const preflight = (directory: string): Result => {
-  const repo = exactRoot(directory);
-  if (!repo)
-    return stopped("preflight", {
-      reason: "repo-unreadable",
-      detail: `No worktree at ${directory}.`,
-    });
-  const source = remoteRepository(repo);
-  if ("reason" in source) return stopped("preflight", source);
-  const target = repositoryTargetOf(source.repository, repo);
-  if ("reason" in target) return stopped("preflight", target);
-  const base = fetchBase(repo, target.defaultBranch);
-  if (typeof base !== "string")
-    return stopped("preflight", { ...base, next: retryRead });
-  try {
-    const { command: check } = checkDetailsOf(repo, base);
-    return {
-      action: "preflight",
-      ok: true,
-      repo,
-      repository: source.repository,
-      base_branch: target.defaultBranch,
-      base,
-      check,
-    };
-  } catch (error) {
-    return stopped("preflight", {
-      reason: "fetch-failed",
-      next: retryRead,
-      detail: String(error),
-    });
-  }
+type Agreement = {
+  plan: Result & AgreementInput;
+  ready: Plan;
 };
 
 const keepWorktree = guide("ask", "preserve-worktree");
 
 const createWorktree = (
-  { repo, issue, restrictions, base: expected }: PrepareCall,
-  { repository, baseBranch, branch, worktree }: Plan,
-): string | Result => {
-  const restart = (condition: string) =>
-    guide("start", condition, [
-      "start",
-      `https://github.com/${repository}/issues/${issue}`,
-      "--repo",
-      repo,
-      ...(restrictions?.no_publish ? ["--no-publish"] : []),
-    ]);
-  const inspectExisting = restart("existing-worktree");
-  const base = fetchBase(repo, baseBranch);
-  if (typeof base !== "string")
-    return prepareStop(issue, { ...base, next: retryRead });
-  if (expected && base !== expected)
-    return prepareStop(issue, {
-      reason: "base-changed",
-      next: restart("base-changed"),
-      detail: `Expected ${expected}, found ${base}.`,
-    });
+  { repo, issue, repository, branch, worktree, base }: Plan,
+  restrictions: Restrictions,
+): Result | null => {
+  const inspectExisting = guide("start", "existing-worktree", [
+    "start",
+    `https://github.com/${repository}/issues/${issue}`,
+    "--repo",
+    repo,
+    ...(restrictions.no_publish ? ["--no-publish"] : []),
+  ]);
   if (
     git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo) !==
     null
@@ -238,7 +175,7 @@ const createWorktree = (
     repo,
   );
   if (added.status === 0 && git(["rev-parse", "HEAD"], worktree) === base)
-    return base;
+    return null;
   return prepareStop(issue, {
     reason: "worktree-failed",
     next: keepWorktree,
@@ -247,24 +184,14 @@ const createWorktree = (
 };
 
 export const prepareWorktree = (
-  call: PrepareCall,
-  agreement?: Agreement,
+  plan: Plan,
+  restrictions: Restrictions = {},
 ): Result => {
   sweepTempDirs();
-  const repo = exactRoot(call.repo);
-  if (!repo)
-    return prepareStop(call.issue, {
-      reason: "repo-unreadable",
-      detail: "Select the exact Git root.",
-    });
-  const plan = planOf({ ...call, repo }, agreement);
-  if ("ok" in plan) return plan;
-  if (agreement && plan.issueDigest !== agreement.plan.issue_digest)
-    return mismatch();
-  const base = createWorktree({ ...call, repo }, plan);
-  if (typeof base !== "string") return base;
-  const { issue } = call;
-  const { repository, baseBranch, branch, worktree, issueDigest } = plan;
+  const failure = createWorktree(plan, restrictions);
+  if (failure) return failure;
+  const { issue, repository, baseBranch, base, branch, worktree, issueDigest } =
+    plan;
   const kept = `The worktree ${worktree} and the branch ${branch} are left in place.`;
   const submoduleFailure = fetchSubmodules(worktree);
   if (submoduleFailure !== null)
@@ -289,7 +216,7 @@ export const prepareWorktree = (
     });
   mkdirSync(gate.dir, { recursive: true });
   const launch: Launch = {
-    ...call.restrictions,
+    ...restrictions,
     issue,
     repository,
     branch,
@@ -308,7 +235,7 @@ export const prepareWorktree = (
     branch,
     worktree,
     base,
-    ...(call.restrictions?.capture_required
+    ...(restrictions.capture_required
       ? { capture_script: join(gate.dir, "capture.ts") }
       : {}),
   };
@@ -339,18 +266,18 @@ const recovery: Record<
 };
 
 const USAGE =
-  "usage: launch.ts start <issue> [--repo <path>] [--no-publish]\n" +
+  "usage: launch.ts start <issue> [--repo <path>] [--checks <script,...>] [--no-publish]\n" +
   "       launch.ts resume <worktree> [--decide <id> <key> require|waive <reason> | --agree <id> | --publish <id> | --verify <number>@<commit> | --resume-partial <id> | --run-id <id> | --inspect local|publication | --recover " +
   Object.keys(recovery).join("|") +
   "] [--capture] [--require-check] [--no-publish] [--allow-publish] [--model <name>] [--effort <level>] [--provider claude|codex|agy]\n";
 
-export const gateDirOf = (worktree: string): string | null => {
+export function existingGate(worktree: string) {
   const gate = gateAt(worktree);
   return gate !== null &&
     statSync(gate.dir, { throwIfNoEntry: false })?.isDirectory()
-    ? gate.dir
+    ? gate
     : null;
-};
+}
 
 const holderStopped = (
   action: string,
@@ -396,8 +323,8 @@ export const runLogged = async (
   };
   process.once("exit", onExit);
   const { runRounds } = await import("./workflow.ts");
-  const { target, ...result } = await runRounds(call, dir).finally(() =>
-    process.off("exit", onExit),
+  const { target, summarize, ...result } = await runRounds(call, dir).finally(
+    () => process.off("exit", onExit),
   );
   try {
     writeFileSync(join(dir, "result.json"), `${JSON.stringify(result)}\n`, {
@@ -406,11 +333,11 @@ export const runLogged = async (
   } catch (error) {
     return { ...result, ...failed(error) };
   }
-  return { ...result, target };
+  return { ...result, target, summarize };
 };
 
-const currentWorktree = (worktree: string) => {
-  const prepared = reviewedAt(worktree);
+const currentWorktree = (worktree: string, gate?: GateLocation) => {
+  const prepared = reviewedAt(worktree, gate);
   if (
     !prepared ||
     prepared.gate.root !== worktree ||
@@ -420,26 +347,56 @@ const currentWorktree = (worktree: string) => {
   return prepared;
 };
 
+function submissionChecks(repo: string, selected: string, scripts?: string[]) {
+  if (scripts && !validScripts(scripts)) return null;
+  const { command, development } = checkDetailsOf(repo, selected, scripts);
+  if (!scripts || !command) return command;
+  return {
+    runner: command[0],
+    development: development ? [development] : scripts,
+    isolated: scripts,
+  };
+}
+
 export const start = ([input, ...options]: string[]):
   Agreement | Result | null => {
-  const flags = readFlags(options, ["--repo"], ["--no-publish"]);
+  const flags = readFlags(options, ["--repo", "--checks"], ["--no-publish"]);
   const match =
     /^(?:https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/|#)?([1-9]\d*)\/?$/.exec(
       input,
     );
   if (!flags || !match || !Number.isSafeInteger(Number(match[2]))) return null;
   const issue = Number(match[2]);
-  const base = preflight(flags["--repo"] ?? ".");
-  if (!base.ok) return base;
-  const repo = String(base.repo);
-  const repository = String(base.repository);
+  const directory = flags["--repo"] ?? ".";
+  const repo = exactRoot(directory);
+  if (!repo)
+    return stopped("preflight", {
+      reason: "repo-unreadable",
+      detail: `No worktree at ${directory}.`,
+    });
+  const source = remoteRepository(repo);
+  if ("reason" in source) return stopped("preflight", source);
+  const target = repositoryTargetOf(source.repository, repo);
+  if ("reason" in target) return stopped("preflight", target);
+  const latest = fetchBase(repo, target.defaultBranch);
+  if (typeof latest !== "string")
+    return stopped("preflight", { ...latest, next: retryRead });
+  const { repository } = source;
+  const base: Result = {
+    action: "start",
+    ok: true,
+    repo,
+    repository,
+    base_branch: target.defaultBranch,
+    base: latest,
+  };
   if (match[1] && match[1].toLowerCase() !== repository.toLowerCase()) {
     return stopped("start", {
       reason: "repository-mismatch",
       detail: `${input} does not belong to ${repository}.`,
     });
   }
-  const opened = openIssueOf(issue, repository, repo, "start");
+  const opened = openIssueOf(issue, repository, repo);
   if ("reason" in opened) return stopped("start", opened);
   const { title, body, comments, url } = opened.found;
   if (!Array.isArray(comments))
@@ -449,16 +406,53 @@ export const start = ([input, ...options]: string[]):
     });
   const worktree = workspaceOf(repo, issue);
   if (!worktree) return mismatch();
-  const existing = currentWorktree(worktree);
+  const existing = existsSync(worktree) ? currentWorktree(worktree) : undefined;
   if (
-    existsSync(worktree) &&
-    (!existing ||
-      existing.launch.repository !== repository ||
-      existing.launch.issue !== issue)
+    existing === null ||
+    (existing &&
+      (existing.launch.repository !== repository ||
+        existing.launch.issue !== issue))
   )
     return mismatch();
+  if (existing && existing.launch.base !== latest)
+    return stopped(
+      "start",
+      {
+        reason: "base-changed",
+        detail: `Existing work uses ${existing.launch.base}. The default branch is now at ${latest}. Resume the saved work or start in a separate checkout.`,
+        next: guide("ask", "base-changed"),
+      },
+      {
+        worktree,
+        base: latest,
+        existing_base: existing.launch.base,
+        no_publish: !!existing.launch.no_publish || "--no-publish" in flags,
+      },
+    );
   const limits = "--no-publish" in flags ? ["--no-publish"] : [];
   const requirements = requirementsOf(String(body));
+  const scripts =
+    flags["--checks"]?.split(",") ?? existing?.launch.required_scripts;
+  try {
+    base.check = submissionChecks(repo, latest, scripts);
+  } catch (error) {
+    return stopped("preflight", {
+      reason: "fetch-failed",
+      next: retryRead,
+      detail: String(error),
+    });
+  }
+  if (scripts) {
+    if (!base.check)
+      return stopped(
+        "start",
+        unverifiedCheck(
+          "Select declared, non-interactive package scripts from the chosen base.",
+        ),
+      );
+    base.required_scripts = scripts;
+    requirements.check_required = true;
+  }
   const issueDigest = digestOf(opened.found);
   const state = confirmation(existing?.stored);
   const id = confirmation(base, issue, issueDigest, comments, state, limits);
@@ -470,9 +464,8 @@ export const start = ([input, ...options]: string[]):
   const plan = {
     ...base,
     ...requirements,
-    action: "start",
     optional_flags,
-    verification: { body, base: existing?.launch.base ?? base.base },
+    verification: { body: String(body), base: latest },
     confirmation: id,
     state_digest: state,
     worktree,
@@ -490,9 +483,29 @@ export const start = ([input, ...options]: string[]):
         publication: ["resume", worktree, "--inspect", "publication"],
       },
     }),
-    next: resumeWith(worktree, "agreement", "--agree", id, ...limits),
+    next: resumeWith(
+      worktree,
+      "agreement",
+      "--agree",
+      id,
+      ...limits,
+      ...(scripts ? ["--checks", scripts.join(",")] : []),
+    ),
   };
-  return { plan, opened };
+  return {
+    plan,
+    ready: {
+      issue,
+      repo,
+      base: latest,
+      repository,
+      baseBranch: target.defaultBranch,
+      branch: `${opened.type}/${issue}`,
+      worktree,
+      body: String(body),
+      issueDigest,
+    },
+  };
 };
 
 const resume = async ([
@@ -515,12 +528,12 @@ const resume = async ([
   const childFlags = ["--provider", "--model", "--effort"];
   const flags = readFlags(
     options,
-    [...modes, ...childFlags],
+    [...modes, ...childFlags, "--checks"],
     [...LIMITS, "--allow-publish", "--capture"],
   );
   if (!flags) return null;
   const [mode, extra] = modes.filter((key) => key in flags);
-  if (extra) return null;
+  if (extra || ("--checks" in flags && mode !== "--agree")) return null;
   if (mode === "--inspect" && !["local", "publication"].includes(flags[mode]))
     return null;
   if (mode === "--verify" && !flags[mode].includes("@")) return null;
@@ -567,7 +580,13 @@ const resume = async ([
     const limits = "--no-publish" in flags ? ["--no-publish"] : [];
     const source = sourceOf(worktree);
     if (!source) return mismatch();
-    const started = start([issue, "--repo", source, ...limits]);
+    const started = start([
+      issue,
+      "--repo",
+      source,
+      ...limits,
+      ...(flags["--checks"] ? ["--checks", flags["--checks"]] : []),
+    ]);
     if (!started || "ok" in started) return started;
     const { plan } = started;
     if (plan.worktree !== worktree || plan.confirmation !== flags[mode])
@@ -578,15 +597,7 @@ const resume = async ([
       agreement = started;
     } else {
       if ("--allow-publish" in flags) return null;
-      const made = prepareWorktree(
-        {
-          repo: String(plan.repo),
-          issue: Number(issue),
-          base: String(plan.base),
-          restrictions,
-        },
-        started,
-      );
+      const made = prepareWorktree(started.ready, restrictions);
       if (!made.ok) return made;
     }
   };
@@ -594,11 +605,14 @@ const resume = async ([
     const problem = confirm();
     if (problem !== undefined) return problem;
   }
-  const dir = gateDirOf(worktree);
-  if (!dir) return mismatch();
+  const gate = existingGate(worktree);
+  if (!gate || gate.root !== worktree) return mismatch();
+  const { dir } = gate;
   const advance = async (): Promise<Result> => {
     const prepared =
-      mode === "--verify" ? preparedAt(worktree) : currentWorktree(worktree);
+      mode === "--verify"
+        ? preparedAt(worktree, gate)
+        : currentWorktree(worktree, existingAgreement ? undefined : gate);
     if (!prepared || prepared.gate.root !== worktree) return mismatch();
     const source = sourceOf(worktree);
     if (
@@ -643,24 +657,20 @@ const resume = async ([
     const problem = reviewOrderProblem(prepared.stored);
     if (problem) return stopped("resume", problem);
     if (agreement) {
-      const { plan, opened } = agreement;
+      const { plan } = agreement;
       if (plan.state_digest !== confirmation(prepared.stored))
         return mismatch();
-      const agreed = agree(
-        call,
-        String(plan.issue_digest),
-        plan.verification,
-        opened,
-      );
+      const agreed = agree(prepared, plan, restrictions);
       if (!agreed.ok) return agreed;
     }
     const {
       report: _,
       parallel_runs: _runs,
       target,
+      summarize,
       ...result
     } = await runLogged(call, dir);
-    const summary = inspect(call, false);
+    const summary = summarize?.() ?? inspect(call, false);
     if (!summary.ok) return summary;
     if (objectOf(result.next)?.condition === "capture-script")
       return {
@@ -690,7 +700,10 @@ const resume = async ([
       objectOf(summary.last_publication)?.commit === summary.head
     )
       return { ...verifyPublication(call), summary };
-    return target ? body(publicationTarget(target)) : mismatch();
+    return {
+      ...(target ? body(publicationTarget(target)) : mismatch()),
+      summary,
+    };
   };
   const local = mode === "--run-id" || flags["--inspect"] === "local";
   const report = async () => {

@@ -7,7 +7,7 @@ import * as fc from "fast-check";
 import { availableParallelism } from "node:os";
 import { runBaselines, runFiles, testJobs } from "../scripts/pool.ts";
 import { progressStep, NO_USAGE, totalsAfter } from "../scripts/usage.ts";
-import { recoveryFor } from "../scripts/launch/preflight.ts";
+import { preflight } from "../scripts/launch/preflight.ts";
 
 test("baseline comparisons, joined tests and other checks use separate job limits", (t) => {
   const previous = process.env.LAUNCH_TEST_JOBS;
@@ -141,18 +141,24 @@ test("only a matching worker blocked by a recognized condition rechecks it", () 
     reason: "check-environment",
     condition: "cache",
   };
-  assert.deepEqual(recoveryFor("draft", prior), {
-    kind: "recheck",
-    condition: "cache",
-  });
+  const launch = {
+    issue: 42,
+    repository: "owner/repo",
+    base: "base",
+    branch: "feature",
+    base_branch: "main",
+    issue_digest: "digest",
+  };
+  assert.match(preflight("draft", launch, prior), /previously blocked cache/);
   for (const change of [
     { stage: "implement" },
     { reason: "exit" },
     { condition: "private" },
   ])
-    assert.deepEqual(recoveryFor("draft", { ...prior, ...change }), {
-      kind: "initial",
-    });
+    assert.doesNotMatch(
+      preflight("draft", launch, { ...prior, ...change }),
+      /previously blocked/,
+    );
 });
 
 test("only new worker usage and the final reviewer replies are charged", async () => {

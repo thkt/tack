@@ -1,40 +1,25 @@
-import { reviewedAt } from "./review/decisions.ts";
 import { agreementConflict } from "./publish/pulls.ts";
+import { invalidateWork } from "./launch/issue.ts";
 import {
-  invalidateWork,
-  digestOf,
-  openIssueOf,
   listOf,
-  notPrepared,
-  objectOf,
-  type Problem,
-  type Result,
-  stopped,
-  type WorktreeCall,
+  type Prepared,
+  type Restrictions,
   writeLaunch,
-  requirementsChanged,
 } from "./launch/state.ts";
+import { objectOf } from "../../_lib/repository.ts";
+import { type Result, stopped } from "./launch/recovery.ts";
 
+export interface AgreementInput {
+  issue_digest: string;
+  verification: { body: string; base: string };
+  title: string;
+}
 export const agree = (
-  { worktree, restrictions }: WorktreeCall,
-  expected?: string,
-  verification?: unknown,
-  confirmed?: Exclude<ReturnType<typeof openIssueOf>, Problem>,
+  prepared: Prepared,
+  { issue_digest: digest, verification, title }: AgreementInput,
+  restrictions: Restrictions = {},
 ): Result => {
-  const stop = stopped.bind(null, "agree");
-
-  const prepared = reviewedAt(worktree);
-  if (prepared === null) return stop(notPrepared(worktree));
   const { launchPath, stored, launch } = prepared;
-  const opened =
-    confirmed ?? openIssueOf(launch.issue, launch.repository, worktree);
-  if ("reason" in opened) return stop(opened);
-  const { found } = opened;
-  const digest = digestOf(found);
-  if (expected && digest !== expected)
-    return stop(
-      requirementsChanged("Issue changed during agreement.", "agreement"),
-    );
   const changed = digest !== launch.issue_digest;
   const previous = objectOf(stored.verification);
   const moved = previous && previous.base !== launch.base;
@@ -43,7 +28,7 @@ export const agree = (
     ...restrictions,
     issue_digest: digest,
   };
-  if (verification && (changed || moved))
+  if (changed || moved)
     Object.assign(
       updated,
       invalidateWork(stored, moved ? "base" : "agreement", verification),
@@ -59,8 +44,8 @@ export const agree = (
       },
     ];
   const conflict = !updated.no_publish && agreementConflict(prepared);
-  if (conflict) return stop(conflict);
-  if (changed || moved || Object.keys(restrictions ?? {}).length)
+  if (conflict) return stopped("agree", conflict);
+  if (changed || moved || Object.keys(restrictions).length)
     writeLaunch(launchPath, updated);
   return {
     action: "agree",
@@ -68,7 +53,7 @@ export const agree = (
     issue: launch.issue,
     issue_digest: digest,
     changed,
-    title: found.title,
-    body: found.body,
+    title,
+    body: verification.body,
   };
 };

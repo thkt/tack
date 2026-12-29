@@ -11,7 +11,7 @@ no-else-return = ["warn", { allowElseIf = false }]
 prefer-const = "warn"
 no-restricted-syntax = [
   "warn",
-  { selector = "ForOfStatement[await=false] > BlockStatement[body.length=1] > ExpressionStatement > CallExpression[callee.property.name=push], ForOfStatement[await=false] > ExpressionStatement > CallExpression[callee.property.name=push]", message = "変換や検索には map、filter、find などを優先してください。逐次実行や途中終了が必要ならループを残せます。" },
-  { selector = "CallExpression[callee.type=MemberExpression][callee.computed=false][callee.property.name=forEach]", message = "結果の蓄積には map や読みやすい reduce を検討してください。副作用が目的なら残せます。" },
-  { selector = "CatchClause > BlockStatement[body.length=0], CatchClause > BlockStatement[body.length=1] > ReturnStatement[argument.type=Literal]", message = "例外を無視するか固定値に置き換えるときは、想定外の失敗まで隠さないか確認してください。" },
+  { selector = "ForOfStatement[await=false] > BlockStatement[body.length=1] > ExpressionStatement > CallExpression[callee.property.name=push], ForOfStatement[await=false] > ExpressionStatement > CallExpression[callee.property.name=push]", message = "Prefer map, filter, or find for transformations and searches. Keep the loop if you need sequential execution or an early exit." },
+  { selector = "CallExpression[callee.type=MemberExpression][callee.computed=false][callee.property.name=forEach]", message = "Consider map to collect results, or reduce if it keeps the code clear. Keep forEach for side effects." },
+  { selector = "CatchClause > BlockStatement[body.length=0], CatchClause > BlockStatement[body.length=1] > ReturnStatement[argument.type=Literal]", message = "When ignoring an exception or returning a fixed value, check that you are not hiding unexpected failures." },
 ]

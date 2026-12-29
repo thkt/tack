@@ -115,12 +115,12 @@ for (const [base, override] of [
       ...checkedPackage(
         `echo "base=$REIN_BASE full=$REIN_FULL"; "${rein}" affected`,
       ),
-      ".rein.json": JSON.stringify({
+      ".rein/config.json": JSON.stringify({
         runner: "bun",
         testGlobs: ["*.test.ts"],
         base,
       }),
-      ".gitignore": "node_modules/\n.rein-records/\n",
+      ".gitignore": "node_modules/\n.rein/records/\n",
       "first.test.ts":
         'import {test} from "bun:test"; test("first quality case", () => {});',
       "second.test.ts":

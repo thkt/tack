@@ -673,10 +673,10 @@ for (const mode of ["selected", "missing target", "undeclared"]) {
       mkdirSync(join(f.repo, "bin"));
       writeFileSync(join(f.repo, "bin/rein"), "", { mode: 0o755 });
       commitToBase(f, {
-        ".gitignore": "node_modules/\n.rein-records/\n",
+        ".gitignore": "node_modules/\n.rein/records/\n",
         ...files,
         "package.json": JSON.stringify(manifest),
-        ".rein.json": JSON.stringify({
+        ".rein/config.json": JSON.stringify({
           runner: "bun",
           testGlobs: ["*.test.ts", "*_test.ts"],
           dependencies: [{ inputs: ["CHANGE.md"], tests: ["related.test.ts"] }],

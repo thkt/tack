@@ -51,8 +51,8 @@ if [ "$1" = classification ]; then
 elif [ "$1" = affected ]; then
   echo '選択理由: value.test.ts ← changed'
 elif [ "$1" = mutation ]; then
-  mkdir -p .rein-records/mutator/report
-  echo '{"files":{"value.ts":{"mutants":[{"mutatorName":"boundary","replacement":">=","status":"Killed"}]}}}' > .rein-records/mutator/report/mutation.json
+  mkdir -p .rein/mutator/report
+  echo '{"files":{"value.ts":{"mutants":[{"mutatorName":"boundary","replacement":">=","status":"Killed"}]}}}' > .rein/mutator/report/mutation.json
 else
   exit 1
 fi`,

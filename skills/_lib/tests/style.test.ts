@@ -80,17 +80,10 @@ test("mandatory lint rejects rethrows, duplicate conditions and redundant async 
     export async function value() { return Promise.resolve(1) }
   `,
   );
+  copyFileSync(join(root, "bunfig.toml"), join(dir.path, "bunfig.toml"));
   const result = spawnSync(
     process.execPath,
-    [
-      "lint",
-      "--no-script",
-      "-c",
-      join(root, ".oxlintrc.json"),
-      "-f",
-      "json",
-      ".",
-    ],
+    ["lint", "--no-script", "-f", "json", "."],
     { cwd: dir.path, encoding: "utf8" },
   );
   assert.equal(result.status, 1, result.stderr);
@@ -115,7 +108,7 @@ test("style advice follows staged or working lines and includes new files", () =
     for (const name of [
       "package.json",
       ".oxlintrc.style.json",
-      ".oxlintrc.json",
+      "bunfig.toml",
       "bin/lint-lines.ts",
     ])
       copyFileSync(join(root, name), join(cwd, name));
@@ -141,6 +134,8 @@ test("style advice follows staged or working lines and includes new files", () =
       env: GIT_ENV,
       encoding: "utf8",
     });
+    const style = run(process.execPath, "run", "lint:style", "--format=json");
+    assert.doesNotMatch(style, /no-useless-catch/);
     assert.equal(invalid.status, 1);
     assert.match(invalid.stdout, /no-useless-catch/);
   }));
@@ -148,7 +143,7 @@ test("style advice follows staged or working lines and includes new files", () =
 test("check:edit checks only named files, reports independent failures together and keeps style advisory", () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), "tack-edit-"));
   const cwd = dir.path;
-  for (const name of [".oxlintrc.json", ".oxlintrc.style.json"])
+  for (const name of ["bunfig.toml", ".oxlintrc.style.json"])
     copyFileSync(join(root, name), join(cwd, name));
   writeFileSync(join(cwd, "tsconfig.json"), '{"include":["*.ts"]}');
   writeFileSync(

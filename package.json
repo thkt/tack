@@ -7,7 +7,7 @@
   "scripts": {
     "format": "bun fmt --no-script bin hooks proofs skills",
     "format:check": "bun run format --check",
-    "lint:style": "bun --config=/dev/null lint --no-script -c .oxlintrc.style.json --format unix bin hooks proofs skills",
+    "lint:style": "bun --config=bunfig.style.toml lint --no-script --format unix bin hooks proofs skills",
     "lint:changed": "bun run lint --changed=HEAD && bun bin/lint-lines.ts --changed=HEAD",
     "lint:staged": "bun run lint --staged && bun bin/lint-lines.ts --staged",
     "typecheck": "bun check --no-script",

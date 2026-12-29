@@ -28,14 +28,7 @@ const checks = [
   ),
   check(
     bun,
-    [
-      "--config=/dev/null",
-      "lint",
-      "--no-script",
-      "-c",
-      ".oxlintrc.style.json",
-      "--format=unix",
-    ],
+    ["--config=bunfig.style.toml", "lint", "--no-script", "--format=unix"],
     files,
   ),
 ];

@@ -24,6 +24,7 @@ const lenses = [
   "simplify",
 ];
 const [mode, ...args] = process.argv.slice(2);
+const help = mode === "--help" && args.length === 0;
 const custom = mode === "--focus";
 const lens = custom ? "custom" : mode;
 const focus = custom ? args.shift() : undefined;
@@ -43,14 +44,14 @@ if (
 ) {
   console.log(
     JSON.stringify({
-      ok: false,
+      ok: help,
       path_hint,
       usage: "inspect.ts (LENS | --focus TEXT) [--submodules] [PATH]",
       simplify: "inspect.ts simplify [--details] [--submodules] [PATH]",
       lenses,
     }),
   );
-  process.exit(2);
+  process.exit(help ? 0 : 2);
 }
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });

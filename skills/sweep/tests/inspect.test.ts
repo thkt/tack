@@ -346,6 +346,66 @@ test("one custom focus uses the same scope and exclusions as a preset", (t) => {
   }
 });
 
+for (const context of ["inside", "outside"] as const) {
+  test(`standalone help succeeds ${context} Git without inspecting`, (t) => {
+    const { root, run } = setup(t);
+    const trace = join(root, "../help.trace");
+    writeFileSync(trace, "");
+    const result = run(
+      ["--help"],
+      0,
+      context === "inside" ? root : join(root, ".."),
+      {
+        GIT_TRACE2_EVENT: trace,
+      },
+    );
+    assert.equal(
+      result.usage,
+      "inspect.ts (LENS | --focus TEXT) [--submodules] [PATH]",
+    );
+    assert.equal(
+      result.simplify,
+      "inspect.ts simplify [--details] [--submodules] [PATH]",
+    );
+    assert.deepEqual(result.lenses, [
+      "async",
+      "state",
+      "modules",
+      "defense",
+      "dead",
+      "tests",
+      "suppressions",
+      "races",
+      "instructions",
+      "simplify",
+    ]);
+    assert.equal(readFileSync(trace, "utf8"), "");
+    assert.equal(result.files, undefined);
+    assert.equal(result.excluded, undefined);
+  });
+}
+
+test("help with submodules remains invalid input with guidance", (t) => {
+  const { run } = setup(t);
+  const result = run(["--help", "--submodules"], 2);
+  assert.match(result.simplify, /inspect\.ts simplify/);
+  assert.ok(result.lenses.includes("tests"));
+});
+
+test("help as a tests path retains its explicit path hint", (t) => {
+  const { run } = setup(t);
+  assert.equal(run(["tests", "--help"], 2).path_hint, "./--help");
+});
+
+test("help as custom focus remains an inspection string", (t) => {
+  const { run } = setup(t);
+  const result = run(["--focus", "--help"]);
+  assert.equal(result.lens, "custom");
+  assert.equal(result.focus, "--help");
+  assert.deepEqual(result.files, ["chosen", "other"]);
+  assert.deepEqual(result.excluded, []);
+});
+
 test("sweep stops at the report and hands only selected findings to scoping", () => {
   const doc = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
   for (const term of [

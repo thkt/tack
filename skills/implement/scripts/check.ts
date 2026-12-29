@@ -195,7 +195,8 @@ const verify = join(import.meta.dirname, "../../../bin/tack-verify.ts");
 
 async function isolatedCheck(
   input: CheckInput,
-  checking: Promise<CheckRecord>,
+  allowed: Promise<boolean>,
+  signal?: AbortSignal,
 ): Promise<CheckRecord> {
   const { root, tree, command, timing } = input;
   const prepared = timing.start("isolated-prepare");
@@ -227,7 +228,8 @@ async function isolatedCheck(
     input,
     [process.execPath, verify, snapshot, "--wait-for-development", ...command],
     {
-      passed: checking.then(passed, () => false),
+      passed: allowed,
+      signal,
       prepared,
       released: () => timing.start("isolated-check"),
     },
@@ -247,7 +249,46 @@ function finalResult(
   };
 }
 
-async function finalCheck(input: CheckInput): Promise<CheckRecord> {
+function checkInput(
+  { gate, stored }: Pick<Prepared, "gate" | "stored">,
+  tree: string,
+  command: string[],
+): CheckInput {
+  return {
+    root: gate.root,
+    tree,
+    command,
+    n: listOf(stored, "checks").length + 1,
+    timing: new StageTiming(gate.dir),
+  };
+}
+
+export function startIsolation(
+  prepared: Prepared,
+  tree: string,
+  command: string[],
+) {
+  const input = checkInput(prepared, tree, command);
+  const controller = new AbortController();
+  const result = isolatedCheck(
+    input,
+    Promise.resolve(true),
+    controller.signal,
+  ).catch((error): CheckRecord => ({
+    ...checkIdentity(input),
+    outcome: "failed",
+    exit_code: null,
+    log_tail: String(error),
+  }));
+  return { tree, command, n: input.n, result, controller };
+}
+
+export type Isolation = ReturnType<typeof startIsolation>;
+
+async function finalCheck(
+  input: CheckInput,
+  isolation?: Isolation,
+): Promise<CheckRecord> {
   const { root, tree, timing, command } = input;
   const manifest = objectOf(readJson(join(root, "package.json")));
   const script = nonEmpty(objectOf(manifest?.scripts)?.["check:development"])
@@ -258,10 +299,15 @@ async function finalCheck(input: CheckInput): Promise<CheckRecord> {
     () => runCheck(input, [command[0], "run", script]),
     passed,
   );
-  const [development, isolated] = await Promise.all([
-    checking,
-    isolatedCheck(input, checking),
-  ]);
+  const isolatedResult =
+    isolation?.result ??
+    isolatedCheck(
+      input,
+      checking.then(passed, () => false),
+    );
+  const development = await checking;
+  if (!passed(development)) isolation?.controller.abort();
+  const isolated = await isolatedResult;
   const checked = finalResult(development, isolated, script);
   if (treeMatches(root, tree)) return checked;
   return {
@@ -276,15 +322,15 @@ async function finalCheck(input: CheckInput): Promise<CheckRecord> {
 }
 
 export async function checkTurn(
-  { gate, stored }: Pick<Prepared, "gate" | "stored">,
+  prepared: Pick<Prepared, "gate" | "stored">,
   tree: string,
   command: string[],
+  isolation?: Isolation,
 ): Promise<CheckRecord> {
-  const timing = new StageTiming(gate.dir);
-  const n = listOf(stored, "checks").length + 1;
-  return timing.run(
+  const input = checkInput(prepared, tree, command);
+  return input.timing.run(
     "final-check",
-    () => finalCheck({ root: gate.root, tree, command, n, timing }),
+    () => finalCheck(input, isolation),
     passed,
   );
 }

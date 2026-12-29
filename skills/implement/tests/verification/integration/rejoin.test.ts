@@ -393,7 +393,7 @@ const interruptedApply = replayFixture(() => {
   assertStopped(start(), "verification-failed");
   assert.equal(read(path), merged);
   assert.equal(launchRecord(worktree).integration, undefined);
-  interceptGit(f, "");
+  unlinkSync(join(f.bin, "git"));
   return { ...f, worktree, path, merged, read, resume };
 });
 
@@ -547,7 +547,7 @@ for (const interrupted of [false, true])
         assertStopped(start(), "verification-failed");
         assert.equal(launchRecord(worktree).integration, undefined);
         assert.equal(readLog(f, "order"), "static\nstatic\n");
-        interceptGit(f, "");
+        unlinkSync(join(f.bin, "git"));
         assertSucceeded(resume());
       } else assertSucceeded(start());
       assert.equal(read("fixed"), "yes");
@@ -684,9 +684,13 @@ for (const mode of ["selected", "missing target", "undeclared"]) {
         }),
         "related.test.ts": sampleTest("related"),
         "mode.test.ts": sampleTest("mode"),
-        "outside.test.ts": sampleTest("outside"),
+        "outside.test.ts": `import test from "node:test";
+test("outside", () => {
+  if (process.env.ISOLATED_CHECK === "1")
+    require("node:fs").writeFileSync(process.env.LOGS + "/outside", process.cwd());
+});`,
         ".hidden/outside.test.ts": sampleTest("outside glob"),
-        "bin/rein": `#!/bin/sh\necho "full=$REIN_FULL"\nexec "${join(import.meta.dirname, "../../../../../rein/bin/rein")}" "$@"\n`,
+        "bin/rein": `#!/bin/sh\nexport ISOLATED_CHECK=$REIN_FULL\necho "full=$REIN_FULL"\nexec "${join(import.meta.dirname, "../../../../../rein/bin/rein")}" "$@"\n`,
       });
       fakeGh(f, ISSUE_REPLY);
       const { start, worktree } = verificationRun(prepareVerification(f), {
@@ -740,7 +744,7 @@ for (const mode of ["selected", "missing target", "undeclared"]) {
       assert.equal(record[0].development.log_tail.includes("full="), !local);
       assert.doesNotMatch(record[0].log_tail, /local-only/);
       assert.match(record[0].log_tail, /full=1/);
-      assert.match(record[0].log_tail, /\(pass\) outside /);
+      assert.notEqual(readLog(f, "outside"), worktree);
     },
   );
 }

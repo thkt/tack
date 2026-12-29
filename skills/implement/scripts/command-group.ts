@@ -94,6 +94,7 @@ export const ISOLATION_READY = "\x06";
 type Finish = (status: "passed" | "failed") => void;
 
 export interface DevelopmentGate {
+  signal?: AbortSignal;
   passed: Promise<boolean>;
   prepared: Finish;
   released: () => Finish;
@@ -154,6 +155,7 @@ export const runInGroup = (
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
       if (!runningGroups.delete(pid)) return;
       clearTimeout(timer);
+      development?.signal?.removeEventListener("abort", terminate);
       child.stdout.destroy();
       child.stderr.destroy();
       holding?.ended();
@@ -193,6 +195,7 @@ export const runInGroup = (
     };
     let timer = setTimeout(timeout, timeoutMs);
     if (development) {
+      development.signal?.addEventListener("abort", terminate, { once: true });
       const started = performance.now();
       let allowed = false;
       void development.passed.then((passed) => {

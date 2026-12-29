@@ -76,6 +76,8 @@ test("worker survey reports local facts without exposing file contents or assumi
   assert.ok(facts.candidates.includes("src/AGENTS.md"));
   assert.ok(facts.candidates.includes(".tool-versions"));
   assert.ok(facts.candidates.includes("tests/item.test.ts"));
+  git(repo, "switch", "--detach", "--quiet");
+  assert.deepEqual(survey(path), facts);
   writeFileSync(join(repo, "private"), "dirty");
   assert.equal(survey(path).clean, false);
   const missing = survey("/usr/bin:/bin");

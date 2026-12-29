@@ -11,7 +11,7 @@
   ],
   "dependencies": [
     {
-      "inputs": [".oxlintrc.style.json", ".oxlintrc.json", "bin/lint-lines.ts", "bin/check-edit.ts"],
+      "inputs": [".oxlintrc.style.json", "bunfig.toml", "bin/lint-lines.ts", "bin/check-edit.ts"],
       "tests": ["skills/_lib/tests/style.test.ts"]
     },
     {

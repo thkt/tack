@@ -19,9 +19,9 @@ test("the pinned CLI classifies and selects tests in the requested relative chec
     const write = (name: string, body: string) =>
       writeFileSync(join(repo, name), body);
     write("package.json", JSON.stringify({ packageManager: "bun@1.4.5" }));
-    write(".gitignore", ".rein-records/\n");
+    mkdirSync(join(repo, ".rein"));
     write(
-      ".rein.json",
+      ".rein/config.json",
       JSON.stringify({ runner: "bun", testGlobs: ["*.test.ts"] }),
     );
     write("value.ts", "export const value = 1;");
@@ -112,8 +112,9 @@ for (const source of ["target", "workspace", "missing", "system"]) {
           source === "system"
             ? ["sh", "-c", "echo system > result"]
             : ["build-fixture"];
+        mkdirSync(join(target, ".rein"));
         writeFileSync(
-          join(target, ".rein.json"),
+          join(target, ".rein/config.json"),
           JSON.stringify({
             runner: "bun",
             testGlobs: ["*.test.ts"],

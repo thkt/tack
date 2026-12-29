@@ -49,8 +49,8 @@ const buildTimeout = (output = "", seed = false) => {
     {
       ".gitignore": "node_modules\n/tsconfig.bun-check.tsbuildinfo\n",
       ...(output.startsWith("rein") && {
-        ".gitignore": "node_modules\n.rein-records/\n",
-        ".rein.json": JSON.stringify({
+        ".gitignore": "node_modules\n.rein/records/\n",
+        ".rein/config.json": JSON.stringify({
           runner: "bun",
           testGlobs: ["*.test.ts"],
         }),
@@ -304,7 +304,7 @@ for (const mode of ["rein", "rein-pass", "stopped"]) {
     const { worktree, retry, outcome, roles, starts } = timeout(
       changed ? "rein-pass" : mode,
     );
-    const path = join(worktree, ".rein-records", "records.json");
+    const path = join(worktree, ".rein/records", "records.json");
     const last = (
       launchRecord(worktree).checks as {
         timed_out?: boolean;
@@ -322,7 +322,7 @@ for (const mode of ["rein", "rein-pass", "stopped"]) {
     const before = starts();
     const dir = (launchRecord(worktree).integration as { dir: string }).dir;
     if (changed) {
-      mkdirSync(join(worktree, ".rein-records"), { recursive: true });
+      mkdirSync(join(worktree, ".rein/records"), { recursive: true });
       writeFileSync(
         path,
         JSON.stringify({ version: 4, tests: {} }, null, 2) + "\n",
@@ -335,7 +335,7 @@ for (const mode of ["rein", "rein-pass", "stopped"]) {
     );
     assert.equal(
       JSON.parse(
-        readFileSync(join(worktree, ".rein-records/verified.json"), "utf8"),
+        readFileSync(join(worktree, ".rein/records/verified.json"), "utf8"),
       ).version,
       1,
     );
@@ -363,7 +363,7 @@ for (const seed of [false, true]) {
       const dir = integration();
       const state = () => {
         const db = new DatabaseSync(
-          join(worktree, ".rein-records/writers.sqlite"),
+          join(worktree, ".rein/records/writers.sqlite"),
           { readOnly: true },
         );
         try {

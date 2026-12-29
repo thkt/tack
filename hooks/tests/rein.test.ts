@@ -28,7 +28,8 @@ function fixture(
     git(app, "init", "-q");
     const log = join(repo, ".git/calls");
     for (const cwd of [repo, app]) {
-      writeFileSync(join(cwd, ".rein.json"), "{}");
+      mkdirSync(join(cwd, ".rein"));
+      writeFileSync(join(cwd, ".rein/config.json"), "{}");
       writeFileSync(
         join(cwd, "package.json"),
         JSON.stringify({
@@ -36,7 +37,7 @@ function fixture(
           scripts: { "check:feedback": `pwd >> "${log}" && test ! -f fail` },
         }),
       );
-      git(cwd, "add", "package.json", ".rein.json");
+      git(cwd, "add", "package.json", ".rein/config.json");
       git(cwd, "commit", "-qm", "base");
       writeFileSync(join(cwd, "change"), "changed");
       git(cwd, "add", "change");
@@ -107,7 +108,7 @@ for (const mode of ["unchanged", "changed", "disabled"]) {
   test("pre and post checks for " + mode, () => {
     fixture((repo, app, calls) => {
       if (mode === "disabled")
-        writeFileSync(join(app, ".rein.json"), '{"commitHook":false}');
+        writeFileSync(join(app, ".rein/config.json"), '{"commitHook":false}');
       assert.equal(hook(repo, direct), "");
       assert.deepEqual(calls(), mode === "disabled" ? [] : [app]);
       git(app, "commit", "-qm", "probe");
@@ -482,8 +483,9 @@ exec "${process.execPath}" "$@"
 `,
       { mode: 0o755 },
     );
+    mkdirSync(join(dir, ".rein"));
     writeFileSync(
-      join(dir, ".rein.json"),
+      join(dir, ".rein/config.json"),
       '{"runner":"bun","testGlobs":["*.test.ts"]}',
     );
     writeFileSync(join(dir, "value.test.ts"), "");
@@ -593,7 +595,8 @@ test("the registered hook leaves feedback reuse to Rein and manual checks always
     const { scripts } = JSON.parse(
       readFileSync(join(home, "package.json"), "utf8"),
     );
-    writeFileSync(join(repo, ".rein.json"), "{}");
+    mkdirSync(join(repo, ".rein"));
+    writeFileSync(join(repo, ".rein/config.json"), "{}");
     writeFileSync(
       join(repo, "package.json"),
       JSON.stringify({
@@ -606,7 +609,7 @@ test("the registered hook leaves feedback reuse to Rein and manual checks always
         },
       }),
     );
-    git(repo, "add", ".rein.json", "package.json");
+    git(repo, "add", ".rein/config.json", "package.json");
     const checks = () => readFileSync(join(repo, ".git/checks"), "utf8");
     const command = "git commit -m feedback";
     assert.equal(hook(repo, command), "");

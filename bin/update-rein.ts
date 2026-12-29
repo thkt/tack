@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   copyFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -51,10 +52,11 @@ export function probe(home: string, target: string, sha: string): ProbeResult {
   ]) {
     copyFileSync(join(home, file), join(target, file));
   }
+  mkdirSync(join(target, ".rein"));
   const source = join(target, "value.ts");
   writeFileSync(source, "export const positive = (n: number) => n > 0;\n");
   writeFileSync(
-    join(target, ".rein.json"),
+    join(target, ".rein/config.json"),
     JSON.stringify({ runner: "bun", testGlobs: ["*.test.ts"] }),
   );
   writeFileSync(
@@ -96,7 +98,7 @@ test("boundary", () => {
   assert.deepEqual(selected, ["value.test.ts"], explanation);
   cli("mutation", "value.ts");
   const report = readFileSync(
-    join(target, ".rein-records/mutator/report/mutation.json"),
+    join(target, ".rein/mutator/report/mutation.json"),
     "utf8",
   );
   const mutants: Mutant[] = JSON.parse(report).files["value.ts"].mutants;

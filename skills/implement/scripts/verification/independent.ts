@@ -702,7 +702,7 @@ const historyProblem = (
 function excludedPaths(paths: string[], dir: string, root: string): Problem {
   return {
     reason: "verification-non-test",
-    detail: `Excluded paths: ${JSON.stringify(paths)}. Only filenames containing .test. or .spec. are accepted. Verification preserved in ${dir}, implementation in ${root}. Nothing from this proposal was integrated. Resume cannot approve or regenerate it.`,
+    detail: `Excluded paths: ${JSON.stringify(paths)}. Only filenames containing .test. or .spec. are accepted. Verification preserved in ${dir}, implementation in ${root}. Nothing from this proposal was integrated, including its tests. Resume cannot approve or regenerate it. Ask whether to keep this run stopped for inspection (no progress), or explicitly authorize a separate run in a fresh checkout with helpers inside test files (both implementation and verification run again). After the answer, the operator either leaves both originals untouched for inspection, or checks local and remote publication before starting the separate run with --no-publish and the same mandatory checks and capture requirements. Preserve both original workspaces and records in either case. There is no in-place approval or regeneration operation.`,
     next: guide("ask", "joined-diff"),
   };
 }

@@ -163,6 +163,30 @@ test("verification catches a missed boundary before either review, then checks t
   assert.equal(roles().length, 6);
 });
 
+function assertExcludedGuidance(detail: unknown) {
+  const text = String(detail);
+  assert.match(text, /nothing[^.]*integrated[^.]*including[^.]*tests/i);
+  assert.match(text, /resume cannot[^.]*approve[^.]*regenerate/i);
+  assert.match(text, /ask whether[^.]*stopped[^.]*inspection[^.]*no progress/i);
+  assert.match(
+    text,
+    /explicitly authorize[^.]*separate run[^.]*fresh checkout/i,
+  );
+  assert.match(text, /helpers[^.]*inside test files/i);
+  assert.match(text, /both implementation and verification[^.]*again/i);
+  assert.match(text, /after the answer[^.]*operator[^.]*originals untouched/i);
+  assert.match(
+    text,
+    /checks local and remote publication[^.]*before starting/i,
+  );
+  assert.match(text, /--no-publish[^.]*same mandatory checks[^.]*capture/i);
+  assert.match(
+    text,
+    /preserve both original workspaces and records[^.]*either case/i,
+  );
+  assert.match(text, /no in-place approval or regeneration operation/i);
+}
+
 test("mixed verification preserves the reviewed test and reports excluded files before integration", () => {
   const files = {
     "accepted.test.ts": sampleTest("test"),
@@ -177,6 +201,8 @@ test("mixed verification preserves the reviewed test and reports excluded files 
     implement: [{ ...IMPLEMENTED, files: { "implementation.ts": "kept" } }],
   });
   const stopped = assertStopped(start(), "verification-non-test", "ask");
+  assertExcludedGuidance(stopped.detail);
+  assert.deepEqual(stopped.next, { action: "ask", condition: "joined-diff" });
   for (const path of ["product.ts", "README.md"])
     assert.ok(String(stopped.detail).includes(path));
   assert.ok(!existsSync(join(f.logs, "mapping-input")));
@@ -196,6 +222,7 @@ test("mixed verification preserves the reviewed test and reports excluded files 
   assert.ok(String(stopped.detail).includes(dir));
   for (const [path, text] of Object.entries(files))
     assert.equal(readFileSync(join(dir, path), "utf8"), text);
+  const saved = launchRecord(worktree);
   const resumed = assertStopped(
     run(f, ["resume", worktree]),
     "verification-non-test",
@@ -208,11 +235,16 @@ test("mixed verification preserves the reviewed test and reports excluded files 
   assert.equal(roles().filter((role) => role === "verify").length, 1);
   assert.equal(read("implementation.ts"), "kept");
   assert.equal(roles().filter((role) => role === "implement").length, 1);
-  assert.equal(readFileSync(join(dir, "product.ts"), "utf8"), "wrong");
+  for (const [path, text] of Object.entries(files))
+    assert.equal(readFileSync(join(dir, path), "utf8"), text);
+  const afterResume = launchRecord(worktree);
+  assert.deepEqual(afterResume.verification, saved.verification);
+  assert.deepEqual(afterResume.implement, saved.implement);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), saved.base);
 });
 
 test("resume checks the saved patch even when its path list claims only tests", () => {
-  const { start, resume, f, read } = setup({
+  const { start, resume, f, read, worktree, roles } = setup({
     implement: [{ exit: 1 }, IMPLEMENTED],
   });
   assertStopped(start(), "child-failed");
@@ -231,10 +263,38 @@ test("resume checks the saved patch even when its path list claims only tests", 
     );
     return { ...stored, verification: { ...record, seal } };
   });
+  const saved = launchRecord(worktree);
+  const original = (
+    saved.verification as {
+      history: { original: { dir: string } };
+    }
+  ).history.original.dir;
+  const originalTest = readFileSync(join(original, "result.test.ts"), "utf8");
   const stopped = assertStopped(resume(), "verification-non-test", "ask");
+  assertExcludedGuidance(stopped.detail);
   assert.deepEqual(stopped.next, { action: "ask", condition: "joined-diff" });
   assert.match(String(stopped.detail), /other.ts/);
+  assert.ok(String(stopped.detail).includes(original));
+  assert.ok(String(stopped.detail).includes(worktree));
   assert.equal(read("CHANGE.md"), "implement 1\n");
+  const implemented = launchRecord(worktree);
+  assert.deepEqual(implemented.verification, saved.verification);
+  const calls = roles();
+  const resumed = assertStopped(resume(), "verification-non-test", "ask");
+  assert.deepEqual(resumed.next, { action: "ask", condition: "joined-diff" });
+  assert.equal(resumed.detail, stopped.detail);
+  assert.deepEqual(roles(), calls);
+  assert.equal(read("CHANGE.md"), "implement 1\n");
+  for (const path of ["other.ts", "result.test.ts"])
+    assert.equal(existsSync(join(worktree, path)), false);
+  assert.equal(
+    readFileSync(join(original, "result.test.ts"), "utf8"),
+    originalTest,
+  );
+  const afterResume = launchRecord(worktree);
+  assert.deepEqual(afterResume.verification, implemented.verification);
+  assert.deepEqual(afterResume.implement, implemented.implement);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), saved.base);
 });
 
 test("a newly agreed Issue resumes a mixed reread without losing earlier work", () => {

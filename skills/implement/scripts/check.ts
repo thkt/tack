@@ -128,7 +128,7 @@ export const failedCheckOf = (
     integration &&
     integrationOutcome(integration) === "repair" &&
     (nonEmpty(integration.staticFailure) ||
-      (integration.auditComplete === true &&
+      (nonEmpty(integration.comparison) &&
         Array.isArray(integration.defects) &&
         integration.defects.length > 0 &&
         integration.defects.every(nonEmpty))) &&

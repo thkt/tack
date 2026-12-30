@@ -143,25 +143,29 @@ export function decideAudit(
     !nonEmpty(result.evidence)
   )
     return null;
+  const validCases = (ids: unknown, passing: boolean): ids is number[] =>
+    Array.isArray(ids) &&
+    (!passing || ids.length > 0) &&
+    new Set(ids).size === ids.length &&
+    ids.every((id) => {
+      const status = Number.isSafeInteger(id) && cases[id]?.status;
+      return status && (passing ? status.endsWith("P") : !status.endsWith("?"));
+    });
+  const assessed = [];
+  for (const row of reviewed) {
+    const removed = objectOf(changes[row.id])?.kind === "removed";
+    if (
+      removed &&
+      row.verdict === "preserved" &&
+      !validCases(row.caseIds, true)
+    )
+      return null;
+    assessed[row.id] = removed ? { ...row, kind: "removed" } : row;
+  }
   const covered = new Set<number>();
   for (const check of checks) {
     const ids = check.caseIds;
-    if (
-      !Array.isArray(ids) ||
-      new Set(ids).size !== ids.length ||
-      ids.some(
-        (id) =>
-          !Number.isSafeInteger(id) ||
-          !cases[id] ||
-          cases[id].status.endsWith("?"),
-      )
-    )
-      return null;
-    if (
-      check.verdict === "test" &&
-      (!ids.length || ids.some((id) => !cases[id].status.endsWith("P")))
-    )
-      return null;
+    if (!validCases(ids, check.verdict === "test")) return null;
     if (check.verdict === "code" && conditions[check.id]?.method !== "code")
       return null;
     for (const id of ids) covered.add(id);
@@ -199,10 +203,14 @@ export function decideAudit(
     unknown,
     shared.length > 0,
   );
-  if (outcome === "repair") return { outcome, defects };
+
   if (outcome === "shared")
     return { outcome, shared: shared.map((r) => cases[r.id]) };
-  return { outcome };
+  return {
+    outcome,
+    defects: outcome === "repair" ? defects : undefined,
+    changes: assessed,
+  };
 }
 
 export function auditOutcome(
@@ -245,15 +253,17 @@ export const compareCases = (
   return reductions;
 };
 
-type Reduction = {
-  source: string;
-  path: string;
-  suite?: string;
-  name: string;
-  kind: "expect" | "assert";
-  before: number;
-  after: number;
-};
+type Reduction =
+  | { kind: "removed"; path: string; suite?: string; name: string }
+  | {
+      source: string;
+      path: string;
+      suite?: string;
+      name: string;
+      kind: "expect" | "assert";
+      before: number;
+      after: number;
+    };
 
 function compareSide(
   joined: Map<string, MeasuredCase>,
@@ -264,10 +274,19 @@ function compareSide(
   const seen = new Set<string>();
   for (const { path, key, item: original } of entries(side)) {
     if (original.skipped || original.error) continue;
-    const result = joined.get(key);
-    if (!result || result.skipped || seen.has(key))
-      return source + " to joined: " + key;
+    if (seen.has(key)) return source + " to joined: " + key;
     seen.add(key);
+    const result = joined.get(key);
+    if (!result && source === "previous") {
+      reductions.push({
+        kind: "removed",
+        path,
+        suite: original.suite,
+        name: original.name,
+      });
+      continue;
+    }
+    if (!result || result.skipped) return source + " to joined: " + key;
     if (result.failed) continue;
     const compare = (field: "assertions" | "nodeAssertions") => {
       const before = Number(original[field] ?? 0);

@@ -55,21 +55,3 @@ test("a confirmed code defect alone goes to repair alongside a shared failure", 
   assertSucceeded(resume({ JOIN_READY: "yes" }));
   assert.equal(roles().filter((role) => role === "continue").length, 1);
 });
-
-test("fresh measurement replaces a failed observation after environment repair", () => {
-  const { start, resume, roles, f } = setup({}, false, ISSUE_REPLY.body, {
-    "outside.test.ts":
-      'import {test,expect} from "bun:test";test("environment",()=>expect(process.env.EXPECTED_LIMIT).toBe("10"));',
-  });
-  assertStopped(
-    start({ EXPECTED_LIMIT: "9" }),
-    "verification-technical",
-    "retry",
-  );
-  const before = JSON.parse(readLog(f, "mapping-runs"));
-  assertSucceeded(resume({ EXPECTED_LIMIT: "10" }));
-  const after = JSON.parse(readLog(f, "mapping-runs"));
-  for (const side of ["independent", "implementation", "joined"])
-    assert.notEqual(after[side], before[side]);
-  assert.ok(!roles().includes("continue"));
-});

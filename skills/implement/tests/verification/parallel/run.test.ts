@@ -49,7 +49,7 @@ for (const waiting of ["implement", "verify"]) {
         `case "$1" in
  install|test)
   if [ ! -f "$LOGS/released" ]; then exit 1; fi
-  if [ "$1" = install ] && [ -f CHANGE.md ] && [ ! -f .git/implementation.patch ]; then echo install >> "$LOGS/branch-done"; fi
+  if [ "$1" = install ] && [ -f CHANGE.md ] && [ ! -f result.test.ts ]; then echo install >> "$LOGS/branch-done"; fi
   if [ "$1" = test ] && [ -f result.test.ts ] && [ ! -f CHANGE.md ]; then echo test >> "$LOGS/independent-run-done"; fi;;
 esac`,
       );
@@ -94,7 +94,7 @@ test("independent comparison edited during measurement cannot authorize integrat
   const { f, start, roles, worktree } = setup({}, true);
   stubBun(
     f,
-    'if [ "$1" = test ] && [ "$2" = ./result.test.ts ] && [ ! -f .git/implementation.patch ]; then echo altered > mutation.txt; fi',
+    'if [ "$1" = test ] && [ "$2" = ./result.test.ts ] && [ ! -f CHANGE.md ]; then echo altered > mutation.txt; fi',
   );
   const stop = assertStopped(start(), "verification-technical");
   assert.match(String(stop.detail), /Tests changed the copy/);

@@ -7,7 +7,7 @@ import {
   useLaunchFixture,
   roundWorker,
 } from "../../fixtures/launcher.ts";
-import { setup } from "../fixtures/setup.ts";
+import { auditRequired, setup } from "../fixtures/setup.ts";
 
 useLaunchFixture();
 
@@ -16,7 +16,7 @@ for (const mode of ["intact", "missing", "swapped", "corrupt index"]) {
     "compact audit keeps omitted successes indexed and seals diagnostics: " +
       mode,
     () => {
-      const { start, f, roles } = setup({}, false, undefined, {
+      const { start, f, roles } = setup(auditRequired, false, undefined, {
         "other.test.ts":
           'import {test,expect} from "bun:test"; console.warn("warning: inspect me"); for(let i=0;i<800;i++) test("same "+i,()=>expect(1).toBe(1));',
       });
@@ -58,6 +58,7 @@ for (const corrupt of [false, true]) {
     "oversized mapping input is readable and verified, corrupt=" + corrupt,
     () => {
       const { start, f } = setup({
+        ...auditRequired,
         implement: [
           {
             ...IMPLEMENTED,
@@ -72,7 +73,7 @@ for (const corrupt of [false, true]) {
       roundWorker(f, {
         mapping: `
   if (stdin.length > 52000 || !data.omittedInput) process.exit(1);
-  if (cases.length < 800 || JSON.stringify(data.required)!==JSON.stringify(["result.test.ts", "branch with space.test.ts"])) process.exit(1);
+  if (cases.length < 800 || JSON.stringify(data.required)!==JSON.stringify(["reduction.test.ts", "branch with space.test.ts"])) process.exit(1);
   if (${corrupt}) fs.writeFileSync(data.omittedInput, "{}");
 `,
       });

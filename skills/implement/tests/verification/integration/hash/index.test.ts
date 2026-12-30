@@ -1,3 +1,4 @@
+import { reducedAssertions } from "../../fixtures/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -36,7 +37,10 @@ async function integrationScenario(edit?: (root: string) => void) {
     run("add", ".");
     run("commit", "-qm", "base");
     const base = run("rev-parse", "HEAD");
-    writeFileSync(join(root, "independent.test.ts"), test("independent"));
+    writeFileSync(
+      join(root, "independent.test.ts"),
+      edit ? reducedAssertions["reduction.test.ts"] : test("independent"),
+    );
     run("add", "independent.test.ts");
     const patch = run("diff", "--cached", "--binary") + "\n";
     run("reset", "-q");
@@ -44,6 +48,7 @@ async function integrationScenario(edit?: (root: string) => void) {
     for (let i = 2; i < 4; i++)
       writeFileSync(join(root, `data-${i}`), i + "\0" + "a".repeat(65_536));
     writeFileSync(join(root, "data-0"), "0\0" + "b".repeat(65_536));
+    writeFileSync(join(root, "CHANGE.md"), "updated");
     const history = {
       phase: "frozen",
       original: {

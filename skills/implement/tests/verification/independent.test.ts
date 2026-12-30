@@ -163,22 +163,74 @@ test("verification catches a missed boundary before either review, then checks t
   assert.equal(roles().length, 6);
 });
 
+function assertExcludedGuidance(
+  stopped: Record<string, unknown>,
+  ...paths: string[]
+) {
+  assert.deepEqual(stopped.next, { action: "ask", condition: "joined-diff" });
+  const detail = String(stopped.detail);
+  for (const path of paths) assert.ok(detail.includes(path), path);
+
+  const sentences = detail.toLowerCase().split(/[.!?]\s+/);
+  function expectTogether(...phrases: string[]) {
+    assert.ok(
+      sentences.some((sentence) =>
+        phrases.every((phrase) => sentence.includes(phrase)),
+      ),
+      `Missing guidance: ${phrases.join(" + ")}`,
+    );
+  }
+  expectTogether("nothing", "integrated", "including", "tests");
+  expectTogether("resume cannot", "approve", "regenerate");
+  expectTogether("ask whether", "stopped", "inspection", "no progress");
+  expectTogether("explicitly authorize", "separate run", "fresh checkout");
+  expectTogether("helpers", "inside test files");
+  expectTogether("implementation", "verification", "run again");
+  expectTogether("after the answer", "operator", "originals untouched");
+  expectTogether("checks local and remote publication", "before starting");
+  expectTogether("--no-publish", "same mandatory checks", "capture");
+  expectTogether("preserve both", "workspaces", "records", "either case");
+  expectTogether("no in-place approval", "regeneration");
+}
+
+function originalDir(record: ReturnType<typeof launchRecord>) {
+  const verification = record.verification as {
+    history: { original: { dir: string } };
+  };
+  return verification.history.original.dir;
+}
+
+function assertResumeBlocked(
+  { worktree, resume, roles }: ReturnType<typeof setup>,
+  before: ReturnType<typeof launchRecord>,
+  stopped: Record<string, unknown>,
+) {
+  const calls = roles();
+  const resumed = assertStopped(resume(), "verification-non-test", "ask");
+  assert.deepEqual(resumed.next, stopped.next);
+  assert.equal(resumed.detail, stopped.detail);
+  assert.deepEqual(roles(), calls);
+  const after = launchRecord(worktree);
+  assert.deepEqual(after.verification, before.verification);
+  assert.deepEqual(after.implement, before.implement);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), before.base);
+}
+
 test("mixed verification preserves the reviewed test and reports excluded files before integration", () => {
   const files = {
     "accepted.test.ts": sampleTest("test"),
     "product.ts": "wrong",
     "README.md": "wrong",
   };
-  const { start, worktree, read, roles, f } = setup({
+  const scenario = setup({
     verify: [
       { files, reply: verified },
       { files: { "accepted.test.ts": "clean" }, reply: verified },
     ],
     implement: [{ ...IMPLEMENTED, files: { "implementation.ts": "kept" } }],
   });
+  const { start, worktree, read, roles, f } = scenario;
   const stopped = assertStopped(start(), "verification-non-test", "ask");
-  for (const path of ["product.ts", "README.md"])
-    assert.ok(String(stopped.detail).includes(path));
   assert.ok(!existsSync(join(f.logs, "mapping-input")));
   const instruction = readFileSync(join(f.logs, "implement-0-stdin"), "utf8");
   assert.ok(instruction.includes(SCOPE_LINE));
@@ -186,35 +238,25 @@ test("mixed verification preserves the reviewed test and reports excluded files 
   assert.equal(read("README.md"), "readme\n");
   for (const path of ["product.ts", "accepted.test.ts"])
     assert.equal(existsSync(join(worktree, path)), false);
-  const {
-    history: {
-      original: { dir },
-    },
-  } = launchRecord(worktree).verification as {
-    history: { original: { dir: string } };
-  };
-  assert.ok(String(stopped.detail).includes(dir));
+  const saved = launchRecord(worktree);
+  const dir = originalDir(saved);
+  assertExcludedGuidance(stopped, dir, worktree, "product.ts", "README.md");
   for (const [path, text] of Object.entries(files))
     assert.equal(readFileSync(join(dir, path), "utf8"), text);
-  const resumed = assertStopped(
-    run(f, ["resume", worktree]),
-    "verification-non-test",
-    "ask",
-  );
-  assert.deepEqual(resumed.next, { action: "ask", condition: "joined-diff" });
-  assert.equal(resumed.detail, stopped.detail);
-  assert.ok(String(stopped.detail).includes(worktree));
+  assertResumeBlocked(scenario, saved, stopped);
   assert.ok(!existsSync(join(worktree, "accepted.test.ts")));
   assert.equal(roles().filter((role) => role === "verify").length, 1);
   assert.equal(read("implementation.ts"), "kept");
   assert.equal(roles().filter((role) => role === "implement").length, 1);
-  assert.equal(readFileSync(join(dir, "product.ts"), "utf8"), "wrong");
+  for (const [path, text] of Object.entries(files))
+    assert.equal(readFileSync(join(dir, path), "utf8"), text);
 });
 
 test("resume checks the saved patch even when its path list claims only tests", () => {
-  const { start, resume, f, read } = setup({
+  const scenario = setup({
     implement: [{ exit: 1 }, IMPLEMENTED],
   });
+  const { start, resume, f, read, worktree } = scenario;
   assertStopped(start(), "child-failed");
   rewriteLaunch(f, (stored) => {
     const record = stored.verification as {
@@ -231,10 +273,22 @@ test("resume checks the saved patch even when its path list claims only tests", 
     );
     return { ...stored, verification: { ...record, seal } };
   });
+  const saved = launchRecord(worktree);
+  const original = originalDir(saved);
+  const originalTest = readFileSync(join(original, "result.test.ts"), "utf8");
   const stopped = assertStopped(resume(), "verification-non-test", "ask");
-  assert.deepEqual(stopped.next, { action: "ask", condition: "joined-diff" });
-  assert.match(String(stopped.detail), /other.ts/);
+  assertExcludedGuidance(stopped, original, worktree, "other.ts");
   assert.equal(read("CHANGE.md"), "implement 1\n");
+  const implemented = launchRecord(worktree);
+  assert.deepEqual(implemented.verification, saved.verification);
+  assertResumeBlocked(scenario, implemented, stopped);
+  assert.equal(read("CHANGE.md"), "implement 1\n");
+  for (const path of ["other.ts", "result.test.ts"])
+    assert.equal(existsSync(join(worktree, path)), false);
+  assert.equal(
+    readFileSync(join(original, "result.test.ts"), "utf8"),
+    originalTest,
+  );
 });
 
 test("a newly agreed Issue resumes a mixed reread without losing earlier work", () => {

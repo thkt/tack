@@ -533,7 +533,7 @@ async function staticFailureOf(
   const checkCopy = async (
     cwd: string,
     tree: string,
-    stage: "joined" | "implementation",
+    stage: "joined" | "implementation" | "base",
   ) => {
     const problem = await installCopy(dependencies, cwd, timing, stage, runner);
     if (problem) return stop(problem, "verification-technical");
@@ -544,7 +544,7 @@ async function staticFailureOf(
     if ("error" in checked || checked.timedOut || checked.code === null)
       return stop(JSON.stringify(checked), "verification-technical");
     if (
-      stage === "implementation" &&
+      stage !== "joined" &&
       (!treeMatches(cwd, tree) || !plan.joinedIsFresh())
     )
       return stop(
@@ -572,29 +572,20 @@ async function staticFailureOf(
       detail: staticFailure,
       next: guide("report", "verification-incomplete"),
     };
-  const diagnostics = (text: string) =>
-    text
-      .split("\n")
-      .filter((line) => line.trim() && !line.startsWith("$ "))
-      .sort();
-  const lines = diagnostics(output);
-  if (
-    solo.code !== code ||
-    JSON.stringify(lines) !== JSON.stringify(diagnostics(solo.output)) ||
-    !plan.branchChanges.some(
-      (c) =>
-        c.after &&
-        !isProofPath(c.path) &&
-        lines.some(
-          (line) =>
-            line.startsWith(c.path + ":") || line.startsWith(c.path + "("),
-        ),
-    )
-  )
-    return stop(
-      "No matching diagnostic on changed implementation: " + staticFailure,
-      "verification-technical",
-    );
+  const baseline = checkout();
+  if ("reason" in baseline) return baseline;
+  const base = await checkCopy(baseline.dir, baseline.tree, "base");
+  if ("reason" in base) return base;
+  if (base.code !== 0)
+    return {
+      reason: "verification-technical",
+      detail: [
+        staticFailure,
+        "Implementation alone exited " + solo.code + "\n" + solo.output,
+        "Base exited " + base.code + "\n" + base.output,
+      ].join("\n"),
+      next: guide("report", "verification-incomplete"),
+    };
   return {
     staticFailure,
     defects: plan.previousDefects,

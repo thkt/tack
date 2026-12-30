@@ -123,7 +123,11 @@ export async function completeTurn(
   if (previous?.joined)
     return {
       tree,
-      problem: failedCheckStep(gate.root, previous.evidence(), true),
+      problem: failedCheckStep(
+        gate.root,
+        previous.evidence(),
+        action !== "continue",
+      ),
     };
   if (previous && !checkCommandOf(gate.root, launch.required_scripts))
     return { tree, problem: checkFailure(gate.root, previous) };

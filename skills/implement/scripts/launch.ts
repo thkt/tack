@@ -267,7 +267,7 @@ const recovery: Record<
 
 const USAGE =
   "usage: launch.ts start <issue> [--repo <path>] [--checks <script,...>] [--no-publish]\n" +
-  "       launch.ts resume <worktree> [--decide <id> <key> require|waive <reason> | --agree <id> | --publish <id> | --verify <number>@<commit> | --resume-partial <id> | --run-id <id> | --inspect local|publication | --recover " +
+  "       launch.ts resume <worktree> [--decide <id> <key> require|waive <reason> | --agree <id> [--checks <script,...>] | --publish <id> | --verify <number>@<commit> | --resume-partial <id> | --run-id <id> | --inspect local|publication | --recover " +
   Object.keys(recovery).join("|") +
   "] [--capture] [--require-check] [--no-publish] [--allow-publish] [--model <name>] [--effort <level>] [--provider claude|codex|agy]\n";
 
@@ -358,8 +358,10 @@ function submissionChecks(repo: string, selected: string, scripts?: string[]) {
   };
 }
 
-export const start = ([input, ...options]: string[]):
-  Agreement | Result | null => {
+export const start = (
+  [input, ...options]: string[],
+  agreement?: string,
+): Agreement | Result | null => {
   const flags = readFlags(options, ["--repo", "--checks"], ["--no-publish"]);
   const match =
     /^(?:https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/|#)?([1-9]\d*)\/?$/.exec(
@@ -430,9 +432,15 @@ export const start = ([input, ...options]: string[]):
       },
     );
   const limits = "--no-publish" in flags ? ["--no-publish"] : [];
+  const issueDigest = digestOf(opened.found);
+  const state = confirmation(existing?.stored);
+  const key = confirmation(base, issue, issueDigest, comments, state, limits);
+  const saved = existing?.launch.required_scripts;
+  const scripts = flags["--checks"]?.split(",") ?? saved;
+  const id = scripts ? confirmation(key, scripts) : key;
+  if (agreement && agreement !== id && (saved || agreement !== key))
+    return mismatch();
   const requirements = requirementsOf(String(body));
-  const scripts =
-    flags["--checks"]?.split(",") ?? existing?.launch.required_scripts;
   try {
     base.check = submissionChecks(repo, latest, scripts);
   } catch (error) {
@@ -453,12 +461,11 @@ export const start = ([input, ...options]: string[]):
     base.required_scripts = scripts;
     requirements.check_required = true;
   }
-  const issueDigest = digestOf(opened.found);
-  const state = confirmation(existing?.stored);
-  const id = confirmation(base, issue, issueDigest, comments, state, limits);
   const optional_flags: string[] = [];
-  for (const [key, flag] of verificationOptions)
-    if (!requirements[key]) optional_flags.push(flag);
+  for (const [field, flag] of verificationOptions) {
+    if (existing?.launch[field]) requirements[field] = true;
+    if (!requirements[field]) optional_flags.push(flag);
+  }
   if (existing?.launch.no_publish && !limits.length)
     optional_flags.push("--allow-publish");
   const plan = {
@@ -580,17 +587,19 @@ const resume = async ([
     const limits = "--no-publish" in flags ? ["--no-publish"] : [];
     const source = sourceOf(worktree);
     if (!source) return mismatch();
-    const started = start([
-      issue,
-      "--repo",
-      source,
-      ...limits,
-      ...(flags["--checks"] ? ["--checks", flags["--checks"]] : []),
-    ]);
+    const started = start(
+      [
+        issue,
+        "--repo",
+        source,
+        ...limits,
+        ...(flags["--checks"] ? ["--checks", flags["--checks"]] : []),
+      ],
+      flags[mode],
+    );
     if (!started || "ok" in started) return started;
     const { plan } = started;
-    if (plan.worktree !== worktree || plan.confirmation !== flags[mode])
-      return mismatch();
+    if (plan.worktree !== worktree) return mismatch();
     if (Boolean(plan.existing) !== existingAgreement) return mismatch();
     Object.assign(restrictions, restrictionsOf(flags, plan));
     if (existingAgreement) {

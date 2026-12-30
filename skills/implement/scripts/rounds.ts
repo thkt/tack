@@ -44,7 +44,7 @@ import {
   repairPrompt,
   rereadPrompt,
 } from "./prompts.ts";
-import { checkCommandOf, checkFailure, failedCheckOf } from "./check.ts";
+import { checkCommandOf, checkFailure, checkRecoveryOf } from "./check.ts";
 import { failedCaptureOf } from "./capture/capture.ts";
 import {
   type Confirmation,
@@ -391,14 +391,14 @@ export const continueTurn = async (
   const pending = finishPending(prepared);
   if (pending) return pending;
   const { gate, stored, launch } = prepared;
-  const failedCheck = failedCheckOf(stored);
-  if (failedCheck && !failedCheck.joined && failedCheck.timed_out) {
-    if (source === "run") return stop(checkFailure(worktree, failedCheck));
+  const { failed: failedCheck, recheck } = checkRecoveryOf(stored);
+  if (recheck) {
+    if (source === "run") return stop(checkFailure(worktree, recheck));
     const tree = treeHash(gate.root);
-    if (!tree || tree !== failedCheck.tree)
+    if (!tree || tree !== recheck.tree)
       return stop({
         reason: "tree-changed",
-        detail: "Tree changed since the timed out check.",
+        detail: "Tree changed since the failed check.",
         next: resumeWith(worktree),
       });
     const joined = await rejoinPrepared(prepared, "continue");

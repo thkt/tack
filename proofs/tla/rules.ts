@@ -12,12 +12,14 @@ export function decision(
   required: boolean,
   current: boolean,
   isolated: boolean,
+  committed: boolean,
 ) {
   if (failed) return running && (retried || !command) ? "stop" : "continue";
   if (!agreed) return "stop";
-  if (isolated && current) return "done";
+  if (committed && isolated && current) return "done";
   if (command) return running ? "finalize" : "stop";
-  return isolated && !required ? "done" : "stop";
+  if (!isolated || required || current) return "stop";
+  return running && !committed ? "finalize" : "done";
 }
 
 export const timeoutRetry = (

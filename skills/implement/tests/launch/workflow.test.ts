@@ -25,6 +25,8 @@ import {
   assertStopped,
   fakeGh,
   fakeRounds,
+  roundCalls,
+  roundWorker,
   prepare,
   fixture,
   refusing,
@@ -37,6 +39,7 @@ import {
   worktreeOf,
   type Fixture,
 } from "../fixtures/launcher.ts";
+import { rejectCommit } from "./fixture.ts";
 import { logLines } from "../fixtures/command.ts";
 import {
   verifiedCommit,
@@ -53,7 +56,11 @@ import {
   PNG,
   WRITE_PNG,
 } from "../fixtures/capture.ts";
-import { stubBun, passing } from "../verification/fixtures/setup.ts";
+import {
+  stubBun,
+  passing,
+  twoReviews,
+} from "../verification/fixtures/setup.ts";
 import { draft } from "../verification/fixtures/replies.ts";
 
 useLaunchFixture();
@@ -821,7 +828,7 @@ test("an advanced base stops start, preserves local work and permits a separate 
 });
 
 const names = ["lint", "test:run", "test:dom", "typecheck", "build:check"];
-function submission(failure?: string) {
+function submission(failure?: string, rejectOnce = false) {
   const f = fresh();
   stubBun(f);
   const pkg = checkedPackage("exit 0");
@@ -830,7 +837,7 @@ function submission(failure?: string) {
   manifest.scripts["check:development"] = "exit 0";
   for (const name of names)
     manifest.scripts[name] =
-      `echo ${name} >> "${f.logs}/submission"; echo "$REIN_FULL $PWD" >> "${f.logs}/copies"; exit ${name === failure ? 5 : 0}`;
+      `echo ${name} >> "${f.logs}/submission"; echo "$REIN_FULL $PWD" >> "${f.logs}/copies"; if [ "$CHECK_OFFLINE" = yes ]; then exit 5; fi; exit ${name === failure ? 5 : 0}`;
   commitToBase(f, {
     ...pkg,
     ".gitignore": "node_modules/\n",
@@ -838,9 +845,14 @@ function submission(failure?: string) {
   });
   fakeRounds(f, {
     implement: [IMPLEMENTED],
-    ...CLEAN_REVIEWS,
+    ...twoReviews,
     continue: [{ reply: { session_id: "s-1", result: "unchanged" } }],
   });
+  if (rejectOnce)
+    rejectCommit(
+      f,
+      'if [ ! -f "$LOGS/rejected" ]; then touch "$LOGS/rejected"; exit 1; fi',
+    );
   const plan = start(f, "--no-publish", "--checks", names.join(","));
   assert.deepEqual(plan.required_scripts, names);
   const before = git(f.repo, "rev-parse", "HEAD");
@@ -910,4 +922,53 @@ test("submission runs in one isolated copy and only repeats when the order chang
   resume(f, start(f, "--checks", reversed.join(",")));
   assert.deepEqual(calls(), [...names, ...reversed]);
   assert.equal((launchRecord(root).checks as unknown[]).length, 2);
+});
+
+function rejectedSubmission() {
+  const { f, result, root, before, calls } = submission(undefined, true);
+  const retry = assertStopped(result, "commit-failed");
+  assert.equal(headOf(f), before);
+  assert.deepEqual(calls(), names);
+  return { f, root, before, calls, retry: args(retry) };
+}
+
+test("retry after hook rejection rechecks before commit and skips checks after commit", () => {
+  const { f, root, before, calls, retry } = rejectedSubmission();
+  assertSucceeded(run(f, retry));
+  assert.notEqual(headOf(f), before);
+  assert.deepEqual(calls(), [...names, ...names]);
+  assertSucceeded(run(f, ["resume", root], { CHECK_OFFLINE: "yes" }));
+  assert.deepEqual(calls(), [...names, ...names]);
+});
+
+test("a previously passing check that fails on retry stops without calling a repair worker", () => {
+  const { f, before, calls, retry } = rejectedSubmission();
+  const blocked = assertStopped(
+    run(f, retry, { CHECK_OFFLINE: "yes" }),
+    "check-failed",
+    "ask",
+  );
+  assert.equal(headOf(f), before);
+  assert.deepEqual(calls(), [...names, names[0]]);
+  assertSucceeded(run(f, args(blocked)));
+  assert.notEqual(headOf(f), before);
+  assert.deepEqual(calls(), [...names, names[0], ...names]);
+  assert.ok(
+    !roundCalls(f).some(({ role }) => role === "continue" || role === "repair"),
+  );
+});
+
+test("renewed review starts isolation before the reviewer replies even after a passing check", () => {
+  const { f, calls, retry } = rejectedSubmission();
+  rewriteLaunch(f, (stored) => ({ ...stored, reviews: [] }));
+  roundWorker(f, {
+    beforeReply: String.raw`
+if (role === "self") {
+  const started = () => fs.readFileSync(logs + "/copies", "utf8").split("\n")[${names.length}]?.startsWith("1 ");
+  if (!waitForValue(started, 5000)) process.exit(1);
+}`,
+  });
+  assertSucceeded(run(f, retry));
+  assert.equal(roundCalls(f).filter(({ role }) => role === "self").length, 2);
+  assert.deepEqual(calls(), [...names, ...names]);
 });

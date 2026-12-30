@@ -9,6 +9,7 @@ let agreed = false;
 let required = false;
 let current = false;
 let isolated = false;
+let committed = false;
 let result = "stop";
 let recovery = "stop";
 
@@ -21,6 +22,7 @@ export function inspect(
   needsCheck: boolean,
   sameTree: boolean,
   checkedInIsolation: boolean,
+  hasCommit: boolean,
 ) {
   if (inspected) return;
   inspected = true;
@@ -32,6 +34,7 @@ export function inspect(
   required = needsCheck;
   current = sameTree;
   isolated = checkedInIsolation;
+  committed = hasCommit;
   recovery = timeoutRetry(current, command, agreed);
   result = decision(
     failed,
@@ -42,15 +45,24 @@ export function inspect(
     required,
     current,
     isolated,
+    committed,
   );
 }
 
 export const completion = () =>
   (result === "done") ===
-  (!failed && isolated && agreed && (current || (!required && !command)));
+  (!failed &&
+    isolated &&
+    agreed &&
+    ((current && committed) ||
+      (!current && !required && !command && (!running || committed))));
 export const recheck = () =>
   (result === "finalize") ===
-  (!failed && agreed && running && command && (!isolated || !current));
+  (!failed &&
+    agreed &&
+    running &&
+    ((command && (!isolated || !current || !committed)) ||
+      (!command && !required && isolated && !current && !committed)));
 export const retry = () =>
   (result === "continue") === (failed && (!running || (!retried && command)));
 export const retryNeverCommitsUnchecked = () =>

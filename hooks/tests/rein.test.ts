@@ -155,7 +155,7 @@ test(
       const app = process.argv[1];
       const prepared = { gate: { root: app, dir: app + "/.git" }, stored: {}, launch: { check_required: true } };
       const tree = treeHash(app);
-      const command = checkForTree(prepared, tree, "final");
+      const command = checkForTree(prepared, tree, "final", false);
       if (!Array.isArray(command)) throw Error(JSON.stringify(command));
       const check = await checkTurn(prepared, tree, command);
       if (check?.outcome !== "passed" || !check.isolated || check.development.outcome !== "passed") throw Error(JSON.stringify(check));

@@ -63,7 +63,12 @@ test("when check:feedback exits non-zero, implement stops with check-failed, com
   const f = checking();
   checkExits(f, [2]);
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
-  const out = assertStopped(implementAndFinalize(f), "check-failed", "resume");
+  const out = assertStopped(implementAndFinalize(f), "check-failed", "ask");
+  assert.deepEqual(out.next, {
+    action: "ask",
+    condition: "check-retry",
+    args: ["resume", worktreeOf(f), "--recover", "continue"],
+  });
   assert.match(String(out.detail), /check:feedback exited 2/);
   assert.equal(headOf(f), baseOf(f));
   assert.equal(git(worktreeOf(f), "status", "--porcelain"), "?? CHANGE.md");

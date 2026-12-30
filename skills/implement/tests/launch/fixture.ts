@@ -24,7 +24,7 @@ export function rejectCommit(
   command = "echo rejected by the hook >&2; exit 1",
 ) {
   const hook = git(
-    worktreeOf(f),
+    f.repo,
     "rev-parse",
     "--path-format=absolute",
     "--git-path",

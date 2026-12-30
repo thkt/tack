@@ -69,14 +69,7 @@ export async function finalize(
       checks: [...listOf(stored, "checks"), check],
     });
     if (check.changed) return changed();
-    if (check.outcome === "failed")
-      return stop(
-        checkFailure(
-          worktree,
-          check,
-          !check.timed_out && action !== "continue",
-        ),
-      );
+    if (check.outcome === "failed") return stop(checkFailure(worktree, check));
   }
   const drift = issueChange(launch, worktree);
   if (drift) return stop(drift);

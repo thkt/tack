@@ -313,7 +313,7 @@ export const review = async (
       captureUnavailable(`The working tree of ${worktree} has no tree id.`),
     );
   if (conflict) return stop(conflict);
-  const check = checkForTree(prepared, tree, "review");
+  const check = checkForTree(prepared, tree, "review", candidate.done);
   if (check && "reason" in check) return stop(check);
   const treeChanged = (what: string): Problem | null => {
     const after = treeHash(gate.root);

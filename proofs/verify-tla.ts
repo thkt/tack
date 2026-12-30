@@ -63,6 +63,7 @@ try {
   removeTempDir(dir);
 }
 
+let committed = false;
 let agreed = false;
 let command = false;
 await mock.module("../skills/_lib/gate.ts", () => ({
@@ -78,7 +79,10 @@ await mock.module(
 );
 await mock.module("../skills/implement/scripts/launch/commit.ts", () => ({
   ...commit,
-  worktreeStateOf: () => ({ done: true, tree: "tree", head: "head" }),
+  worktreeStateOf: () =>
+    committed
+      ? { done: true, tree: "tree", head: "head" }
+      : { done: false, dirty: true, unreadable: false },
 }));
 await mock.module("../skills/implement/scripts/launch/issue.ts", () => ({
   ...issue,
@@ -114,7 +118,7 @@ const reviewedSide = (session_id: string) => ({
   treatments: [],
   session_id,
 });
-for (let mask = 0; mask < 256; mask++) {
+for (let mask = 0; mask < 512; mask++) {
   const bit = (n: number) => (mask & (1 << n)) !== 0;
   const failed = bit(0),
     running = bit(1),
@@ -122,6 +126,7 @@ for (let mask = 0; mask < 256; mask++) {
     required = bit(5),
     current = bit(6),
     isolated = bit(7);
+  committed = bit(8);
   command = bit(3);
   agreed = bit(4);
   const launch = {
@@ -135,6 +140,7 @@ for (let mask = 0; mask < 256; mask++) {
   };
   const stored = {
     ...verifiedAgreement(launch.base, launch.issue_digest),
+    integration: { tree: "tree" },
     implement: { session_id: "s", at: "now", issue_digest: "d" },
     checks: [
       {
@@ -181,6 +187,7 @@ for (let mask = 0; mask < 256; mask++) {
       required,
       current,
       isolated,
+      committed,
     ),
     JSON.stringify({
       failed,
@@ -191,6 +198,7 @@ for (let mask = 0; mask < 256; mask++) {
       required,
       current,
       isolated,
+      committed,
     }),
   );
   if (failed && running) {
@@ -213,7 +221,7 @@ for (let mask = 0; mask < 256; mask++) {
   }
 }
 console.log(
-  "nextOf agrees with the TLA-ts resume model (256 cases and 64 timeout pairs)",
+  "nextOf agrees with the TLA-ts resume model (512 cases and 128 timeout pairs)",
 );
 
 for (let mask = 0; mask < 8; mask++) {

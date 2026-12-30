@@ -1,4 +1,4 @@
-import { twoReviews } from "../fixtures/setup.ts";
+import { reducedAssertions, twoReviews } from "../fixtures/setup.ts";
 import {
   existsSync,
   readdirSync,
@@ -453,6 +453,7 @@ function startIntegration(mode: "conflict" | "interrupt" | "reread") {
     ],
     verify: ["v0", "v1"].map((session_id) => ({
       files: {
+        ...(mode === "interrupt" ? reducedAssertions : {}),
         "ok.test.ts": sampleTest(mode === "reread" ? "same" : session_id),
       },
       reply: draft(session_id, "ok"),

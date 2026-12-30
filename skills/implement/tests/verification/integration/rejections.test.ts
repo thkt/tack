@@ -12,7 +12,7 @@ import {
   useLaunchFixture,
 } from "../../fixtures/launcher.ts";
 import { verified } from "../fixtures/replies.ts";
-import { setup } from "../fixtures/setup.ts";
+import { measuredPaths, setup } from "../fixtures/setup.ts";
 
 useLaunchFixture();
 
@@ -58,7 +58,7 @@ test("negative",()=>{
     }
   }
 });`;
-      const { start, roles, f } = setup(
+      const { start, roles, worktree } = setup(
         {
           verify: [{ files: { "negative.test.ts": source }, reply: verified }],
           implement: [
@@ -81,9 +81,7 @@ test("negative",()=>{
         assertNoReview(roles());
       } else {
         assertSucceeded(result);
-        const paths = JSON.parse(
-          readFileSync(join(f.logs, "mapping-runs"), "utf8"),
-        );
+        const paths = measuredPaths(worktree);
         const runs = {
           independent: JSON.parse(readFileSync(paths.independent, "utf8")),
           joined: JSON.parse(readFileSync(paths.joined, "utf8")),

@@ -23,7 +23,13 @@ import {
 } from "../../fixtures/launcher.ts";
 import { readLog } from "../fixtures/workers.ts";
 import { verified } from "../fixtures/replies.ts";
-import { stubBun, setup, boundary, limitSource } from "../fixtures/setup.ts";
+import {
+  measuredPaths,
+  stubBun,
+  setup,
+  boundary,
+  limitSource,
+} from "../fixtures/setup.ts";
 
 useLaunchFixture();
 
@@ -43,7 +49,7 @@ for (const mode of ["pass", "modified copy", "load"]) {
     if (mode === "modified copy")
       stubBun(
         f,
-        'if [ -f .git/implementation.patch ] && [ "$2" = ./limit.test.ts ]; then echo >> limit.test.ts; fi',
+        'if [ -f CHANGE.md ] && [ "$2" = ./limit.test.ts ]; then echo >> limit.test.ts; fi',
       );
     const result = start();
     if (mode === "pass") assertSucceeded(result);
@@ -145,10 +151,15 @@ test("joined execution cannot overwrite an implementation replaced during the ru
 });
 
 test("shared failures outside the agreement stop until the environment is repaired", () => {
-  const { start, resume, roles, f } = setup({}, false, ISSUE_REPLY.body, {
-    "existing.test.ts":
-      'import {test,expect} from "bun:test"; console.warn("unrelated warning"); test("environment",()=>expect(process.env.JOIN_READY).toBe("yes"));',
-  });
+  const { start, resume, roles, f, worktree } = setup(
+    {},
+    false,
+    ISSUE_REPLY.body,
+    {
+      "existing.test.ts":
+        'import {test,expect} from "bun:test"; console.warn("unrelated warning"); test("environment",()=>expect(process.env.JOIN_READY).toBe("yes"));',
+    },
+  );
   const stop = assertStopped(
     start({ JOIN_READY: "no" }),
     "verification-technical",
@@ -179,7 +190,7 @@ test("shared failures outside the agreement stop until the environment is repair
     );
   }
   assertSucceeded(resume({ JOIN_READY: "yes" }));
-  const next = JSON.parse(readLog(f, "mapping-runs"));
+  const next = measuredPaths(worktree);
   for (const side of ["independent", "implementation", "joined"]) {
     assert.notEqual(next[side], references[side].file);
     const runs = JSON.parse(readFileSync(next[side], "utf8"));
@@ -205,7 +216,7 @@ for (const targeted of [true, false]) {
       const existing = `import {test,expect} from "bun:test";
         import {existsSync} from "node:fs";
         test("existing",()=>expect(existsSync("fixed")).toBe(true));`;
-      const joinedOnly = `test("joined",()=>expect(!existsSync(".git/implementation.patch") || existsSync("fixed")).toBe(true));`;
+      const joinedOnly = `test("joined",()=>expect(!existsSync("CHANGE.md") || !existsSync("result.test.ts") || existsSync("fixed")).toBe(true));`;
       const { start, roles } = setup(
         {
           implement: [
@@ -315,7 +326,7 @@ for (const disabled of [true, false]) {
     "joined review receives helper evidence and respects the mapper verdict, disabled=" +
       disabled,
     () => {
-      const { start, roles, f } = setup(
+      const { start, roles, f, worktree } = setup(
         {
           verify: [
             {
@@ -347,31 +358,39 @@ for (const disabled of [true, false]) {
         roundWorker(f, { effective: false });
         assertStopped(start(), "verification-conflict");
         assertNoReview(roles());
-      } else assertSucceeded(start());
+      } else {
+        assertSucceeded(start());
+        assert.equal(existsSync(join(f.logs, "mapping-input")), false);
+        const paths = measuredPaths(worktree);
+        for (const [file, failed] of [
+          [paths.independent, true],
+          [paths.joined, false],
+        ] as const) {
+          const [run] = JSON.parse(readFileSync(file, "utf8"));
+          assert.equal(run.path, "limit.test.ts");
+          assert.equal(run.cases[0].name, "limit");
+          assert.equal(!!run.cases[0].failed, failed);
+        }
+        return;
+      }
       const data = JSON.parse(readLog(f, "mapping-input"));
       const [path, rows] = data.files[0];
       assert.equal(path, "limit.test.ts");
       assert.deepEqual(rows[0].slice(0, 3), [0, "F-P", "limit"]);
-      assert.ok(
-        JSON.stringify(data.changes).includes(
-          disabled ? "helper.ts" : "value.ts",
-        ),
-      );
+      assert.ok(JSON.stringify(data.changes).includes("helper.ts"));
       assert.deepEqual(
         data.changes.filter((c: { kind?: string }) => c.kind),
-        disabled
-          ? [
-              {
-                source: "independent",
-                suite: "",
-                path: "limit.test.ts",
-                name: "limit",
-                kind: "expect",
-                before: 2,
-                after: 1,
-              },
-            ]
-          : [],
+        [
+          {
+            source: "independent",
+            suite: "",
+            path: "limit.test.ts",
+            name: "limit",
+            kind: "expect",
+            before: 2,
+            after: 1,
+          },
+        ],
       );
     },
   );
@@ -381,7 +400,7 @@ test("two slots overlap the baselines, lend a slot to implementation and keep jo
   const file = (id: string) => `
  import {test, expect} from "bun:test";
  import {existsSync,writeFileSync} from "node:fs";
- const variant=existsSync(".git/implementation.patch")?"joined":existsSync("CHANGE.md")?"implementation":"independent";
+ const variant=!existsSync("CHANGE.md")?"independent":existsSync("result.test.ts")?"joined":"implementation";
  const path=process.env.LOGS+"/waiting-";
  const partner=variant==="joined"?"joined-${id === "a" ? "b" : "a"}":
    variant==="independent"?"implementation-a":"${id === "b" ? "implementation-c" : "independent-a"}";
@@ -392,7 +411,7 @@ test("two slots overlap the baselines, lend a slot to implementation and keep jo
  expect(existsSync(path+partner)).toBe(true);
  });
  `;
-  const { start, f } = setup(
+  const { start, worktree } = setup(
     {
       implement: [
         {
@@ -413,7 +432,7 @@ test("two slots overlap the baselines, lend a slot to implementation and keep jo
     },
   );
   assertSucceeded(start({ LAUNCH_TEST_JOBS: "2" }));
-  const paths = JSON.parse(readLog(f, "mapping-runs"));
+  const paths = measuredPaths(worktree);
   for (const key of ["independent", "implementation", "joined"]) {
     const runs = JSON.parse(readFileSync(paths[key], "utf8"));
     assert.deepEqual(
@@ -686,7 +705,7 @@ for (const mode of [
     if (mode === "drift") {
       stubBun(
         f,
-        `if [ -f .git/implementation.patch ] && [ "$1" = test ] && grep -q 'toBe(10)' result.test.ts; then echo concurrent > "${worktree}/CHANGE.md"; fi`,
+        `if [ -f CHANGE.md ] && [ "$1" = test ] && grep -q 'toBe(10)' result.test.ts; then echo concurrent > "${worktree}/CHANGE.md"; fi`,
       );
       assertStopped(start(), "verification-technical");
       assert.equal(read("CHANGE.md"), "concurrent\n");

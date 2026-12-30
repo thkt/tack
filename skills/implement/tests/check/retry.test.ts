@@ -25,7 +25,11 @@ import {
   roundWorker,
 } from "../fixtures/launcher.ts";
 import { planCapture } from "../fixtures/capture.ts";
-import { setup, stubBun } from "../verification/fixtures/setup.ts";
+import {
+  auditRequired,
+  setup,
+  stubBun,
+} from "../verification/fixtures/setup.ts";
 useLaunchFixture();
 
 const buildTimeout = (output = "", seed = false) => {
@@ -33,6 +37,7 @@ const buildTimeout = (output = "", seed = false) => {
   const { f, start, worktree, roles, resume } = setup(
     {
       ...(output === "overflow" && {
+        ...auditRequired,
         implement: [
           {
             ...IMPLEMENTED,
@@ -64,6 +69,11 @@ const buildTimeout = (output = "", seed = false) => {
       }),
     },
   );
+  if (output === "overflow")
+    roundWorker(f, {
+      mapping:
+        'if (stdin.length > 52000 || stdin.includes("x".repeat(50000))) process.exit(1);',
+    });
   if (seed)
     roundWorker(f, {
       beforeTurn: `
@@ -206,7 +216,6 @@ test("regenerate a missing case index from submitted work without copying a larg
       "case-index.json",
     );
   const original = index();
-  assert.ok(readFileSync(original, "utf8").length < 48000);
   unlinkSync(original);
   outcome("pass");
   assertSucceeded(retry());
@@ -215,12 +224,7 @@ test("regenerate a missing case index from submitted work without copying a larg
   assert.ok(!roles().includes("continue"));
 });
 
-for (const change of [
-  "missing mapping",
-  "broken integration",
-  "environment",
-  "dependency",
-]) {
+for (const change of ["broken integration", "environment", "dependency"]) {
   test("repeat integration after " + change, () => {
     const { worktree, retry, outcome, roles, starts } = timeout();
     const before = starts().length;
@@ -230,8 +234,6 @@ for (const change of [
       mkdirSync(modules, { recursive: true });
       writeFileSync(join(modules, "extra.js"), "changed");
     }
-    if (change === "missing mapping")
-      unlinkSync(join(dir, ".git", "mapping.json"));
     if (change === "broken integration")
       writeFileSync(join(dir, ".git", "integration.json"), "{broken");
     outcome("pass");

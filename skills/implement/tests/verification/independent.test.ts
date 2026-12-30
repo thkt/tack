@@ -26,7 +26,12 @@ import {
   worktreeOf,
 } from "../fixtures/launcher.ts";
 import { verified } from "./fixtures/replies.ts";
-import { twoReviews, setup, freshVerification } from "./fixtures/setup.ts";
+import {
+  reducedAssertions,
+  twoReviews,
+  setup,
+  freshVerification,
+} from "./fixtures/setup.ts";
 
 useLaunchFixture();
 function assertSequence(roles: string[], ...expected: string[]) {
@@ -271,7 +276,10 @@ test("explicit continue keeps an interrupted reread for the next resume", () => 
   const { start, resume, f, worktree, roles, read } = setup({
     verify: [
       { files: { "first.test.ts": sampleTest("original") }, reply: verified },
-      { files: { "second.spec.ts": sampleTest("new") }, reply: verified },
+      {
+        files: { ...reducedAssertions, "second.spec.ts": sampleTest("new") },
+        reply: verified,
+      },
     ],
     reread: [
       { ...IMPLEMENTED, files: { "feature.ts": "revised" } },

@@ -1,7 +1,12 @@
 import * as conflict from "../fixtures/conflict.ts";
 import { gateLocation } from "../../../../_lib/gate.ts";
 import { integrateCopy } from "../../../scripts/verification/join.ts";
-import { pendingWork, preparedAt } from "../../../scripts/launch/state.ts";
+import { passedIntegration } from "../../../scripts/verification/independent.ts";
+import {
+  matchingIntegration,
+  pendingWork,
+  preparedAt,
+} from "../../../scripts/launch/state.ts";
 import { resumePlan } from "../../../scripts/workflow.ts";
 import { stageTimingOf } from "../../../scripts/timing.ts";
 import { realGit } from "../../../../_lib/tests/fixtures/git.ts";
@@ -16,6 +21,7 @@ import {
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
+  roundWorker,
   commitToBase,
   fixture,
   fakeGh,
@@ -45,7 +51,6 @@ import {
   launchPathOf,
   launchRecord,
   useLaunchFixture,
-  roundWorker,
   assertNoReview,
 } from "../../fixtures/launcher.ts";
 import { readLog } from "../fixtures/workers.ts";
@@ -54,6 +59,8 @@ import {
   twoReviews,
   verificationRun,
   setup,
+  reducedAssertions,
+  auditRequired,
   boundary,
   limitSource,
 } from "../fixtures/setup.ts";
@@ -78,7 +85,10 @@ const changedObserver = {
 };
 const interruptedMapping = replayFixture(() => {
   const { f, start } = setup(
-    { implement: [{ ...IMPLEMENTED, files: changedObserver }] },
+    {
+      ...auditRequired,
+      implement: [{ ...IMPLEMENTED, files: changedObserver }],
+    },
     false,
     ISSUE_REPLY.body,
     observedFiles,
@@ -191,6 +201,9 @@ function repairRun(repair: Turn) {
       implement: [
         { ...sameTree, files: { ...sameTree.files, ...changedObserver } },
       ],
+      verify: [
+        { files: { ...sameTree.files, ...reducedAssertions }, reply: verified },
+      ],
       self: [REJECTED.self as Turn, second("self")],
       independent: [REJECTED.independent as Turn, second("ind")],
       repair: [repair],
@@ -201,11 +214,99 @@ function repairRun(repair: Turn) {
   );
 }
 
+for (const mode of ["duplicate", "unique", "unsubstantiated"]) {
+  test("repair removes a previous implementation test: " + mode, () => {
+    const { start, f, worktree } = setup({
+      implement: [
+        {
+          ...IMPLEMENTED,
+          files: {
+            "value.ts": limitSource,
+            "extra.test.ts":
+              mode === "unique"
+                ? 'import {test,expect} from "bun:test"; import {allowed} from "./value"; test("limit",()=>expect(allowed(10)).toBe(true));'
+                : boundary,
+          },
+        },
+      ],
+      verify: [{ files: { "result.test.ts": boundary }, reply: verified }],
+      self: [
+        REJECTED.self as Turn,
+        { reply: judging("self-2", allStates("fixed")) },
+      ],
+      independent: [
+        REJECTED.independent as Turn,
+        { reply: judging("ind-2", allStates("fixed")) },
+      ],
+      repair: [REPAIRED],
+    });
+    roundWorker(f, {
+      beforeChange: 'if(role==="repair")fs.unlinkSync("extra.test.ts");',
+      mapping: `
+        const removed=data.changes.find(c=>c.kind==="removed");
+        const original=data.changes.find(c=>c.from==="previous"&&c.path==="extra.test.ts");
+        if(removed?.name!=="limit" || !original || !fs.readFileSync(original.originalFile,"utf8").includes("toBe"))process.exit(1);
+      `,
+      reductionVerdict: mode === "unique" ? "weakened" : undefined,
+      replacement: mode === "duplicate" ? "result.test.ts" : undefined,
+    });
+    const result = start();
+    if (mode !== "duplicate") {
+      assertStopped(
+        result,
+        mode === "unique" ? "verification-conflict" : "verification-technical",
+      );
+      assert.equal((launchRecord(worktree).reviews as unknown[]).length, 1);
+      return;
+    }
+    assertSucceeded(result);
+    assert.equal(
+      readFileSync(join(worktree, "result.test.ts"), "utf8"),
+      boundary,
+    );
+    assert.equal(git(worktree, "ls-files", "extra.test.ts"), "");
+
+    const stored = launchRecord(worktree);
+    const receipt = stored.integration as {
+      dir: string;
+      session: string;
+      tree: string;
+      changes: { id: number; caseIds?: number[] }[];
+    };
+    const input = JSON.parse(readLog(f, "mapping-input"));
+    const removed = input.changes.findIndex(
+      (c: { kind?: string }) => c.kind === "removed",
+    );
+    const answer = receipt.changes.find((c) => c.id === removed);
+    assert.ok(answer);
+    const replay = () =>
+      passedIntegration(stored, receipt.session, receipt.tree);
+    assert.equal(replay(), true);
+    for (const ids of [[], [999], [0, 0]]) {
+      answer.caseIds = ids;
+      writeFileSync(
+        join(receipt.dir, ".git", "integration.json"),
+        JSON.stringify(receipt),
+      );
+      assert.ok(matchingIntegration(stored, receipt.session));
+      assert.equal(
+        replay(),
+        false,
+        "invalid replacement " + JSON.stringify(ids),
+      );
+    }
+  });
+}
+
 test("repair without edits repeats mapping and both reviews", () => {
   const { start, f, roles } = repairRun({ reply: REPAIRED.reply });
-  roundWorker(f, { mapping: 'fs.appendFileSync(logs+"/mappings", "run\\n");' });
   assertSucceeded(start());
-  assert.equal(readLog(f, "mappings"), "run\nrun\n");
+  assert.equal(
+    stageTimingOf(dirname(launchPathOf(f))).stage_timing.history.filter(
+      (row) => row.stage === "mapping" && row.status === "passed",
+    ).length,
+    2,
+  );
   assert.equal(observations(f).filter((side) => side === "joined").length, 2);
   for (const role of ["self", "independent"])
     assert.equal(roles().filter((r) => r === role).length, 2);
@@ -293,7 +394,7 @@ test("a resolved copy survives interruption before mapping without requesting an
       sampleTest("interrupt") +
       `
       import {existsSync} from "node:fs";
-      if (existsSync(".git/implementation.patch") && existsSync(process.env.LOGS + "/interrupt-measurement"))
+      if (existsSync("CHANGE.md") && require("node:fs").readFileSync("result.test.ts","utf8").includes("verify 0") && existsSync(process.env.LOGS + "/interrupt-measurement"))
         process.kill(process.pid, "SIGKILL");`,
   });
   const marker = join(f.logs, "interrupt-measurement");
@@ -548,6 +649,7 @@ test("scheduler changes rerun both failing and successful files", () => {
       verify: [
         {
           files: {
+            ...reducedAssertions,
             "limit.test.ts":
               boundary +
               '\nrequire("node:fs").appendFileSync(process.env.LOGS+"/limit","run\\n");',
@@ -559,7 +661,10 @@ test("scheduler changes rerun both failing and successful files", () => {
     },
     false,
     ISSUE_REPLY.body,
-    { ...observedFiles, "value.ts": "export const limit = 9;" },
+    {
+      ...observedFiles,
+      "value.ts": "export const limit = 9;",
+    },
   );
   writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
   assertStopped(start({ LAUNCH_TEST_JOBS: "2" }), "verification-failed");
@@ -590,7 +695,7 @@ test("an interrupted join reruns completed and interrupted files", () => {
       sampleTest("retry") +
       `
     import { appendFileSync, existsSync } from "node:fs";
-    if(existsSync(".git/implementation.patch")) {
+    if(existsSync("CHANGE.md") && existsSync("result.test.ts")) {
       const file = process.env.LOGS + "/attempts";
       const first = !existsSync(file);
       appendFileSync(file, "attempt\\n");
@@ -706,9 +811,11 @@ test("outside", () => {
           "result.test.ts",
         ]);
       }
-      const rows = JSON.parse(readFileSync(runPathsOf(f).joined, "utf8"));
+      const { files: rows } = launchRecord(worktree).integration as {
+        files: { path: string }[];
+      };
       assert.deepEqual(
-        rows.map((row: { path: string }) => row.path).sort(),
+        rows.map((row) => row.path).sort(),
         mode === "selected" ? chosen : all,
       );
       const record = launchRecord(worktree).checks as {

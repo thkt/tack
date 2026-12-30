@@ -138,7 +138,11 @@ if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + rol
           JSON.stringify([current.base, current.agreement_generation]),
         );
       }
-      assert.match(readLog(f, "mapping-input"), /gap\.test\.ts/);
+      assert.ok(
+        (current.integration as { required: string[] }).required.includes(
+          "gap.test.ts",
+        ),
+      );
       for (const reviewer of ["independent", "self"])
         assert.equal(readLog(f, reviewer + "-result"), "true");
       const saved = (record: Record<string, unknown>) => {

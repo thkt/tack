@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { auditRequired } from "../verification/fixtures/setup.ts";
 import { draft } from "../verification/fixtures/replies.ts";
 
 import { gateLocation } from "../../../_lib/gate.ts";
@@ -59,7 +60,7 @@ const interruptedMapping = replayFixture(() => {
     join(f.bin, "bun"),
     `#!/bin/sh
 if [ "$1" = install ]; then
-  [ -f "$LOGS/fail-install" ] && [ ! -f .git/implementation.patch ] && exit 6
+  [ -f "$LOGS/fail-install" ] && { [ ! -f CHANGE.md ] || [ ! -f reduction.test.ts ]; } && exit 6
   exit 0
 fi
 exec '${process.execPath}' "$@"
@@ -69,6 +70,7 @@ exec '${process.execPath}' "$@"
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, {
     ...CLEAN_RUN,
+    ...auditRequired,
     implement: [
       {
         ...IMPLEMENTED,
@@ -266,9 +268,10 @@ test("normal completion distinguishes absent runner, empty implementation invent
     timing.stages.find((row) => row.stage === "integration")!.passed,
     1,
   );
-  for (const name of ["independent", "joined", "mapping"])
+  for (const name of ["independent", "joined"])
     assert.equal(timing.stages.find((row) => row.stage === name)!.passed, 1);
   for (const name of [
+    "mapping",
     "install",
     "implementation",
     "remeasure",
@@ -347,26 +350,7 @@ test("a failed dependency installation is retained without inventing a completed
 test("a mapped case absent from the actual run fails mapping", () => {
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, {
-    verify: [
-      {
-        files: {
-          "result.test.ts":
-            sampleTest("actual") + '// test("not executed", () => {});\n',
-        },
-        reply: {
-          session_id: "verifier",
-          result: JSON.stringify({
-            expected: "observable outcome",
-            conditions: [{ clause: "observable outcome", method: "test" }],
-            findings: [],
-          }),
-        },
-      },
-    ],
-    implement: [IMPLEMENTED],
-    ...CLEAN_REVIEWS,
-  });
+  fakeRounds(f, { ...CLEAN_RUN, ...auditRequired });
   roundWorker(f, { mapping: "cases[0].id=999;" });
   const stopped = assertStopped(startIssue(f), "verification-technical");
   assert.match(String(stopped.detail), /Incomplete audit/);
@@ -382,7 +366,10 @@ test("a mapped case absent from the actual run fails mapping", () => {
 test("live local inspection leaves the running launch and its exclusive lock intact", async () => {
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, CLEAN_RUN);
+  fakeRounds(f, {
+    ...CLEAN_RUN,
+    ...auditRequired,
+  });
   const args = planFor(f);
   const pause = join(f.logs, "pause-mapping");
   writeFileSync(pause, "");
@@ -442,7 +429,7 @@ test("interrupting joined files stops every active group and resumes without res
   const waiting = (id: string) => `
  import {test,expect} from "bun:test";
  import {existsSync,writeFileSync} from "node:fs";
- if(existsSync(".git/implementation.patch") && existsSync(process.env.LOGS+"/pause-tests")){
+ if(existsSync("CHANGE.md") && existsSync("result.test.ts") && existsSync(process.env.LOGS+"/pause-tests")){
   writeFileSync(process.env.LOGS+"/waiting-${id}",String(process.pid));
   while(existsSync(process.env.LOGS+"/pause-tests")) Bun.sleepSync(20);
  }

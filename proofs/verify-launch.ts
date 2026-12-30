@@ -627,7 +627,7 @@ if (enabled("resume") || enabled("capture")) {
                 tree: bit(8) ? "tree" : "old",
                 seal: bit(9) ? seal : "old",
                 generation: bit(6) ? 2 : 0,
-                auditComplete: true,
+                comparison: "auditor",
                 defects: bit(3) ? ["defect"] : undefined,
                 files: [
                   {

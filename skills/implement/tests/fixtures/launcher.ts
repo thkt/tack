@@ -998,6 +998,7 @@ export function roundWorker(
     mapping?: string;
     effective?: boolean;
     reductionVerdict?: "weakened";
+    replacement?: string;
   },
 ) {
   scriptedClaude(
@@ -1027,6 +1028,7 @@ if (process.env.TACK_LAUNCH_ROLE === "mapping") {
   const failures=cases.filter(c=>c.status.endsWith("F")).map(c=>({id:c.id,verdict:c.status==="FFF"&&!c.required?"shared":"implementation",evidence:c.name}));
   const conditions=data.conditions.map((entry,id)=>({id,caseIds:executed.map(c=>c.id),verdict:!effective?"verification":executed.some(c=>c.status.endsWith("F"))?"implementation":"test",evidence:"fixture"}));
   const changes=data.changes.map((entry,id)=>({id,verdict:entry.kind?${JSON.stringify(hooks.reductionVerdict ?? "preserved")}:"preserved",evidence:"fixture"}));
+  for(const row of changes) if(data.changes[row.id].kind==="removed") row.caseIds=executed.filter(c=>c.path===${JSON.stringify(hooks.replacement)}).map(c=>c.id);
   process.stdout.write(JSON.stringify({type:"result",session_id:"mapper",result:JSON.stringify({conditions,changes,failures,evidence:"fixture"})}));
   process.exit(0);
 }

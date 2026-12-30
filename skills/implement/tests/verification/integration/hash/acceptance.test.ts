@@ -167,7 +167,7 @@ for (const phase of ["installation", "tests"] as const) {
         `import {existsSync,readFileSync,writeFileSync,statSync,utimesSync} from "node:fs";
 const active=${JSON.stringify(active)};
 if(existsSync(active)&&process.argv[2]===${JSON.stringify(phase)}){
-const copy=existsSync(".git/implementation.patch")?"joined":existsSync("independent.test.ts")?"independent":"implementation";
+const copy=existsSync("branch.test.ts") && existsSync("independent.test.ts")?"joined":existsSync("independent.test.ts")?"independent":"implementation";
 if(copy===${JSON.stringify(boundary)}&&!existsSync(${JSON.stringify(event)})){
 const before=statSync("watched.txt");writeFileSync("watched.txt","safe1111\\n");utimesSync("watched.txt",before.atime,before.mtime);
 writeFileSync(${JSON.stringify(event)},JSON.stringify({root:process.cwd(),phase:process.argv[2],content:readFileSync("watched.txt","utf8")}));

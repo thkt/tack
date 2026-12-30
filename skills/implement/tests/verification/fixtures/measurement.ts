@@ -45,9 +45,7 @@ function edit() {
 
 export function duringTest() {
   if (!drift) return;
-  const side = existsSync(".git/implementation.patch")
-    ? "joined"
-    : "independent";
+  const side = existsSync("new-0") ? "joined" : "independent";
   if (drift.at === side) edit();
 }
 

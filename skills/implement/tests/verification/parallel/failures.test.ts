@@ -22,7 +22,7 @@ import {
   roundWorker,
 } from "../../fixtures/launcher.ts";
 import { draft, finding } from "../fixtures/replies.ts";
-import { setup } from "../fixtures/setup.ts";
+import { auditRequired, setup } from "../fixtures/setup.ts";
 
 useLaunchFixture();
 
@@ -161,7 +161,7 @@ test("an empty answer leaves partial work unsubmitted and protects later edits",
 });
 
 test("resume after interrupted audit reuses the frozen draft", () => {
-  const { start, f, resume, roles, worktree } = setup({});
+  const { start, f, resume, roles, worktree } = setup(auditRequired);
   writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
   assertStopped(start(), "verification-failed");
   const frozen = launchRecord(worktree).verification;
@@ -189,7 +189,7 @@ test("a late draft cannot replace a newer attempt on the same agreement and base
   });
 });
 
-test("legacy partial work has no inferred termination cause", () => {
+test("missing parallel run records do not imply a termination cause", () => {
   const { start, worktree, f } = setup({
     implement: [{ change: true, exit: 7 }],
   });

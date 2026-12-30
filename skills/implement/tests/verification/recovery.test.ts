@@ -10,7 +10,8 @@ import {
   roundWorker,
   assertNoReview,
 } from "../fixtures/launcher.ts";
-import { passing, setup } from "./fixtures/setup.ts";
+import { draft } from "./fixtures/replies.ts";
+import { reducedAssertions, passing, setup } from "./fixtures/setup.ts";
 useLaunchFixture();
 test("a verification patch without history cannot authorize integration", () => {
   const { f, start, resume, worktree } = setup({});
@@ -33,7 +34,11 @@ test("a verification patch without history cannot authorize integration", () => 
 
 for (const session of ["s-1", "verifier"])
   test("audit cannot reuse " + session, () => {
-    const { f, start, roles } = setup({});
+    const { f, start, roles } = setup({
+      verify: [
+        { files: reducedAssertions, reply: draft("verifier", "allow ten") },
+      ],
+    });
     roundWorker(f, {
       mapping:
         'process.stdout.write(JSON.stringify({type:"result",session_id:"' +

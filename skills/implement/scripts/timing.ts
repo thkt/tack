@@ -28,6 +28,7 @@ export function timeWorkflow<T extends { ok: boolean }>(
 }
 
 const variants = [
+  "base",
   "independent",
   "implementation",
   "joined",

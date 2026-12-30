@@ -608,7 +608,7 @@ for (const interrupted of [false, true])
       const files = checkedPackage("exit 0");
       const manifest = JSON.parse(files["package.json"]);
       manifest.scripts["check:static"] =
-        'echo static >> "$LOGS/order"; test -f fixed || { echo "CHANGE.md:1: error"; exit 1; }';
+        'echo static >> "$LOGS/order"; test ! -f CHANGE.md || test -f fixed || { echo CHANGE.md; echo "$PWD"; exit 1; }';
       const { f, start, read, resume, worktree } = setup(
         { continue: [{ ...IMPLEMENTED, files: { fixed: "yes" } }] },
         true,
@@ -625,7 +625,7 @@ for (const interrupted of [false, true])
         interruptApply(f, worktree);
         assertStopped(start(), "verification-failed");
         assert.equal(launchRecord(worktree).integration, undefined);
-        assert.equal(readLog(f, "order"), "static\nstatic\n");
+        assert.equal(readLog(f, "order"), "static\nstatic\nstatic\n");
         unlinkSync(join(f.bin, "git"));
         assertSucceeded(resume());
       } else assertSucceeded(start());
@@ -633,7 +633,8 @@ for (const interrupted of [false, true])
       assert.deepEqual(
         readFileSync(join(f.logs, "order"), "utf8").trim().split("\n"),
         [
-          ...(interrupted ? ["static", "static"] : []),
+          ...(interrupted ? ["static", "static", "static"] : []),
+          "static",
           "static",
           "static",
           "static",
@@ -713,28 +714,48 @@ test("an interrupted join reruns completed and interrupted files", () => {
   assert.deepEqual(observations(f), ["joined", "joined"]);
 });
 
-for (const onlyJoined of [true, false])
-  test(
-    "unattributed static failure stops without repair, joined only=" +
-      onlyJoined,
-    () => {
-      const files = checkedPackage("exit 0");
-      const manifest = JSON.parse(files["package.json"]);
-      manifest.scripts["check:static"] = onlyJoined
-        ? "test ! -f result.test.ts"
-        : "echo 'base.ts:3: error'; exit 1";
-      const { start, roles } = setup({}, true, ISSUE_REPLY.body, {
-        ...files,
-        "package.json": JSON.stringify(manifest),
-      });
-      assertStopped(
-        start(),
-        onlyJoined ? "test-conflict" : "verification-technical",
-      );
-      assert.ok(!roles().includes("continue"));
-      assertNoReview(roles());
-    },
+for (const [name, command] of [
+  ["joined only", "test ! -f result.test.ts"],
+  ["pre-existing", "echo 'base.ts:3: error'; exit 1"],
+  [
+    "different causes",
+    "if test -f CHANGE.md; then echo CHANGE.md; else echo base.ts; fi; exit 1",
+  ],
+]) {
+  test("static failure reports without repair: " + name, () => {
+    const files = checkedPackage("exit 0");
+    const manifest = JSON.parse(files["package.json"]);
+    manifest.scripts["check:static"] = command;
+    files["package.json"] = JSON.stringify(manifest);
+    const { start, roles } = setup({}, true, ISSUE_REPLY.body, files);
+    const joinedOnly = name === "joined only";
+    const result = assertStopped(
+      start(),
+      joinedOnly ? "test-conflict" : "verification-technical",
+      "report",
+    );
+    if (!joinedOnly) assert.match(String(result.detail), /base\.ts/);
+    assert.ok(!roles().includes("continue"));
+    assertNoReview(roles());
+  });
+}
+
+test("a second static failure stops after one repair", () => {
+  const files = checkedPackage("exit 0");
+  const manifest = JSON.parse(files["package.json"]);
+  manifest.scripts["check:static"] =
+    "if test -f CHANGE.md; then test -f fixed && echo typecheck || echo format; exit 1; fi";
+  files["package.json"] = JSON.stringify(manifest);
+  const { start, roles } = setup(
+    { continue: [{ ...IMPLEMENTED, files: { fixed: "yes" } }] },
+    true,
+    ISSUE_REPLY.body,
+    files,
   );
+  assertStopped(start(), "check-failed", "ask");
+  assert.equal(roles().filter((role) => role === "continue").length, 1);
+  assertNoReview(roles());
+});
 
 for (const mode of ["selected", "missing target", "undeclared"]) {
   test(

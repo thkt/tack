@@ -671,6 +671,10 @@ test("resume saves stricter limits before waiting for the capture script", () =>
   const stored = launchRecord(root);
   assert.equal(stored.no_publish, true);
   assert.equal(stored.check_required, true);
+  const plan = start(f);
+  assert.deepEqual(plan.optional_flags, ["--allow-publish"]);
+  assert.equal(plan.capture_required, true);
+  assert.equal(plan.check_required, true);
 });
 
 test("same tree on a new commit requires new Markdown and links to that commit", () => {
@@ -853,10 +857,9 @@ function submission(failure?: string, rejectOnce = false) {
       f,
       'if [ ! -f "$LOGS/rejected" ]; then touch "$LOGS/rejected"; exit 1; fi',
     );
-  const plan = start(f, "--no-publish", "--checks", names.join(","));
-  assert.deepEqual(plan.required_scripts, names);
+  const plan = start(f, "--no-publish");
   const before = git(f.repo, "rev-parse", "HEAD");
-  const result = run(f, args(plan));
+  const result = run(f, [...args(plan), "--checks", names.join(",")]);
   const root = worktreeOf(f);
   const checks = launchRecord(root).checks as {
     script?: string;
@@ -871,15 +874,23 @@ function submission(failure?: string, rejectOnce = false) {
     calls: () => logLines(f, "submission"),
   };
 }
-test("submission rejects shell syntax in check names", () => {
+test("submission rejects changing a selected check or using shell syntax", () => {
   const f = fresh();
   const pkg = checkedPackage("exit 0");
   const manifest = JSON.parse(pkg["package.json"]);
   manifest.scripts["lint"] = manifest.scripts["lint;true"] = "exit 0";
   commitToBase(f, { ...pkg, "package.json": JSON.stringify(manifest) });
   const command = ["start", "42", "--repo", f.repo, "--no-publish", "--checks"];
-  assertSucceeded(run(f, [...command, "lint"]));
-  assertStopped(run(f, [...command, "lint;true"]), "check-unverified");
+  const plan = assertSucceeded(run(f, [...command, "lint"]));
+  assert.deepEqual(plan.required_scripts, ["lint"]);
+  const changed = args(plan).with(-1, "check:feedback");
+  assertStopped(run(f, changed), "confirmation-mismatch");
+  assert.equal(existsSync(worktreeOf(f)), false);
+  const open = args(start(f, "--no-publish"));
+  assertStopped(run(f, [...open, "--checks", "lint;true"]), "check-unverified");
+  fakeGh(f, { ...ISSUE_REPLY, comments: [{ body: "updated" }] });
+  assertStopped(run(f, [...open, "--checks", "lint"]), "confirmation-mismatch");
+  assert.equal(existsSync(worktreeOf(f)), false);
 });
 
 test("a failed typecheck stops submission before commit after one retry", () => {

@@ -47,7 +47,7 @@ import {
 import {
   checkCommandOf,
   checkFailure,
-  failedCheckOf,
+  checkRecoveryOf,
   checkForTree,
   startIsolation,
   type Isolation,
@@ -138,19 +138,19 @@ export function nextOf(
   if (problem) return { kind: "stop", ...problem };
   const resume = resumePlan(prepared);
   if (resume) return resume;
-  const failed = failedCheckOf(stored);
+  const { failed, recheck } = checkRecoveryOf(stored);
   const retry = typeof purpose === "object" ? purpose.retryTree : undefined;
   const running = purpose === "run" || retry !== undefined;
   if (retry !== undefined) {
-    if (!failed || failed.joined || !failed.timed_out || failed.tree !== retry)
+    if (recheck?.tree !== retry)
       return {
         kind: "stop",
-        ...unverifiedCheck("The timed out check changed during integration."),
+        ...unverifiedCheck("The failed check changed during integration."),
       };
   } else if (failed) {
     if (
       running &&
-      ((!failed.joined && failed.timed_out) ||
+      (recheck ||
         failed.action === "continue" ||
         (!failed.joined &&
           checkCommandOf(worktree, launch.required_scripts) === null))
@@ -164,7 +164,7 @@ export function nextOf(
     return {
       kind: "stop",
       reason: "tree-changed",
-      detail: "The timed out tree changed during integration.",
+      detail: "The checked tree changed during integration.",
       next: resumeWith(worktree),
     };
   const state = worktreeStateOf(worktree, stored, launch);
@@ -230,7 +230,7 @@ export function nextOf(
   );
   if ("reason" in agreement) return { kind: "stop", ...agreement };
   if (running && unfinished) return unfinished;
-  const command = checkForTree(prepared, plan.tree, "final");
+  const command = checkForTree(prepared, plan.tree, "final", state.done);
   if (command && "reason" in command) return { kind: "stop", ...command };
   if (running && (!state.done || command))
     return {

@@ -246,13 +246,13 @@ fi
   );
 });
 
-test("final check failure and retry remain separate while cached success adds no execution", () => {
+test("final check failure and retry remain separate while a committed success adds no execution", () => {
   const f = fixture();
   commitToBase(f, {
     "package.json": JSON.stringify({
       scripts: { "check:feedback": "fixture check" },
     }),
-    "package-lock.json": "{}\n",
+    ".gitignore": "package-lock.json\n",
   });
   writeFileSync(
     join(f.bin, "npm"),
@@ -269,6 +269,7 @@ exit 0
   );
   assertSucceeded(prepare(f));
   const root = worktreeOf(f);
+  writeFileSync(join(root, "package-lock.json"), "{}\n");
   const module = new URL("../../../scripts/check.ts", import.meta.url).pathname;
   const child = spawnSync(
     process.execPath,
@@ -278,16 +279,19 @@ exit 0
 import { checkTurn, checkForTree } from ${JSON.stringify(module)};
 import { treeHash } from ${JSON.stringify(new URL("../../../../_lib/gate.ts", import.meta.url).pathname)};
 const root = process.argv[1];
-const check = stored => {
+const check = (stored, committed = false) => {
   const input = {gate:{root,dir:process.argv[2]},stored,launch:{}};
   const tree = treeHash(root);
-  const command = checkForTree(input,tree,"final");
+  const command = checkForTree(input,tree,"final",committed);
   return Array.isArray(command) ? checkTurn(input,tree,command) : command;
 };
 const first = await check({});
 const second = await check({ checks: [first] });
-const cached = await check({ checks: [first, second] });
-console.log(JSON.stringify([first, second, cached]));
+const stored = { checks: [first, second] };
+const cached = await check(stored, true);
+require("node:fs").unlinkSync(root+"/package-lock.json");
+const missing = await check(stored);
+console.log(JSON.stringify([first, second, cached, missing]));
 `,
       root,
       gateLocation(root)!.dir,
@@ -295,12 +299,13 @@ console.log(JSON.stringify([first, second, cached]));
     { env: launchEnv(f), encoding: "utf8" },
   );
   assert.equal(child.status, 0, child.stderr);
-  const [first, second, cached] = JSON.parse(child.stdout);
+  const [first, second, cached, missing] = JSON.parse(child.stdout);
   assert.equal(first.exit_code, 7);
   assert.equal(first.outcome, "failed");
   assert.equal(second.exit_code, 0);
   assert.equal(second.outcome, "passed");
   assert.equal(cached, null);
+  assert.equal(missing?.reason, "check-unverified");
   const timing = stageTimingOf(gateLocation(root)!.dir).stage_timing;
   const checks = timing.history.filter(
     (row) => row.stage !== "isolated-prepare",

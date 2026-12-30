@@ -91,12 +91,15 @@ export function checkForTree(
   { gate, stored, launch }: Prepared,
   tree: string,
   stage: "review" | "final",
+  committed: boolean,
 ): string[] | Problem | null {
   const last = lastOf(stored, "checks");
-  if (passedCheckFor(last, tree, launch.required_scripts)) return null;
+  const verified = passedCheckFor(last, tree, launch.required_scripts);
+  if (committed && verified) return null;
   const command = checkCommandOf(gate.root, launch.required_scripts);
   if (command) return command;
   if (
+    verified ||
     launch.required_scripts ||
     launch.check_required ||
     (stage === "final" &&
@@ -154,6 +157,18 @@ export const failedCheckOf = (
     ? (last as CheckRecord)
     : null;
 };
+
+export function checkRecoveryOf(stored: Record<string, unknown>) {
+  const failed = failedCheckOf(stored);
+  const recheck =
+    failed &&
+    !failed.joined &&
+    (failed.timed_out ||
+      listOf(stored, "checks").some((entry) =>
+        passedCheckFor(objectOf(entry), failed.tree, failed.scripts),
+      ));
+  return { failed, recheck: recheck ? failed : null };
+}
 
 type CheckInput = {
   root: string;
@@ -398,16 +413,12 @@ export async function checkTurn(
   );
 }
 
-export const checkFailure = (
-  worktree: string,
-  failure: Failure,
-  canResume = false,
-): Problem => {
+export const checkFailure = (worktree: string, failure: Failure): Problem => {
   if (failure.joined)
     return failedCheckStep(
       worktree,
       `Integration failed in ${worktree} (integration.defects).`,
-      canResume,
+      false,
     );
   const { n, exit_code } = failure;
   const how =
@@ -417,6 +428,6 @@ export const checkFailure = (
   return failedCheckStep(
     worktree,
     `${failure.script ?? CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit (check ${n}, last_check.log_tail).`,
-    canResume,
+    false,
   );
 };

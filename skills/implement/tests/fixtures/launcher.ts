@@ -9,7 +9,7 @@ import {
   panelContext,
   sealPanel,
   restoreReviews,
-} from "../../scripts/review/decisions.ts";
+} from "../../scripts/review/records.ts";
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";

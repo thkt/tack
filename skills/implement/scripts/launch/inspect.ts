@@ -20,7 +20,7 @@ import { objectOf } from "../../../_lib/repository.ts";
 import { type Result, stopped } from "./recovery.ts";
 import { passedCheckFor } from "../check.ts";
 import { captureScriptOf } from "../capture/capture.ts";
-import { reviewedAt } from "../review/decisions.ts";
+import { reviewedAt } from "../review/records.ts";
 import { effective } from "../review/findings.ts";
 
 const launchFileOf = (worktree: string): string | null => {

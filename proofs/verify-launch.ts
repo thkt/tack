@@ -153,7 +153,8 @@ const launch = {
   issue_digest: "d",
 };
 if (enabled("check")) {
-  const { nextOf } = await import("../skills/implement/scripts/workflow.ts");
+  const { nextOf } =
+    await import("../skills/implement/scripts/launch/workflow.ts");
   const blocked = (
     checks: unknown,
     check_required: boolean,
@@ -519,7 +520,8 @@ if (enabled("resume") || enabled("capture")) {
             : 3
       ],
   }));
-  const { nextOf } = await import("../skills/implement/scripts/workflow.ts");
+  const { nextOf } =
+    await import("../skills/implement/scripts/launch/workflow.ts");
   const verify = (stored: Record<string, unknown>, running: boolean) => {
     const next = nextOf(
       ".",
@@ -645,13 +647,13 @@ if (enabled("resume") || enabled("capture")) {
   const { tracked } =
     await import("../skills/implement/scripts/review/findings.ts");
   const { appendReview, restoreReviews } =
-    await import("../skills/implement/scripts/review/decisions.ts");
+    await import("../skills/implement/scripts/review/records.ts");
   const { savedReviews } =
     await import("../skills/implement/tests/review/fixtures/replay.ts");
   const { finding, initialPanel, required } =
     await import("../skills/implement/tests/review/fixtures/evidence.ts");
   const { emptyProof } =
-    await import("../skills/implement/tests/review/fixtures/panel.ts");
+    await import("../skills/implement/tests/review/fixtures/answers.ts");
   const key = "1-independent-1";
   const cache = new Map<string, Record<string, unknown>>();
   function history(

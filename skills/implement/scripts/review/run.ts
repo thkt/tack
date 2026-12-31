@@ -5,8 +5,7 @@ import {
   separateReviewer,
 } from "./history.ts";
 import { createTempDir, removeTempDir } from "../../../_lib/sweep-temp-dirs.ts";
-import { correctionPrompt, prepareEvaluation } from "./evaluation.ts";
-import { isDeepStrictEqual } from "node:util";
+import { evaluate } from "./evaluation.ts";
 import {
   acceptedDraft,
   currentHandoff,
@@ -41,47 +40,17 @@ import {
   unverifiedCheck,
 } from "../launch/recovery.ts";
 import { type Provider } from "../child/provider.ts";
-import {
-  evaluationPrompt,
-  evaluationContract,
-  notAcceptedPrompt,
-  reviewPrompts,
-  STATES,
-} from "../prompts.ts";
+import { notAcceptedPrompt, reviewPrompts, STATES } from "../prompts.ts";
 import { checkForTree } from "../check.ts";
 import { type ReviewCapture, captureStateOf } from "../capture/capture.ts";
 import { type Found, scopeOf } from "./scope.ts";
-import {
-  type Finding,
-  findingsOf,
-  proofOf,
-  proofUnaccepted,
-  treat,
-  type Treated,
-} from "./treatments.ts";
-import {
-  recheckAll,
-  recheckOf,
-  rerunByProof,
-  suppressionOf,
-} from "./rechecks.ts";
-import { together } from "../pool.ts";
+import { type Finding, findingsOf, treat, type Treated } from "./treatments.ts";
+import { recheckAll, rerunByProof, suppressionOf } from "./rechecks.ts";
 import { reviewProofs } from "../proof.ts";
-import {
-  checkAssessment,
-  requestsVerification,
-  revisionOf,
-  verificationKeys,
-  tokenFor,
-  type Report,
-  type Stage,
-} from "./evidence.ts";
-import {
-  previousMatches,
-  panelContext,
-  appendReview,
-  pendingProblem,
-} from "./decisions.ts";
+import { type Report, type Stage } from "./evidence.ts";
+import { previousMatches } from "./verdict.ts";
+import { panelContext, appendReview } from "./records.ts";
+import { pendingProblem } from "./decisions.ts";
 import {
   firstByKey,
   trackedFrom,
@@ -497,16 +466,15 @@ export const review = async (
     const confirmations = allConfirmations.filter((ref) =>
       cases.some((report) => report.key === ref.key),
     );
-    const assess = async (
-      reports: Report[],
-      initial?: Stage,
-    ): Promise<Stage> => {
-      const phase: Stage["phase"] = initial ? "verification" : "initial";
-      const keys = initial && verificationKeys(initial);
-      const selected = (item: Report) => !keys || keys.has(item.key);
-      const batch = initial ? reports.filter(selected) : reports;
-      const input = {
-        phase,
+    await evaluate({
+      cases,
+      panel,
+      run,
+      scope,
+      measure,
+      directory,
+      round,
+      input: {
         tree,
         base: launch.base,
         issue: issueText,
@@ -514,144 +482,39 @@ export const review = async (
         scope: panel.scope,
         waivers,
         verified: independent.verified,
-        original: initial?.cases.filter(selected),
         confirmations,
-        cases: batch.map((report) => ({
-          ...report,
-          token: tokenFor(context, phase, report),
-        })),
-      };
-      const { schema, defaults } = evaluationContract(input);
-      const prepared = prepareEvaluation(
-        directory,
-        context,
-        round,
-        stages.length,
-        { ...input, previous: independent.previous },
-      );
-      const prompt = evaluationPrompt(prepared.reference);
-      const ask = async (retry?: {
-        error: unknown;
-        resume: string;
-      }): Promise<Stage["evaluations"]> => {
-        if (retry) {
-          prepared.verify();
-          const stale =
-            headMoved() ??
-            treeChanged("evaluation correction") ??
-            issueChange(launch, worktree);
-          if (stale) throw Error(stale.detail);
-        }
-        const run = {
-          ...common,
-          prompt: retry
-            ? correctionPrompt(retry.error, prepared.reference)
-            : prompt,
-          role: retry ? "evaluation-retry" : "evaluation",
-          resume: retry?.resume,
-          schema,
-          evidenceDirs: [directory],
-        };
-        const { reply: result } = await runChild(provider, run, launchPath, {
-          action: "review",
-          round,
-        });
-        if (typeof result === "string") throw Error(result);
-        try {
-          const answers = prepared.answers(result.structured_output, defaults);
-          checkAssessment(
-            answers,
-            { phase, cases: batch },
-            context,
-            lines,
-            waivers,
-            confirmations,
-          );
-          const review = reviews.independent;
-          Object.assign(
-            review,
-            combinedCharges(provider, review, spentOf(provider, result)),
-          );
-          source.independent.usage = review.usage;
-          return answers;
-        } catch (error) {
-          if (
-            retry ||
-            !nonEmpty(result.session_id) ||
-            nonEmpty(objectOf(result.structured_output)?.read_error)
-          )
-            throw error;
-          return ask({ error, resume: result.session_id });
-        }
-      };
-      const evaluations = await ask().catch((error) => {
-        prepared.verify();
-        const stale =
-          headMoved() ??
-          treeChanged("assessment") ??
-          issueChange(launch, worktree);
-        if (stale) throw Error(stale.detail);
-        throw error;
-      });
-      const stage: Stage = { phase, cases: reports, evaluations };
-      if (initial && batch.length !== reports.length) {
-        const fresh = new Map(evaluations.map((v) => [v.key, v]));
-        stage.evaluations = reports.map(
-          (item, i) => fresh.get(item.key) ?? initial.evaluations[i],
+        previous: independent.previous,
+      },
+      async send(prompt, schema, resume) {
+        const { reply } = await runChild(
+          provider,
+          {
+            ...common,
+            prompt,
+            role: resume ? "evaluation-retry" : "evaluation",
+            resume,
+            schema,
+            evidenceDirs: [directory],
+          },
+          launchPath,
+          { action: "review", round },
         );
-      }
-      stages.push(stage);
-      return stage;
-    };
-    const stage = await assess(cases);
-    const requests = stage.evaluations
-      .keys()
-      .filter((i) => requestsVerification(stage.evaluations[i]))
-      .toArray();
-    if (!requests.length) return panel;
-    const revised = [...cases];
-    await together(
-      requests.map(async (i) => {
-        const item = cases[i];
-        const { correction, fault } = revisionOf(stage, i);
-        const finding = {
-          ...item.finding,
-          proof: correction ?? item.finding.proof,
-        };
-        if (proofUnaccepted(finding.proof) || finding.proof.kind === "none")
-          throw Error("Invalid proof revision for " + item.key);
-        const revisedProof =
-          correction && !isDeepStrictEqual(correction, item.finding.proof);
-        const [check, tested] = await Promise.all([
-          revisedProof ? measure(finding) : item.check,
-          fault ? run(tree, proofOf(finding.proof), fault) : null,
-        ]);
-        const recheck =
-          item.recheck && revisedProof && check.current
-            ? await recheckOf(
-                {
-                  key: item.key,
-                  proof: finding.proof,
-                  base: check.base,
-                  basis: check.treatment,
-                  in_scope: check.in_scope,
-                },
-                check.current,
-                scope,
-              )
-            : item.recheck;
-        revised[i] = {
-          ...item,
-          finding,
-          check,
-          recheck,
-          ...(fault && tested
-            ? { fault: { change: fault, result: tested } }
-            : {}),
-        };
-      }),
-    );
-    await assess(revised, stage);
+        return reply;
+      },
+      ensureCurrent(what) {
+        const stale =
+          headMoved() ?? treeChanged(what) ?? issueChange(launch, worktree);
+        if (stale) throw Error(stale.detail);
+      },
+      charge(result) {
+        const review = reviews.independent;
+        Object.assign(
+          review,
+          combinedCharges(provider, review, spentOf(provider, result)),
+        );
+        source.independent.usage = review.usage;
+      },
+    });
     return panel;
   };
   try {

@@ -1,13 +1,10 @@
 import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answer } from "../../fixtures/panel.ts";
+import { answer } from "../../fixtures/answers.ts";
 import { finding, missing, optional, failed } from "../../fixtures/evidence.ts";
-import {
-  appendReview,
-  project,
-  sealPanel,
-} from "../../../../scripts/review/decisions.ts";
+import { appendReview, sealPanel } from "../../../../scripts/review/records.ts";
+import { project } from "../../../../scripts/review/verdict.ts";
 import {
   tokenFor,
   type Stage,

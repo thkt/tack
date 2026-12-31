@@ -1,7 +1,8 @@
 import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
+import { project } from "../../../../scripts/review/verdict.ts";
+import { sealPanel } from "../../../../scripts/review/records.ts";
 import { tracked } from "../../../../scripts/review/findings.ts";
 import {
   tokenFor,
@@ -9,7 +10,7 @@ import {
   type Report,
   type Evaluation,
 } from "../../../../scripts/review/evidence.ts";
-import { answer } from "../../fixtures/panel.ts";
+import { answer } from "../../fixtures/answers.ts";
 import { finding, missing, optional, failed } from "../../fixtures/evidence.ts";
 test("a deferred fault can verify the unchanged passing proof", () => {
   const check = {

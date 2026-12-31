@@ -2,7 +2,7 @@ import {
   launchStorage,
   projectedReviews,
 } from "../../../scripts/launch/state.ts";
-import { restoreReviews } from "../../../scripts/review/decisions.ts";
+import { restoreReviews } from "../../../scripts/review/records.ts";
 import { recordProblem } from "../../../scripts/review/history.ts";
 
 export function savedReviews(record: Record<string, unknown>) {

@@ -20,7 +20,7 @@ import { type BuiltBody, type ExpectedBody, mediaSection } from "./media.ts";
 import { markdown } from "bun";
 import { passedCheckText, passedCheckFor } from "../check.ts";
 import { mediaPath } from "../capture/capture.ts";
-import type { Accepted } from "../workflow.ts";
+import type { Accepted } from "../launch/workflow.ts";
 
 const HOME_OR_DRIVE = /(?<![\w/:])(?:file:\/\/\/|~\/|[A-Za-z]:\\)/;
 

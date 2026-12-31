@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { missing, required } from "../fixtures/evidence.ts";
 
-import { panelContext, sealPanel } from "../../../scripts/review/decisions.ts";
+import { panelContext, sealPanel } from "../../../scripts/review/records.ts";
 import { tracked } from "../../../scripts/review/findings.ts";
 import {
   currentReviewOf,

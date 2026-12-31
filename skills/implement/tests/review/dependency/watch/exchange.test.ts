@@ -8,7 +8,8 @@ import {
   optional,
   required,
 } from "../../fixtures/evidence.ts";
-import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
+import { project } from "../../../../scripts/review/verdict.ts";
+import { sealPanel } from "../../../../scripts/review/records.ts";
 import { tracked } from "../../../../scripts/review/findings.ts";
 import {
   type Report,

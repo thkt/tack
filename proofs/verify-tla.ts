@@ -101,7 +101,8 @@ await mock.module("../skills/implement/scripts/capture/capture.ts", () => ({
 }));
 const { separateReviewer } =
   await import("../skills/implement/scripts/review/history.ts");
-const { nextOf } = await import("../skills/implement/scripts/workflow.ts");
+const { nextOf } =
+  await import("../skills/implement/scripts/launch/workflow.ts");
 
 for (const id of [undefined, "", "worker", "self", "independent"]) {
   assert.equal(
@@ -111,7 +112,7 @@ for (const id of [undefined, "", "worker", "self", "independent"]) {
 }
 
 const { panelContext } =
-  await import("../skills/implement/scripts/review/decisions.ts");
+  await import("../skills/implement/scripts/review/records.ts");
 const reviewedSide = (session_id: string) => ({
   previous: [],
   findings: [],

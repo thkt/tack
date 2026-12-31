@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { project } from "../../../../scripts/review/decisions.ts";
+import { project } from "../../../../scripts/review/verdict.ts";
 import {
   tokenFor,
   type Report,
   type Evaluation,
   type Stage,
 } from "../../../../scripts/review/evidence.ts";
-import { answer } from "../../fixtures/panel.ts";
+import { answer } from "../../fixtures/answers.ts";
 import { finding, missing, optional } from "../../fixtures/evidence.ts";
 test("a final verification cannot accept an unexecuted fault request", () => {
   const report = {

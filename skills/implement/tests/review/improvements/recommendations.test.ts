@@ -30,7 +30,7 @@ import {
   worktreeOf,
   storedLaunch,
 } from "../../fixtures/launcher.ts";
-import { emptyProof } from "../fixtures/panel.ts";
+import { emptyProof } from "../fixtures/answers.ts";
 
 useLaunchFixture();
 

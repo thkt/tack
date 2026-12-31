@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { project } from "../../scripts/review/decisions.ts";
+import { project } from "../../scripts/review/verdict.ts";
 import { tracked } from "../../scripts/review/findings.ts";
 import { recheckOf } from "../../scripts/review/rechecks.ts";
 import { finding, missing, optional, failed } from "./fixtures/evidence.ts";
-import { answer } from "./fixtures/panel.ts";
+import { answer } from "./fixtures/answers.ts";
 import { tokenFor } from "../../scripts/review/evidence.ts";
 test("a newly introduced match can disappear while an old match enters scope", async () => {
   const key = "1-self-1",

@@ -1,7 +1,7 @@
 import { sha256 } from "../../scripts/launch/state.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendReview, panelContext } from "../../scripts/review/decisions.ts";
+import { appendReview, panelContext } from "../../scripts/review/records.ts";
 import { recordProblem } from "../../scripts/review/history.ts";
 
 const side = { findings: [], treatments: [], previous: [] };

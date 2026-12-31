@@ -6,7 +6,7 @@ import {
   type Report,
   type Stage,
 } from "../../../scripts/review/evidence.ts";
-import { answer } from "./panel.ts";
+import { answer } from "./answers.ts";
 import type { Finding, Treated } from "../../../scripts/review/treatments.ts";
 
 export const failed = {

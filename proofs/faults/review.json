@@ -1,6 +1,6 @@
 {
   "module": "skills/implement/scripts/review/evidence.ts",
-  "test": "skills/implement/tests/review/panel.test.ts",
+  "test": "skills/implement/tests/review/evaluation/assessment.test.ts",
   "faults": [
     {
       "from": "evaluation.judgment === \"optional\" &&\n      !evaluation.waivers?.length",

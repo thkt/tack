@@ -8,8 +8,12 @@ import {
   remoteProblem,
   runQuiet,
 } from "../../../_lib/repository.ts";
-import { nextOf, type Accepted, type PublicationPurpose } from "../workflow.ts";
-import { reviewedAt } from "../review/decisions.ts";
+import {
+  nextOf,
+  type Accepted,
+  type PublicationPurpose,
+} from "../launch/workflow.ts";
+import { reviewedAt } from "../review/records.ts";
 import {
   notPrepared,
   isDigest,

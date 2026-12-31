@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { project } from "../skills/implement/scripts/review/decisions.ts";
+import { project } from "../skills/implement/scripts/review/verdict.ts";
 import {
   effective,
   relationsOf,
   tracked,
 } from "../skills/implement/scripts/review/findings.ts";
 import type { Report } from "../skills/implement/scripts/review/evidence.ts";
-import { emptyProof } from "../skills/implement/tests/review/fixtures/panel.ts";
+import { emptyProof } from "../skills/implement/tests/review/fixtures/answers.ts";
 import {
   initialPanel,
   finding,

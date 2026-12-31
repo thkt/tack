@@ -1,10 +1,7 @@
 import type { Stage } from "./evidence.ts";
 import { checkRecordProblem } from "../check.ts";
-import {
-  decisionTarget,
-  pendingProblem,
-  decisionProblem,
-} from "./decisions.ts";
+import { decisionTarget, pendingProblem } from "./decisions.ts";
+import { decisionProblem } from "./records.ts";
 import {
   items,
   reviewHistory,

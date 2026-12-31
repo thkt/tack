@@ -42,7 +42,7 @@ if (["evaluation", "evaluation-retry"].includes(process.env.TACK_LAUNCH_ROLE)) {
   const { readEvaluation } = require(${JSON.stringify(join(import.meta.dirname, "../review/fixtures/evaluation.ts"))});
   const descriptor = JSON.parse(${prompt}.split("EVALUATION_INPUT\\n").at(-1).split("\\n")[0]);
   const input = readEvaluation(descriptor);
-  const { scriptedEvaluations } = require(${JSON.stringify(join(import.meta.dirname, "../review/fixtures/panel.ts"))});
+  const { scriptedEvaluations } = require(${JSON.stringify(join(import.meta.dirname, "../review/fixtures/answers.ts"))});
   const evaluations = scriptedEvaluations(input);
 
   const usage = { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, total_tokens: 0 };

@@ -2,9 +2,10 @@ import { replayProblem } from "./fixtures/replay.ts";
 import { dependencyHistory } from "./dependency/fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { project, sealPanel } from "../../scripts/review/decisions.ts";
+import { project } from "../../scripts/review/verdict.ts";
+import { sealPanel } from "../../scripts/review/records.ts";
 import { tokenFor } from "../../scripts/review/evidence.ts";
-import { answer, emptyProof } from "./fixtures/panel.ts";
+import { answer, emptyProof } from "./fixtures/answers.ts";
 import { finding, missing, optional, required } from "./fixtures/evidence.ts";
 test("a panel cannot erase a required previous judgment during replay", () => {
   const key = "1-self-1",

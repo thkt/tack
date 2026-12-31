@@ -17,9 +17,9 @@ import {
   type Judgment,
   type Match,
 } from "../scripts/proof.ts";
-import { boundedNext } from "../scripts/workflow.ts";
+import { boundedNext } from "../scripts/launch/workflow.ts";
 import { reviewOrderProblem, reviewPlan } from "../scripts/review/history.ts";
-import { answer } from "./review/fixtures/panel.ts";
+import { answer } from "./review/fixtures/answers.ts";
 import { classify } from "../scripts/review/evidence.ts";
 import { finding, missing } from "./review/fixtures/evidence.ts";
 import { effective } from "../scripts/review/findings.ts";

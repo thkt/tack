@@ -1,4 +1,4 @@
-import type { StepAction } from "./workflow.ts";
+import type { StepAction } from "./launch/workflow.ts";
 import { StageTiming } from "./timing.ts";
 import type { ChildRun, ChildTurn } from "./child/session.ts";
 import { readJson } from "../../_lib/gate.ts";

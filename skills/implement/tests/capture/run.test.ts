@@ -60,7 +60,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { panelContext } from "../../scripts/review/decisions.ts";
+import { panelContext } from "../../scripts/review/records.ts";
 import { captureStateOf } from "../../scripts/capture/capture.ts";
 import { preparedAt } from "../../scripts/launch/state.ts";
 import { inspect } from "../../scripts/launch/inspect.ts";

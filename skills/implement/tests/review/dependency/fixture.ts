@@ -1,8 +1,5 @@
 import { replayProblem } from "../fixtures/replay.ts";
-import {
-  panelContext,
-  appendReview,
-} from "../../../scripts/review/decisions.ts";
+import { panelContext, appendReview } from "../../../scripts/review/records.ts";
 import { tracked } from "../../../scripts/review/findings.ts";
 import assert from "node:assert/strict";
 

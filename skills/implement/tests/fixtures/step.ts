@@ -1,5 +1,5 @@
 import { digestOf, openIssueOf } from "../../scripts/launch/issue.ts";
-import { reviewedAt } from "../../scripts/review/decisions.ts";
+import { reviewedAt } from "../../scripts/review/records.ts";
 import {
   execute,
   existingGate,
@@ -8,7 +8,7 @@ import {
   withLock,
 } from "../../scripts/launch.ts";
 import { prepareWorktree } from "../../scripts/launch/workspace.ts";
-import { continueWork, nextOf } from "../../scripts/workflow.ts";
+import { continueWork, nextOf } from "../../scripts/launch/workflow.ts";
 import {
   notPrepared,
   type Restrictions,
@@ -17,7 +17,7 @@ import {
 } from "../../scripts/launch/state.ts";
 import { stopped, type Result } from "../../scripts/launch/recovery.ts";
 import { implement } from "../../scripts/implement.ts";
-import { rejoin, repair, reread } from "../../scripts/rounds.ts";
+import { rejoin, repair, reread } from "../../scripts/launch/rounds.ts";
 import { review } from "../../scripts/review/run.ts";
 import { finalize } from "../../scripts/launch/finalize.ts";
 import { inspect } from "../../scripts/launch/inspect.ts";

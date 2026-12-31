@@ -51,7 +51,7 @@ import {
 } from "./launch/preflight.ts";
 import { promptFor, reportOf, resumePrompt } from "./prompts.ts";
 import { checkCommandOf, checkFailure, failedCheckOf } from "./check.ts";
-import { reviewedAt } from "./review/decisions.ts";
+import { reviewedAt } from "./review/records.ts";
 import { agreedTextOf, issueChange } from "./launch/issue.ts";
 import {
   type ImplementChild,

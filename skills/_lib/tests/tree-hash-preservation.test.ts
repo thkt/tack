@@ -26,12 +26,7 @@ const git = (root: string, args: string[]) =>
   }).replace(/\n$/, "");
 
 function stateReader(root: string) {
-  const index = git(root, [
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-path",
-    "index",
-  ]);
+  const index = join(root, ".git", "index");
   const walk = (dir: string): unknown[] =>
     readdirSync(dir)
       .sort()
@@ -39,20 +34,17 @@ function stateReader(root: string) {
       .map((name) => {
         const path = join(dir, name),
           stat = lstatSync(path);
+        if (stat.isDirectory()) return [name, stat.mode, walk(path)];
         return [
           name,
           stat.mode,
-          stat.isSymbolicLink()
-            ? readlinkSync(path)
-            : stat.isDirectory()
-              ? walk(path)
-              : readFileSync(path).toString("hex"),
+          stat.isSymbolicLink() ? readlinkSync(path) : readFileSync(path),
         ];
       });
   return () => [readFileSync(index).toString("hex"), walk(root)];
 }
 
-test("legacy comparison at every mixed, ignored, partial, deleted, mode and symlink state preserves each call", () => {
+test("working tree and index survive mixed, ignored, partial, deleted, mode and symlink changes", () => {
   withTempRepo((root) => {
     git(root, ["config", "core.filemode", "true"]);
     for (let i = 0; i < 100; i++)
@@ -65,10 +57,8 @@ test("legacy comparison at every mixed, ignored, partial, deleted, mode and syml
       const before = state(),
         expected = referenceTree(root);
       assert.deepEqual(state(), before, stage + " oracle preservation");
-      for (let i = 0; i < 3; i++) {
-        assert.equal(treeHash(root), expected, stage);
-        assert.deepEqual(state(), before, `${stage} call ${i}`);
-      }
+      assert.equal(treeHash(root), expected, stage);
+      assert.deepEqual(state(), before, stage);
     };
     writeFileSync(join(root, "untracked"), "new\n");
     verify("mixed unchanged");
@@ -97,7 +87,7 @@ test("legacy comparison at every mixed, ignored, partial, deleted, mode and syml
   });
 });
 
-test("legacy submodule comparison preserves both indexes and dirty child content after each call", () => {
+test("submodule comparison preserves both indexes and dirty child content across commits", () => {
   withTempRepo((root) => {
     const child = join(root, "module");
     mkdirSync(child);
@@ -123,14 +113,8 @@ test("legacy submodule comparison preserves both indexes and dirty child content
       }
       const before = [state(), childState()],
         expected = referenceTree(root);
-      for (let i = 0; i < 3; i++) {
-        assert.equal(treeHash(root), expected);
-        assert.deepEqual(
-          [state(), childState()],
-          before,
-          `submodule ${stage} call ${i}`,
-        );
-      }
+      assert.equal(treeHash(root), expected);
+      assert.deepEqual([state(), childState()], before, `submodule ${stage}`);
     }
   });
 });

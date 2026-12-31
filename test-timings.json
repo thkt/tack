@@ -81,7 +81,7 @@
     "skills/implement/tests/launch/cli.test.ts": 1313,
     "skills/implement/tests/review/dependency/waiver.test.ts": 1247,
     "skills/implement/tests/skill.test.ts": 1175,
-    "skills/_lib/tests/tree-hash-legacy-comparison.test.ts": 1096,
+    "skills/_lib/tests/tree-hash-preservation.test.ts": 1096,
     "skills/implement/tests/review/exchange.test.ts": 1096,
     "skills/implement/tests/check/transient.test.ts": 1090,
     "skills/implement/tests/check/unlock.test.ts": 937,

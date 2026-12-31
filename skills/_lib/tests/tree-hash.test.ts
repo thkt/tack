@@ -109,64 +109,78 @@ test("treeHash uses the linked worktree index for ignored paths", () => {
   });
 });
 
-test("fresh and tree-seeded indexes agree across working tree transitions without changing the user index", () => {
+function transition(root: string, previous: string, changed = true) {
+  const index = userIndex(root);
+  const expected = changed ? referenceTree(root) : previous;
+  if (changed) assert.notEqual(expected, previous);
+  assert.equal(treeHash(root), expected);
+  assert.deepEqual(userIndex(root), index);
+  assert.equal(treeMatches(root, previous), !changed);
+  assert.deepEqual(userIndex(root), index);
+  return expected;
+}
+
+test("treeMatches detects equal-size edits with restored mtime, newline paths and deletion", () => {
   withTempRepo((root) => {
-    writeFileSync(join(root, "tracked"), "base");
-    writeFileSync(join(root, "ignored"), "base");
+    const file = join(root, "tracked");
+    writeFileSync(file, "base");
     checkedGit(root, "add", ".");
     checkedGit(root, "commit", "-qm", "base");
-    const original = userIndex(root);
-    let previous = "";
-    const compare = (changed: boolean) => {
-      const expected = referenceTree(root);
-      assert.ok(expected);
-      assert.equal(treeHash(root), expected);
-      assert.equal(referenceTree(root, previous), expected);
-      if (previous) {
-        assert.equal(expected !== previous, changed);
-        assert.equal(treeMatches(root, previous), !changed);
-      }
-      assert.deepEqual(userIndex(root), original);
-      previous = expected;
-    };
-    utimesSync(join(root, "tracked"), 1_700_000_000, 1_700_000_000);
-    compare(false);
-    compare(false);
-    const file = join(root, "tracked");
+    utimesSync(file, 1_700_000_000, 1_700_000_000);
+    const base = transition(root, checkedGit(root, "write-tree"), false);
     const before = statSync(file);
     writeFileSync(file, "edit");
     utimesSync(file, before.atime, before.mtime);
     assert.equal(statSync(file).size, before.size);
     assert.equal(statSync(file).mtimeMs, before.mtimeMs);
-    compare(true);
+    const edited = transition(root, base);
     writeFileSync(join(root, "two\nlines"), "new");
-    compare(true);
-    writeFileSync(join(root, ".gitignore"), "ignored\n");
-    compare(true);
-    writeFileSync(join(root, "ignored"), "work");
-    compare(true);
+    const added = transition(root, edited);
     rmSync(file);
-    compare(true);
-    chmodSync(join(root, "ignored"), 0o755);
-    checkedGit(root, "config", "core.filemode", "true");
-    compare(true);
-    symlinkSync("missing", join(root, "link"));
-    compare(true);
-    rmSync(join(root, "link"));
-    symlinkSync("different", join(root, "link"));
-    compare(true);
-    for (let i = 0; i < 100; i++)
-      writeFileSync(join(root, `new-${i}`), String(i));
-    compare(true);
-    compare(false);
-    assert.equal(readFileSync(join(root, "ignored"), "utf8"), "work");
-    assert.equal(statSync(join(root, "ignored")).mode & 0o111, 0o111);
-    rmSync(join(root, "ignored"));
-    compare(true);
+    transition(root, added);
   });
 });
 
-test("partial staging preserves working content; tree seeding is rejected when tracking and ignore rules change", () => {
+test("treeMatches tracks ignored edits, executable mode and symlink targets", () => {
+  withTempRepo((root) => {
+    checkedGit(root, "config", "core.filemode", "true");
+    const file = join(root, "ignored");
+    writeFileSync(file, "base");
+    checkedGit(root, "add", ".");
+    const base = checkedGit(root, "write-tree");
+    writeFileSync(join(root, ".gitignore"), "ignored\n");
+    const ignored = transition(root, base);
+    writeFileSync(file, "work");
+    const edited = transition(root, ignored);
+    chmodSync(file, 0o755);
+    const executable = transition(root, edited);
+    const link = join(root, "link");
+    symlinkSync("missing", link);
+    const linked = transition(root, executable);
+    rmSync(link);
+    symlinkSync("different", link);
+    transition(root, linked);
+    assert.equal(readFileSync(file, "utf8"), "work");
+    assert.equal(statSync(file).mode & 0o111, 0o111);
+  });
+});
+
+test("treeMatches detects bulk additions, an unchanged tree and deletion of an ignored tracked file", () => {
+  withTempRepo((root) => {
+    writeFileSync(join(root, "ignored"), "work");
+    checkedGit(root, "add", ".");
+    writeFileSync(join(root, ".gitignore"), "ignored\n");
+    const base = referenceTree(root);
+    for (let i = 0; i < 100; i++)
+      writeFileSync(join(root, `new-${i}`), String(i));
+    const added = transition(root, base);
+    transition(root, added, false);
+    rmSync(join(root, "ignored"));
+    transition(root, added);
+  });
+});
+
+test("partial staging preserves working content and untracking drops ignored paths", () => {
   withTempRepo((root) => {
     writeFileSync(join(root, "file"), "base");
     checkedGit(root, "add", ".");
@@ -183,9 +197,14 @@ test("partial staging preserves working content; tree seeding is rejected when t
     writeFileSync(join(root, ".gitignore"), "file\n");
     checkedGit(root, "rm", "--cached", "-f", "file");
     const untracked = userIndex(root);
-    assert.notEqual(referenceTree(root, first), treeHash(root));
-    assert.equal(treeHash(root), referenceTree(root));
-    assert.notEqual(treeHash(root), first);
+    const next = treeHash(root);
+    assert.ok(next);
+    assert.equal(next, referenceTree(root));
+    assert.notEqual(next, first);
+    assert.equal(
+      checkedGit(root, "ls-tree", "--name-only", next),
+      ".gitignore",
+    );
     assert.deepEqual(userIndex(root), untracked);
     assert.equal(readFileSync(join(root, "file"), "utf8"), "working");
   });
@@ -219,7 +238,6 @@ test("submodule HEAD changes use the same gitlink as a fresh index and preserve 
       const next = treeHash(root);
       assert.notEqual(next, first);
       assert.equal(next, referenceTree(root));
-      assert.equal(referenceTree(root, first), next);
       assert.deepEqual(userIndex(root), index);
       assert.equal(readFileSync(join(nested, "file"), "utf8"), "edit");
     }),

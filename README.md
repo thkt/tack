@@ -239,6 +239,6 @@ Nightly の performance は Check の直近40件の成功実行を調べます�
 - macOS で Codex CLI 0.179.0 と Claude Code 2.1.353 の指示・スキル読み込みを確認しました。試験用 Issue では GitHub の応答を模擬し、Codex でローカル実装とレビューまで確認しました。Claude Code での全工程と実際の PR 公開はこの試験の対象外です。
 - Cantle `645dc37` で CLI の相談と ACP の会話再開を確認しました。登録コマンドは作業場所と引数が固定で、上限は60秒・出力合計64 KiB です。実行担当がいなければ未実行で止めます。Claude Code の個人設定や hook は Cantle には適用されません。
 - 画面撮影には tack 直下で `bun run playwright install --only-shell chromium` を実行します。対象が npm の lockfile を使う場合は npm も必要です。指摘の再現テストは Bun で実行するため、Node.js での動作は別に確認します。
-- 出典確認には `scout`、X の記事には `xr`、過去のセッション検索には `recall` を使います。Antigravity CLI はログイン要求まで確認し、プロジェクト指示の読み込みと全工程は未確認です。
+- 出典確認には `scout`、過去のセッション検索には `recall` を使います。Antigravity CLI はログイン要求まで確認し、プロジェクト指示の読み込みと全工程は未確認です。
 
 [MIT License](LICENSE)

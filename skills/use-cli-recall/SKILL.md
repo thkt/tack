@@ -1,12 +1,14 @@
 ---
 name: use-cli-recall
-description: Find past decisions, recurring problems and context for unfamiliar files in indexed Claude Code and Codex sessions.
+description: Search past Claude Code and Codex conversations when asked about earlier sessions or when a prior decision, rejected approach or repeated correction could change what to do now.
 ---
 
 # use-cli-recall
 
-Check local files and both histories using `recall search --file <path>` for Claude and `recall search <identifier> --source codex` for Codex. Retry capped results with `--limit 20`, gaps with distinctive names, synonyms and separate Japanese and English queries. Follow renames after verifying scope.
+Unless asked to search past sessions, skip the lookup when the current conversation, code or Git history already answers the question.
 
-Verify the original before citing. Run the returned inspect command for one exchange. For decisions, conflicts or gaps, read relevant sessions in full with `recall show <session-id>`. Check dates, corrections and reversals.
+Check status output first. A missing index can return exit 0. If recall or its index is unavailable, report the gap and continue with available evidence. Leave the index unchanged.
 
-In Codex run each call alone via `exec_command`. Only search, show and status qualify outside the sandbox. Request escalation only when sandboxed and allowed. Distinguish denied access from no matches.
+For file history, pair a Claude path lookup with a Codex identifier search. Verify the original exchange and later corrections before citing a decision. An empty search leaves the question open.
+
+In Codex, run commands individually via `exec_command`. Limit escalation to status, search and show when sandboxed and permitted.

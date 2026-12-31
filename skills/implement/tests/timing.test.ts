@@ -12,7 +12,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { parallelTiming } from "../scripts/verification/parallel.ts";
 import { StageTiming, stageTimingOf, timeWorkflow } from "../scripts/timing.ts";
 
 const temporary = (run: (dir: string) => void | Promise<void>) => async () => {
@@ -54,9 +53,9 @@ test(
     const first = new StageTiming(dir);
     assert.equal(
       await first.run(
-        "integration",
+        "workflow",
         async () => {
-          await first.run("mapping", async () => false, Boolean);
+          await first.run("acceptance", async () => false, Boolean);
           return false;
         },
         Boolean,
@@ -65,19 +64,19 @@ test(
     );
     const second = new StageTiming(dir);
     await second.run(
-      "integration",
-      () => second.run("mapping", async () => true, Boolean),
+      "workflow",
+      () => second.run("acceptance", async () => true, Boolean),
       Boolean,
     );
-    assert.equal(stage(dir, "mapping").count, 2);
-    assert.equal(stage(dir, "mapping").failed, 1);
-    assert.equal(stage(dir, "mapping").passed, 1);
-    assert.equal(stage(dir, "remeasure").status, "not-run");
-    assert.equal(stage(dir, "remeasure").duration_ms, null);
+    assert.equal(stage(dir, "acceptance").count, 2);
+    assert.equal(stage(dir, "acceptance").failed, 1);
+    assert.equal(stage(dir, "acceptance").passed, 1);
+    assert.equal(stage(dir, "final-check").status, "not-run");
+    assert.equal(stage(dir, "final-check").duration_ms, null);
     const { history } = stageTimingOf(dir).stage_timing;
     assert.deepEqual(
       history
-        .filter((row) => row.stage === "integration")
+        .filter((row) => row.stage === "workflow")
         .map((row) => row.status),
       ["failed", "passed"],
     );
@@ -89,14 +88,14 @@ test(
   "timing keeps valid records after a malformed row and marks the history partial",
   temporary(async (dir) => {
     const timing = new StageTiming(dir);
-    await timing.run("copy", async () => true, Boolean);
+    await timing.run("install", async () => true, Boolean);
     appendFileSync(join(dir, "stage-timing.jsonl"), "broken\n");
-    await timing.run("mapping", async () => true, Boolean);
+    await timing.run("acceptance", async () => true, Boolean);
     const result = stageTimingOf(dir).stage_timing;
     assert.equal(result.status, "partial");
     assert.deepEqual(
       result.history.map((row) => row.stage),
-      ["copy", "mapping"],
+      ["install", "acceptance"],
     );
   }),
 );
@@ -109,7 +108,7 @@ test(
       invocation: "old",
       id: "a",
       attempt: "first",
-      stage: "integration",
+      stage: "workflow",
       at: 100,
       pid: process.pid,
     };
@@ -127,11 +126,11 @@ test(
     assert.equal(timing.history[0].status, "unfinished");
     assert.equal(timing.stages[0].duration_ms, null);
     appendFileSync(file, JSON.stringify(end) + "\n");
-    assert.equal(stage(dir, "integration").passed, 1);
-    assert.equal(stage(dir, "integration").duration_ms, 0);
+    assert.equal(stage(dir, "workflow").passed, 1);
+    assert.equal(stage(dir, "workflow").duration_ms, 0);
     appendFileSync(file, JSON.stringify(end) + "\n");
     assert.equal(stageTimingOf(dir).stage_timing.status, "partial");
-    assert.equal(stage(dir, "integration").duration_ms, null);
+    assert.equal(stage(dir, "workflow").duration_ms, null);
   }),
 );
 
@@ -140,15 +139,15 @@ test(
   temporary((dir) => {
     const timing = new StageTiming(dir);
     const attempt = () => {
-      using mapping = timing.start("mapping");
-      using copy = timing.start("copy");
-      copy("passed");
-      return mapping;
+      using acceptance = timing.start("acceptance");
+      using install = timing.start("install");
+      install("passed");
+      return acceptance;
     };
     const finish = attempt();
     finish("passed");
-    assert.equal(stage(dir, "mapping").failed, 1);
-    assert.equal(stage(dir, "copy").passed, 1);
+    assert.equal(stage(dir, "acceptance").failed, 1);
+    assert.equal(stage(dir, "install").passed, 1);
     assert.equal(stageTimingOf(dir).stage_timing.status, "recorded");
   }),
 );
@@ -164,12 +163,12 @@ test(
     writeFileSync(join(dir, "stage-timing.jsonl"), "");
     assert.equal(stageTimingOf(dir).stage_timing.status, "unavailable");
     const timing = new StageTiming(dir);
-    await timing.run("copy", async () => true, Boolean);
+    await timing.run("install", async () => true, Boolean);
     appendFileSync(join(dir, "stage-timing.jsonl"), '{"event":');
     assert.equal(stageTimingOf(dir).stage_timing.status, "partial");
-    assert.equal(stage(dir, "remeasure").status, "unknown");
-    assert.equal(stage(dir, "copy").status, "partial");
-    assert.equal(stage(dir, "copy").duration_ms, null);
+    assert.equal(stage(dir, "final-check").status, "unknown");
+    assert.equal(stage(dir, "install").status, "partial");
+    assert.equal(stage(dir, "install").duration_ms, null);
     rmSync(join(dir, "stage-timing.jsonl"));
     mkdirSync(join(dir, "stage-timing.jsonl"));
     assert.equal(stageTimingOf(dir).stage_timing.status, "unavailable");
@@ -182,17 +181,13 @@ test(
     mkdirSync(join(dir, "stage-timing.jsonl"));
     const unavailable = new StageTiming(dir);
     assert.equal(
-      await unavailable.run(
-        "integration",
-        async () => "original result",
-        Boolean,
-      ),
+      await unavailable.run("workflow", async () => "original result", Boolean),
       "original result",
     );
     const error = new Error("original failure");
     await assert.rejects(
       unavailable.run(
-        "mapping",
+        "acceptance",
         async () => {
           throw error;
         },
@@ -214,7 +209,7 @@ test(
       },
       Boolean,
     );
-    await shared.run("implementation", async () => true, Boolean);
+    await shared.run("isolated-check", async () => true, Boolean);
     assert.deepEqual(
       stageTimingOf(dir).stage_timing.history.map((row) => row.status),
       ["unfinished", "passed"],
@@ -241,11 +236,7 @@ for (const link of [symlinkSync, linkSync]) {
       writeFileSync(record, saved);
       link(record, join(dir, "stage-timing.jsonl"));
       assert.equal(
-        await new StageTiming(dir).run(
-          "integration",
-          async () => true,
-          Boolean,
-        ),
+        await new StageTiming(dir).run("workflow", async () => true, Boolean),
         true,
       );
       assert.equal(readFileSync(record, "utf8"), saved);
@@ -253,35 +244,3 @@ for (const link of [symlinkSync, linkSync]) {
     }),
   );
 }
-
-test("parallel completion waits count only the gap and keep missing measurements unknown", () => {
-  const complete = (elapsed_ms: number) => ({ elapsed_ms });
-  const rows = parallelTiming({
-    parallel_runs: [
-      { implementation: complete(10), verification: complete(30) },
-      {
-        implementation: { ...complete(25), reason: "reused" },
-        verification: { ...complete(5), reused: true },
-      },
-      { implementation: complete(0), verification: complete(0) },
-      { implementation: complete(4) },
-    ],
-  });
-  assert.deepEqual(
-    rows.map((r) => [
-      r.elapsed_ms,
-      r.combined_ms,
-      r.implementation_wait_ms,
-      r.verification_wait_ms,
-    ]),
-    [
-      [30, 40, 20, 0],
-      [25, 30, 0, 20],
-      [0, 0, 0, 0],
-      [null, null, null, null],
-    ],
-  );
-  assert.equal(rows[1].implementation_reused, true);
-  assert.equal(rows[1].verification_reused, true);
-  assert.equal(rows[3].verification_reused, null);
-});

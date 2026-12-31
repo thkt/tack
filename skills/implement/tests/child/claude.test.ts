@@ -93,14 +93,6 @@ test("implementation and verification can use the shell without granting blanket
   }
 });
 
-for (const role of ["mapping", "resolve"])
-  test(role + " can inspect tests without editing or running a shell", () => {
-    const args = argvOf({ role });
-    assert.equal(flagValue(args, "--tools"), "Read,Glob,Grep");
-    assert.ok(args.includes("--restricted"));
-    assert.ok(!args.includes("--allowedTools"));
-  });
-
 test("Claude can read the assigned evaluation directory", () => {
   const argv = argvOf({ schema: {}, evidenceDirs: ["/evidence for self"] });
   assert.equal(flagValue(argv, "--add-dir"), "/evidence for self");

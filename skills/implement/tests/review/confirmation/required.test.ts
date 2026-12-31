@@ -17,7 +17,7 @@ test("a carried regression is not a human confirmation of an uncited agreement",
   };
   const vote = answer(
     { ...report, token: tokenFor("d", "initial", report) },
-    { priority: "required", support: "agreement", missing: [], question: "" },
+    { judgment: "agreement" },
   );
   const stage = {
     phase: "initial" as const,

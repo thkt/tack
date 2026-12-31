@@ -1,3 +1,4 @@
+import { effective } from "../../../../scripts/review/decisions.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answer } from "../../fixtures/panel.ts";
@@ -47,9 +48,8 @@ test("pending duplicates ask the actual question without inventing disagreement 
   const { stage, votes } = duplicateStage();
   for (const [i, vote] of votes.entries())
     Object.assign(vote, {
-      priority: "pending",
-      valid: false,
-      support: "none",
+      judgment: "human-decision",
+
       quote: "",
       expected: i ? "Retain the order" : "Keep the original order",
       question: "Which order applies?",
@@ -87,4 +87,27 @@ test("confirmed duplicates cannot prescribe incompatible results", () => {
     consensus(stage).map((v) => v.priority),
     ["required", "required"],
   );
+});
+
+test("requiring the same repair covers both citations without sharing a waiver", () => {
+  const { stage, votes } = duplicateStage();
+  votes[1].expected = votes[0].expected;
+  assert.deepEqual(
+    consensus(stage).map(({ priority, specification }) => [
+      priority,
+      specification,
+    ]),
+    votes.map((v) => ["required", v.quote]),
+  );
+  const pending = stage.cases.map(({ key }) => ({ key }));
+  const decision = (judgment: string) =>
+    effective({
+      pending,
+      evidence: consensus(stage),
+      decisions: [{ key: pending[0].key, judgment, reason: "same outcome" }],
+    });
+  assert.deepEqual(decision("require").repairable, pending);
+  assert.deepEqual(decision("waive").pending, pending.slice(1));
+  votes[1].expected = "3";
+  assert.deepEqual(decision("require").pending, pending.slice(1));
 });

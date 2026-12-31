@@ -1,21 +1,21 @@
 {
   "module": "skills/implement/scripts/verification/audit.ts",
-  "test": "skills/implement/tests/verification/integration/join.test.ts",
+  "test": "skills/implement/tests/verification/integration/reachability.test.ts",
   "faults": [
-    {
-      "from": "!result || result.skipped || seen.has(key)",
-      "to": "!result || seen.has(key)",
-      "filter": "original existing case.*skip"
-    },
     {
       "from": "if (joined.has(key))",
       "to": "if (false)",
-      "filter": "original existing case.*joined duplicate"
+      "filter": "acceptance: duplicate"
     },
     {
-      "from": "!result || result.skipped || seen.has(key)",
-      "to": "!result || result.skipped",
-      "filter": "original existing case.*branch duplicate"
+      "from": "if (!joined.delete(key))",
+      "to": "if (false)",
+      "filter": "acceptance: missing case"
+    },
+    {
+      "from": "!c.error && !c.skipped",
+      "to": "!c.error",
+      "filter": "acceptance: skip"
     }
   ]
 }

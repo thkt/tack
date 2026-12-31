@@ -14,7 +14,7 @@ for (const priority of ["pending", "required"]) {
       : bad;
     add(
       [fresh("1-self-1", check)],
-      [regression ? { ...required, support: "regression" } : {}],
+      [regression ? { ...required, judgment: "regression" } : {}],
     );
     const { panel_seal: _, ...record } = history[0];
     const [item] = record.evidence as Record<string, unknown>[];

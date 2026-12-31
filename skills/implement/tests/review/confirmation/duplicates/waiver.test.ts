@@ -31,7 +31,13 @@ test("an invalid proof for a waived conflicting outcome cannot block the confirm
   const votes = cases.map((c, i) =>
     answer(
       { ...c, token: tokenFor("d", phase, c) },
-      i ? { expected: "3", duplicate: cases[0].key, valid: false } : required,
+      i
+        ? {
+            expected: "3",
+            duplicate: cases[0].key,
+            judgment: "invalid-proof",
+          }
+        : required,
     ),
   );
   const stages = [{ phase, cases, votes: { self: votes, independent: votes } }];

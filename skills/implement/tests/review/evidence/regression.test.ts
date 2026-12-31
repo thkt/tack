@@ -13,7 +13,7 @@ for (const method of ["measurement", "execution-path"] as const)
     };
     const choice = {
       ...required,
-      support: "regression" as const,
+      judgment: "regression" as const,
       comparison: {
         method,
         base: "queue.ts:1 returns 2",

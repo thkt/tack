@@ -4,7 +4,6 @@ import { join } from "node:path";
 import test from "node:test";
 import { effective } from "../../scripts/review/decisions.ts";
 
-import { convergenceStop } from "../../scripts/review/history.ts";
 import {
   commitChange,
   finalize,
@@ -163,6 +162,21 @@ test("the same failed mock needs an explicit requirement or a verified occurrenc
   );
 });
 
+test("confirmed duplicates reach repair once while both keys remain tracked", () => {
+  const f = queue([locks[0], { ...locks[0], action: "duplicate suggestion" }]);
+  fakeRepairer(f, REPAIR_REPLY);
+  assertSucceeded(repair(f));
+  const lines = readFileSync(join(f.logs, "repair-stdin"), "utf8")
+    .split("\n")
+    .filter((line) => line.startsWith('{"key"'));
+  assert.equal(lines.length, 1);
+  assert.equal(JSON.parse(lines[0]).duplicates[0].key, "1-self-2");
+  assert.deepEqual(
+    (launchRecord(worktreeOf(f)).repairs as { targets: string[] }[])[0].targets,
+    ["1-self-1", "1-self-2"],
+  );
+});
+
 test("only the three independent lock regressions reach repair before the reverse order is reassessed", () => {
   const f = queue([reverse, ...locks]);
   const worktree = worktreeOf(f);
@@ -276,42 +290,7 @@ for (const finding of [reverse, locks[0]])
     },
   );
 
-test("confirmation counts the original pending round, excluding waived rounds and keeping other findings on the same line", () => {
-  const f = queue();
-  assertSucceeded(
-    decideFinding(
-      f,
-      "1-self-1",
-      "require",
-      "Reverse is part of the existing order guarantee",
-    ),
-  );
-  const latest = lastReview(f);
-  const { required } = effective(latest);
-  assert.equal(required.length, 1);
-  const prior = (round: number, keep: boolean) => ({
-    round,
-    issue_digest: latest.issue_digest,
-    required: [
-      { ...required[0], key: round + "-independent-1" },
-      ...(keep ? [{ ...required[0], key: round + "-self-2" }] : []),
-    ],
-    decisions: [{ key: round + "-independent-1", judgment: "waive" }],
-  });
-  const third = {
-    round: 3,
-    issue_digest: latest.issue_digest,
-    required: [{ ...required[0], key: "3-self-1" }],
-  };
-  const stop = (keep: boolean) =>
-    convergenceStop(".", { reviews: [prior(1, keep), prior(2, keep), third] });
-  assert.equal(stop(false), null);
-  const result = stop(true);
-  assert.ok(result?.kind === "stop" && result.reason === "not-settling");
-  assert.match(result.detail, /round 1 .*round 2 .*round 3/);
-});
-
-test("two repaired rounds still stop before a third repair when the person confirms reverse order", () => {
+test("confirming reverse order allows the third repair after two different fixes", () => {
   const f = queue([example('read("first")', "2", "0")]);
   for (const [index, next] of [
     example('read("second")', "2", "0"),
@@ -359,12 +338,10 @@ test("two repaired rounds still stop before a third repair when the person confi
       "The existing guarantee includes reverse order",
     ),
   );
-  const out = assertStopped(runLaunch(f), "not-settling");
-  assert.match(
-    String(out.detail),
-    /round 1 \(1-self-1\).*round 2 \(2-self-1\).*round 3 \(3-self-1\)/,
+  assert.deepEqual(
+    effective(lastReview(f)).repairable.map((x) => x.key),
+    ["3-self-1"],
   );
-  assert.deepEqual(out.steps, []);
 });
 
 test("a waived required finding still forces review and stays out of the PR", () => {

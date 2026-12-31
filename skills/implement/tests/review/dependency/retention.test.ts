@@ -68,7 +68,7 @@ test("an unrelated repair does not silently drop an unresolved dependency", () =
       c.finding.condition === "order"
         ? {}
         : c.finding.condition === "lock"
-          ? { priority: "optional", question: "" }
+          ? { judgment: "optional" }
           : required,
     ),
   );

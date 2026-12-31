@@ -5,32 +5,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as fc from "fast-check";
 import { availableParallelism } from "node:os";
-import { runBaselines, runFiles, testJobs } from "../scripts/pool.ts";
+import { runFiles, testJobs } from "../scripts/pool.ts";
 import { progressStep, NO_USAGE, totalsAfter } from "../scripts/usage.ts";
 import { preflight } from "../scripts/launch/preflight.ts";
 
-test("baseline comparisons, joined tests and other checks use separate job limits", (t) => {
+test("acceptance tests and other checks use separate job limits", (t) => {
   const previous = process.env.LAUNCH_TEST_JOBS;
   t.after(() => {
     if (previous === undefined) delete process.env.LAUNCH_TEST_JOBS;
     else process.env.LAUNCH_TEST_JOBS = previous;
   });
   delete process.env.LAUNCH_TEST_JOBS;
-  assert.equal(testJobs("baselines"), Math.min(6, availableParallelism()));
-  assert.equal(testJobs("joined"), Math.min(5, availableParallelism()));
-  assert.equal(testJobs("remeasure"), Math.min(4, availableParallelism()));
+  assert.equal(testJobs("acceptance"), Math.min(5, availableParallelism()));
+  assert.equal(testJobs("independent"), Math.min(4, availableParallelism()));
   assert.equal(testJobs(), Math.min(4, availableParallelism()));
   process.env.LAUNCH_TEST_JOBS = "6";
-  assert.equal(testJobs("baselines"), 6);
-  assert.equal(testJobs("joined"), 6);
+  assert.equal(testJobs("acceptance"), 6);
   assert.equal(testJobs(), 4);
-  assert.equal(testJobs("remeasure"), 4);
+  assert.equal(testJobs("independent"), 4);
   process.env.LAUNCH_TEST_JOBS = "8";
-  assert.equal(testJobs("baselines"), 6);
-  assert.equal(testJobs("joined"), 7);
+  assert.equal(testJobs("acceptance"), 7);
   process.env.LAUNCH_TEST_JOBS = "1";
-  assert.equal(testJobs("baselines"), 1);
-  assert.equal(testJobs("joined"), 1);
+  assert.equal(testJobs("acceptance"), 1);
 });
 
 test("a blocked worker stops admission and waits for the outstanding report", async () => {
@@ -76,63 +72,6 @@ test("test failures keep their slot and do not suppress other files", async () =
     { path: "b", code: 1 },
     { path: "c", code: 0 },
   ]);
-});
-
-test("baseline slots move to the unfinished checkout without exceeding the shared limit", async () => {
-  const gate = Promise.withResolvers<void>();
-  const short = Promise.withResolvers<void>();
-  const started: string[] = [];
-  const done = runBaselines(
-    3,
-    (slots) =>
-      runFiles(["a", "b", "c", "d"], slots, async (path) => {
-        started.push(path);
-        await gate.promise;
-        return { path };
-      }),
-    (slots) =>
-      runFiles(["e"], slots, async (path) => {
-        started.push(path);
-        await short.promise;
-        return { path };
-      }),
-  );
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(started, ["a", "b", "e"]);
-  short.resolve();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(started, ["a", "b", "e", "c"]);
-  gate.resolve();
-  assert.deepEqual(await done, [
-    [{ path: "a" }, { path: "b" }, { path: "c" }, { path: "d" }],
-    [{ path: "e" }],
-  ]);
-});
-
-test("a borrowed slot that blocks stops admission and drains its checkout", async () => {
-  const held = Promise.withResolvers<void>();
-  const started: string[] = [];
-  let finished = false;
-  const done = runBaselines(
-    2,
-    (slots) =>
-      runFiles(["a", "b", "c"], slots, async (path) => {
-        started.push(path);
-        if (path === "b") throw new Error("blocked");
-        await held.promise;
-        return { path };
-      }),
-    (slots) => runFiles([], slots, async (path) => ({ path })),
-  ).finally(() => {
-    finished = true;
-  });
-  const rejected = assert.rejects(done, /blocked/);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(started, ["a", "b"]);
-  assert.equal(finished, false);
-  held.resolve();
-  await rejected;
-  assert.deepEqual(started, ["a", "b"]);
 });
 
 test("only a matching worker blocked by a recognized condition rechecks it", () => {

@@ -34,7 +34,7 @@ for (const change of ["agreement", "base"]) {
       });
       const start = (issue: typeof ISSUE_REPLY) => {
         fakeGh(f, issue);
-        assertStopped(startIssue(f), "verification-failed", "report");
+        assertStopped(startIssue(f), "verification-failed");
       };
       start(ISSUE_REPLY);
       const root = worktreeOf(f);

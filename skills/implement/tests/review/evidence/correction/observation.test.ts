@@ -89,7 +89,10 @@ test("a correction cannot conceal contradictory initial measurements", () => {
       scope: {},
       monitored: [],
       stages: [
-        stage("initial", c, { valid: false, correction }),
+        stage("initial", c, {
+          judgment: "invalid-proof",
+          correction,
+        }),
         stage("verification", fixed, optional),
       ],
     };

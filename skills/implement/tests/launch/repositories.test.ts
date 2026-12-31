@@ -44,7 +44,6 @@ test("two repositories run issue 42 concurrently and resume their own checked co
     );
     commitToBase(f, {
       ...checkedPackage("grep -qx " + name + " target.txt"),
-      ".gitignore": "node_modules\n",
     });
     writeFileSync(join(f.repo, "README.md"), "unfinished " + name);
     git(f.root, "init", "-q");

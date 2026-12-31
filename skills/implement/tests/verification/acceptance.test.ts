@@ -6,13 +6,12 @@ import {
   readlinkSync,
   statSync,
   symlinkSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import test from "node:test";
 
-import { comparisonCopies } from "../../scripts/verification/independent.ts";
+import { acceptanceCopy } from "../../scripts/verification/independent.ts";
 import {
   assertSucceeded,
   checkedPackage,
@@ -27,7 +26,6 @@ import {
   git,
   ISSUE_REPLY,
   implementAt,
-  sampleTest,
   useLaunchFixture,
   worktreeOf,
 } from "../fixtures/launcher.ts";
@@ -35,7 +33,7 @@ import { logLines } from "../fixtures/command.ts";
 
 useLaunchFixture();
 
-test("verification fetches the base once and isolates each checkout and its Git metadata", () => {
+test("verification isolates each checkout and its Git metadata", () => {
   const f = fixture();
   symlinkSync("base.txt", join(f.repo, "link"));
   git(f.repo, "add", "link");
@@ -43,16 +41,16 @@ test("verification fetches the base once and isolates each checkout and its Git 
   const base = git(f.repo, "rev-parse", "HEAD");
   const source = join(f.root, "source-link");
   symlinkSync(f.repo, source);
-  using copies = comparisonCopies({ root: source, dir: f.root }, base);
-  const firstCopy = copies.checkout();
+  const checkout = () => acceptanceCopy({ root: source, dir: f.root }, base);
+  const firstCopy = checkout();
   assert.ok("dir" in firstCopy);
   const { dir: first } = firstCopy;
-  unlinkSync(source);
+
   writeFileSync(join(first, "extra"), "private");
   writeFileSync(join(first, "base.txt"), "modified");
   writeFileSync(join(first, ".git", "index"), "damaged");
   git(first, "remote", "add", "private", f.repo);
-  const secondCopy = copies.checkout();
+  const secondCopy = checkout();
   assert.ok("dir" in secondCopy);
   const { dir: second } = secondCopy;
   assert.notEqual(first, second);
@@ -76,14 +74,11 @@ test("implementation fetches one base for verification and integration but insta
     ...files,
     "package.json": JSON.stringify(manifest),
     "control/index.js": "module.exports=42;",
-    ".gitignore": "node_modules/\n",
   });
   fakeGh(f, ISSUE_REPLY);
   prepareVerification(f);
   fakeRounds(f, {
-    implement: [
-      { ...IMPLEMENTED, files: { "branch.test.ts": sampleTest("branch") } },
-    ],
+    implement: [IMPLEMENTED],
   });
   interceptGit(
     f,
@@ -114,9 +109,9 @@ test("implementation fetches one base for verification and integration but insta
   const seeds = logLines(f, "seeds").filter((dir) => dir !== f.repo);
   assert.equal(seeds.length, 1);
   assert.deepEqual(logLines(f, "checkouts"), seeds);
-  assert.equal(existsSync(seeds[0]), false);
+  assert.deepEqual(seeds, copies);
   const installs = logLines(f, "installs");
-  assert.ok(copies.length > 0);
+  assert.equal(copies.length, 1);
   assert.equal(installs.length, copies.length);
   const inodes = new Set<number>();
   for (const dir of copies) {

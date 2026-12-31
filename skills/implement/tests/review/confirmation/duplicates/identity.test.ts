@@ -75,7 +75,7 @@ test("an unrelated repair retains an established duplicate when both reports rem
   add(reports, [{}, { duplicate: "1-self-1" }, required]);
   add(
     tracked(history[0], "d").map((c) => ({ ...c, check })),
-    [{ priority: "optional", question: "" }, {}, {}],
+    [{ judgment: "optional" }, {}, {}],
     [{ key: "1-self-3", state: "fixed", reason: "release repaired" }],
   );
   const last = history[1],

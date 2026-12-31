@@ -18,15 +18,14 @@ import {
   useLaunchFixture,
 } from "../../../fixtures/launcher.ts";
 useLaunchFixture();
-test("a confirmed question whose first assessment lacked valid evidence is not asked again once both reviewers validate it", () => {
+test("a confirmed question without executable proof is not asked again once both reviewers validate it", () => {
   const f = proofImplemented();
   fakeReviewer(f, {
     ...CLEAN,
     self: { reply: shaped("self", [{ ...FINDING, ...QUOTED }]) },
   });
   const pending = {
-    priority: "pending",
-    support: "none",
+    judgment: "human-decision",
     missing: ["expected result"],
     question: "Is this covered?",
   };
@@ -35,7 +34,7 @@ test("a confirmed question whose first assessment lacked valid evidence is not a
       join(f.logs, "assessment.json"),
       JSON.stringify({ initial: { self: vote, independent: vote } }),
     );
-  answers({ ...pending, valid: false });
+  answers(pending);
   reviewOut(f);
   assert.deepEqual(
     effective(lastReview(f)).pending.map((entry) => entry.question),
@@ -49,7 +48,7 @@ test("a confirmed question whose first assessment lacked valid evidence is not a
     self: { reply: judging("self2", open) },
     independent: { reply: judging("ind2", open) },
   });
-  answers({ ...pending, valid: true, question_answered: true });
+  answers({ ...pending, question_answered: true });
   reviewOut(f);
   const active = effective(lastReview(f));
   assert.deepEqual(active.pending, []);

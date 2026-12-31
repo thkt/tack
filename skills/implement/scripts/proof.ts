@@ -128,7 +128,7 @@ export function junitCommand(
   runner: "bun" | "npm",
   path: string,
   xml: string,
-  options: string[],
+  options: string[] = [],
 ) {
   return [
     runner,
@@ -212,7 +212,6 @@ const traceOf = (node: XML.Node) =>
 export interface JUnitCase {
   name: string;
   suite?: string;
-  assertions?: string;
   error?: boolean;
   skipped: boolean;
   failed: boolean;
@@ -231,17 +230,14 @@ function parseCases(entries: XML.Node[], path?: string) {
       (entry) => !outside(entry) && (!path || entry.attributes.file === path),
     )
     .map((entry) => {
-      const { name, classname, assertions } = entry.attributes;
+      const { name, classname } = entry.attributes;
       const outcomes = elements(entry).map((child) => child.name);
       const diagnostic =
         path &&
         outcomes.includes("failure") &&
         failureOf(entry)?.attributes.message?.trim().slice(0, 512);
       return {
-        ...(path && {
-          suite: classname ?? "",
-          assertions: /^[0-9]+$/.test(assertions) ? assertions : undefined,
-        }),
+        ...(path && { suite: classname ?? "" }),
         name: name ?? "",
         ...(outcomes.includes("error") && { error: true }),
         skipped: outcomes.includes("skipped"),

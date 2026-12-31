@@ -1,5 +1,4 @@
 import type { Stage } from "./evidence.ts";
-import { citedTextOf } from "../../../_lib/issue.ts";
 import { checkRecordProblem } from "../check.ts";
 import {
   decisionTarget,
@@ -11,10 +10,9 @@ import {
   resolveReview,
   decisionProblem,
   effective,
-  findingKey,
 } from "./decisions.ts";
-import { type Problem, guide, recoverWith } from "../launch/recovery.ts";
-import { finishedSessionOf, SIDES, listOf, lastOf } from "../launch/state.ts";
+import { type Problem, guide } from "../launch/recovery.ts";
+import { finishedSessionOf, listOf, lastOf } from "../launch/state.ts";
 import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
 interface Stop extends Problem {
   kind: "stop";
@@ -111,105 +109,7 @@ const reopenedAgain = (entry: unknown): boolean => {
   return listOf(objectOf(entry) ?? {}, "reopened").length > 0;
 };
 
-type Counterexample = {
-  line: string;
-  key: string;
-  base: "fails" | "unrunnable";
-};
-
-const counterexamplesOf = (
-  required: Record<string, unknown>[],
-  waived: Set<unknown>,
-) =>
-  required.flatMap((entry): Counterexample[] => {
-    const base = objectOf(entry.base)?.verdict;
-    if (
-      waived.has(entry.key) ||
-      entry.basis !== "quoted" ||
-      !nonEmpty(entry.quote) ||
-      objectOf(entry.proof)?.kind !== "test" ||
-      (base !== "fails" && base !== "unrunnable") ||
-      objectOf(entry.current)?.verdict !== "fails"
-    )
-      return [];
-    return [{ line: citedTextOf(entry.quote), key: String(entry.key), base }];
-  });
-
 type Period = ReturnType<typeof resolveReview>[];
-
-const settlingStop = (worktree: string, period: Period): Stop | null => {
-  const digest = period.at(-1)?.record.issue_digest;
-  if (typeof digest !== "string" || !digest) return null;
-  const waived = new Set(
-    period.values().flatMap(({ active }) => active.waived.keys()),
-  );
-  const origins = new Map<string, string>();
-  const eligible = new Map<string, Counterexample>();
-  const identities = new Map<string, string>();
-  const groupKey = (hit: Counterexample) =>
-    JSON.stringify([hit.base, hit.line, origins.get(hit.key)]);
-  let priorGroups = new Set<string>();
-  const groups = new Map<string, Map<string, string>>();
-  for (const [index, { record, active, group: identity }] of period.entries()) {
-    if (index === period.length - 1)
-      priorGroups = new Set(representatives().map(groupKey));
-    for (const side of SIDES) {
-      const review = objectOf(record[side]) ?? {};
-      listOf(review, "treatments").forEach((value, i) => {
-        const check = objectOf(value);
-        if (objectOf(check?.current)?.verdict === "fails")
-          origins.getOrInsert(
-            findingKey(Number(record.round), side, i),
-            String(record.round),
-          );
-      });
-    }
-    for (const item of [...active.required, ...active.pending]) {
-      const key = String(item.key);
-      identities.set(key, String(identity(key)));
-      if (!reopenedAgain(item)) origins.getOrInsert(key, String(record.round));
-    }
-    for (const hit of counterexamplesOf(active.repairable, waived)) {
-      if (origins.has(hit.key)) eligible.getOrInsert(hit.key, hit);
-    }
-  }
-  function representatives() {
-    const firstByGroup = new Map<string, Counterexample>();
-    for (const hit of eligible.values()) {
-      const id = identities.get(hit.key)!;
-      const earlier = firstByGroup.get(id);
-      if (
-        !earlier ||
-        Number(origins.get(hit.key)) < Number(origins.get(earlier.key))
-      )
-        firstByGroup.set(id, hit);
-    }
-    return firstByGroup.values();
-  }
-  const latest = new Map<string, Counterexample>();
-  for (const hit of representatives()) {
-    const key = hit.base + ":" + hit.line;
-    if (!priorGroups.has(groupKey(hit))) latest.set(key, hit);
-    groups
-      .getOrInsertComputed(key, () => new Map<string, string>())
-      .getOrInsert(origins.get(hit.key)!, hit.key);
-  }
-  const repeated = latest.entries().find(([key]) => groups.get(key)!.size >= 3);
-  if (!repeated) return null;
-  const [key, { line, base }] = repeated;
-  const hits = [...groups.get(key)!]
-    .sort(([a], [b]) => Number(a) - Number(b))
-    .map(([round, key]) => `round ${round} (${key})`);
-  const outcome =
-    base === "fails" ? "fails" : "fails on the current tree but cannot run";
-  const detail = `${hits.length} review rounds reported a new required finding that quotes the specification line ${JSON.stringify(line)} with a test proof that ${outcome} on the base commit: ${hits.join(", ")}.`;
-  const condition = "repeated-finding";
-  const next =
-    base === "fails"
-      ? guide("ask", condition)
-      : recoverWith(worktree, "repair", "approved-repair");
-  return { kind: "stop", reason: "not-settling", detail, next };
-};
 
 const clarify = guide("ask", "requirements-clarification");
 
@@ -248,7 +148,6 @@ function repairProgress(stored: Record<string, unknown>, prior: Period) {
 }
 
 export const convergenceStop = (
-  worktree: string,
   stored: Record<string, unknown>,
   { history, latest } = reviewSnapshot(stored),
 ): Stop | null => {
@@ -278,7 +177,7 @@ export const convergenceStop = (
       " remained unresolved after two repair rounds.";
     return { kind: "stop", reason: "not-converging", next: clarify, detail };
   }
-  return settlingStop(worktree, period);
+  return null;
 };
 
 export const reviewOrderProblem = ({

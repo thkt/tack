@@ -1,11 +1,11 @@
 {
-  "module": "skills/implement/scripts/launch/state.ts",
-  "test": "skills/implement/tests/verification/integration/rejoin.test.ts",
+  "module": "skills/implement/scripts/verification/acceptance.ts",
+  "test": "skills/implement/tests/verification/independent.test.ts",
   "faults": [
     {
-      "from": "sha256(text) === checkpoint.digest",
-      "to": "true",
-      "filter": "resume rejects a changed archive"
+      "from": "draft.paths.includes(path) ||\n          (action === \"implement\" && isProofPath(path))",
+      "to": "false",
+      "filter": "verification conflict preserves"
     }
   ]
 }

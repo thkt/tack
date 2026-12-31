@@ -46,9 +46,9 @@ test("a deferred executable correction cannot disappear because the original pro
       stage(
         "initial",
         item,
-        { valid: false, correction: finding.proof },
+        { judgment: "invalid-proof", correction: finding.proof },
         {
-          valid: false,
+          judgment: "invalid-proof",
           correction: { ...finding.proof, path: "other.test.ts" },
         },
       ),
@@ -84,7 +84,10 @@ test("a deferred executable correction cannot disappear because the original pro
   const verified = {
     ...panel,
     stages: [
-      stage("initial", next, { valid: false, correction: finding.proof }),
+      stage("initial", next, {
+        judgment: "invalid-proof",
+        correction: finding.proof,
+      }),
       stage("verification", corrected, optional),
     ],
   };

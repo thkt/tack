@@ -1,10 +1,7 @@
-import { verified } from "./replies.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { investigationMarker } from "../../../../_lib/issue.ts";
 import {
-  launchRecord,
-  CLEAN,
   CLEAN_RUN,
   checkedPackage,
   type Fixture,
@@ -102,41 +99,5 @@ export const completedVerification = (script: Script) =>
     return f;
   });
 
-export const twoReviews = {
-  self: [CLEAN.self, CLEAN.self],
-  independent: [CLEAN.independent, CLEAN.independent],
-};
-
-export const passing = 'import test from "node:test";test("check",()=>{});';
-export const boundary =
-  'import {test,expect} from "bun:test"; import {limit} from "./value"; test("limit",()=>expect(limit).toBe(10));';
-export const limitSource =
-  "export const limit = 10; export const allowed = (n:number) => n <= limit;";
-
-export const reducedAssertions = {
-  "reduction.test.ts": `import { test, expect } from "bun:test";
-import {existsSync} from "node:fs";
-test("base files",()=>{
-  expect(existsSync("base.txt")).toBe(true);
-  if (!existsSync("CHANGE.md")) expect(existsSync("README.md")).toBe(true);
-});`,
-};
-
-export const auditRequired = {
-  verify: [{ files: reducedAssertions, reply: verified }],
-};
-
-export function measuredPaths(worktree: string): Record<string, string> {
-  const archive = join(
-    (launchRecord(worktree).integration as { dir: string }).dir,
-    ".git",
-  );
-  const { independentDir, branchDir } = JSON.parse(
-    readFileSync(join(archive, "original.json"), "utf8"),
-  );
-  return {
-    joined: join(archive, "runs.json"),
-    independent: join(independentDir, ".git/runs.json"),
-    implementation: join(branchDir, ".git/runs.json"),
-  };
-}
+export const passing =
+  'import {test,expect} from "bun:test";test("check",()=>expect(Bun.file("base.txt").size).toBeGreaterThan(0));';

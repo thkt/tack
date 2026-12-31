@@ -1,41 +1,23 @@
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { auditRequired } from "../verification/fixtures/setup.ts";
 import { draft } from "../verification/fixtures/replies.ts";
 
 import { gateLocation } from "../../../_lib/gate.ts";
 import { stageTimingOf } from "../../scripts/timing.ts";
 import {
   CLEAN_RUN,
-  replayFixture,
-  checkedPackage,
   assertStopped,
   assertSucceeded,
-  CLEAN_REVIEWS,
-  commitToBase,
   fakeGh,
   fakeRounds,
-  roundWorker,
   fixture,
-  IMPLEMENTED,
-  resolution,
   ISSUE_REPLY,
   launchFile,
-  launchRecord,
   roundCalls,
   run,
-  sampleTest,
   useLaunchFixture,
-  startIssue,
   planFor,
   worktreeOf,
 } from "../fixtures/launcher.ts";
@@ -50,337 +32,29 @@ import {
 
 useLaunchFixture();
 
-const interruptedMapping = replayFixture(() => {
-  const f = fixture();
-  commitToBase(f, {
-    "existing.test.ts": sampleTest("existing"),
-    ...checkedPackage("exit 0", "fixture"),
-  });
-  writeFileSync(
-    join(f.bin, "bun"),
-    `#!/bin/sh
-if [ "$1" = install ]; then
-  [ -f "$LOGS/fail-install" ] && { [ ! -f CHANGE.md ] || [ ! -f reduction.test.ts ]; } && exit 6
-  exit 0
-fi
-exec '${process.execPath}' "$@"
-`,
-    { mode: 0o755 },
-  );
-  fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, {
-    ...CLEAN_RUN,
-    ...auditRequired,
-    implement: [
-      {
-        ...IMPLEMENTED,
-        files: {
-          "existing.test.ts": sampleTest("existing") + 'test("added",()=>{});',
-        },
-      },
-    ],
-  });
-  writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-  const first = assertStopped(startIssue(f), "verification-failed");
-  assert.match(String(first.detail), /Independent audit required/);
-  return f;
-});
-for (const unavailable of [false, true]) {
-  test(`mapping failure followed by resume preserves the gate outcome with timing unavailable=${unavailable}`, () => {
-    const f = interruptedMapping();
-    const root = worktreeOf(f);
-    const directory = gateLocation(root)!.dir;
-    const before = stageTimingOf(directory).stage_timing;
-    assert.deepEqual(
-      before.history
-        .filter((row) => row.stage === "mapping")
-        .map((row) => row.status),
-      ["failed"],
-    );
-    assert.equal(launchRecord(root).integration, undefined);
-    if (unavailable) {
-      const path = join(directory, "stage-timing.jsonl");
-      renameSync(path, path + ".saved");
-      mkdirSync(path);
-    }
-    assertSucceeded(run(f, ["resume", root]));
-    assert.equal(
-      (launchRecord(root).integration as { outcome: string }).outcome,
-      "review",
-    );
-    assert.deepEqual(
-      roundCalls(f)
-        .map((call) => call.role)
-        .sort(),
-      ["implement", "independent", "self", "verify"],
-    );
-    const inspected = assertSucceeded(
-      run(f, { action: "inspect", worktree: root }),
-    );
-    if (unavailable) {
-      assert.equal(
-        (inspected.stage_timing as { status: string }).status,
-        "unavailable",
-      );
-      return;
-    }
-    const timing = stageTimingOf(directory).stage_timing;
-    assert.deepEqual(
-      timing.history
-        .filter((row) => row.stage === "mapping")
-        .map((row) => row.status),
-      ["failed", "passed"],
-    );
-    assert.deepEqual(
-      timing.history
-        .filter((row) => row.stage === "integration")
-        .map((row) => row.status),
-      ["failed", "passed"],
-    );
-    for (const name of ["independent", "implementation", "joined"]) {
-      assert.equal(
-        timing.stages.find((row) => row.stage === name)!.count,
-        2,
-        name,
-      );
-    }
-    assert.equal(timing.stages.find((row) => row.stage === "copy")!.count, 6);
-    assert.equal(
-      timing.stages.find((row) => row.stage === "install")!.count,
-      6,
-    );
-    for (const attempt of timing.history.filter(
-      (row) => row.stage === "integration",
-    )) {
-      const installs = timing.history
-        .filter(
-          (row) => row.stage === "install" && row.attempt === attempt.attempt,
-        )
-        .map((row) => row.variant);
-      assert.equal(installs.shift(), "joined");
-      assert.deepEqual(
-        new Set(installs),
-        new Set(["implementation", "independent"]),
-      );
-    }
-    assert.equal(
-      timing.stages.find((row) => row.stage === "final-check")!.passed,
-      1,
-    );
-    assert.equal(
-      timing.stages.find((row) => row.stage === "remeasure")!.status,
-      "not-run",
-    );
-    assert.ok(timing.history.every((row) => row.duration_ms! > 0));
-    assert.deepEqual(inspected.stage_timing, timing);
-    const workflows = timing.history.filter((row) => row.stage === "workflow");
-    assert.deepEqual(
-      workflows.map((row) => row.status),
-      ["failed", "passed"],
-    );
-    assert.notEqual(workflows[0].attempt, workflows[1].attempt);
-    assert.equal(
-      timing.stages.find((row) => row.stage === "step-review")!.passed,
-      1,
-    );
-    const local = assertSucceeded(
-      run(f, ["resume", root, "--inspect", "local"]),
-    );
-    assert.deepEqual(
-      (local.summary as Record<string, unknown>).stage_timing,
-      timing,
-    );
-    assert.deepEqual(stageTimingOf(directory).stage_timing, timing);
-    assert.doesNotMatch(
-      readFileSync(join(directory, "stage-timing.jsonl"), "utf8"),
-      /\/private\/|mapping required|fixture|LOGS/,
-    );
-  });
-}
-
-test("deferred tests after conflict resolution record the additional measurement separately", () => {
-  const f = fixture();
-  const path = "combined.test.ts";
-  const keep =
-    'import {test,expect} from "bun:test"; test("keep",()=>expect(1).toBe(1));\n';
-  const branch = 'test("branch",()=>expect(3).toBe(3));';
-  const extra =
-    'import {limit} from "./value"; test("limit",()=>expect(limit()).toBe(10));';
-  commitToBase(f, {
-    "value.ts": "export const allowed = (n:number) => n < 10;",
-    ...checkedPackage("bun test"),
-  });
-  writeFileSync(
-    join(f.bin, "bun"),
-    `#!/bin/sh\n[ "$1" = install ] && exit 0\nexec '${process.execPath}' "$@"\n`,
-    { mode: 0o755 },
-  );
-  fakeGh(f, {
-    ...ISSUE_REPLY,
-    body: "Add a named export limit to value.ts with numeric value 10.",
-  });
-  fakeRounds(f, {
-    ...CLEAN_REVIEWS,
-    verify: [{ files: { [path]: keep + extra }, reply: draft("v", "limit") }],
-    implement: [
-      {
-        ...IMPLEMENTED,
-        files: {
-          "value.ts": "export const limit = () => 10;",
-          [path]: keep + branch,
-        },
-      },
-    ],
-    resolve: [resolution(path, keep + branch, keep + branch + extra)],
-  });
-  assertSucceeded(startIssue(f));
-  const root = worktreeOf(f);
-  const timing = stageTimingOf(gateLocation(root)!.dir).stage_timing;
-  const replay = timing.stages.find((row) => row.stage === "remeasure")!;
-  assert.equal(replay.count, 1);
-  assert.equal(replay.passed, 1);
-  assert.ok(replay.duration_ms! > 0);
-  assert.equal(
-    timing.history.filter(
-      (row) => row.stage === "install" && row.variant === "remeasure",
-    ).length,
-    1,
-  );
-  assert.equal(
-    timing.history.filter(
-      (row) => row.stage === "copy" && row.variant === "remeasure",
-    ).length,
-    1,
-  );
-  assert.equal(
-    (launchRecord(root).integration as { outcome: string }).outcome,
-    "review",
-  );
-});
-
-test("normal completion distinguishes absent runner, empty implementation inventory and no final command", () => {
-  const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, CLEAN_RUN);
-  assertSucceeded(startIssue(f));
-  const timing = stageTimingOf(gateLocation(worktreeOf(f))!.dir).stage_timing;
-  assert.equal(
-    timing.stages.find((row) => row.stage === "integration")!.passed,
-    1,
-  );
-  for (const name of ["independent", "joined"])
-    assert.equal(timing.stages.find((row) => row.stage === name)!.passed, 1);
-  for (const name of [
-    "mapping",
-    "install",
-    "implementation",
-    "remeasure",
-    "final-check",
-  ]) {
-    const stage = timing.stages.find((row) => row.stage === name)!;
-    assert.equal(stage.count, 0, name);
-    assert.equal(stage.status, "not-run", name);
-    assert.equal(stage.duration_ms, null, name);
-  }
-});
-
-test("a failed dependency installation is retained without inventing a completed measurement", () => {
-  const f = interruptedMapping();
-  const root = worktreeOf(f);
-  writeFileSync(join(f.logs, "fail-install"), "yes");
-  assertStopped(
-    run(f, ["resume", root], { LAUNCH_TEST_JOBS: "1" }),
-    "verification-technical",
-  );
-  const directory = gateLocation(root)!.dir;
-  const failed = stageTimingOf(directory).stage_timing;
-  const install = failed.history.findLast((row) => row.stage === "install")!;
-  assert.equal(install.status, "failed");
-  assert.equal(install.variant, "independent");
-  assert.ok(install.duration_ms! > 0);
-  assert.equal(
-    failed.history.filter(
-      (row) => row.attempt === install.attempt && row.stage === "independent",
-    ).length,
-    0,
-  );
-  assertStopped(
-    run(f, ["resume", root], { LAUNCH_TEST_JOBS: "2" }),
-    "verification-technical",
-  );
-  const both = stageTimingOf(directory).stage_timing.history;
-  const latest = both.findLast((row) => row.stage === "integration")!.attempt;
-  const installs = both.filter(
-    (row) => row.attempt === latest && row.stage === "install",
-  );
-  assert.deepEqual(
-    installs.map((row) => [row.variant, row.status]),
-    [
-      ["joined", "passed"],
-      ["independent", "failed"],
-      ["implementation", "failed"],
-    ],
-  );
-  assert.ok(
-    !both.some(
-      (row) =>
-        row.attempt === latest &&
-        ["independent", "implementation"].includes(row.stage),
-    ),
-  );
-  rmSync(join(f.logs, "fail-install"));
-  assertSucceeded(run(f, ["resume", root]));
-  const resumed = stageTimingOf(directory).stage_timing;
-  assert.deepEqual(
-    resumed.history
-      .filter((row) => row.stage === "integration")
-      .map((row) => row.status),
-    ["failed", "failed", "failed", "passed"],
-  );
-  assert.equal(
-    resumed.stages.find((row) => row.stage === "install")!.failed,
-    3,
-  );
-  assert.equal(
-    (launchRecord(root).integration as { outcome: string }).outcome,
-    "review",
-  );
-});
-
-test("a mapped case absent from the actual run fails mapping", () => {
-  const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, { ...CLEAN_RUN, ...auditRequired });
-  roundWorker(f, { mapping: "cases[0].id=999;" });
-  const stopped = assertStopped(startIssue(f), "verification-technical");
-  assert.match(String(stopped.detail), /Incomplete audit/);
-  const timing = stageTimingOf(gateLocation(worktreeOf(f))!.dir).stage_timing;
-  assert.deepEqual(
-    timing.history
-      .filter((row) => row.stage === "mapping")
-      .map((row) => row.status),
-    ["failed"],
-  );
-});
-
 test("live local inspection leaves the running launch and its exclusive lock intact", async () => {
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, {
     ...CLEAN_RUN,
-    ...auditRequired,
+    verify: [
+      {
+        files: {
+          "wait.test.ts": `import {test,expect} from "bun:test";if(require("node:fs").existsSync("CHANGE.md")){require("node:fs").writeFileSync(process.env.LOGS+"/ready","");while(require("node:fs").existsSync(process.env.LOGS+"/pause-tests"))Bun.sleepSync(20)}test("ready",()=>expect(1).toBe(1));`,
+        },
+        reply: draft("v", "ready"),
+      },
+    ],
   });
   const args = planFor(f);
-  const pause = join(f.logs, "pause-mapping");
+  const pause = join(f.logs, "pause-tests");
   writeFileSync(pause, "");
   const root = worktreeOf(f);
   const inspect = () => run(f, ["resume", root, "--inspect", "local"]);
   await using launch = spawnLaunch(f, args);
   let live;
   try {
-    assert.ok(
-      await waitFor(() => existsSync(join(f.logs, "mapping-input")), 20_000),
-    );
+    assert.ok(await waitFor(() => existsSync(join(f.logs, "ready")), 20_000));
     const dir = gateLocation(root)!.dir;
     const snapshot = () => ({
       launch: launchFile(f),
@@ -410,7 +84,7 @@ test("live local inspection leaves the running launch and its exclusive lock int
   const completed = timing(inspect());
   assert.equal(completed.status, "recorded");
   const current = timing(live);
-  for (const stage of ["integration", "mapping"]) {
+  for (const stage of ["acceptance"]) {
     const row = current.history.find((entry) => entry.stage === stage)!;
     assert.equal(row.status, "unfinished");
     assert.equal(row.duration_ms, null);
@@ -429,19 +103,26 @@ test("interrupting joined files stops every active group and resumes without res
   const waiting = (id: string) => `
  import {test,expect} from "bun:test";
  import {existsSync,writeFileSync} from "node:fs";
- if(existsSync("CHANGE.md") && existsSync("result.test.ts") && existsSync(process.env.LOGS+"/pause-tests")){
+ if(existsSync("CHANGE.md")  && existsSync(process.env.LOGS+"/pause-tests")){
   writeFileSync(process.env.LOGS+"/waiting-${id}",String(process.pid));
   while(existsSync(process.env.LOGS+"/pause-tests")) Bun.sleepSync(20);
  }
  test("${id}",()=>expect(1).toBe(1));
  `;
-  commitToBase(f, {
-    "a.test.ts": waiting("a"),
-    "b.test.ts": waiting("b"),
-    "c.test.ts": waiting("c"),
-  });
   fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, CLEAN_RUN);
+  fakeRounds(f, {
+    ...CLEAN_RUN,
+    verify: [
+      {
+        files: {
+          "a.test.ts": waiting("a"),
+          "b.test.ts": waiting("b"),
+          "c.test.ts": waiting("c"),
+        },
+        reply: draft("v", "waiting"),
+      },
+    ],
+  });
   const args = planFor(f);
   writeFileSync(pause, "");
   await using launch = spawnLaunch(f, args, { env: { LAUNCH_TEST_JOBS: "2" } });

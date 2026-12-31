@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import {
-  waiverChange,
+  verdictChange,
   type Report,
   type Vote,
 } from "../../../scripts/review/evidence.ts";
@@ -26,24 +26,21 @@ export function answer(
   report: TokenizedReport,
   choice: Partial<Vote> = {},
 ): Vote {
-  const { key, token, check, finding } = report;
+  const { key, token, finding } = report;
+  const judgment = choice.judgment ?? "human-decision";
   return {
     key,
     token,
-    current: check.current?.verdict ?? "none",
-    base: check.base?.verdict ?? "none",
-    comparison: { method: "none", base: "", current: "" },
-    valid: true,
     verification: "Compared implementation with reported condition",
     occurrence: finding.evidence?.occurrence || "input",
     observed: finding.evidence?.observed || "missing",
     expected: finding.evidence?.expected || "documented",
     impact: finding.evidence?.impact || "no guidance",
     quote: finding.quote,
-    priority: "pending",
-    support: "none",
-    missing: ["expected behavior"],
-    question: "Which expected behavior applies?",
+    judgment,
+    missing: judgment === "human-decision" ? ["expected behavior"] : [],
+    question:
+      judgment === "human-decision" ? "Which expected behavior applies?" : "",
     depends_on: [],
     duplicate: "",
     waivers: [],
@@ -62,8 +59,8 @@ export function scriptedVotes(input: Input) {
     if (!report.check.quote_valid) vote.quote = "";
     const regression =
       finding.proof.kind === "test" &&
-      vote.current === "fails" &&
-      vote.base === "passes";
+      report.check.current?.verdict === "fails" &&
+      report.check.base?.verdict === "passes";
     const open = previous.some(
       (item) => item.key === key && item.state === "open",
     );
@@ -71,14 +68,13 @@ export function scriptedVotes(input: Input) {
     const explicit =
       claim?.occurrence === "issue" || claim?.occurrence === "contract.txt";
     if (
-      vote.current === "passes" ||
+      report.check.current?.verdict === "passes" ||
       recheck?.state === "fixed" ||
       claim?.occurrence === "hypothesis" ||
       (origin === "required" && !open && recheck?.state !== "open") ||
       (!claim && !finding.quote && finding.proof.kind === "none")
     ) {
-      vote.priority = "optional";
-      vote.question = "";
+      vote.judgment = "optional";
     } else if (
       regression ||
       document ||
@@ -88,10 +84,7 @@ export function scriptedVotes(input: Input) {
         finding.proof.kind === "ast-grep" &&
         (vote.quote || input.confirmations.some((c) => c.key === key)))
     ) {
-      vote.priority = "required";
-      vote.support = regression ? "regression" : "agreement";
-      vote.missing = [];
-      vote.question = "";
+      vote.judgment = regression ? "regression" : "agreement";
     }
     if (claim?.occurrence === "queue.ts") {
       const same = cases
@@ -105,7 +98,7 @@ export function scriptedVotes(input: Input) {
     }
     if (recheck?.current.output.includes("Received: 9")) vote.observed = "9";
     for (const { round, key, target, evidence } of waivers) {
-      if (waiverChange(target, report.check)) continue;
+      if (verdictChange(target, report.check)) continue;
       const before = (evidence?.confirmed as Vote[])?.[0];
       const change = verified.join(" ").includes("production invokes")
         ? "verified production route"

@@ -364,7 +364,6 @@ for (const lock of ["untracked", "staged", "committed"]) {
 test("review overlaps isolation, discards the rejected snapshot and commits only the checked repair", () => {
   const f = fixture();
   commitToBase(f, {
-    ".gitignore": "node_modules/\n",
     ...checkedPackage("sh check.sh"),
     "check.sh": `if [ "$REIN_FULL" != 1 ]; then echo development >> "$LOGS/local"; exit 0; fi
 pwd -P >> "$LOGS/snapshots"

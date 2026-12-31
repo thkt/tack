@@ -69,7 +69,6 @@ import {
   actionsOf,
   runOut,
   FINDING,
-  SCOPE_LINE,
   DOC,
   proofImplemented,
   type Stored,
@@ -89,7 +88,6 @@ import {
   readHolder,
   startWaiting,
 } from "../fixtures/process.ts";
-import { convergenceStop } from "../../scripts/review/history.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -160,7 +158,7 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
     provider: "claude",
     launch_file: launchPathOf(f),
     cost_usd: 2.5,
-    parallel_runs: stored.parallel_runs,
+    attempts: stored.attempts,
     steps: [
       { action: "implement", ok: true, cost_usd: 0.5, duration_ms: 1200 },
       {
@@ -463,7 +461,7 @@ const quotedCounterexample = (
   condition,
 });
 
-test("run stops with not-settling after round 3 without repairing it when rounds 1 to 3 each report a new counterexample quoting the same line, and stops the same way again with no session", () => {
+test("three distinct failures citing one requirement can all be repaired", () => {
   const f = proofImplemented();
   fakeRounds(f, {
     self: [
@@ -476,87 +474,30 @@ test("run stops with not-settling after round 3 without repairing it when rounds
       {
         reply: shaped("self-3", [quotedCounterexample("repair 2", "c3")]),
       },
+      { reply: shaped("self-4") },
     ],
     independent: [
       { reply: shaped("ind-1") },
       { reply: shaped("ind-2") },
       { reply: shaped("ind-3") },
+      { reply: shaped("ind-4") },
     ],
     repair: [REPAIRED, REPAIRED, REPAIRED],
   });
-  const out = assertStopped(runLaunch(f), "not-settling") as RunOut;
-  assert.equal(
-    out.detail,
-    `3 review rounds reported a new required finding that quotes the specification line ${JSON.stringify(SCOPE_LINE)} with a test proof that fails on the base commit: round 1 (1-self-1), round 2 (2-self-1), round 3 (3-self-1).`,
-  );
-  assert.deepEqual(actionsOf(out), [
-    "review",
-    "repair",
-    "review",
-    "repair",
-    "review",
-  ]);
+  const out = assertSucceeded(runLaunch(f)) as RunOut;
   assert.deepEqual(reviewKeysOf(out), [
     ["1-self-1"],
     ["2-self-1"],
     ["3-self-1"],
+    [],
   ]);
-  assert.deepEqual(
-    out.required.map((entry) => [
-      entry.key,
-      entry.quote,
-      entry.basis,
-      (entry.base as Record<string, unknown>).verdict,
-    ]),
-    [["3-self-1", SCOPE_LINE, "quoted", "fails"]],
-  );
-  const calls = roundCalls(f).length;
-  const again = assertStopped(runLaunch(f), "not-settling") as RunOut;
-  assert.equal(again.detail, out.detail);
-  assert.deepEqual(again.steps, []);
-  assert.equal(roundCalls(f).length, calls);
+  assert.equal(out.verdict, "accepted");
 });
 
 const reviewKeysOf = (out: RunOut): unknown[] =>
   out.steps
     .filter((step) => step.action === "review")
     .map((step) => step.required_keys);
-
-type Entry = Record<string, unknown>;
-
-const counterexample = (
-  key: string,
-  quote = SCOPE_LINE,
-  extra: Entry = {},
-): Entry => ({
-  key,
-  side: "self",
-  ...FINDING,
-  reopened: [],
-  basis: "quoted",
-  quote,
-  proof: { kind: "test", path: "p.test.ts", content: "c", rule: "" },
-  current: { verdict: "fails" },
-  base: { verdict: "fails" },
-  ...extra,
-});
-
-const incomparable = (key: string, reason = "no-testcase") =>
-  counterexample(key, SCOPE_LINE, { base: { verdict: "unrunnable", reason } });
-
-test("repeated failures without a base comparison require a decision", () => {
-  const reviews = ["a", "b", "c"].map((key, i) => ({
-    round: i + 1,
-    issue_digest: "d",
-    required: [incomparable(key, i === 2 ? "timeout" : undefined)],
-  }));
-  const out = convergenceStop(".", { reviews });
-  assert.ok(out?.kind === "stop" && out.reason === "not-settling");
-  assert.match(
-    out.detail,
-    /cannot run on the base commit: round 1 \(a\), round 2 \(b\), round 3 \(c\)/,
-  );
-});
 
 test("run stops with the reason and detail of an implement that fails, and implement is the last step", () => {
   const f = prepared();

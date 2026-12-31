@@ -69,7 +69,8 @@ if (["evaluation", "evaluation-retry"].includes(process.env.TACK_LAUNCH_ROLE)) {
     else if (change) Object.assign(votes[0], change);
     fs.writeFileSync(logs + "/" + input.phase + "-" + side, JSON.stringify(input));
   }
-  const structured_output = { votes:votes.map(({quote,...rest})=>({
+  const structured_output = { votes:votes.map(({quote,question,missing,...rest})=>({
+    ...(rest.judgment === "human-decision" ? { question, missing } : rest.judgment === "invalid-proof" ? { missing } : {}),
     quote_id:quote===""?0:Number(Object.keys(input.lines).find(id=>input.lines[id]===quote)),
     ...rest
   })), read_error: "" };

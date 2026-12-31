@@ -6,6 +6,7 @@ import {
   fixture,
   replayFixture,
   fakeRounds,
+  IMPLEMENTED,
   implementAt,
   prepareVerification,
   worktreeOf,
@@ -45,6 +46,7 @@ for (const { name, findings, malformed } of [
   test(name, () => {
     const f = prepared();
     fakeRounds(f, {
+      implement: [IMPLEMENTED],
       verify: [
         {
           files: { "known.test.ts": "known" },

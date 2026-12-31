@@ -4,6 +4,7 @@ import {
   consensus,
   checkVotes,
   tokenFor,
+  type Vote,
 } from "../../../../scripts/review/evidence.ts";
 import { finding, missing, required } from "../../fixtures/evidence.ts";
 import { answer } from "../../fixtures/panel.ts";
@@ -15,35 +16,29 @@ test("a disputed original and its agreed duplicate remain pending after assessme
     finding,
     check: missing.self.treatments[0],
   }));
-  const votes = cases.map((r, i) =>
-    answer(
-      { ...r, token: tokenFor("ctx", "initial", r) },
-      i ? { duplicate: cases[0].key } : {},
-    ),
-  );
-  const stage = {
-    phase: "initial" as const,
-    cases,
-    votes: {
-      self: votes,
-      independent: [{ ...votes[0], ...required }, votes[1]],
-    },
-  };
-  const lock = {
+  cases.push({
     ...cases[0],
     key: "lock",
     finding: { ...finding, condition: "lock()" },
+  });
+  const vote = (index: number, choice: Partial<Vote> = {}) => {
+    const report = cases[index];
+    return answer(
+      { ...report, token: tokenFor("ctx", "initial", report) },
+      choice,
+    );
   };
-  cases.push(lock);
-  const third = answer(
-    { ...lock, token: tokenFor("ctx", "initial", lock) },
-    required,
-  );
-  stage.votes.self.push(third);
-  stage.votes.independent.push(third);
-  for (const duplicate of [votes[1], { ...votes[1], ...required }]) {
-    stage.votes.self[1] = duplicate;
-    stage.votes.independent[1] = duplicate;
+  const lock = vote(2, required);
+  for (const choice of [{}, required]) {
+    const duplicate = vote(1, { ...choice, duplicate: cases[0].key });
+    const stage = {
+      phase: "initial" as const,
+      cases,
+      votes: {
+        self: [vote(0), duplicate, lock],
+        independent: [vote(0, required), duplicate, lock],
+      },
+    };
     checkVotes(stage, "ctx", [finding.quote], []);
     assert.deepEqual(
       consensus(stage).map((v) => v.priority),

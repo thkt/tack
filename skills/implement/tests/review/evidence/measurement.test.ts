@@ -21,8 +21,12 @@ test("a failure alone cannot turn an invalid or incomplete review into an obliga
   assert.equal(assess().priority, "pending");
   assert.equal(assess({}, failed, failed, required).priority, "required");
   assert.throws(
-    () => assess({}, failed, failed, { ...required, valid: false }),
-    /unsupported obligation: invalid proof/,
+    () =>
+      assess({}, failed, failed, {
+        ...required,
+        judgment: "required" as never,
+      }),
+    /invalid judgment/,
   );
   assert.throws(
     () =>
@@ -68,11 +72,13 @@ test("an agreed finding can stand without a runnable base, a regression needs a 
     output: "",
   };
   const passing = { verdict: "passes" as const, output: "ok" };
-  const regression = { ...required, support: "regression" as const };
+  const regression = { ...required, judgment: "regression" as const };
   assert.equal(assess({}, failed, base, required).priority, "required");
   assert.equal(assess({}, failed, passing, regression).priority, "required");
   assert.equal(assess({}, failed, passing, optional).priority, "optional");
-  const unresolved = assess({}, failed, passing);
+  const unresolved = assess({}, failed, passing, {
+    missing: ["observed difference"],
+  });
   assert.equal(unresolved.priority, "pending");
   assert.deepEqual(unresolved.missing, ["observed difference"]);
   for (const prior of [failed, base])

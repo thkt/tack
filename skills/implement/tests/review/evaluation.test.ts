@@ -381,13 +381,13 @@ test("a single executable case needs only applicable answers and keeps its verdi
   const input = { cases: [report], waivers: [], confirmations: [] };
   for (const phase of ["initial", "verification"] as const) {
     const { schema, defaults } = evaluationContract({ ...input, phase });
-    const fields = schema.properties.votes.items;
+    const fields = schema.properties.votes.items.anyOf.find((v) =>
+      v.properties.judgment.enum.includes("agreement"),
+    )!;
     assert.equal(fields.additionalProperties, false);
-    assert.ok("description" in fields.properties.valid);
-    assert.match(
-      fields.properties.valid.description,
-      /proof.*true.*optional.*no proof/i,
-    );
+    assert.ok("judgment" in fields.properties);
+    for (const removed of ["priority", "valid", "support", "current", "base"])
+      assert.ok(!(removed in fields.properties));
     const dir = createTempDir("evaluation-");
     try {
       const view = prepareEvaluation(dir, "self", "ctx", 1, 0, {
@@ -405,11 +405,8 @@ test("a single executable case needs only applicable answers and keeps its verdi
         key: report.key,
         token,
         quote_id: 2,
-        current: "fails",
-        base: "fails",
-        ...required,
+        judgment: "agreement",
         ...finding.evidence,
-        valid: true,
         verification: "Checked read(null) against the issue",
         ...(phase === "initial"
           ? {
@@ -437,7 +434,7 @@ test("a single executable case needs only applicable answers and keeps its verdi
       );
       assert.equal(answers[0].quote, "1. Keep this number");
       assert.ok(!("quote_id" in answers[0]));
-      assert.equal(answers[0].priority, "required");
+      assert.equal(answers[0].judgment, "agreement");
     } finally {
       removeTempDir(dir);
     }
@@ -457,21 +454,36 @@ test("reassessment retains applicable human decisions, prior links and unmeasure
     waivers: [{ key: "old" }],
     confirmations: [{ key: report.key }],
   };
-  const fields = evaluationContract(input).schema.properties.votes.items;
-  for (const name of [
-    "question_answered",
-    "waivers",
-    "comparison",
-    "separation",
-    "depends_on",
-  ])
-    assert.ok(fields.required.includes(name), name);
-  assert.ok(
-    evaluationContract({
-      ...input,
-      cases: [prior, { ...report, key: "second" }],
-    }).schema.properties.votes.items.required.includes("duplicate"),
-  );
+  const variants = evaluationContract({
+    ...input,
+    cases: [prior, { ...report, key: "second" }],
+  }).schema.properties.votes.items.anyOf;
+  assert.deepEqual(variants.flatMap((v) => v.properties.judgment.enum).sort(), [
+    "agreement",
+    "human-decision",
+    "invalid-proof",
+    "optional",
+    "regression",
+  ]);
+  for (const { properties, required } of variants) {
+    for (const key of ["waivers", "duplicate", "separation", "depends_on"])
+      assert.ok(required.includes(key), key);
+    for (const judgment of properties.judgment.enum) {
+      assert.equal(required.includes("comparison"), judgment === "regression");
+      assert.equal(
+        required.includes("question"),
+        judgment === "human-decision",
+      );
+      assert.equal(
+        required.includes("question_answered"),
+        judgment === "human-decision",
+      );
+      assert.equal(
+        required.includes("missing"),
+        ["invalid-proof", "human-decision"].includes(judgment),
+      );
+    }
+  }
 });
 
 test("required assessments explain the missing evidence and retain supported judgments", () => {
@@ -498,8 +510,7 @@ test("required assessments explain the missing evidence and retain supported jud
   const independent = (choice: Partial<ReturnType<typeof answer>>) =>
     validate(choice, false, "independent");
   const pending = {
-    priority: "pending",
-    support: "none",
+    judgment: "human-decision",
     question: "Which result applies?",
     question_answered: true,
   } as const;
@@ -509,7 +520,8 @@ test("required assessments explain the missing evidence and retain supported jud
     /independent 1-self-1: Set question_answered to false/,
   );
   assert.throws(
-    () => validate({ ...pending, valid: false }, true),
+    () =>
+      validate({ ...pending, judgment: "invalid-proof", question: "" }, true),
     /question_answered/,
   );
   assert.deepEqual(independent({}), []);
@@ -529,10 +541,7 @@ test("required assessments explain the missing evidence and retain supported jud
     () => independent({ key: "other" }),
     /independent 1-self-1: stale evidence/,
   );
-  assert.throws(
-    () => independent({ current: "passes" }),
-    /independent 1-self-1: current verdict mismatch/,
-  );
+
   assert.throws(
     () =>
       independent({
@@ -549,7 +558,7 @@ test("required assessments explain the missing evidence and retain supported jud
     /1-self-1.*missing evidence/,
   );
   assert.throws(
-    () => validate({ support: "regression" }),
+    () => validate({ judgment: "regression" }),
     /1-self-1.*base.*current/,
   );
   for (const field of ["base", "current"]) {
@@ -560,13 +569,19 @@ test("required assessments explain the missing evidence and retain supported jud
       [field]: "",
     };
     assert.throws(
-      () => validate({ support: "regression", comparison }),
+      () => validate({ judgment: "regression", comparison }),
       new RegExp("1-self-1.*missing " + field),
     );
   }
   assert.deepEqual(validate({ quote: "" }, true), []);
   Object.assign(measured.check, { base: { verdict: "passes", output: "ok" } });
-  assert.deepEqual(validate({ support: "regression" }), []);
+  assert.deepEqual(validate({ judgment: "regression" }), []);
+  measured.check.current = { verdict: "passes", output: "ok" };
+  assert.throws(() => validate({}), /passing proof/);
+  assert.throws(
+    () => validate({ judgment: "regression" }),
+    /regression needs base passing/,
+  );
 });
 
 test("dependencies may point forward but duplicates must refer to earlier cases", () => {

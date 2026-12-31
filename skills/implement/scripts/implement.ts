@@ -5,13 +5,12 @@ import {
   objectOf,
   parseObject,
 } from "../../_lib/repository.ts";
-import { integrateCopy } from "./verification/join.ts";
-import { parallelRun, resumeTree } from "./verification/parallel.ts";
+import { checkAcceptance } from "./verification/acceptance.ts";
+import { beginAttempt, resumeTree } from "./verification/attempts.ts";
 import {
-  type Checkout,
-  comparisonCopies,
   currentHandoff,
   verify,
+  acceptedDraft,
 } from "./verification/independent.ts";
 import {
   baselineOf,
@@ -49,7 +48,6 @@ import {
   recoverWith,
   resumeWith,
   stopped,
-  failedCheckStep,
 } from "./launch/recovery.ts";
 import {
   available,
@@ -97,19 +95,15 @@ export const shownOf = (
 
 export async function completeTurn(
   prepared: Prepared,
-  call: ChildCall,
   action: "implement" | "integrate" | ResumedRound["action"],
   session: unknown,
-  checkout?: Checkout,
 ) {
   const { gate, launch } = prepared;
-  const conflict = await integrateCopy(
+  const conflict = await checkAcceptance(
     prepared,
     session,
-    verificationTurn(prepared, call),
     () => issueChange(launch, gate.root),
     action,
-    checkout,
   );
   if (conflict) return conflict;
   const { stored } = prepared;
@@ -120,15 +114,6 @@ export async function completeTurn(
       detail: "Missing joined tree.",
     } satisfies Problem;
   const previous = failedCheckOf(stored);
-  if (previous?.joined)
-    return {
-      tree,
-      problem: failedCheckStep(
-        gate.root,
-        previous.evidence(),
-        action !== "continue",
-      ),
-    };
   if (previous && !checkCommandOf(gate.root, launch.required_scripts))
     return { tree, problem: checkFailure(gate.root, previous) };
   const state = worktreeStateOf(gate.root, stored, launch);
@@ -148,7 +133,12 @@ const restorable = (
   current: string,
   { tree, base } = appliedImplementation(stored),
 ) => {
-  if (tree && base === launch.base) return current === tree;
+  if (tree && base === launch.base)
+    return (
+      current === tree ||
+      (current === acceptedDraft(stored)?.tree &&
+        git(["rev-parse", "HEAD^{tree}"], root) === tree)
+    );
   const clean = git(["rev-parse", launch.base + "^{tree}"], root);
   if (!tree) return current === (tree ?? clean);
   if (!nonEmpty(tree) || !nonEmpty(base)) return false;
@@ -197,7 +187,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   const prepared = reviewedAt(worktree);
   const stop = (problem: Problem, extra?: Record<string, unknown>) =>
     stopped("implement", problem, {
-      ...(prepared && { parallel_runs: prepared.stored.parallel_runs ?? null }),
+      ...(prepared && { attempts: prepared.stored.attempts ?? null }),
       ...extra,
     });
   if (prepared === null) return stop(notPrepared(worktree));
@@ -252,7 +242,6 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       recorded_runs,
       publication,
       agreement_generation,
-      verification,
       invalidated_verification_dirs,
       invalidated_work,
       thread_usage,
@@ -267,22 +256,23 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       recorded_runs,
       publication,
       agreement_generation,
-      verification,
+      verification: { base: launch.base, body: issueText.body },
       invalidated_verification_dirs,
       invalidated_work,
       thread_usage,
-      previous_implementation: applied.tree,
-      previous_implementation_base: applied.base,
+      previous_implementation: current,
+      previous_implementation_base: launch.base,
     };
     writeLaunch(launchPath, stored);
   }
-  const prior = lastOf(stored, "parallel_runs");
+  const prior = lastOf(stored, "attempts");
   const earlierWork = objectOf(stored.implement);
-  const directory = nonEmpty(earlierWork?.dir)
-    ? earlierWork.dir
+  const savedDir = earlierWork?.dir ?? acceptedDraft(stored)?.dir;
+  const directory = nonEmpty(savedDir)
+    ? savedDir
     : join(gate.dir, "implementation-" + crypto.randomUUID());
   if (
-    earlierWork?.dir &&
+    savedDir &&
     (dirname(directory) !== gate.dir ||
       !existsSync(directory) ||
       git(["rev-parse", "--show-toplevel"], directory) !== directory)
@@ -308,7 +298,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   }
   const confirmed = resumeTree(prepared, directory, given.resumePartial);
   if (typeof confirmed === "object") return stop(confirmed);
-  const attempt = parallelRun(prepared, directory, confirmed);
+  const attempt = beginAttempt(prepared, directory, confirmed);
   const answered = (reply: Record<string, unknown>) =>
     nonEmpty(reply.result) || !!reportOf(reply.structured_output);
   const { saved, matches } = pendingImplementation(prepared);
@@ -455,52 +445,41 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       return "Stale implementation or unreadable tree.";
     return { resumed: child.resumed, reply, work };
   };
-  using copies = comparisonCopies(gate, launch.base);
   const ask = verificationTurn(prepared, call, objectOf(prior?.verification));
-  let partial: string | null = null;
-  const [child, verification] = await Promise.all([
-    complete().then((result) => {
-      if (typeof result === "string") {
-        partial = treeHash(directory);
-        attempt.implemented(
-          blocked?.reason ?? termination,
-          workerMs,
-          result,
-          partial,
-          blocked?.condition,
-        );
-      } else
-        attempt.implemented(
-          termination === "reused" ? termination : "submitted",
-          workerMs,
-        );
-      return result;
-    }),
-    verify(prepared, issueText.body, attempt.track(ask), copies.checkout).then(
-      (problem) => {
-        attempt.verified(problem);
-        return problem;
-      },
-    ),
-  ]);
+  const verification = await verify(
+    prepared,
+    issueText.body,
+    attempt.track(ask),
+    directory,
+  );
+  attempt.verified(verification);
+  const drift = issueChange(launch, worktree);
+  if (drift || verification) return stop(drift ?? verification!);
   if (!currentHandoff(prepared))
-    return stop(
-      verification ??
-        (typeof child === "string"
-          ? { reason: "child-failed", detail: child }
-          : {
-              reason: "verification-failed",
-              detail: "Stale implementation handoff.",
-            }),
+    return stop({
+      reason: "verification-failed",
+      detail: "Stale acceptance tests.",
+    });
+  const child = await complete();
+  const partial = typeof child === "string" ? treeHash(directory) : null;
+  if (typeof child === "string")
+    attempt.implemented(
+      blocked?.reason ?? termination,
+      workerMs,
+      child,
+      partial,
+      blocked?.condition,
     );
-  if (blocked)
-    return stop(issueChange(launch, worktree) ?? verification ?? blocked);
+  else
+    attempt.implemented(
+      termination === "reused" ? termination : "submitted",
+      workerMs,
+    );
+  if (blocked) return stop(blocked);
   const submitted = treeHash(directory);
   const expected =
     typeof child === "string" ? partial : objectOf(stored.implement)?.tree;
   if (submitted !== expected) {
-    if (typeof child === "string" && verification)
-      return stop(issueChange(launch, worktree) ?? verification);
     return stop({
       reason: "verification-failed",
       detail: "Submitted implementation changed in " + directory,
@@ -519,21 +498,15 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
       writeLaunch(launchPath, stored);
     }
   }
-  if (verification || typeof child === "string") {
+  if (typeof child === "string") {
     const drift = issueChange(launch, worktree);
     if (drift) return stop(drift);
   }
-  if (verification) return stop(verification);
+
   if (typeof child === "string")
     return stop({ reason: "child-failed", detail: child });
   const { reply } = child;
-  const result = await completeTurn(
-    prepared,
-    call,
-    "implement",
-    reply.session_id,
-    copies.checkout,
-  );
+  const result = await completeTurn(prepared, "implement", reply.session_id);
   if ("reason" in result) return stop(result);
   const { problem: unsettled, tree } = result;
   if (!currentHandoff(prepared))

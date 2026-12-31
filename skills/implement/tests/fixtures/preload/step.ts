@@ -8,11 +8,12 @@ import { existsSync, renameSync } from "node:fs";
 import { treeHash } from "../../../../_lib/gate.ts";
 import * as state from "../../../scripts/launch/state.ts";
 import * as verification from "../../../scripts/verification/independent.ts";
-import * as integration from "../../../scripts/verification/join.ts";
+import * as integration from "../../../scripts/verification/acceptance.ts";
 
 await mock.module("../../../scripts/verification/independent.ts", () => ({
   ...verification,
   verify: async () => null,
+  acceptedDraft: () => ({ patch: "" }),
   passedIntegration: () => true,
   pendingVerification: () => false,
   reviewTree: ({ gate: { root }, stored, launch }: Prepared) => {
@@ -27,12 +28,11 @@ await mock.module("../../../scripts/verification/independent.ts", () => ({
     return { tree, problem };
   },
 }));
-await mock.module("../../../scripts/verification/join.ts", () => ({
+await mock.module("../../../scripts/verification/acceptance.ts", () => ({
   ...integration,
-  integrateCopy: async (
+  checkAcceptance: async (
     { gate, stored, launchPath }: Prepared,
     _session: unknown,
-    _ask: unknown,
     _drift: unknown,
     action: string,
   ) => {

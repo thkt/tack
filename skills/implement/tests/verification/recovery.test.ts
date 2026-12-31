@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { preparedAt } from "../../scripts/launch/state.ts";
-import { joinTests } from "../../scripts/verification/independent.ts";
+import { frozenTests } from "../../scripts/verification/independent.ts";
 import {
   assertStopped,
   assertSucceeded,
   rewriteLaunch,
   useLaunchFixture,
-  roundWorker,
   assertNoReview,
 } from "../fixtures/launcher.ts";
-import { draft } from "./fixtures/replies.ts";
-import { reducedAssertions, passing, setup } from "./fixtures/setup.ts";
+import { passing, setup } from "./fixtures/setup.ts";
 useLaunchFixture();
 test("a verification patch without history cannot authorize integration", () => {
   const { f, start, resume, worktree } = setup({});
@@ -24,7 +22,7 @@ test("a verification patch without history cannot authorize integration", () => 
     assert.ok(history);
     return { ...stored, verification };
   });
-  const problem = joinTests(preparedAt(worktree)!, "worker");
+  const problem = frozenTests(preparedAt(worktree)!, "worker");
   assert.ok("reason" in problem);
   assert.equal(problem.reason, "verification-failed");
   assert.match(problem.detail, /Frozen draft required before integration/);
@@ -32,23 +30,6 @@ test("a verification patch without history cannot authorize integration", () => 
   assert.match(String(stop.detail), /Missing verification history/);
 });
 
-for (const session of ["s-1", "verifier"])
-  test("audit cannot reuse " + session, () => {
-    const { f, start, roles } = setup({
-      verify: [
-        { files: reducedAssertions, reply: draft("verifier", "allow ten") },
-      ],
-    });
-    roundWorker(f, {
-      mapping:
-        'process.stdout.write(JSON.stringify({type:"result",session_id:"' +
-        session +
-        '",result:"{}"}));process.exit(0);',
-    });
-    const result = assertStopped(start(), "verification-failed");
-    assert.match(String(result.detail), /Independent audit required/);
-    assertNoReview(roles());
-  });
 for (const kind of ["technical", "question", "change"]) {
   test("preserve unresolved " + kind + " without automatic correction", () => {
     const blocker = {

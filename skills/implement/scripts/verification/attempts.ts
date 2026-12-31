@@ -11,40 +11,13 @@ import {
 import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
 import { workerResponse, currentHandoff, type Ask } from "./independent.ts";
 
-const duration = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0;
-
-export function parallelTiming(stored: Record<string, unknown>) {
-  return listOf(stored, "parallel_runs").map((entry) => {
-    const attempt = objectOf(entry);
-    const implementation = objectOf(attempt?.implementation);
-    const verification = objectOf(attempt?.verification);
-    const a = implementation?.elapsed_ms,
-      b = verification?.elapsed_ms;
-    const known = duration(a) && duration(b);
-    return {
-      attempt: typeof attempt?.attempt === "number" ? attempt.attempt : null,
-      elapsed_ms: known ? Math.max(a, b) : null,
-      combined_ms: known ? a + b : null,
-      implementation_wait_ms: known ? Math.max(0, b - a) : null,
-      verification_wait_ms: known ? Math.max(0, a - b) : null,
-      implementation_reused:
-        typeof implementation?.reason === "string"
-          ? implementation.reason === "reused"
-          : null,
-      verification_reused:
-        typeof verification?.reused === "boolean" ? verification.reused : null,
-    };
-  });
-}
-
 export const resumeTree = (
   { stored, gate }: Prepared,
   directory: string,
   confirmation?: string,
 ): Problem | string | undefined => {
   const work = objectOf(stored.implement);
-  const previous = lastOf(stored, "parallel_runs");
+  const previous = lastOf(stored, "attempts");
   const prior = objectOf(previous?.implementation);
   const interrupted = previous && !prior && work?.dir === directory;
   const partial = prior?.dir === directory ? prior.partial : work?.partial;
@@ -77,13 +50,13 @@ export const resumeTree = (
   };
 };
 
-export const parallelRun = (
+export const beginAttempt = (
   prepared: Prepared,
   directory: string,
   confirmedTree?: string,
 ) => {
   const { stored, launchPath, launch } = prepared;
-  const previous = listOf(stored, "parallel_runs");
+  const previous = listOf(stored, "attempts");
   const started = Date.now();
   const run = {
     confirmed_tree: confirmedTree,
@@ -98,9 +71,9 @@ export const parallelRun = (
     const current = currentHandoff(prepared);
     if (!current) return false;
     Object.assign(run, fields);
-    const parallel_runs = [...previous, { ...run }];
-    writeLaunch(launchPath, { ...current, parallel_runs });
-    stored.parallel_runs = parallel_runs;
+    const attempts = [...previous, { ...run }];
+    writeLaunch(launchPath, { ...current, attempts });
+    stored.attempts = attempts;
     return true;
   };
   const turns: {
@@ -111,9 +84,9 @@ export const parallelRun = (
   }[] = [];
   const track =
     (ask: Ask): Ask =>
-    async (dir, prompt, stage) => {
+    async (dir, prompt, stage, evidenceDirs, resume) => {
       const start = Date.now();
-      const reply = await ask(dir, prompt, stage);
+      const reply = await ask(dir, prompt, stage, evidenceDirs, resume);
       const response = workerResponse(reply);
       const reason =
         "detail" in response

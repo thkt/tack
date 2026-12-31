@@ -184,7 +184,6 @@ name="(unhandled error)"\tfile="x.test.ts"\tline="3" /></testsuite>`;
   assert.deepEqual(report.cases[0], {
     name: "x",
     suite: "suite",
-    assertions: "1",
     skipped: false,
     failed: false,
   });

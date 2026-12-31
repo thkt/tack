@@ -24,11 +24,8 @@ test("disagreement after verification blocks without another exchange", () => {
     'test("mock", () => expect(1).toBe(1));',
   );
   const proposal = (path: string, n: number) => ({
-    priority: "pending",
-    support: "none",
-    valid: false,
+    judgment: "invalid-proof",
     missing: ["proof"],
-    question: "Which check?",
     correction: testProof(
       path,
       `test("double", () => expect(double(${n})).toBe(${2 * n}));`,
@@ -49,8 +46,7 @@ test("disagreement after verification blocks without another exchange", () => {
       initial: { self: b, independent: b },
       verification: {
         independent: {
-          priority: "pending",
-          support: "none",
+          judgment: "human-decision",
           missing: ["applicability"],
           question: "Is this regression intended?",
         },
@@ -64,8 +60,8 @@ test("disagreement after verification blocks without another exchange", () => {
   const verified = stages.findIndex((s) => s.phase === "verification");
   assert.ok(verified >= 0);
   assert.notEqual(
-    stages[verified].votes.self[0].priority,
-    stages[verified].votes.independent[0].priority,
+    stages[verified].votes.self[0].judgment,
+    stages[verified].votes.independent[0].judgment,
   );
   assert.deepEqual(
     stages.map((s) => s.phase),

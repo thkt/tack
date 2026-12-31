@@ -152,8 +152,7 @@ export function nextOf(
       running &&
       (recheck ||
         failed.action === "continue" ||
-        (!failed.joined &&
-          checkCommandOf(worktree, launch.required_scripts) === null))
+        checkCommandOf(worktree, launch.required_scripts) === null)
     ) {
       return { kind: "stop", ...checkFailure(worktree, failed) };
     }
@@ -196,7 +195,7 @@ export function nextOf(
       };
     case "repair":
       return (
-        convergenceStop(worktree, stored, plan.status) ?? {
+        convergenceStop(stored, plan.status) ?? {
           kind: "call",
           action: "repair",
         }

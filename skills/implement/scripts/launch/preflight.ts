@@ -27,12 +27,11 @@ export function implementationBlock(outside: unknown): Condition | null {
   return probeCode(text.slice(marker.length).trim()) ?? "feature";
 }
 
-export const checkPlan = (role: Worker | "mapping", launch: Launch) => {
+export const checkPlan = (role: Worker, launch: Launch) => {
   const plan = {
     task: {
       implement: "implementation-tests",
       draft: "base-acceptance",
-      mapping: "joined-coverage",
     }[role],
     repository: {
       owner: "launcher",

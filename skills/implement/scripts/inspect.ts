@@ -4,7 +4,6 @@ import {
   currentReviewOf,
 } from "./review/history.ts";
 import { stageTimingOf } from "./timing.ts";
-import { parallelTiming } from "./verification/parallel.ts";
 import { usageOf, runProgress, runsOf } from "./usage.ts";
 import { join } from "node:path";
 import { git, LAUNCH_FILE } from "../../_lib/gate.ts";
@@ -106,15 +105,14 @@ export const inspect = (
     ...(detailed
       ? {
           reviews: stored.reviews ?? null,
-          parallel_runs: stored.parallel_runs ?? null,
-          parallel_timing: parallelTiming(stored),
+          attempts: stored.attempts ?? null,
           ...runsOf(prepared.gate.dir, runId),
           usage_history: usage.usage_history,
           ...stageTimingOf(prepared.gate.dir),
         }
       : {
           provider: recordedProviderOf(stored),
-          last_parallel: lastOf(stored, "parallel_runs"),
+          last_attempt: lastOf(stored, "attempts"),
         }),
     last_check: check,
     last_capture: lastOf(stored, "captures"),
@@ -158,7 +156,7 @@ export const runFields = (
       runProgress(
         recordedProviderOf(stored) ?? chosenProviderOf(call.provider),
       )),
-    ...(prepared && { parallel_runs: stored.parallel_runs ?? null }),
+    ...(prepared && { attempts: stored.attempts ?? null }),
     launch_file: prepared?.launchPath ?? launchFileOf(call.worktree),
   };
 };

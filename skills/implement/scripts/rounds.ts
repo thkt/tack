@@ -1,3 +1,5 @@
+import { apply } from "./verification/changes.ts";
+import { acceptedDraft } from "./verification/independent.ts";
 import {
   convergenceStop,
   reviewProblem,
@@ -6,8 +8,6 @@ import {
   currentReviewOf,
 } from "./review/history.ts";
 import {
-  type Checkout,
-  comparisonCopies,
   currentHandoff,
   pendingVerification,
   verify,
@@ -61,7 +61,7 @@ import { agreedTextOf, issueChange } from "./launch/context.ts";
 import { workReply, shownOf, completeTurn } from "./implement.ts";
 
 const repairLine = (
-  entry: unknown,
+  group: Record<string, unknown>[],
   review: Record<string, unknown>,
   confirmations: Confirmation[],
 ): string => {
@@ -77,7 +77,7 @@ const repairLine = (
     quote,
     proof,
     in_scope,
-  } = objectOf(entry) ?? {};
+  } = group[0];
   const evidence = listOf(review, "evidence")
     .map(objectOf)
     .find((item) => item?.key === key);
@@ -125,6 +125,14 @@ const repairLine = (
     in_scope,
     confirmed,
     human_require,
+    ...(group.length > 1 && {
+      duplicates: group.slice(1).map(({ key, condition, quote, location }) => ({
+        key,
+        condition,
+        quote,
+        location,
+      })),
+    }),
   });
 };
 
@@ -136,7 +144,6 @@ const runRound = async (
   prompt: string,
   before: string | null,
   round: ResumedRound,
-  checkout?: Checkout,
 ): Promise<Result> => {
   const { action } = round;
   const { stored, launch, launchPath, implemented, child: call } = prepared;
@@ -171,7 +178,7 @@ const runRound = async (
   writeLaunch(launchPath, updated);
   Object.assign(stored, updated);
 
-  return finishRound(prepared, turn, checkout);
+  return finishRound(prepared, turn);
 };
 
 type AnsweredRound = {
@@ -183,19 +190,12 @@ type AnsweredRound = {
 const finishRound = async (
   prepared: Implemented,
   { round, before, reply }: AnsweredRound,
-  checkout?: Checkout,
 ): Promise<Result> => {
   const { action } = round;
   const { stored, launch, launchPath, child: call } = prepared;
   const key = `${action}s`;
   const earlier = listOf(stored, key);
-  const result = await completeTurn(
-    prepared,
-    call,
-    action,
-    reply.session_id,
-    checkout,
-  );
+  const result = await completeTurn(prepared, action, reply.session_id);
   if ("reason" in result) return stopped(action, result);
   const { problem, tree } = result;
   const record = {
@@ -303,14 +303,19 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
   const drift = issueChange(launch, worktree);
   if (drift) return stop(drift);
 
-  const stopBeforeRepair = convergenceStop(worktree, stored, status);
+  const stopBeforeRepair = convergenceStop(stored, status);
   if (stopBeforeRepair?.reason === "not-converging")
     return stop(stopBeforeRepair);
   const confirmations = confirmationsOf(history, launch.issue_digest);
+  const groups = Map.groupBy(required, (item) =>
+    status.latest!.group(item.key),
+  );
   const prompt = repairPrompt(
     launch.issue,
     launch.base,
-    required.map((item) => repairLine(item, last, confirmations)).join("\n"),
+    [...groups.values()]
+      .map((group) => repairLine(group, last, confirmations))
+      .join("\n"),
   );
   return runRound(prepared, prompt, before, {
     action: "repair",
@@ -347,36 +352,37 @@ export const reread = async (call: WorktreeCall): Promise<Result> => {
   const issueText = agreedTextOf(launch, worktree, "start");
   if ("reason" in issueText) return stop(issueText);
 
-  const before = treeHash(gate.root);
-  using copies = comparisonCopies(gate, launch.base);
   const problem = await verify(
     prepared,
     issueText.body,
     verificationTurn(prepared, prepared.child),
-    copies.checkout,
   );
   const failure = issueChange(launch, gate.root) ?? problem;
   if (failure) return stop(failure);
+  const frozen = acceptedDraft(prepared.stored);
+  if (
+    !frozen ||
+    (!apply(gate.root, frozen.patch, "--reverse", "--check") &&
+      !apply(gate.root, frozen.patch))
+  )
+    return stop({
+      reason: "verification-failed",
+      detail: "Cannot apply the new acceptance tests.",
+    });
+  const before = treeHash(gate.root);
   const pending = pendingWork(prepared).reread;
   if (pending)
-    return await finishRound(
-      prepared,
-      { ...pending, before: pending.before ?? before },
-      copies.checkout,
-    );
+    return await finishRound(prepared, {
+      ...pending,
+      before: pending.before ?? before,
+    });
   const prompt = rereadPrompt(
     launch.issue,
     launch.repository,
     issueText,
     launch.base,
   );
-  return await runRound(
-    prepared,
-    prompt,
-    before,
-    { action: "reread" },
-    copies.checkout,
-  );
+  return await runRound(prepared, prompt, before, { action: "reread" });
 };
 
 export const continueTurn = async (
@@ -431,13 +437,7 @@ export const continueTurn = async (
   const drift = issueChange(launch, worktree);
   if (drift) return stop(drift);
 
-  if (typeof prompt !== "string" && prompt.joined)
-    prompt = checkFailedPrompt({
-      ...launch,
-      joined: true,
-      logTail: prompt.evidence(),
-    });
-  else if (typeof prompt !== "string") {
+  if (typeof prompt !== "string") {
     const command = checkCommandOf(worktree, launch.required_scripts);
     if (source === "run" && !command)
       return stop(checkFailure(worktree, prompt));
@@ -471,10 +471,10 @@ const rejoinPrepared = async (
   prepared: Implemented,
   action: "continue" | "integrate",
 ): Promise<Result> => {
-  const { gate, launch, implemented, child } = prepared;
+  const { gate, launch, implemented } = prepared;
   const issue = issueChange(launch, gate.root);
   if (issue) return stopped(action, issue);
-  const result = await completeTurn(prepared, child, action, implemented);
+  const result = await completeTurn(prepared, action, implemented);
   if ("reason" in result) return stopped(action, result);
   if (result.problem) return stopped(action, result.problem);
   return { action, ok: true };

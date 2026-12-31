@@ -7,7 +7,7 @@ import { type Prepared, writeLaunch } from "../launch/state.ts";
 import { StageTiming } from "../timing.ts";
 import { isProofPath } from "../proof.ts";
 import { apply, patchBetween } from "./changes.ts";
-import { measure } from "./measurement.ts";
+import { measure, type TestResult } from "./measurement.ts";
 import {
   acceptanceCopy,
   currentHandoff,
@@ -20,7 +20,8 @@ export async function checkAcceptance(
   prepared: Prepared,
   session: unknown,
   drift: () => Problem | null,
-  action = "implement",
+  action: string,
+  correcting: boolean,
 ): Promise<Problem | null> {
   const {
     gate,
@@ -45,14 +46,16 @@ export async function checkAcceptance(
   const diff = patchBetween(gate.root, base, tree);
   if (!diff) return stop("Cannot reproduce submitted changes.");
   const required = new Set(runnableTests(draft));
-  const previous = objectOf(stored.integration)?.tree;
-  const reference =
+  const { tree: previousTree, files } = objectOf(stored.integration) ?? {};
+  const integrated =
     action !== "implement" &&
-    action !== "repair" &&
-    typeof previous === "string" &&
-    passedIntegration(stored, session, previous)
-      ? previous
-      : draft.tree;
+    typeof previousTree === "string" &&
+    passedIntegration(stored, session, previousTree);
+  const reference = integrated && !correcting ? previousTree : draft.tree;
+  const baseline =
+    integrated && correcting
+      ? (files as TestResult[]).filter((file) => required.has(file.path))
+      : draft.baseline;
   const edits = git(
     ["diff", "--name-only", "-z", "--no-renames", reference, tree, "--"],
     gate.root,
@@ -63,8 +66,7 @@ export async function checkAcceptance(
       .split("\0")
       .some(
         (path) =>
-          (draft.paths.includes(path) &&
-            !(action === "repair" && required.has(path))) ||
+          (draft.paths.includes(path) && !(correcting && required.has(path))) ||
           (action === "implement" && isProofPath(path)),
       )
   )
@@ -97,7 +99,7 @@ export async function checkAcceptance(
     return stop(
       "Acceptance failed: " + failed.path + "\n" + failed.output.slice(-3000),
     );
-  const mismatch = compareCases(result, draft.baseline);
+  const mismatch = compareCases(result, baseline);
   if (mismatch) return stop(mismatch);
   const problem = drift();
   if (problem) return problem;

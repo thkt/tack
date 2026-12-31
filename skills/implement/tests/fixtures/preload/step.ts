@@ -13,7 +13,7 @@ import * as integration from "../../../scripts/verification/acceptance.ts";
 await mock.module("../../../scripts/verification/independent.ts", () => ({
   ...verification,
   verify: async () => null,
-  acceptedDraft: () => ({ patch: "" }),
+  acceptedDraft: () => ({ patch: "", baseline: [] }),
   passedIntegration: () => true,
   reviewTree: ({ gate: { root }, stored, launch }: Prepared) => {
     const tree = treeHash(root);

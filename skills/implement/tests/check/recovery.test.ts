@@ -1,3 +1,4 @@
+import { verified } from "../verification/fixtures/replies.ts";
 import { setup, stubBun } from "../verification/fixtures/setup.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -89,18 +90,72 @@ test("when check:feedback exits non-zero, implement stops with check-failed, com
   );
 });
 
-test("only an explicit diagnosis for the failed tree can request a correction", () => {
-  const { f, start, resume, roles } = setup(
-    { ...twoReviews, continue: [{ ...IMPLEMENTED, edit: true }] },
+const depthTest = (options: string) => `import {test,expect} from "bun:test";
+import * as api from "./value";
+import {limit} from "./test/fixtures/limit";
+const options=(deep:boolean)=>(${options});
+test("depth",()=>expect(api.allowed(options(true).depth!)).toBe(true));
+if ("boundary" in api) test("boundary",()=>expect(api.boundary(limit)).toBe(false));`;
+
+const depth = "depth.test.ts";
+const limit = "test/fixtures/limit.ts";
+const corrected = depthTest("deep ? { depth: 9 } : {}");
+
+function failedTestLint(files: Record<string, string>) {
+  const fixture = setup(
+    {
+      ...twoReviews,
+      verify: [
+        {
+          files: {
+            [depth]: depthTest("{ ...(deep ? { depth: 9 } : {}) }"),
+            [limit]: "export const limit = 10;",
+          },
+          reply: verified,
+        },
+      ],
+      implement: [
+        {
+          ...IMPLEMENTED,
+          files: {
+            "value.ts":
+              "export const allowed = (n:number) => n < 10; export const boundary = allowed;",
+          },
+        },
+      ],
+      continue: [{ files, reply: IMPLEMENTED.reply }],
+    },
     true,
+    undefined,
+    {
+      [limit]: "export const limit = 11;",
+      ".oxlintrc.json": JSON.stringify({
+        rules: { "unicorn/no-useless-spread": "error" },
+      }),
+    },
   );
-  stubBun(f, 'if [ "$1" = run ] && [ "$2" = check:feedback ]; then exit 3; fi');
+  const { f, start } = fixture;
+  stubBun(
+    f,
+    `if [ "$1" = run ] && [ "$2" = check:feedback ]; then exec "${process.execPath}" lint --no-script --deny-warnings ${depth}; fi`,
+  );
   const failure = assertStopped(start(), "check-failed");
-  stubBun(f);
+  const [check] = checksOf(f);
+  assert.match(String(check.log_tail), /no-useless-spread/);
   const args = (failure.next as { args: string[] }).args;
-  const reason = "New src.ts import fails lint on this change only";
-  const tree = checksOf(f)[0].tree;
   const correct = (input: object) => run(f, args, {}, JSON.stringify(input));
+  return {
+    ...fixture,
+    correct,
+    tree: check.tree,
+    reason: "depth.test.ts: no-useless-spread",
+  };
+}
+
+test("only a diagnosed check failure can correct an independent test before re-review", () => {
+  const { f, roles, resume, worktree, tree, reason, correct } = failedTestLint({
+    [depth]: corrected,
+  });
   assertStopped(correct({ tree: baseOf(f), reason }), "tree-changed");
   assertStopped(correct({ tree }), "confirmation-mismatch");
   assert.ok(!roles().includes("continue"));
@@ -108,13 +163,46 @@ test("only an explicit diagnosis for the failed tree can request a correction", 
   assert.ok(
     readFileSync(join(f.logs, "continue-0-stdin"), "utf8").includes(reason),
   );
+  assert.equal(headOf(f), baseOf(f));
   assertSucceeded(resume());
+  const { verification, integration } = launchRecord(worktree);
+  const original = (verification as { history: { original: { tree: string } } })
+    .history.original.tree;
+  const joined = (integration as { tree: string }).tree;
+  for (const side of ["self", "independent"]) {
+    const prompt = readFileSync(join(f.logs, side + "-1-stdin"), "utf8");
+    assert.ok(prompt.includes(`git diff ${original} ${joined}`));
+  }
   assert.deepEqual(
     checksOf(f).map((c) => c.outcome),
     ["failed", "passed"],
   );
+  assert.equal(git(worktree, "show", "HEAD:" + depth), corrected.trimEnd());
   assertOneCommitOnBase(f);
 });
+
+for (const [name, files, detail] of [
+  [
+    "fixture edit",
+    { [depth]: corrected, [limit]: "export const limit = 20;" },
+    /Independent tests changed/,
+  ],
+  [
+    "case removal",
+    { [depth]: corrected.split('if ("boundary"')[0] },
+    /Missing or duplicate case/,
+  ],
+] as const)
+  test(`a diagnosed test correction rejects ${name}`, () => {
+    const { f, tree, reason, correct } = failedTestLint(files);
+    assert.match(
+      String(
+        assertStopped(correct({ tree, reason }), "verification-failed").detail,
+      ),
+      detail,
+    );
+    assert.equal(headOf(f), baseOf(f));
+  });
 
 const actionsOf = (out: Record<string, unknown>) =>
   (out.steps as Record<string, unknown>[]).map(({ action }) => action);

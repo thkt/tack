@@ -21,6 +21,8 @@ Run `launch.ts start <issue>` with Bun from the target repo outside the sandbox 
 
 Follow the current run’s latest `next.action`, `next.condition` and exact `next.args`. Verify prerequisites, resolve causes before retrying, wait for humans at `ask`, and stop at `report`. Run long tasks in the background without polling.
 
+If project rules require an external instructions file, resolve it once from the declared project layout. Set `TACK_PROJECT_INSTRUCTIONS` to its verified absolute path for worker launches and retries. Do not search the home directory.
+
 At `agreement`, identify mandatory submission checks from base instructions and scripts. Cite file and line. Stop if unavailable. CI-only needs explicit agreement. Append requested `--provider` and, if absent, ordered noninteractive checks (`--checks lint,test:run`, no watch). Reselect via `start` with the full list. Add only offered flags for mandatory default checks (`--require-check`), visible changes or requested media (`--capture`), or explicit reversal of a ban (`--allow-publish`).
 
 ## Stops and recovery

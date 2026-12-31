@@ -190,7 +190,7 @@ const finishRound = async (
   const { stored, launch, launchPath, child: call } = prepared;
   const key = `${action}s`;
   const earlier = listOf(stored, key);
-  const result = await completeTurn(prepared, action, reply.session_id);
+  const result = await completeTurn(prepared, action, reply.session_id, before);
   if ("reason" in result) return stopped(action, result);
   const { tree } = result;
   const failed = failedCheckOf(stored);
@@ -424,7 +424,13 @@ export const continueTurn = async (
   const reason = typeof source === "object" ? source.reason : detail;
   let prompt =
     reason &&
-    continuePrompt(launch.issue, launch.repository, launch.base, reason);
+    continuePrompt(
+      launch.issue,
+      launch.repository,
+      launch.base,
+      reason,
+      !!repairTree,
+    );
   if (source === "direct" && !prompt && before) {
     const failed = failedCaptureOf(prepared, before);
     if (failed) prompt = captureFailedPrompt({ ...failed, ...launch });

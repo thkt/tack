@@ -340,11 +340,18 @@ test("a required repository check runs after joining, without requiring CI for l
   const plan = assertSucceeded(
     run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
   );
-  assertSucceeded(run(f, (plan.next as { args: string[] }).args));
+  const instructions = join(f.root, "project rules.md");
+  writeFileSync(instructions, "Use the public API.");
+  assertSucceeded(
+    run(f, (plan.next as { args: string[] }).args, {
+      TACK_PROJECT_INSTRUCTIONS: instructions,
+    }),
+  );
   const record = launchRecord(worktree);
   for (const role of ["verify", "implement"]) {
     const prompt = readFileSync(join(f.logs, role + "-0-stdin"), "utf8");
     assert.ok(prompt.includes("survey " + record.base));
+    assert.ok(prompt.includes(JSON.stringify(instructions)));
     assert.doesNotMatch(prompt, /check:feedback/);
   }
   assert.equal(record.check_required, true);

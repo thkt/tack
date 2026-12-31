@@ -392,11 +392,15 @@ export const review = async (
   using files = reviewFiles(prepared, tree, shot);
   if (files && "error" in files)
     return stop({ ...unreadable, detail: files.error });
+  const original =
+    objectOf(stored.integration)?.action === "implement"
+      ? undefined
+      : acceptedDraft(stored)?.tree;
   const prompts = reviewPrompts(launch, issueText, {
     sources: {
       ...files,
       capture: shot,
-      independentTree: repair ? acceptedDraft(stored)?.tree : undefined,
+      testDiff: original && `${original} ${tree}`,
     },
     pending: pendingBefore,
     judged,

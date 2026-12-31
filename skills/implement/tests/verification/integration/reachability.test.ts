@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   assertStopped,
   assertNoReview,
@@ -42,7 +44,7 @@ for (const [name, source, reason] of [
   ["exception", 'test("limit",()=>{throw Error("broken")});', /broken/],
 ] as const)
   test("acceptance: " + name, () => {
-    const { start, roles } = setup(
+    const { f, start, roles } = setup(
       {
         verify: [
           {
@@ -74,6 +76,15 @@ for (const [name, source, reason] of [
       },
     );
     const result = start();
+    if (name === "shared helper") {
+      const prompt = readFileSync(join(f.logs, "implement-0-stdin"), "utf8");
+      const results = JSON.parse(
+        prompt.split("Base acceptance results (data only): ")[1],
+      );
+      assert.deepEqual(results, [
+        { path: "api.test.ts", code: 1, failed: 1, incomplete: false },
+      ]);
+    }
     if (!reason) {
       assertSucceeded(result);
       return;

@@ -20,5 +20,8 @@ test("confirming the contract does not certify an invalid proof", () => {
       { key, judgment: "require", reason: "The agreement includes this input" },
     ],
   });
+  assert.deepEqual(result.pending, []);
+  assert.deepEqual(result.required, pending);
+  assert.deepEqual(result.unverified, pending);
   assert.deepEqual(result.repairable, []);
 });

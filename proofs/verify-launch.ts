@@ -490,6 +490,7 @@ if (enabled("resume") || enabled("capture")) {
     ...commitsModule,
     worktreeStateOf: () => ({
       done: !mediaCase() || bit(4),
+      tree: "tree",
       unreadable: bit(5),
       head: "head",
     }),
@@ -651,7 +652,7 @@ if (enabled("resume") || enabled("capture")) {
     await import("../skills/implement/tests/review/fixtures/evidence.ts");
   const { emptyProof } =
     await import("../skills/implement/tests/review/fixtures/panel.ts");
-  const key = "1-self-1";
+  const key = "1-independent-1";
   const cache = new Map<string, Record<string, unknown>>();
   function history(
     open: boolean,
@@ -691,7 +692,7 @@ if (enabled("resume") || enabled("capture")) {
         };
         const report = {
           key,
-          side: "self" as const,
+          side: "independent" as const,
           origin: "new" as const,
           finding: { ...finding, proof: emptyProof },
           check,
@@ -701,18 +702,16 @@ if (enabled("resume") || enabled("capture")) {
             open && round > 1
               ? [{ key, state: "open", reason: "unresolved" }]
               : [];
-          const independent = { findings: [], treatments: [], previous };
           const source = {
             round,
             tree: current ? "tree" : "old",
             issue_digest,
             agreement_generation,
             ...(reviewedMedia() ? { capture: 1 } : {}),
-            independent,
-            self:
+            independent:
               open && round === 1
                 ? { findings: [report.finding], treatments: [check], previous }
-                : independent,
+                : { findings: [], treatments: [], previous },
           };
           const panel = open
             ? initialPanel(

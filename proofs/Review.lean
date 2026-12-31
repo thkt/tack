@@ -78,15 +78,15 @@ theorem fallback_iff (t s u i e n a : Bool) :
     failed t s u i e n a = unrunnable ↔ t = false ∧ s = true ∧ u = true := by
   decide +revert
 
-def carry (r : Option State) (self independent : Bool) : Bool :=
+def carry (r : Option State) (reportedOpen : Bool) : Bool :=
   match r with
   | some fixed => false
   | some openIssue => true
-  | _ => self || independent
+  | _ => reportedOpen
 
-theorem closed_iff (r : Option State) (a b : Bool) :
-    carry r a b = false ↔ r = some fixed ∨
-      ((r = none ∨ r = some unrunnable) ∧ a = false ∧ b = false) := by
+theorem closed_iff (r : Option State) (reportedOpen : Bool) :
+    carry r reportedOpen = false ↔ r = some fixed ∨
+      ((r = none ∨ r = some unrunnable) ∧ reportedOpen = false) := by
   cases r with
   | none => decide +revert
   | some s => cases s <;> decide +revert
@@ -173,12 +173,12 @@ inductive Priority where
   | mandatory | pending | optional
   deriving DecidableEq
 
-def priority (a b : Priority) (conflict : Bool) : Priority :=
-  if conflict || a != b then .pending else a
+def priority (a : Priority) (conflict : Bool) : Priority :=
+  if conflict then .pending else a
 
-theorem mandatory_iff (a b : Priority) (c : Bool) :
-    priority a b c = .mandatory ↔ a = .mandatory ∧ b = .mandatory ∧ ¬c := by
-  cases a <;> cases b <;> cases c <;> decide
+theorem mandatory_iff (a : Priority) (c : Bool) :
+    priority a c = .mandatory ↔ a = .mandatory ∧ ¬c := by
+  cases a <;> cases c <;> decide
 
 def effective (original : Priority) (waive confirm : Bool) :=
   if waive then Priority.optional
@@ -230,10 +230,9 @@ def main : IO Unit := do
 
   let choices := [Review.Priority.mandatory, .pending, .optional]
   for a in choices do
-    for b in choices do
-      for c in [false, true] do
-        let p := Review.priority a b c
-        IO.println (match p with | .mandatory => "required" | .pending => "pending" | .optional => "optional")
+    for c in [false, true] do
+      let p := Review.priority a c
+      IO.println (match p with | .mandatory => "required" | .pending => "pending" | .optional => "optional")
   for mask in [:16] do
     let b := Nat.testBit mask
     IO.println (Review.route (b 0) (b 1) (b 2) (b 3))

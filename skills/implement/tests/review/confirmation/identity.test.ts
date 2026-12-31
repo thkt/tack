@@ -25,7 +25,7 @@ test("a disputed duplicate cannot authorize conflicting repairs", () => {
     },
   }));
   const phase = "initial" as const;
-  const votes = cases.map((c, i) =>
+  const evaluations = cases.map((c, i) =>
     answer(
       { ...c, token: tokenFor("d", phase, c) },
       { ...required, expected: String(i + 2) },
@@ -35,10 +35,10 @@ test("a disputed duplicate cannot authorize conflicting repairs", () => {
     {
       phase,
       cases,
-      votes: {
-        self: votes,
-        independent: [votes[0], { ...votes[1], duplicate: cases[0].key }],
-      },
+      evaluations: [
+        evaluations[0],
+        { ...evaluations[1], duplicate: cases[0].key },
+      ],
     },
   ];
   const panel = {
@@ -69,7 +69,7 @@ test("a disputed duplicate cannot authorize conflicting repairs", () => {
     independent: missing.independent,
   };
   const reassess = (separation: string) => {
-    const votes = next.map((c, i) =>
+    const evaluations = next.map((c, i) =>
       answer(
         { ...c, token: tokenFor("d", "initial", c) },
         {
@@ -82,7 +82,7 @@ test("a disputed duplicate cannot authorize conflicting repairs", () => {
     const stage = {
       phase: "initial" as const,
       cases: next,
-      votes: { self: votes, independent: structuredClone(votes) },
+      evaluations,
     };
     return effective(project({ ...panel, stages: [stage] }, [saved], fresh));
   };

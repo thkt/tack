@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import {
@@ -11,6 +11,7 @@ import {
   capturedAndReviewed,
 } from "./capture.ts";
 import {
+  git,
   ISSUE,
   ISSUE_REPLY,
   REPO_REPLY,
@@ -45,6 +46,16 @@ import {
 } from "./launcher.ts";
 
 export const PUBLISHED = { body: "## Change\n\nFix the limit." };
+
+export function hideCommitChange(worktree: string) {
+  const path = join(worktree, "README.md");
+  const reviewed = readFileSync(path);
+  writeFileSync(path, "unreviewed\n");
+  git(worktree, "commit", "--amend", "--no-edit", "--", "README.md");
+  git(worktree, "update-index", "--assume-unchanged", "README.md");
+  writeFileSync(path, reviewed);
+  return { path, reviewed };
+}
 
 export function agreedAfterChange(
   arrange: () => Fixture = implemented,

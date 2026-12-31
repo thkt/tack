@@ -58,7 +58,6 @@ import { inspect, runFields } from "./launch/inspect.ts";
 import { repair } from "./rounds.ts";
 import { agree, type AgreementInput } from "./launch/agreement.ts";
 import {
-  publicationTarget,
   publishable,
   publishFactsOf,
   recordedProblem,
@@ -578,23 +577,18 @@ const resume = async ([
           ),
         ),
       };
-    if (!result.ok || result.verdict !== "accepted")
-      return { ...result, summary };
+    if (!result.ok) return { ...result, summary };
+    if (!target || summary.head !== target.head)
+      return { ...mismatch(), summary };
     if (summary.no_publish)
       return {
         ...result,
         summary,
         next: guide("report", "local-only"),
       };
-    if (
-      summary.head &&
-      objectOf(summary.last_publication)?.commit === summary.head
-    )
+    if (objectOf(summary.last_publication)?.commit === target.head)
       return { ...verifyPublication(call), summary };
-    return {
-      ...(target ? body(publicationTarget(target)) : mismatch()),
-      summary,
-    };
+    return { ...body(target), summary };
   };
   const local = mode === "--run-id" || flags["--inspect"] === "local";
   const report = async () => {

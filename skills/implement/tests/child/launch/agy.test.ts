@@ -31,7 +31,7 @@ import {
   reused,
   useLaunchFixture,
   answeringClaude,
-  SELF_REQUIRED,
+  FIRST_REQUIRED,
 } from "../../fixtures/launcher.ts";
 import { agreedAfterChange } from "../../fixtures/publish.ts";
 import {
@@ -262,18 +262,14 @@ test("a worktree recorded as claude keeps starting claude under ANTIGRAVITY_CONV
   assert.deepEqual(agyCalls(f), []);
 });
 
-test("a run that implements, reviews, repairs, and reviews again with agy totals exactly the own usage of every agy call, with the self review sharing the implementing conversation", () => {
+test("a run that implements, reviews, repairs, and reviews again with agy totals exactly the own usage of every agy call, without resuming the implementer for review", () => {
   const f = prepared();
   refusing(f, "claude");
   refusing(f, "codex");
   fakeAgy(f, {
     implement: [IMPLEMENTED],
-    self: [
-      { response: findingsOf([]) },
-      { response: findingsOf([], { previous: PREVIOUS_FIXED }) },
-    ],
     independent: [
-      { conv: "c-ind-1", response: findingsOf([SELF_REQUIRED]) },
+      { conv: "c-ind-1", response: findingsOf([FIRST_REQUIRED]) },
       {
         conv: "c-ind-2",
         response: findingsOf([], { previous: PREVIOUS_FIXED }),
@@ -291,30 +287,20 @@ test("a run that implements, reviews, repairs, and reviews again with agy totals
   assert.equal(out.provider, "agy");
   assert.equal(out.cost_usd, 0);
   const calls = agyCalls(f);
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 4);
   assert.deepEqual(out.usage, sumOf(calls.map(({ own }) => own)));
   const [implementCall] = callsAs(f, "implement");
-  const selves = callsAs(f, "self");
+  assert.deepEqual(callsAs(f, "self"), []);
   const independents = callsAs(f, "independent");
   const [repairCall] = callsAs(f, "resume");
-  for (const self of selves) {
-    assert.equal(self.conv, "c-impl");
-    assert.equal(self.args[self.args.indexOf("--conversation") + 1], "c-impl");
-  }
   assert.equal(
     repairCall.args[repairCall.args.indexOf("--conversation") + 1],
     "c-impl",
   );
   assert.deepEqual(out.steps[0].usage, implementCall.own);
-  assert.deepEqual(
-    out.steps[1].usage,
-    sumOf([selves[0].own, independents[0].own]),
-  );
+  assert.deepEqual(out.steps[1].usage, independents[0].own);
   assert.deepEqual(out.steps[2].usage, repairCall.own);
-  assert.deepEqual(
-    out.steps[3].usage,
-    sumOf([selves[1].own, independents[1].own]),
-  );
+  assert.deepEqual(out.steps[3].usage, independents[1].own);
   for (const index of [0, 2])
     assert.equal(typeof out.steps[index].duration_ms, "number");
   for (const step of out.steps)
@@ -331,56 +317,41 @@ test("a run that implements, reviews, repairs, and reviews again with agy totals
   assert.deepEqual(stored.implement.usage, implementCall.own);
   assert.deepEqual(stored.repairs[0].usage, repairCall.own);
   assert.ok(!("thread_usage" in stored.repairs[0]));
-  assert.deepEqual(stored.reviews[0].self.usage, selves[0].own);
-  assert.equal(stored.reviews[0].self.session_id, "c-impl");
-  assert.deepEqual(stored.reviews[1].self.usage, selves[1].own);
-  assert.ok(!("thread_usage" in stored.reviews[1].self));
-  assert.deepEqual(stored.thread_usage["c-impl"], selves[1].total);
   assert.deepEqual(stored.thread_usage["c-ind-2"], independents[1].total);
 });
 
-test("a self review and an independent review asked once more each count both of their calls, and the next repair subtracts the self review from the shared conversation", () => {
+test("a retried independent review counts both calls separately from repair", () => {
   const f = agyImplemented();
   fakeAgy(f, {
-    self: [{ response: "prose, not JSON" }],
-    "again:c-impl": [{ response: findingsOf([]) }],
     independent: [{ conv: "c-ind", response: "prose, not JSON" }],
-    "again:c-ind": [{ response: findingsOf([SELF_REQUIRED]) }],
+    "again:c-ind": [{ response: findingsOf([FIRST_REQUIRED]) }],
     resume: [{ change: true, response: "repaired" }],
   });
   const out = assertSucceeded(
     run(f, { action: "review", worktree: worktreeOf(f) }),
   ) as ReviewOutput;
   assert.equal(out.verdict, "rejected");
-  const [self] = callsAs(f, "self");
-  const [selfAgain] = callsAs(f, "again:c-impl");
   const [independent] = callsAs(f, "independent");
   const [independentAgain] = callsAs(f, "again:c-ind");
-  assert.ok(selfAgain.args.includes("--json-schema"));
-  assert.deepEqual(out.reviews.self.usage, sumOf([self.own, selfAgain.own]));
   assert.deepEqual(
     out.reviews.independent.usage,
     sumOf([independent.own, independentAgain.own]),
   );
-  assert.ok(!("thread_usage" in out.reviews.self));
+  assert.ok(!("thread_usage" in out.reviews.independent));
   const stored = storedOf(f);
-  assert.deepEqual(stored.thread_usage["c-impl"], selfAgain.total);
+  assert.deepEqual(stored.thread_usage["c-impl"], USAGE);
   assert.deepEqual(stored.thread_usage["c-ind"], independentAgain.total);
 
   const repaired = run(f, { action: "repair", worktree: worktreeOf(f) });
   assert.equal(repaired.status, 0, repaired.stdout);
   const [repairCall] = callsAs(f, "resume");
-  assert.deepEqual(
-    repairCall.total,
-    sumOf([USAGE, self.own, selfAgain.own, repairCall.own]),
-  );
+  assert.deepEqual(repairCall.total, sumOf([USAGE, repairCall.own]));
   assert.deepEqual(outputOf(repaired).usage, repairCall.own);
 });
 
-test("a run whose review has a readable self side and an agy independent side that ends with status ERROR stops with review-failed and counts only the self call", () => {
+test("an agy review ending in ERROR stops without charging the implementation", () => {
   const f = agyImplemented();
   fakeAgy(f, {
-    self: [{ response: findingsOf([]) }],
     independent: [{ conv: "c-ind", status: "ERROR", error: "quota exhausted" }],
   });
   const out = assertStopped(
@@ -389,15 +360,22 @@ test("a run whose review has a readable self side and an agy independent side th
   ) as StepOutput;
   assert.match(String(out.detail), /agy/);
   assert.match(String(out.detail), /quota exhausted/);
-  const [self] = callsAs(f, "self");
   assert.deepEqual(
     out.steps.map(({ action }) => action),
     ["review"],
   );
-  assert.deepEqual(out.steps[0].usage, self.own);
-  assert.deepEqual(out.usage, self.own);
+  assert.deepEqual(out.steps[0].usage, {
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    output_tokens: 0,
+  });
+  assert.deepEqual(out.usage, {
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    output_tokens: 0,
+  });
   const stored = storedOf(f);
-  assert.deepEqual(stored.thread_usage["c-impl"], self.total);
+  assert.deepEqual(stored.thread_usage["c-impl"], USAGE);
   assert.ok(!("c-ind" in stored.thread_usage));
 });
 
@@ -423,8 +401,7 @@ test("continue after an agy implement that stopped with not-done counts only its
 test("a component of the agy total that is below the recorded total of the conversation counts as 0", () => {
   const f = agyImplemented();
   fakeAgy(f, {
-    self: [{ response: findingsOf([]) }],
-    independent: [{ conv: "c-ind", response: findingsOf([SELF_REQUIRED]) }],
+    independent: [{ conv: "c-ind", response: findingsOf([FIRST_REQUIRED]) }],
     resume: [{ change: true, response: "repaired" }],
   });
   assert.equal(run(f, { action: "review", worktree: worktreeOf(f) }).status, 0);
@@ -434,14 +411,14 @@ test("a component of the agy total that is below the recorded total of the conve
 test("after an agy reread stops with commit-failed, the next run commits the reviewed tree without another charge", () => {
   const f = agreedAfterChange(agyImplemented);
   fakeAgy(f, {
-    self: [{ response: findingsOf([]) }],
     independent: [{ conv: "c-ind", response: findingsOf([]) }],
     resume: [{ change: true, response: "reread once" }],
   });
   const { usage, calls } = retryCommit(f, "agy");
-  const self = calls.find(({ role }) => role === "self");
-  assert.ok(self);
-  assert.deepEqual(usage["c-impl"], self.total);
+  assert.deepEqual(
+    usage["c-impl"],
+    calls.findLast((c) => c.role === "resume")!.total,
+  );
 });
 
 testChildExit(
@@ -471,37 +448,32 @@ testChildExit(
 );
 
 test(
-  "after launch.ts is ended by SIGTERM while both review agy runs wait, both agy runs and their detached grandchildren end",
+  "after launch.ts is ended by SIGTERM while the agy reviewer waits, the reviewer and its detached grandchild end",
   { timeout: 60_000 },
   async (context) => {
     if (skipIfPsUnavailable(context)) return;
     const f = agyImplemented();
     fakeAgy(f, {
-      self: [{ hang: true, grandchild: true }],
       independent: [{ conv: "c-ind", hang: true, grandchild: true }],
     });
-    const grandchildren = ["self", "independent"].map((role) =>
-      join(f.logs, `grandchild-${role}`),
-    );
+    const grandchild = join(f.logs, "grandchild-independent");
     await using launch = spawnLaunch(
       f,
       { action: "review", worktree: worktreeOf(f) },
       {
         cleanup() {
           killPids(hangingPids(f));
-          for (const file of grandchildren) killRecordedProcess(file);
+          killRecordedProcess(grandchild);
         },
       },
     );
 
     assert.ok(
       await waitFor(
-        () =>
-          hangingPids(f).length === 2 &&
-          grandchildren.every((file) => existsSync(file)),
+        () => hangingPids(f).length === 1 && existsSync(grandchild),
         20_000,
       ),
-      "both review agy runs started",
+      "the agy reviewer started",
     );
     const pids = hangingPids(f);
     assert.equal(
@@ -509,7 +481,7 @@ test(
       143,
     );
     await assertAllEnded(() => pids);
-    for (const file of grandchildren) await assertGrandchildEnded(file);
+    await assertGrandchildEnded(grandchild);
   },
 );
 

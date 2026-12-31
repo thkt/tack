@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { effective } from "../../../../scripts/review/findings.ts";
 import {
   assertSucceeded,
-  CLEAN,
   decideFinding,
   fakeReviewer,
   FINDING,
@@ -18,11 +17,10 @@ import {
   useLaunchFixture,
 } from "../../../fixtures/launcher.ts";
 useLaunchFixture();
-test("a confirmed question without executable proof is not asked again once both reviewers validate it", () => {
+test("a confirmed question without executable proof is not asked again once the evaluator validates it", () => {
   const f = proofImplemented();
   fakeReviewer(f, {
-    ...CLEAN,
-    self: { reply: shaped("self", [{ ...FINDING, ...QUOTED }]) },
+    independent: { reply: shaped("review", [{ ...FINDING, ...QUOTED }]) },
   });
   const pending = {
     judgment: "human-decision",
@@ -32,7 +30,7 @@ test("a confirmed question without executable proof is not asked again once both
   const answers = (vote: object) =>
     writeFileSync(
       join(f.logs, "assessment.json"),
-      JSON.stringify({ initial: { self: vote, independent: vote } }),
+      JSON.stringify({ initial: vote }),
     );
   answers(pending);
   reviewOut(f);
@@ -41,11 +39,15 @@ test("a confirmed question without executable proof is not asked again once both
     [pending.question],
   );
   assertSucceeded(
-    decideFinding(f, "1-self-1", "require", "README.md must name the gate"),
+    decideFinding(
+      f,
+      "1-independent-1",
+      "require",
+      "README.md must name the gate",
+    ),
   );
-  const open = { "1-self-1": "open" };
+  const open = { "1-independent-1": "open" };
   fakeReviewer(f, {
-    self: { reply: judging("self2", open) },
     independent: { reply: judging("ind2", open) },
   });
   answers({ ...pending, question_answered: true });
@@ -54,6 +56,6 @@ test("a confirmed question without executable proof is not asked again once both
   assert.deepEqual(active.pending, []);
   assert.deepEqual(
     active.repairable.map((entry) => entry.key),
-    ["1-self-1"],
+    ["1-independent-1"],
   );
 });

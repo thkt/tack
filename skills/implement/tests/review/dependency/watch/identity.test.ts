@@ -14,7 +14,7 @@ import {
   tokenFor,
   type Stage,
   type Report,
-  type Vote,
+  type Evaluation,
 } from "../../../../scripts/review/evidence.ts";
 test("a successful watch preserves confirmed duplicate relationships when both proofs fail again", () => {
   const check = missing.self.treatments[0];
@@ -26,7 +26,7 @@ test("a successful watch preserves confirmed duplicate relationships when both p
   const history: Record<string, unknown>[] = [];
   function add(
     cases: Report[],
-    choices: Partial<Vote>[],
+    choices: Partial<Evaluation>[],
     monitored: Report[] = [],
   ) {
     const fresh = cases.filter((c) => c.origin === "new");
@@ -40,7 +40,7 @@ test("a successful watch preserves confirmed duplicate relationships when both p
         treatments: fresh.map((c) => c.check),
       },
     };
-    const votes = cases.map((c, i) =>
+    const evaluations = cases.map((c, i) =>
       answer({ ...c, token: tokenFor("d", "initial", c) }, choices[i]),
     );
     const panel = {
@@ -53,7 +53,7 @@ test("a successful watch preserves confirmed duplicate relationships when both p
             {
               phase: "initial" as const,
               cases,
-              votes: { self: votes, independent: votes },
+              evaluations,
             },
           ]
         : ([] as Stage[]),
@@ -98,7 +98,7 @@ test("a successful watch preserves confirmed duplicate relationships when both p
   const three = add(next, [required, { ...required, expected: "3" }]);
 
   assert.equal(effective(three).pending.length, 2);
-  const votes = next.map((c, i) =>
+  const evaluations = next.map((c, i) =>
     answer(
       { ...c, token: tokenFor("d", "initial", c) },
       i ? { ...required, expected: "3" } : required,
@@ -107,14 +107,14 @@ test("a successful watch preserves confirmed duplicate relationships when both p
   const initial = {
     phase: "initial" as const,
     cases: next,
-    votes: { self: votes, independent: votes },
+    evaluations,
   };
   const panel = { ...three.panel, stages: [initial] };
   assert.deepEqual(
     effective(project(panel, history.slice(0, 2), three)).repairable,
     [],
   );
-  votes[1].expected = votes[0].expected;
+  evaluations[1].expected = evaluations[0].expected;
   assert.equal(
     effective(project(panel, history.slice(0, 2), three)).pending.length,
     0,

@@ -17,10 +17,9 @@ import {
   assertStopped,
   worktreeOf,
   fakeReviewer,
-  SELF_OPTIONAL,
+  OPTIONAL_FINDING,
   rejected,
   judging,
-  allStates,
   BOTH_OPEN,
   reviewOut,
   prepared,
@@ -47,7 +46,7 @@ test("inspect reads all rounds and chronological reports without changing the re
   assert.equal(empty.worktree, worktree);
   assert.equal(empty.head, git(worktree, "rev-parse", "HEAD"));
   assert.equal(empty.last_publication, null);
-  assert.deepEqual(empty.verified, { self: null, independent: null });
+  assert.deepEqual(empty.verified, { independent: null });
   assert.equal(empty.report, null);
   assert.equal(empty.reviews, null);
   assert.equal(empty.recorded_runs, null);
@@ -84,7 +83,7 @@ test("inspect reads all rounds and chronological reports without changing the re
   assert.equal(summary.head, git(worktree, "rev-parse", "HEAD"));
   assert.equal(summary.base, record.base);
   assert.deepEqual(summary.last_publication, record.publication);
-  assert.deepEqual(summary.verified, { self: null, independent: "checked" });
+  assert.deepEqual(summary.verified, { independent: "checked" });
   assert.deepEqual(summary.reviews, record.reviews);
   assert.deepEqual(
     [
@@ -152,17 +151,16 @@ test("inspect only accepts a check on the reviewed tree", () => {
   assert.equal(inspect(tree, []), null);
 });
 
-test("inspect retains each unproven finding and marks the disputed resolution pending", () => {
+test("inspect retains each unproven finding and marks the open finding required", () => {
   const f = rejected();
   fakeReviewer(f, {
-    self: {
+    independent: {
       reply: judging(
-        "self-2",
-        { "1-self-1": "open", "1-independent-1": "withdrawn" },
-        [SELF_OPTIONAL],
+        "ind-2",
+        { "1-independent-1": "open", "1-independent-3": "withdrawn" },
+        [OPTIONAL_FINDING],
       ),
     },
-    independent: { reply: judging("ind-2", allStates("fixed")) },
   });
   reviewOut(f);
   const before = launchFile(f);
@@ -175,9 +173,9 @@ test("inspect retains each unproven finding and marks the disputed resolution pe
       ({ key, kind, problem }) => [key, kind, problem],
     ),
     [
-      ["1-self-1", "pending", "p1"],
-      ["1-self-2", "unproven", "p2"],
-      ["2-self-1", "unproven", "p2"],
+      ["1-independent-1", "required", "p1"],
+      ["1-independent-2", "unproven", "p2"],
+      ["2-independent-1", "unproven", "p2"],
     ],
   );
   assert.equal(launchFile(f), before);
@@ -192,7 +190,7 @@ test("inspect joins later panel observations to a still required finding by key"
     run(f, { action: "inspect", worktree: worktreeOf(f) }),
   );
   const item = (summary.unresolved as Record<string, unknown>[]).find(
-    (x) => x.key === "1-self-1",
+    (x) => x.key === "1-independent-1",
   );
   assert.equal(item?.kind, "required");
   assert.deepEqual(
@@ -204,11 +202,11 @@ test("inspect joins later panel observations to a still required finding by key"
       return {
         round,
         tree,
-        treatment: reports.find((x) => x.key === "1-self-1")!.check,
+        treatment: reports.find((x) => x.key === "1-independent-1")!.check,
       };
     }),
   );
-  assert.deepEqual(item?.proof, reviews[0].self.findings[0].proof);
+  assert.deepEqual(item?.proof, reviews[0].independent.findings[0].proof);
 });
 
 test("inspect reports a missing panel without reconstructing judgments or clearing earlier findings", () => {
@@ -228,6 +226,6 @@ test("inspect reports a missing panel without reconstructing judgments or cleari
   assert.deepEqual(summary.review_gaps, [{ round: 2, field: "panel" }]);
   assert.deepEqual(
     (summary.unresolved as Record<string, unknown>[]).map((x) => x.key),
-    ["1-self-1", "1-self-2", "1-independent-1"],
+    ["1-independent-1", "1-independent-2", "1-independent-3"],
   );
 });

@@ -20,6 +20,7 @@ import {
   objectOf,
   parseObject,
 } from "../../../_lib/repository.ts";
+import { TEST_POLICY } from "../prompts.ts";
 import { isProofPath } from "../proof.ts";
 import { probeCode } from "../launch/preflight.ts";
 import { git, readJson, treeHash } from "../../../_lib/gate.ts";
@@ -103,9 +104,9 @@ const verificationPrompt = (input: {
   base: string;
   rejectedFindings?: Finding[];
 }) =>
-  `Write independent behavioral tests before implementation. Start with nearby assertions and fixtures. Extend them minimally for faults this change could introduce, including new connections to preserved behavior. Choose inputs by distinct faults, including protected resources and partial results at each affected public entry point. Extend existing limit tests to exercise the change. Combine equivalent examples in one scenario and share setup and positive controls. Avoid a matrix of every input and limit.
+  `Write independent behavioral tests before implementation. Start with nearby assertions and fixtures. Extend them minimally for faults this change could introduce, including new connections to preserved behavior. Choose inputs by distinct faults, including protected resources and partial results at each affected public entry point. Combine equivalent examples in one scenario and share setup and positive controls. Avoid a matrix of every input and limit.
 Exercise real public inputs, outputs and side effects. Distinguish old and new values. Compare decoded data unless encoding matters. Pin persisted interfaces to independent base data in a lasting test. Limit snapshots to the exact compatibility contract. Consult source for entry points, preserved behavior or required inspection. Do not invent interfaces. Supply fixture responses for retries and revalidation.
-Write .test. or .spec. files. Keep helpers there or under test/fixtures/ or tests/fixtures/. Update obsolete expectations without changing original inputs, derived values or boundaries. Preserve unrelated cases. Explain existing-file edits in expected.
+Write .test. or .spec. files. Keep helpers there or under test/fixtures/ or tests/fixtures/. Update obsolete expectations to match the agreement. ${TEST_POLICY} Preserve unrelated cases. Explain existing-file edits in expected.
 ${protocol}
 Probe uncertain fixture behavior. Review your diff and leave the full baseline run to the launcher. Distinguish an observed wrong outcome from unavailable entry points, passing controls and broken setup in expected. ${editorFormat}${input.rejectedFindings ? " Preserve restored tests and fixtures. Account for earlier findings and explain any resolutions against the agreement." : ""}
 ${JSON.stringify(input)}`;

@@ -1,7 +1,7 @@
 import { judgments } from "../prompts.ts";
 import { isDeepStrictEqual } from "node:util";
 import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
-import { sha256, SIDES, type Side } from "../launch/state.ts";
+import { sha256, type Side } from "../launch/state.ts";
 import type { Fault, Judgment } from "../proof.ts";
 import {
   proofUnaccepted,
@@ -40,7 +40,7 @@ interface Waiver extends Reference {
   reason: string;
 }
 
-export interface Vote {
+export interface Evaluation {
   key: string;
   token: string;
   quote: string;
@@ -67,14 +67,11 @@ export interface Vote {
   fault: Fault;
 }
 
-export type Pair = Record<Side, Vote[]>;
 export interface Stage {
   phase: "initial" | "verification";
   cases: Report[];
-  votes: Pair;
-  trials?: Record<string, [Trial, Trial]>;
+  evaluations: Evaluation[];
 }
-type Trial = { check: Treated; tested: Judgment | null };
 
 function sealedMeasurementNotes({ finding, check }: Report) {
   if (finding.proof.kind === "none")
@@ -126,22 +123,22 @@ function waiverProblem(
   if (change) return `waiver ${source.key} ${change}`;
 }
 
-export function verificationKeys({ cases, votes }: Stage) {
+export const requestsVerification = ({ correction, fault }: Evaluation) =>
+  correction.kind !== "none" || !!fault.path;
+
+export function verificationKeys({ cases, evaluations }: Stage) {
   const keys = new Set<string>();
   const links = new Map<string, Set<string>>();
   for (const [i, item] of cases.entries()) {
     const { key } = item;
-    const pair = SIDES.map((side) => votes[side][i]);
-    if (
-      disagrees(votes, i) ||
-      pair.some((v) => v.correction.kind !== "none" || v.fault.path)
-    )
-      keys.add(key);
+    const v = evaluations[i];
+    if (requestsVerification(v)) keys.add(key);
     const related = [
       item.prior_duplicate?.key,
       ...(item.prior_candidates ?? []),
       ...(item.prior_dependencies ?? []),
-      ...pair.flatMap((v) => [v.duplicate, ...v.depends_on]),
+      v.duplicate,
+      ...v.depends_on,
     ];
     for (const other of related.filter(nonEmpty)) {
       links.getOrInsertComputed(key, () => new Set()).add(other);
@@ -153,7 +150,7 @@ export function verificationKeys({ cases, votes }: Stage) {
   return keys;
 }
 
-export function checkVotes(
+export function checkStage(
   stage: Stage,
   context: string,
   lines: string[],
@@ -162,103 +159,86 @@ export function checkVotes(
   initial?: Stage,
 ) {
   const prior = initial && { initial, selected: verificationKeys(initial) };
-  const requests = SIDES.flatMap((side) =>
-    checkAssessment(
-      side,
-      stage.votes[side],
-      stage,
-      context,
-      lines,
-      waivers,
-      confirmations,
-      prior,
-    ),
+  return checkAssessment(
+    stage.evaluations,
+    stage,
+    context,
+    lines,
+    waivers,
+    confirmations,
+    prior,
   );
-  for (const side of SIDES) {
-    const problem = faultWithoutProof(side, stage);
-    if (problem) throw Error(problem);
-  }
-  return requests;
-}
-
-export function faultWithoutProof(side: Side, stage: Stage) {
-  const missing = stage.cases.find(
-    (report, i) =>
-      report.finding.proof.kind === "none" &&
-      stage.votes[side][i].fault.path &&
-      stage.phase === "initial" &&
-      SIDES.every((role) => stage.votes[role][i].correction.kind === "none"),
-  );
-  if (missing)
-    return `${side} ${missing.key}: a targeted fault requires a proof for this case`;
 }
 
 export function checkAssessment(
-  side: Side,
-  answers: Vote[],
+  answers: Evaluation[],
   { cases, phase }: Pick<Stage, "cases" | "phase">,
   context: string,
   lines: string[],
   waivers: WaiverSource[],
   confirmations: Reference[],
   prior?: { initial: Stage; selected: Set<string> },
-): [number, Vote][] {
-  const unexecuted: [number, Vote][] = [];
+): [number, Evaluation][] {
+  const unexecuted: [number, Evaluation][] = [];
   const keys = new Set(cases.map((item) => item.key));
   const seen = new Set<string>();
   if (keys.size !== cases.length) throw Error("Duplicate case");
   if (!Array.isArray(answers) || answers.length !== cases.length)
-    throw Error("Incomplete " + side + " assessment");
+    throw Error("Incomplete assessment");
   for (const [i, report] of cases.entries()) {
-    const vote = answers[i];
+    const evaluation = answers[i];
     const { key, check, finding } = report;
     const reject = (reason: string): never => {
-      throw Error(side + " " + key + ": " + reason);
+      throw Error(key + ": " + reason);
     };
     const reused =
       prior &&
       !prior.selected.has(key) &&
-      isDeepStrictEqual(vote, prior.initial.votes[side][i]) &&
+      isDeepStrictEqual(evaluation, prior.initial.evaluations[i]) &&
       isDeepStrictEqual(report, prior.initial.cases[i]);
     if (
-      vote?.key !== key ||
-      (!reused && vote.token !== tokenFor(context, phase, report))
+      evaluation?.key !== key ||
+      (!reused && evaluation.token !== tokenFor(context, phase, report))
     )
       reject("stale evidence: key or token mismatch");
-    if (!judgments.includes(vote.judgment)) reject("invalid judgment");
+    if (!judgments.includes(evaluation.judgment)) reject("invalid judgment");
     const missing = (
       ["occurrence", "expected", "observed", "impact", "verification"] as const
-    ).find((field) => !nonEmpty(vote[field]));
+    ).find((field) => !nonEmpty(evaluation[field]));
     if (missing) reject(`${missing} requires nonempty evidence`);
 
-    if (!Array.isArray(vote.missing) || !vote.missing.every(nonEmpty))
+    if (
+      !Array.isArray(evaluation.missing) ||
+      !evaluation.missing.every(nonEmpty)
+    )
       reject("missing must list nonempty evidence gaps or be []");
     if (
-      typeof vote.question !== "string" ||
-      (vote.judgment === "human-decision") !== nonEmpty(vote.question)
+      typeof evaluation.question !== "string" ||
+      (evaluation.judgment === "human-decision") !==
+        nonEmpty(evaluation.question)
     )
       reject(
-        "question must be specific for human-decision votes and empty otherwise",
+        "question must be specific for human-decision evaluations and empty otherwise",
       );
     if (
-      typeof vote.quote !== "string" ||
-      (vote.quote && !lines.includes(vote.quote))
+      typeof evaluation.quote !== "string" ||
+      (evaluation.quote && !lines.includes(evaluation.quote))
     )
       reject("quote must match a full citable line or be empty");
     if (
-      vote.question_answered !== undefined &&
-      typeof vote.question_answered !== "boolean"
+      evaluation.question_answered !== undefined &&
+      typeof evaluation.question_answered !== "boolean"
     )
       reject("question_answered must be a boolean");
     if (
-      vote.question_answered &&
-      (vote.judgment !== "human-decision" ||
+      evaluation.question_answered &&
+      (evaluation.judgment !== "human-decision" ||
         !confirmations.some((ref) => ref.key === key))
     )
       reject(
         "Set question_answered to false unless a human answer resolves this key's human decision.",
       );
-    const comparison = vote.comparison;
+    const comparison = evaluation.comparison;
     const observed = comparison && comparison.method !== "none";
     if (observed && !nonEmpty(comparison.base))
       reject("invalid version comparison: missing base result");
@@ -266,7 +246,7 @@ export function checkAssessment(
       reject("invalid version comparison: missing current result");
     if (
       observed &&
-      (vote.judgment !== "regression" ||
+      (evaluation.judgment !== "regression" ||
         finding.proof.kind !== "none" ||
         !["measurement", "execution-path"].includes(comparison.method) ||
         comparison.base.trim() === comparison.current.trim() ||
@@ -276,16 +256,16 @@ export function checkAssessment(
       reject(
         "invalid version comparison: regression without proof needs distinct base and current results, otherwise use method none",
       );
-    if (requiredJudgment(vote.judgment) && vote.missing.length)
+    if (requiredJudgment(evaluation.judgment) && evaluation.missing.length)
       reject("unsupported obligation: missing evidence remains");
     if (
-      vote.judgment === "agreement" &&
-      !vote.quote &&
+      evaluation.judgment === "agreement" &&
+      !evaluation.quote &&
       (report.origin === "new" || !confirmations.some((ref) => ref.key === key))
     )
       reject("unsupported obligation: missing agreement quote");
     if (
-      vote.judgment === "regression" &&
+      evaluation.judgment === "regression" &&
       !observed &&
       (finding.proof.kind !== "test" ||
         check.current?.verdict !== "fails" ||
@@ -296,31 +276,41 @@ export function checkAssessment(
       );
     if (
       check.current?.verdict === "passes" &&
-      vote.judgment !== "optional" &&
-      vote.judgment !== "invalid-proof"
+      evaluation.judgment !== "optional" &&
+      evaluation.judgment !== "invalid-proof"
     )
       reject("passing proof");
-    const problem = waiverProblem(vote.waivers, waivers, check);
+    if (
+      evaluation.judgment === "optional" &&
+      !evaluation.waivers?.length &&
+      finding.proof.kind === "test" &&
+      check.current?.verdict === "fails" &&
+      check.base?.verdict === "passes"
+    )
+      reject(
+        "a measured regression cannot be optional; verify the obligation or explain an invalid proof",
+      );
+    const problem = waiverProblem(evaluation.waivers, waivers, check);
     if (problem) reject(problem);
     if (
-      vote.separation !== undefined &&
-      (typeof vote.separation !== "string" ||
-        (vote.separation &&
-          (!nonEmpty(vote.separation) ||
+      evaluation.separation !== undefined &&
+      (typeof evaluation.separation !== "string" ||
+        (evaluation.separation &&
+          (!nonEmpty(evaluation.separation) ||
             (!report.prior_duplicate && !report.prior_candidates?.length) ||
-            vote.duplicate)))
+            evaluation.duplicate)))
     )
       reject(
         "invalid separation: give a reason only for a distinct prior duplicate or candidate",
       );
-    if (vote.duplicate !== "" && !seen.has(vote.duplicate))
+    if (evaluation.duplicate !== "" && !seen.has(evaluation.duplicate))
       reject(
         "unknown duplicate: use an earlier key in this batch or an empty string",
       );
     seen.add(key);
     if (
-      !Array.isArray(vote.depends_on) ||
-      vote.depends_on.some(
+      !Array.isArray(evaluation.depends_on) ||
+      evaluation.depends_on.some(
         (k) =>
           k === key ||
           (!keys.has(k) && !report.prior_dependencies?.includes(k)),
@@ -331,94 +321,44 @@ export function checkAssessment(
       );
     if (
       ![
-        vote.fault?.path,
-        vote.fault?.before,
-        vote.fault?.after,
-        vote.correction?.kind,
-        vote.correction?.path,
-        vote.correction?.content,
-        vote.correction?.rule,
+        evaluation.fault?.path,
+        evaluation.fault?.before,
+        evaluation.fault?.after,
+        evaluation.correction?.kind,
+        evaluation.correction?.path,
+        evaluation.correction?.content,
+        evaluation.correction?.rule,
       ].every((v) => typeof v === "string")
     )
       reject("invalid verification request");
-    if (phase === "initial") {
-      const problem = proofUnaccepted(vote.correction);
-      if (problem) reject("invalid correction: " + problem);
-    } else if (vote.fault.path || vote.correction.kind !== "none")
-      unexecuted.push([i, vote]);
+    if (phase === "verification" && requestsVerification(evaluation)) {
+      unexecuted.push([i, evaluation]);
+      continue;
+    }
+    if (
+      evaluation.fault.path &&
+      finding.proof.kind === "none" &&
+      evaluation.correction.kind === "none"
+    )
+      reject("a targeted fault requires a proof for this case");
+    const correctionError = proofUnaccepted(evaluation.correction);
+    if (correctionError) reject("invalid correction: " + correctionError);
   }
   return unexecuted;
 }
 
-const decision = (v: Vote) =>
-  JSON.stringify([
-    v.judgment,
-    !!v.question_answered,
-    v.duplicate,
-    !!v.separation,
-    v.quote,
-    v.expected.trim(),
-    v.depends_on.toSorted(),
-    v.waivers.map(({ round, key }) => [round, key]),
-  ]);
-
-export function competing(votes: Pair, i: number) {
-  const a = votes.self[i];
-  const b = votes.independent[i];
-  return (
-    (a.correction.kind !== "none" &&
-      b.correction.kind !== "none" &&
-      !isDeepStrictEqual(a.correction, b.correction)) ||
-    (!!a.fault.path && !!b.fault.path && !isDeepStrictEqual(a.fault, b.fault))
-  );
-}
-
-export const disagrees = (votes: Pair, i: number) =>
-  competing(votes, i) ||
-  decision(votes.self[i]) !== decision(votes.independent[i]);
-export function requestOf({ votes }: Stage, index: number, side: Side) {
-  const requests = [
-    votes[side][index],
-    votes[side === "self" ? "independent" : "self"][index],
-  ];
-  return {
-    correction: requests.find((v) => v.correction.kind !== "none")?.correction,
-    fault: requests.find((v) => v.fault.path)?.fault,
-  };
-}
-
-function comparable({ check, tested }: Trial) {
-  return (
-    (check.current?.verdict === "passes" ||
-      check.current?.verdict === "fails") &&
-    (check.base?.verdict === "passes" || check.base?.verdict === "fails") &&
-    (!tested ||
-      (check.current.verdict === "passes" && tested.verdict === "fails"))
-  );
-}
-
 export function revisionOf(stage: Stage, index: number) {
-  if (competing(stage.votes, index)) {
-    const trials = stage.trials?.[stage.cases[index].key];
-    if (!trials || !trials.every(comparable))
-      return { unresolved: true, correction: undefined, fault: undefined };
-    const [a, b] = trials.map((t) => t.check);
-    if (
-      a.current?.verdict !== b.current?.verdict ||
-      a.base?.verdict !== b.base?.verdict ||
-      a.treatment !== b.treatment ||
-      stage.votes.self[index].expected.trim() !==
-        stage.votes.independent[index].expected.trim()
-    )
-      return { unresolved: true, correction: undefined, fault: undefined };
-  }
-  return { unresolved: false, ...requestOf(stage, index, "self") };
+  const { correction, fault } = stage.evaluations[index];
+  return {
+    correction: correction.kind === "none" ? undefined : correction,
+    fault: fault.path ? fault : undefined,
+  };
 }
 
 export const requiredJudgment = (value: unknown) =>
   value === "agreement" || value === "regression";
 function priorityOf(
-  judgment: Vote["judgment"],
+  judgment: Evaluation["judgment"],
   conflict: boolean,
   answered: boolean,
 ): Priority {
@@ -427,22 +367,27 @@ function priorityOf(
   return judgment === "optional" ? "optional" : "pending";
 }
 
-export const openQuestion = (vote: {
+export const openQuestion = (evaluation: {
   judgment?: unknown;
   question_answered?: unknown;
-}) => vote.judgment === "human-decision" && !vote.question_answered;
+}) => evaluation.judgment === "human-decision" && !evaluation.question_answered;
 
-const duplicateDecision = (vote: Vote, compareCitation: boolean) => ({
+const duplicateDecision = (
+  evaluation: Evaluation,
+  compareCitation: boolean,
+) => ({
   expected:
-    openQuestion(vote) && !vote.waivers.length
+    openQuestion(evaluation) && !evaluation.waivers.length
       ? undefined
-      : vote.expected.trim(),
+      : evaluation.expected.trim(),
   quote:
-    compareCitation || !requiredJudgment(vote.judgment)
-      ? vote.quote
+    compareCitation || !requiredJudgment(evaluation.judgment)
+      ? evaluation.quote
       : undefined,
-  judgment: requiredJudgment(vote.judgment) ? "required" : vote.judgment,
-  waivers: vote.waivers.map(({ round, key }) => ({ round, key })),
+  judgment: requiredJudgment(evaluation.judgment)
+    ? "required"
+    : evaluation.judgment,
+  waivers: evaluation.waivers.map(({ round, key }) => ({ round, key })),
 });
 
 interface Conflicts {
@@ -452,7 +397,7 @@ interface Conflicts {
 }
 
 function conflicts(
-  { cases, votes }: Stage,
+  { cases, evaluations }: Stage,
   unresolved = new Set<number>(),
   invalid = new Set<number>(),
   compareCitation = false,
@@ -460,19 +405,15 @@ function conflicts(
   const groups = new Map<string, string>();
   const disputed = new Set<string>();
   const absentLeaders = new Map<string, string>();
-  const originals = new Map<string, Vote>();
+  const originals = new Map<string, Evaluation>();
   for (const [i, { key }] of cases.entries()) {
-    const a = votes.self[i];
-    const b = votes.independent[i];
+    const a = evaluations[i];
     const prior = cases[i].prior_duplicate;
     const retained =
       prior &&
-      !(a.separation && b.separation) &&
+      !a.separation &&
       (groups.get(prior.key) ?? absentLeaders.getOrInsert(prior.key, key));
-    const group =
-      retained ||
-      (a.duplicate && a.duplicate === b.duplicate && groups.get(a.duplicate)) ||
-      key;
+    const group = retained || (a.duplicate && groups.get(a.duplicate)) || key;
     groups.set(key, group);
     const original = originals.getOrInsert(group, a);
     const changedGroup =
@@ -483,17 +424,15 @@ function conflicts(
         duplicateDecision(original, compareCitation),
         duplicateDecision(a, compareCitation),
       );
-    const fresh = changedGroup || disagrees(votes, i);
-    if (fresh || mismatch || invalid.has(i) || unresolved.has(i))
+
+    if (changedGroup || mismatch || invalid.has(i) || unresolved.has(i))
       disputed.add(group);
   }
   const possible = new Map<string, Set<string>>();
   for (const [i, { key, prior_candidates }] of cases.entries()) {
-    const a = votes.self[i];
-    const b = votes.independent[i];
-    const candidates =
-      a.separation && b.separation ? [] : [...(prior_candidates ?? [])];
-    if (a.duplicate !== b.duplicate) candidates.push(a.duplicate, b.duplicate);
+    const a = evaluations[i];
+    const candidates = a.separation ? [] : [...(prior_candidates ?? [])];
+
     const group = groups.get(key)!;
     for (const candidate of candidates) {
       const other = groups.get(candidate);
@@ -512,7 +451,7 @@ export interface Assessment extends Record<string, unknown> {
   priority: Priority;
   measurement: string | string[];
   specification: string;
-  confirmed: Vote[];
+  confirmed: Evaluation[];
   missing: string[];
   question: string;
   identity: string;
@@ -525,15 +464,14 @@ export interface Assessment extends Record<string, unknown> {
   inherited?: Reference;
 }
 
-export function consensus(
+export function classify(
   stage: Stage,
-  unresolved = new Set<number>(),
   invalid = new Set<number>(),
-  requests: [number, Vote][] = [],
+  requests: [number, Evaluation][] = [],
   answered = new Set<string>(),
   compareCitation = false,
 ): Assessment[] {
-  const { cases, votes } = stage;
+  const { cases, evaluations } = stage;
   const corrections = cases.map((report, i) =>
     invalid.has(i)
       ? [...(report.pending_corrections ?? [])]
@@ -547,36 +485,37 @@ export function consensus(
     if (
       check.current?.verdict !== "passes" ||
       fault.result.verdict !== "fails" ||
-      SIDES.some((side) => votes[side][i].judgment === "invalid-proof")
+      evaluations[i].judgment === "invalid-proof"
     )
       remaining.push(fault.change);
     return remaining;
   });
-  for (const [i, vote] of requests) {
+  for (const [i, evaluation] of requests) {
     if (
-      vote.correction.kind !== "none" &&
-      !corrections[i].some((proof) => isDeepStrictEqual(proof, vote.correction))
+      evaluation.correction.kind !== "none" &&
+      !corrections[i].some((proof) =>
+        isDeepStrictEqual(proof, evaluation.correction),
+      )
     )
-      corrections[i].push(vote.correction);
+      corrections[i].push(evaluation.correction);
     if (
-      vote.fault.path &&
-      !isDeepStrictEqual(cases[i].fault?.change, vote.fault) &&
-      !faults[i].some((change) => isDeepStrictEqual(change, vote.fault))
+      evaluation.fault.path &&
+      !isDeepStrictEqual(cases[i].fault?.change, evaluation.fault) &&
+      !faults[i].some((change) => isDeepStrictEqual(change, evaluation.fault))
     )
-      faults[i].push(vote.fault);
+      faults[i].push(evaluation.fault);
   }
   const unexecuted = new Set(
     cases.keys().filter((i) => corrections[i].length || faults[i].length),
   );
   const { groups, disputed, possible } = conflicts(
     stage,
-    unresolved.union(unexecuted),
+    unexecuted,
     invalid,
     compareCitation,
   );
   return cases.map(({ key, recheck, fault, prior_dependencies }, i) => {
-    const a = votes.self[i];
-    const b = votes.independent[i];
+    const a = evaluations[i];
     const identity = groups.get(key)!;
     const conflict = disputed.has(identity);
     const candidates = [...(possible.get(identity) ?? [])];
@@ -590,24 +529,20 @@ export function consensus(
     if (
       fault &&
       fault.result.verdict !== "fails" &&
-      a.judgment !== "invalid-proof" &&
-      b.judgment !== "invalid-proof"
+      a.judgment !== "invalid-proof"
     )
       throw Error("Fault did not demonstrate detection " + key);
-    const questions = [a, b].filter(openQuestion).map((vote) => vote.question);
+
     return {
       key,
       priority,
       measurement: sealedMeasurementNotes(cases[i]),
-      specification: a.quote === b.quote ? a.quote : "",
-      confirmed: [a, b],
-      missing: [...new Set([...a.missing, ...b.missing])],
-      question:
-        priority === "pending" ? [...new Set(questions)].join(" / ") : "",
+      specification: a.quote,
+      confirmed: [a],
+      missing: a.missing,
+      question: priority === "pending" && openQuestion(a) ? a.question : "",
       identity,
-      ...(unexecuted.has(i) || unresolved.has(i) || invalid.has(i)
-        ? { unverified: true }
-        : {}),
+      ...(unexecuted.has(i) || invalid.has(i) ? { unverified: true } : {}),
       ...(invalid.has(i) || corrections[i].length
         ? { needs_correction: true }
         : {}),
@@ -615,11 +550,7 @@ export function consensus(
       ...(faults[i].length ? { pending_faults: faults[i] } : {}),
       ...(candidates.length ? { possible_duplicates: candidates } : {}),
       depends_on: [
-        ...new Set([
-          ...a.depends_on,
-          ...b.depends_on,
-          ...(prior_dependencies ?? []),
-        ]),
+        ...new Set([...a.depends_on, ...(prior_dependencies ?? [])]),
       ].filter((target) => groups.get(target) !== identity),
       ...(inherited ? { inherited } : {}),
     };

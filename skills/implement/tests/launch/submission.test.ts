@@ -169,12 +169,15 @@ test("renewed review starts isolation before the reviewer replies even after a p
   rewriteLaunch(f, (stored) => ({ ...stored, reviews: [] }));
   roundWorker(f, {
     beforeReply: String.raw`
-if (role === "self") {
+if (role === "independent") {
   const started = () => fs.readFileSync(logs + "/copies", "utf8").split("\n")[${names.length}]?.startsWith("1 ");
   if (!waitForValue(started, 5000)) process.exit(1);
 }`,
   });
   assertSucceeded(run(f, retry));
-  assert.equal(roundCalls(f).filter(({ role }) => role === "self").length, 2);
+  assert.equal(
+    roundCalls(f).filter(({ role }) => role === "independent").length,
+    2,
+  );
   assert.deepEqual(calls(), [...names, ...names]);
 });

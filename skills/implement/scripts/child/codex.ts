@@ -16,11 +16,11 @@ import { nonEmpty, objectOf, parseObject } from "../../../_lib/repository.ts";
 async function runCodexOnce(run: ChildRun): Promise<ChildOutcome> {
   using scope = new DisposableStack();
   const dir = scope.adopt(createTempDir("launch-codex-schema-"), removeTempDir);
-  const { cwd, resume, fork, schema, model, effort } = run;
+  const { cwd, resume, schema, model, effort } = run;
   const writable = !readOnly(run);
   const sandbox = writable ? "workspace-write" : "read-only";
   const argv = resume
-    ? ["exec", "-C", cwd, fork ? "fork" : "resume", resume, "--json"]
+    ? ["exec", "-C", cwd, "resume", resume, "--json"]
     : ["exec", "--json", "-s", sandbox, "-C", cwd];
   const setting = (key: string, value: string) => {
     argv.push("-c", `${key}=${JSON.stringify(value)}`);

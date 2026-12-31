@@ -169,10 +169,8 @@ test("only a diagnosed check failure can correct an independent test before re-r
   const original = (verification as { history: { original: { tree: string } } })
     .history.original.tree;
   const joined = (integration as { tree: string }).tree;
-  for (const side of ["self", "independent"]) {
-    const prompt = readFileSync(join(f.logs, side + "-1-stdin"), "utf8");
-    assert.ok(prompt.includes(`git diff ${original} ${joined}`));
-  }
+  const prompt = readFileSync(join(f.logs, "independent-1-stdin"), "utf8");
+  assert.ok(prompt.includes(`git diff ${original} ${joined}`));
   assert.deepEqual(
     checksOf(f).map((c) => c.outcome),
     ["failed", "passed"],
@@ -224,7 +222,6 @@ test("a failed final check stops until an explicit retry, without editing or rev
   checkExits(f, [1, 0]);
   fakeRounds(f, {
     implement: [IMPLEMENTED],
-    self: [CLEAN.self],
     independent: [CLEAN.independent],
   });
   const failed = assertStopped(runLaunch(f), "check-failed", "verify");
@@ -251,7 +248,6 @@ test("a failed repair check stops without another worker", () => {
   assertSucceeded(review(f));
   fakeRounds(f, {
     repair: [REPAIRED],
-    self: [{ reply: judging("s2", allStates("fixed")) }, CLEAN.self],
     independent: [
       { reply: judging("i2", allStates("fixed")) },
       CLEAN.independent,
@@ -270,7 +266,6 @@ test("a failed reread check on the same tree requires an explicit retry", () => 
   agreedAfterChange(() => f);
   fakeRounds(f, {
     reread: [{ reply: IMPLEMENTED.reply }],
-    self: [CLEAN.self],
     independent: [CLEAN.independent],
   });
   const out = assertStopped(runLaunch(f), "check-failed");
@@ -364,7 +359,6 @@ echo repaired`,
   fakeRounds(f, {
     implement: [IMPLEMENTED],
     repair: [REPAIRED],
-    self: [REJECTED.self as Turn, { reply: judging("s2", allStates("fixed")) }],
     independent: [
       REJECTED.independent as Turn,
       { reply: judging("i2", allStates("fixed")) },
@@ -372,7 +366,7 @@ echo repaired`,
   });
   roundWorker(f, {
     beforeReply: `
-if (role === "self") {
+if (role === "independent") {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
     if (fs.existsSync(logs + "/snapshots") && fs.readFileSync(logs + "/snapshots","utf8").trim().split("\\n").length > index) break;

@@ -7,7 +7,7 @@ import {
   tokenFor,
   type Stage,
   type Report,
-  type Vote,
+  type Evaluation,
 } from "../../../../scripts/review/evidence.ts";
 import { answer } from "../../fixtures/panel.ts";
 import { finding, missing, optional, failed } from "../../fixtures/evidence.ts";
@@ -18,14 +18,14 @@ test("a deferred fault can verify the unchanged passing proof", () => {
     treatment: "not-shown" as const,
   };
   const fault = { path: "queue.ts", before: "return 2", after: "return 1" };
-  const stage = (phase: Stage["phase"], c: Report, a: Partial<Vote>, b = a) => {
-    const vote = (x: Partial<Vote>) => [
+  const stage = (phase: Stage["phase"], c: Report, a: Partial<Evaluation>) => {
+    const vote = (x: Partial<Evaluation>) => [
       answer({ ...c, token: tokenFor("d", phase, c) }, x),
     ];
     return {
       phase,
       cases: [c],
-      votes: { self: vote(a), independent: vote(b) },
+      evaluations: vote(a),
     };
   };
   const c = {

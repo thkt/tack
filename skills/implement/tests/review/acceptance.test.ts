@@ -63,7 +63,7 @@ const openReviews = () =>
     issue_digest: "A",
     required: [
       {
-        ...example("1-self-1", "passes"),
+        ...example("1-independent-1", "passes"),
         reopened:
           round === 1 ? [] : [{ side: "launch", reason: "still fails" }],
       },
@@ -74,21 +74,21 @@ for (const dispatched of [[], [1], [2], [1, 2], [1, 3], [2, 3]]) {
     const result = stop(openReviews(), dispatched);
     if (dispatched.length < 2) return assert.equal(result, null);
     assert.equal(result?.reason, "not-converging");
-    assert.ok(result?.detail.includes("1-self-1"));
+    assert.ok(result?.detail.includes("1-independent-1"));
   });
 }
 test("only repairs sent for the same continuously open finding count", () => {
   const reviews = openReviews();
   const repairs = [1, 3].map((review_round) => ({
     review_round,
-    targets: ["1-self-1"],
+    targets: ["1-independent-1"],
     changed: true,
   }));
   const reason = () => convergenceStop({ reviews, repairs })?.reason;
   assert.equal(reason(), "not-converging");
   repairs[0].targets = ["other"];
   assert.equal(reason(), undefined);
-  repairs[0].targets = ["1-self-1"];
+  repairs[0].targets = ["1-independent-1"];
   reviews[1].required = [];
   assert.equal(reason(), undefined);
 });
@@ -116,21 +116,19 @@ for (const outcome of ["passes", "fails", "unrunnable"]) {
       assertSucceeded(repair(f));
     };
     fakeReviewer(f, {
-      ...CLEAN,
-      self: { reply: shaped("self-1", [finding(-1), finding(-2)]) },
+      independent: { reply: shaped("ind-1", [finding(-1), finding(-2)]) },
     });
     assert.deepEqual(
       reviewOut(f).required.map((row) => row.key),
-      ["1-self-1", "1-self-2"],
+      ["1-independent-1", "1-independent-2"],
     );
     change("n === -2 ? 0 : n * 2");
     fakeReviewer(f, CLEAN);
     assert.deepEqual(
       reviewOut(f).required.map((row) => row.key),
-      ["1-self-2"],
+      ["1-independent-2"],
     );
-    for (const side of ["self", "independent"] as const)
-      assert.match(callOf(f, side).stdin, /1-self-1/);
+    assert.match(callOf(f, "independent").stdin, /1-independent-1/);
     if (outcome === "unrunnable") {
       fakeRepairer(
         f,
@@ -153,13 +151,12 @@ for (const outcome of ["passes", "fails", "unrunnable"]) {
       current: { verdict: string };
     }[];
     assert.equal(
-      checks.find((row) => row.key === "1-self-1")?.current.verdict,
+      checks.find((row) => row.key === "1-independent-1")?.current.verdict,
       outcome,
     );
     if (outcome === "passes") {
       assert.equal(out.verdict, "accepted");
-      for (const side of ["self", "independent"] as const)
-        assert.doesNotMatch(callOf(f, side).stdin, /1-self-1/);
+      assert.doesNotMatch(callOf(f, "independent").stdin, /1-independent-1/);
     } else assert.equal(out.verdict, "rejected");
   });
 }
@@ -177,7 +174,9 @@ test("a matching citation and executed production line cannot turn an unrelated 
       'test("unrelated", () => { double(2); expect(1).toBe(2); });',
     ),
   };
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [finding]) } });
+  fakeReviewer(f, {
+    independent: { reply: shaped("ind-1", [finding]) },
+  });
   assert.deepEqual(reviewOut(f).required, []);
 });
 
@@ -246,8 +245,7 @@ test("${name}", () => ${assertion});`,
     location: "entries.ts:2",
   };
   fakeReviewer(f, {
-    self: { reply: shaped("self-1", locks) },
-    independent: { reply: shaped("ind-1", [reverse]) },
+    independent: { reply: shaped("ind-1", [...locks, reverse]) },
   });
   const first = reviewOut(f);
   assert.equal(first.verdict, "rejected");
@@ -269,6 +267,5 @@ test("${name}", () => ${assertion});`,
   const second = reviewOut(f);
   assert.equal(second.verdict, "rejected");
   assert.deepEqual(second.required, []);
-  for (const side of ["self", "independent"] as const)
-    assert.match(callOf(f, side).stdin, /start exceeds end/);
+  assert.match(callOf(f, "independent").stdin, /start exceeds end/);
 });

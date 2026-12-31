@@ -1,12 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { project, panelContext } from "../../../../scripts/review/decisions.ts";
+import { project } from "../../../../scripts/review/decisions.ts";
 import { tracked } from "../../../../scripts/review/findings.ts";
-import { tokenFor } from "../../../../scripts/review/evidence.ts";
-import { finding, optional } from "../../fixtures/evidence.ts";
-import { answer, emptyProof } from "../../fixtures/panel.ts";
-test("an accepted panel cannot leave both previous judgments open", () => {
+import { finding, optional, initialPanel } from "../../fixtures/evidence.ts";
+import { emptyProof } from "../../fixtures/panel.ts";
+test("an open independent finding blocks acceptance even after a saved self review marked it fixed", () => {
   const key = "1-self-1";
   const check = {
     current: null,
@@ -42,39 +41,27 @@ test("an accepted panel cannot leave both previous judgments open", () => {
     round: 2,
     tree: "b",
     issue_digest: "d",
-    self: side,
     independent: side,
   };
-  const context = panelContext(".", {}, source);
-  const item = { ...tracked(first, "d")[0], check };
-  const vote = answer(
-    { ...item, token: tokenFor(context, "initial", item) },
-    optional,
+  const panel = initialPanel(
+    [{ ...tracked(first, "d")[0], check }],
+    [optional],
   );
-  const panel = {
-    context,
-    lines: [finding.quote],
-    scope: {},
-    stages: [
-      {
-        phase: "initial" as const,
-        cases: [item],
-        votes: { self: [vote], independent: [vote] },
-      },
-    ],
-  };
   const fixed = {
     ...side,
     previous: [{ key, state: "fixed", reason: "verified" }],
   };
   assert.equal(
-    project(panel, [first], { ...source, self: fixed, independent: fixed })
-      .verdict,
+    project(panel, [first], { ...source, independent: fixed }).verdict,
     "accepted",
   );
-  for (const self of [side, fixed])
+  for (const record of [
+    source,
+    { ...source, self: side },
+    { ...source, self: fixed },
+  ])
     assert.throws(
-      () => project(panel, [first], { ...source, self }),
+      () => project(panel, [first], record),
       /Unresolved reviewer judgment/,
     );
 });

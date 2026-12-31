@@ -98,7 +98,6 @@ test("a missing isolation result requires checking again without recreating the 
 test("an interrupted review completes before retrying final verification", () => {
   const { f, start, resume, worktree } = setup(
     {
-      self: [...CLEAN_REVIEWS.self, ...CLEAN_REVIEWS.self],
       independent: [{ reply: "not json" }, ...CLEAN_REVIEWS.independent],
     },
     true,

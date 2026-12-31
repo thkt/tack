@@ -424,7 +424,8 @@ inductive Action where
   deriving DecidableEq
 
 def route (plan : Plan) (current running clean unreadable unchanged : Bool) : Action :=
-  if current && (!running || clean) && (plan == .skip || plan == .same) then .done
+  if current && (plan == .skip || plan == .same) && clean then .done
+  else if current && (plan == .skip || plan == .same) && !running then .unfinished
   else if current && plan == .lost then .notCaptured
   else if current && !running && plan == .invalid then .damaged
   else if !clean then if unreadable || unchanged then .unfinished else .resumeWork
@@ -433,7 +434,7 @@ def route (plan : Plan) (current running clean unreadable unchanged : Bool) : Ac
     | .missing | .invalid | .failed => .capture
 
 theorem complete_iff (p : Plan) (c r d u s : Bool) :
-    route p c r d u s = .done ↔ c ∧ (r = false ∨ d) ∧ (p = .skip ∨ p = .same) := by
+    route p c r d u s = .done ↔ c ∧ d ∧ (p = .skip ∨ p = .same) := by
   cases p <;> decide +revert
 
 theorem failed_requires_recapture (c r u s : Bool) :

@@ -38,13 +38,12 @@ const finding = { ...FINDING, quote_id: 0, proof: emptyProof };
 function scenario(others: Record<string, unknown>[] = []) {
   const f = proofImplemented();
   fakeReviewer(f, {
-    ...CLEAN,
-    self: { reply: shaped("self", [finding, ...others]) },
+    independent: { reply: shaped("review", [finding, ...others]) },
   });
   const vote = { missing: [] };
   writeFileSync(
     join(f.logs, "assessment.json"),
-    JSON.stringify({ initial: { self: vote, independent: vote } }),
+    JSON.stringify({ initial: vote }),
   );
   reviewOut(f);
   return f;
@@ -56,7 +55,7 @@ test("pending plus optional waits for the human and refreshes before repair", ()
   assertStopped(runLaunch(f), "review-pending");
   assert.equal(storedLaunch(f).repairs, undefined);
   assertSucceeded(
-    decideFinding(f, "1-self-2", "waive", "negative input is excluded"),
+    decideFinding(f, "1-independent-2", "waive", "negative input is excluded"),
   );
   assert.deepEqual(stepPlan(f), {
     kind: "call",
@@ -72,9 +71,11 @@ test("mandatory work finishes without a second optional repair", () => {
   const root = worktreeOf(f);
   fakeClaude(f, "echo mandatory > b.ts\n" + SESSION_REPLY);
   assertSucceeded(repair(f));
-  assert.deepEqual(storedLaunch(f).repairs[0].targets, ["1-self-2"]);
+  assert.deepEqual(storedLaunch(f).repairs[0].targets, ["1-independent-2"]);
   const before = treeHash(root);
-  const fixed = [{ key: "1-self-2", state: "fixed", reason: "documented" }];
+  const fixed = [
+    { key: "1-independent-2", state: "fixed", reason: "documented" },
+  ];
   const reviewer = (name: string, findings: object[]) => ({
     reply: {
       session_id: name,
@@ -82,8 +83,7 @@ test("mandatory work finishes without a second optional repair", () => {
     },
   });
   fakeReviewer(f, {
-    self: reviewer("self", [finding]),
-    independent: reviewer("other", []),
+    independent: reviewer("other", [finding]),
   });
   reviewOut(f);
   assertStopped(repair(f), "nothing-to-repair");

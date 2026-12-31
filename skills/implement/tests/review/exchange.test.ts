@@ -6,7 +6,6 @@ import {
   useLaunchFixture,
   proofImplemented,
   fakeReviewer,
-  CLEAN,
   shaped,
   FINDING,
   NEGATIVE_INPUT,
@@ -17,25 +16,19 @@ import {
   runLaunch,
 } from "../fixtures/launcher.ts";
 useLaunchFixture();
-test("disagreement after verification blocks without another exchange", () => {
+test("an unresolved requirement after verification returns to the user", () => {
   const f = proofImplemented();
   const initial = testProof(
     "mock.test.ts",
     'test("mock", () => expect(1).toBe(1));',
   );
-  const proposal = (path: string, n: number) => ({
-    judgment: "invalid-proof",
-    missing: ["proof"],
-    correction: testProof(
-      path,
-      `test("double", () => expect(double(${n})).toBe(${2 * n}));`,
-    ),
-  });
-  const b = proposal("negative.test.ts", -1);
+  const correction = testProof(
+    "negative.test.ts",
+    'test("double", () => expect(double(-1)).toBe(-2));',
+  );
   fakeReviewer(f, {
-    ...CLEAN,
-    self: {
-      reply: shaped("self", [
+    independent: {
+      reply: shaped("review", [
         { ...FINDING, ...NEGATIVE_INPUT, quote: "", proof: initial },
       ]),
     },
@@ -43,13 +36,11 @@ test("disagreement after verification blocks without another exchange", () => {
   writeFileSync(
     join(f.logs, "assessment.json"),
     JSON.stringify({
-      initial: { self: b, independent: b },
+      initial: { judgment: "invalid-proof", missing: ["proof"], correction },
       verification: {
-        independent: {
-          judgment: "human-decision",
-          missing: ["applicability"],
-          question: "Is this regression intended?",
-        },
+        judgment: "human-decision",
+        missing: ["applicability"],
+        question: "Is this regression intended?",
       },
     }),
   );
@@ -57,12 +48,7 @@ test("disagreement after verification blocks without another exchange", () => {
   const stages = (
     lastReview(f).panel as import("../../scripts/review/findings.ts").Panel
   ).stages;
-  const verified = stages.findIndex((s) => s.phase === "verification");
-  assert.ok(verified >= 0);
-  assert.notEqual(
-    stages[verified].votes.self[0].judgment,
-    stages[verified].votes.independent[0].judgment,
-  );
+  assert.equal(stages[1].evaluations[0].judgment, "human-decision");
   assert.deepEqual(
     stages.map((s) => s.phase),
     ["initial", "verification"],

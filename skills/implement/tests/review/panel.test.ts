@@ -54,6 +54,24 @@ test("independent repairs precede a pending question, followed by a fresh review
   const stored = { reviews: [review] };
   assert.equal(reviewPlan(stored, "d", "before").kind, "repair");
   assert.equal(reviewPlan(stored, "d", "after").kind, "refresh");
+  const unverified = {
+    ...review,
+    required: [],
+    pending: [...review.pending, ...review.required],
+    decisions: [{ key: "fix", judgment: "require" }],
+    evidence: [{ key: "fix", confirmed: [{ judgment: "invalid-proof" }] }],
+  };
+  assert.equal(
+    reviewPlan({ reviews: [unverified] }, "d", "before").kind,
+    "refresh",
+  );
+  const mixed = {
+    ...unverified,
+    required: [{ key: "independent" }],
+  };
+  const plan = reviewPlan({ reviews: [mixed] }, "d", "before");
+  assert.equal(plan.kind, "repair");
+  assert.deepEqual(plan.status.current?.repairable, [{ key: "independent" }]);
   assert.equal(
     reviewPlan({ reviews: [{ ...review, required: [] }] }, "d", "before").kind,
     "stop",
@@ -65,10 +83,31 @@ function scenario(
   finding: Record<string, unknown> = { ...FINDING, ...QUOTED },
 ) {
   const f = proofImplemented();
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", [finding]) } });
+  fakeReviewer(f, {
+    independent: { reply: shaped("review", [finding]) },
+  });
   writeFileSync(join(f.logs, "assessment.json"), JSON.stringify(options));
   return f;
 }
+
+test("a measured regression cannot be dismissed by the evaluator", () => {
+  const f = scenario(
+    { initial: { judgment: "optional", quote: "" } },
+    {
+      ...FINDING,
+      ...NEGATIVE_INPUT,
+      quote: "",
+      proof: testProof(
+        "negative.test.ts",
+        'test("negative",()=>expect(double(-1)).toBe(-2));',
+      ),
+    },
+  );
+  const before = launchFile(f);
+  const { detail } = assertStopped(review(f), "review-failed");
+  assert.match(String(detail), /measured regression/);
+  assert.equal(launchFile(f), before);
+});
 
 const panelOf = (f: Fixture) => lastReview(f).panel as Panel;
 const unresolved = {
@@ -84,9 +123,14 @@ const defective = {
 };
 
 test("a defective proof without a correction blocks delivery without asking for a product decision", () => {
-  const f = scenario({ initial: { self: defective, independent: defective } });
+  const f = scenario({ initial: defective });
   reviewOut(f);
-  assert.deepEqual(effective(lastReview(f)).repairable, []);
+  const { pending, repairable } = effective(lastReview(f));
+  assert.deepEqual(
+    pending.map((item) => item.key),
+    ["1-independent-1"],
+  );
+  assert.deepEqual(repairable, []);
   const stop = assertStopped(runLaunch(f), "review-pending");
   assert.deepEqual(stop.next, {
     action: "report",
@@ -95,14 +139,14 @@ test("a defective proof without a correction blocks delivery without asking for 
 });
 
 for (const [invalid, expected] of [
-  ["failed", /independent: claude -p exited 3/],
-  ["missing", /independent .*missing votes.*1-self-1/],
-  [{ token: "old" }, /independent .*token mismatch.*1-self-1/],
+  ["failed", /claude -p exited 3/],
+  ["missing", /.*missing evaluations.*1-independent-1/],
+  [{ token: "old" }, /.*token mismatch.*1-independent-1/],
 ] as const) {
   test(
     "an incomplete assessment cannot advance " + JSON.stringify(invalid),
     () => {
-      const f = scenario({ initial: { independent: invalid } });
+      const f = scenario({ initial: invalid });
       const before = launchFile(f);
       const { detail } = assertStopped(review(f), "review-failed");
       assert.match(String(detail), expected);
@@ -111,14 +155,11 @@ for (const [invalid, expected] of [
   );
 }
 
-test("a missing self index stops the round without losing history or publishing the temporary path", () => {
-  const f = scenario({ initial: { self: "missing-index" } });
+test("a missing evaluation index stops the round without losing history or publishing the temporary path", () => {
+  const f = scenario({ initial: "missing-index" });
   const before = launchFile(f);
   const { detail } = assertStopped(review(f), "review-failed");
-  assert.match(
-    String(detail),
-    /self .*initial index: missing or altered evidence/,
-  );
+  assert.match(String(detail), /.*initial index: missing or altered evidence/);
   const path = String(detail).split("altered evidence ")[1];
   assert.equal(existsSync(join(path, "..")), false);
   assert.equal(launchFile(f), before);
@@ -131,7 +172,7 @@ test("a missing self index stops the round without losing history or publishing 
 });
 
 test("a saved panel reconstructs the verdict and requires its original seal on resume", () => {
-  const f = scenario({ initial: { independent: unresolved } });
+  const f = scenario({ initial: unresolved });
   const result = reviewOut(f);
   const [raw] = storedLaunch(f).reviews;
   assert.ok(raw.panel.stages.length);
@@ -151,46 +192,8 @@ test("a saved panel reconstructs the verdict and requires its original seal on r
   assertStopped(runLaunch(f), "review-inconsistent");
 });
 
-test("a disagreement about evidence stays blocked without inventing a human decision", () => {
-  const f = scenario({
-    initial: {
-      self: { judgment: "agreement", verification: "documented requirement" },
-      independent: {
-        judgment: "optional",
-        verification: "outside the requirement",
-      },
-    },
-  });
-  reviewOut(f);
-  const stop = assertStopped(runLaunch(f), "review-pending", "report");
-  assert.partialDeepStrictEqual(JSON.parse(String(stop.detail)), {
-    key: "1-self-1",
-    votes: [
-      {
-        side: "self",
-        judgment: "agreement",
-        verification: "documented requirement",
-      },
-      {
-        side: "independent",
-        judgment: "optional",
-        verification: "outside the requirement",
-      },
-    ],
-  });
-  assert.deepEqual(effective(lastReview(f)).repairable, []);
-});
-
-test("a reviewer question cannot authorize an invalid proof", () => {
-  const f = scenario({ initial: { self: defective, independent: unresolved } });
-  reviewOut(f);
-  const stop = assertStopped(runLaunch(f), "review-pending", "report");
-  assert.match(String(stop.detail), /implementation measurement/);
-  assert.ok(String(stop.detail).includes(unresolved.question));
-});
-
 test("an explicit open decision goes to a human with the reviewer's question", () => {
-  const f = scenario({ initial: { independent: unresolved } });
+  const f = scenario({ initial: unresolved });
   reviewOut(f);
   assert.deepEqual(
     panelOf(f).stages.map((s) => s.phase),
@@ -201,20 +204,20 @@ test("an explicit open decision goes to a human with the reviewer's question", (
   assert.equal(JSON.parse(String(stop.detail)).question, unresolved.question);
 });
 
-test("the pending conclusion blocks dependent repairs only", () => {
+test("a pending question blocks a dependent cycle but leaves unrelated repairs available", () => {
   const state = effective({
     pending: [{ key: "order" }],
     required: [{ key: "one" }, { key: "two" }, { key: "lock" }],
     evidence: [
       { key: "one", depends_on: ["two"] },
-      { key: "two", depends_on: ["order"] },
+      { key: "two", depends_on: ["one", "order"] },
     ],
   });
   assert.deepEqual(state.repairable, [{ key: "lock" }]);
   assert.equal(state.required.length, 3);
 });
 
-test("both reviewers verify a corrected toMatchObject proof, including a later relapse", () => {
+test("the evaluator verifies a corrected toMatchObject proof, including a later relapse", () => {
   const old = testProof(
     "old.test.ts",
     'test("unrelated", () => expect(1).toBe(1));',
@@ -226,10 +229,8 @@ test("both reviewers verify a corrected toMatchObject proof, including a later r
   const f = scenario(
     {
       initial: {
-        self: {
-          correction,
-          ...defective,
-        },
+        correction,
+        ...defective,
       },
     },
     { ...FINDING, ...NEGATIVE_INPUT, quote: "", proof: old },
@@ -257,9 +258,9 @@ test("both reviewers verify a corrected toMatchObject proof, including a later r
   assert.equal(change("2*n"), "accepted");
   assert.equal(panelOf(f).stages[0].cases[0].check.current?.verdict, "passes");
   for (const expression of ["n+n", "n*2"]) {
-    const before = readFileSync(join(f.logs, "initial-self"), "utf8");
+    const before = readFileSync(join(f.logs, "initial"), "utf8");
     assert.equal(change(expression), "accepted");
-    assert.equal(readFileSync(join(f.logs, "initial-self"), "utf8"), before);
+    assert.equal(readFileSync(join(f.logs, "initial"), "utf8"), before);
     assert.deepEqual(panelOf(f).stages, []);
     assert.deepEqual(
       panelOf(f).monitored?.map((item) => [
@@ -280,10 +281,7 @@ test("a targeted fault is checked in isolation and the original passing result s
     'test("positive", () => expect(double(1)).toBe(2));',
   );
   const fault = { path: "calc.ts", before: "n * 2", after: "n * 3" };
-  const f = scenario(
-    { initial: { independent: { fault } } },
-    { ...FINDING, quote: "", proof },
-  );
+  const f = scenario({ initial: { fault } }, { ...FINDING, quote: "", proof });
   assert.equal(reviewOut(f).verdict, "accepted");
   const { stages } = panelOf(f);
   assert.equal(stages[1].cases[0].fault?.result.verdict, "fails");
@@ -294,107 +292,13 @@ test("a targeted fault is checked in isolation and the original passing result s
   assert.deepEqual(assertSucceeded(runLaunch(f)).steps, []);
 });
 
-test("competing corrections with different observed outcomes remain pending", () => {
-  const proposal = (name: string, input: number) => ({
-    ...defective,
-    correction: testProof(
-      name + ".test.ts",
-      'test("case", () => expect(double(' +
-        input +
-        ")).toBe(" +
-        2 * input +
-        "));",
-    ),
-  });
-  const self = proposal("wrong", 1);
-  const independent = proposal("negative", -1);
-  const f = scenario(
-    {
-      initial: { self, independent },
-    },
-    {
-      ...FINDING,
-      ...NEGATIVE_INPUT,
-      quote: "",
-      proof: testProof(
-        "mock.test.ts",
-        'test("mock", () => expect(1).toBe(1));',
-      ),
-    },
-  );
-  reviewOut(f);
-  const { stages } = panelOf(f);
-  assert.deepEqual(
-    stages[0].trials?.["1-self-1"].map((t) => t.check.current?.verdict),
-    ["passes", "fails"],
-  );
-  assert.deepEqual(
-    stages.map((stage) => stage.phase),
-    ["initial"],
-  );
-  const active = effective(lastReview(f));
-  assert.deepEqual(active.repairable, []);
-  assert.equal(active.pending.length, 1);
-  assertStopped(runLaunch(f), "review-pending");
-});
-
-test("matching measurements of competing proofs go to verification", () => {
-  const proposal = (name: string) => ({
-    ...defective,
-    correction: testProof(
-      name + ".test.ts",
-      'test("negative",()=>expect(double(-1)).toBe(-2));',
-    ),
-  });
-  const f = scenario(
-    { initial: { self: proposal("left"), independent: proposal("right") } },
-    {
-      ...FINDING,
-      ...NEGATIVE_INPUT,
-      quote: "",
-      proof: testProof("mock.test.ts", 'test("mock",()=>expect(1).toBe(1));'),
-    },
-  );
-  reviewOut(f);
-  const { stages } = panelOf(f);
-  assert.deepEqual(
-    stages[0].trials?.["1-self-1"].map((t) => t.check.current?.verdict),
-    ["fails", "fails"],
-  );
-  assert.equal(stages[1].phase, "verification");
-  assert.equal(effective(lastReview(f)).repairable.length, 1);
-});
-for (const detected of [true, false])
-  test("competing faults require both detections, detected=" + detected, () => {
-    const proof = testProof(
-      "positive.test.ts",
-      'test("positive",()=>expect(double(1)).toBe(2));',
-    );
-    const proposal = (after: string) => ({
-      fault: { path: "calc.ts", before: "n * 2", after },
-    });
-    const f = scenario(
-      {
-        initial: {
-          self: proposal("n * 3"),
-          independent: proposal(detected ? "n * 4" : "2 * n"),
-        },
-      },
-      { ...FINDING, quote: "", proof },
-    );
-    assert.equal(reviewOut(f).verdict, detected ? "accepted" : "rejected");
-    assert.deepEqual(
-      panelOf(f).stages[0].trials?.["1-self-1"].map((t) => t.tested?.verdict),
-      ["fails", detected ? "fails" : "passes"],
-    );
-  });
 for (const corrected of [false, true])
   test(
     "confirmation needs proof verification before repair, corrected=" +
       corrected,
     () => {
       const f = scenario(
-        { initial: { self: defective, independent: unresolved } },
+        { initial: defective },
         {
           ...FINDING,
           ...NEGATIVE_INPUT,
@@ -407,7 +311,12 @@ for (const corrected of [false, true])
       );
       reviewOut(f);
       assertSucceeded(
-        decideFinding(f, "1-self-1", "require", "Negative inputs must double"),
+        decideFinding(
+          f,
+          "1-independent-1",
+          "require",
+          "Negative inputs must double",
+        ),
       );
       assertStopped(repair(f), "nothing-to-repair");
       const correction = testProof(
@@ -422,7 +331,7 @@ for (const corrected of [false, true])
           };
       writeFileSync(
         join(f.logs, "assessment.json"),
-        JSON.stringify({ initial: { self: request, independent: request } }),
+        JSON.stringify({ initial: request }),
       );
       reviewOut(f);
       const { stages } = panelOf(f);
@@ -453,8 +362,7 @@ for (const stages of [undefined, []])
       () => {
         const f = verifiedScenario();
         fakeReviewer(f, {
-          ...CLEAN,
-          self: { reply: shaped("self", [{ ...FINDING, ...QUOTED }]) },
+          independent: { reply: shaped("review", [{ ...FINDING, ...QUOTED }]) },
         });
         reviewOut(f);
         assert.ok(panelOf(f).stages.length);
@@ -485,9 +393,8 @@ for (const input of [-1, -2])
     const quote = "Double negative inputs";
     fakeGh(f, { ...ISSUE_REPLY, body: "## 範囲\n- " + quote });
     assertSucceeded(agree(f));
-    const previous = { "1-self-1": "open" as const };
+    const previous = { "1-independent-1": "open" as const };
     fakeReviewer(f, {
-      self: { reply: judging("self2", previous) },
       independent: { reply: judging("ind2", previous) },
     });
     const correction = testProof(
@@ -511,8 +418,8 @@ for (const input of [-1, -2])
       writeFileSync(
         join(f.logs, "assessment.json"),
         JSON.stringify({
-          initial: { self: proposal, independent: proposal },
-          verification: { self: vote, independent: vote },
+          initial: proposal,
+          verification: vote,
         }),
       );
     const before = launchFile(f);
@@ -538,19 +445,7 @@ for (const input of [-1, -2])
     assert.equal(stages[1].cases[0].check.base?.verdict, "passes");
   });
 
-test("different expected outcomes on one line block repair", () => {
-  const f = scenario({
-    initial: {
-      self: { expected: "include setup" },
-      independent: { expected: "remove setup" },
-    },
-  });
-  reviewOut(f);
-  assert.equal(effective(lastReview(f)).repairable.length, 0);
-  assertStopped(runLaunch(f), "review-pending");
-});
-
-test("an empty accepted review remains bound to both versions and both replies", () => {
+test("an empty accepted review remains bound to both versions and the independent reply", () => {
   const f = proofImplemented();
   fakeReviewer(f, CLEAN);
   assert.equal(reviewOut(f).verdict, "accepted");
@@ -558,7 +453,7 @@ test("an empty accepted review remains bound to both versions and both replies",
   assert.equal(storedLaunch(f).reviews[0].verdict, undefined);
   const original = launchRecord(root) as Stored;
   assert.equal(recordProblem(root, original), null);
-  for (const field of ["base", "tree", "self", "independent"]) {
+  for (const field of ["base", "tree", "independent"]) {
     const stored = structuredClone(original);
     const last = stored.reviews.at(-1)!;
     if (field === "base") stored.base = "b".repeat(40);
@@ -573,19 +468,15 @@ test("an empty accepted review remains bound to both versions and both replies",
 });
 
 for (const phase of ["initial", "verification"])
-  test("restart both reviewers after an interrupted " + phase, () => {
-    const initial =
-      phase === "initial" ? {} : { self: { correction: positive } };
+  test("restart evaluation after an interrupted " + phase, () => {
+    const initial = phase === "initial" ? {} : { correction: positive };
     const f = scenario({
       initial,
-      [phase]: {
-        self: { verification: "private rationale" },
-        independent: "failed",
-      },
+      [phase]: "failed",
     });
     const path = join(dirname(launchPathOf(f)), "evaluation.json");
     const { detail } = assertStopped(review(f), "review-failed");
-    assert.match(String(detail), /independent: claude -p exited 3/);
+    assert.match(String(detail), /claude -p exited 3/);
     assert.equal(existsSync(path), false);
     assert.doesNotMatch(launchFile(f), /private rationale/);
     const calls = readFileSync(join(f.logs, "calls"), "utf8");
@@ -594,7 +485,7 @@ for (const phase of ["initial", "verification"])
       join(f.logs, "assessment.json"),
       JSON.stringify({
         initial,
-        [phase]: { self: { verification: "fresh assessment" } },
+        [phase]: { verification: "fresh assessment" },
       }),
     );
     reviewOut(f);
@@ -604,22 +495,22 @@ for (const phase of ["initial", "verification"])
         .trim()
         .split("\n")
         .sort(),
-      ["independent", "self"],
+      ["independent"],
     );
     assert.equal(
-      panelOf(f).stages.at(-1)?.votes.self[0].verification,
+      panelOf(f).stages.at(-1)?.evaluations[0].verification,
       "fresh assessment",
     );
     assert.equal(readFileSync(path, "utf8"), "obsolete");
   });
 
-test("only the mistaken evaluator corrects the full batch in its session", () => {
-  const f = scenario({ initial: { self: { token: "old" } } });
+test("the evaluator corrects the full batch in its session", () => {
+  const f = scenario({ initial: { token: "old" } });
   writeFileSync(join(f.logs, "correct-once"), "");
   reviewOut(f);
   assert.equal(
     readFileSync(join(f.logs, "corrections"), "utf8"),
-    "self assessment\n",
+    "assessment\n",
   );
   assert.equal(panelOf(f).stages.length, 1);
 });
@@ -628,7 +519,7 @@ for (const change of [{ depends_on: ["absent"] }, { duplicate: "absent" }]) {
   test(
     "a correction still checks " + JSON.stringify(change) + " and stops once",
     () => {
-      const f = scenario({ initial: { self: { quote: "" } } });
+      const f = scenario({ initial: { quote: "" } });
       const before = launchFile(f);
       writeFileSync(join(f.logs, "correct-once"), JSON.stringify(change));
       const stopped = assertStopped(review(f), "review-failed");
@@ -638,7 +529,7 @@ for (const change of [{ depends_on: ["absent"] }, { duplicate: "absent" }]) {
       );
       assert.equal(
         readFileSync(join(f.logs, "corrections"), "utf8"),
-        "self assessment\n",
+        "assessment\n",
       );
       assert.equal(launchFile(f), before);
     },
@@ -651,78 +542,57 @@ const positive = testProof(
 );
 const targeted = { path: "calc.ts", before: "n * 2", after: "n * 3" };
 
-for (const side of ["self", "independent"]) {
-  const peer = side === "self" ? "independent" : "self";
-  const privateVote = { verification: "private rationale" };
-  for (const change of [
-    { path: "not-a-test.ts" },
-    { content: "" },
-    { kind: "unknown" },
-  ]) {
-    test(
-      side + " corrects only its invalid proof " + JSON.stringify(change),
-      () => {
-        const f = scenario({
-          initial: {
-            [side]: { correction: { ...positive, ...change } },
-            [peer]: privateVote,
-          },
-        });
-        writeFileSync(
-          join(f.logs, "correct-once"),
-          JSON.stringify({ correction: positive }),
-        );
-        writeFileSync(
-          join(f.logs, "check-private"),
-          join(dirname(launchPathOf(f)), "evaluation.json"),
-        );
-        reviewOut(f);
-        assert.equal(
-          readFileSync(join(f.logs, "corrections"), "utf8"),
-          side + " assessment\n",
-        );
-        const [initial, verified] = panelOf(f).stages;
-        assert.equal(
-          initial.votes[peer][0].verification,
-          privateVote.verification,
-        );
-        assert.deepEqual(verified.cases[0].finding.proof, positive);
-      },
-    );
-  }
-
+for (const change of [
+  { path: "not-a-test.ts" },
+  { content: "" },
+  { kind: "unknown" },
+]) {
   test(
-    side + " can use a proof proposed by the other evaluator for its fault",
+    "the evaluator corrects only its invalid proof " + JSON.stringify(change),
     () => {
       const f = scenario({
-        initial: {
-          [side]: { fault: targeted },
-          [peer]: { correction: positive },
-        },
+        initial: { correction: { ...positive, ...change } },
       });
-      writeFileSync(join(f.logs, "correct-once"), "");
+      writeFileSync(
+        join(f.logs, "correct-once"),
+        JSON.stringify({ correction: positive }),
+      );
       reviewOut(f);
-      assert.equal(existsSync(join(f.logs, "corrections")), false);
-      const verified = panelOf(f).stages[1].cases[0];
-      assert.deepEqual(verified.finding.proof, positive);
-      assert.deepEqual(verified.fault?.change, targeted);
+      assert.equal(
+        readFileSync(join(f.logs, "corrections"), "utf8"),
+        "assessment\n",
+      );
+      const [, verified] = panelOf(f).stages;
+      assert.deepEqual(verified.cases[0].finding.proof, positive);
     },
   );
 }
 
+test("the evaluator can check a proposed correction and fault together", () => {
+  const f = scenario({
+    initial: { fault: targeted, correction: positive },
+  });
+  writeFileSync(join(f.logs, "correct-once"), "");
+  reviewOut(f);
+  assert.equal(existsSync(join(f.logs, "corrections")), false);
+  const verified = panelOf(f).stages[1].cases[0];
+  assert.deepEqual(verified.finding.proof, positive);
+  assert.deepEqual(verified.fault?.change, targeted);
+});
+
 test("an invalid proof followed by a fault without proof shares one correction allowance", () => {
   const f = scenario({
-    initial: { self: { correction: { ...positive, content: "" } } },
+    initial: { correction: { ...positive, content: "" } },
   });
   writeFileSync(
     join(f.logs, "correct-once"),
     JSON.stringify({ fault: targeted }),
   );
   const stop = assertStopped(review(f), "review-failed");
-  assert.match(String(stop.detail), /self 1-self-1.*fault requires a proof/);
+  assert.match(String(stop.detail), /1-independent-1.*fault requires a proof/);
   assert.equal(
     readFileSync(join(f.logs, "corrections"), "utf8"),
-    "self assessment\n",
+    "assessment\n",
   );
 });
 test("verification sends only revised evidence and preserves unrelated obligations across resume", () => {
@@ -736,9 +606,8 @@ test("verification sends only revised evidence and preserves unrelated obligatio
     'test("negative",()=>expect(double(-1)).toBe(-2));',
   );
   fakeReviewer(f, {
-    ...CLEAN,
-    self: {
-      reply: shaped("self", [
+    independent: {
+      reply: shaped("review", [
         { ...FINDING, ...NEGATIVE_INPUT, quote: "", proof: old },
         { ...FINDING, ...QUOTED, condition: "documentation" },
       ]),
@@ -748,31 +617,25 @@ test("verification sends only revised evidence and preserves unrelated obligatio
     join(f.logs, "assessment.json"),
     JSON.stringify({
       initial: {
-        self: {
-          correction,
-          ...defective,
-        },
+        correction,
+        ...defective,
       },
     }),
   );
   reviewOut(f);
-  for (const side of ["self", "independent"]) {
-    const input = JSON.parse(
-      readFileSync(join(f.logs, "verification-" + side), "utf8"),
-    );
-    assert.deepEqual(
-      input.cases.map((c: { key: string }) => c.key),
-      ["1-self-1"],
-    );
-    assert.deepEqual(
-      input.original.map((c: { key: string }) => c.key),
-      ["1-self-1"],
-    );
-  }
+  const input = JSON.parse(readFileSync(join(f.logs, "verification"), "utf8"));
+  assert.deepEqual(
+    input.cases.map((c: { key: string }) => c.key),
+    ["1-independent-1"],
+  );
+  assert.deepEqual(
+    input.original.map((c: { key: string }) => c.key),
+    ["1-independent-1"],
+  );
   const saved = lastReview(f);
   assert.deepEqual(
     saved.required.map((item) => item.key),
-    ["1-self-1", "1-self-2"],
+    ["1-independent-1", "1-independent-2"],
   );
   assert.equal(recordProblem(worktreeOf(f), launchRecord(worktreeOf(f))), null);
 });

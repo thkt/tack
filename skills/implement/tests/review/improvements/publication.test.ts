@@ -53,15 +53,13 @@ test("pending dependency blocks one mandatory repair alongside a separate fix an
       "if (n === 7) return 13; return Math.abs",
     ),
   );
-  const dependency = { depends_on: ["2-self-2"] };
+  const dependency = { depends_on: ["2-independent-2"] };
   const answers = join(f.logs, "assessment.json");
-  writeFileSync(
-    answers,
-    JSON.stringify({ initial: { self: dependency, independent: dependency } }),
-  );
+  writeFileSync(answers, JSON.stringify({ initial: dependency }));
   fakeReviewer(f, {
-    ...CLEAN,
-    self: { reply: shaped("self", [regression, pending, seven, improvement]) },
+    independent: {
+      reply: shaped("review", [regression, pending, seven, improvement]),
+    },
   });
   reviewOut(f);
   const first = dispatch(f, broken);
@@ -76,11 +74,15 @@ test("pending dependency blocks one mandatory repair alongside a separate fix an
   assertStopped(publishable(f), "review-pending");
   assert.equal(callCount(f, "repair"), 1);
   assertSucceeded(
-    decideFinding(f, "2-self-2", "waive", "only finite integers are covered"),
+    decideFinding(
+      f,
+      "2-independent-2",
+      "waive",
+      "only finite integers are covered",
+    ),
   );
   fakeReviewer(f, {
-    ...CLEAN,
-    self: { reply: shaped("fresh", [improvement]) },
+    independent: { reply: shaped("fresh", [improvement]) },
   });
   reviewOut(f);
   const second = dispatch(f, fixed);
@@ -88,8 +90,7 @@ test("pending dependency blocks one mandatory repair alongside a separate fix an
   for (const item of [seven, pending, improvement])
     assert.ok(!second.includes(item.action));
   fakeReviewer(f, {
-    ...CLEAN,
-    self: { reply: shaped("latest", [improvement]) },
+    independent: { reply: shaped("latest", [improvement]) },
   });
   reviewOut(f);
   settled(f);

@@ -42,34 +42,29 @@ if (["evaluation", "evaluation-retry"].includes(process.env.TACK_LAUNCH_ROLE)) {
   const { readEvaluation } = require(${JSON.stringify(join(import.meta.dirname, "../review/fixtures/evaluation.ts"))});
   const descriptor = JSON.parse(${prompt}.split("EVALUATION_INPUT\\n").at(-1).split("\\n")[0]);
   const input = readEvaluation(descriptor);
-  const { scriptedVotes } = require(${JSON.stringify(join(import.meta.dirname, "../review/fixtures/panel.ts"))});
-  const votes = scriptedVotes(input);
-  const side = process.env.TACK_LAUNCH_SIDE;
+  const { scriptedEvaluations } = require(${JSON.stringify(join(import.meta.dirname, "../review/fixtures/panel.ts"))});
+  const evaluations = scriptedEvaluations(input);
+
   const usage = { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, total_tokens: 0 };
   const answers = logs + "/assessment.json";
   if (fs.existsSync(answers)) {
-    if (fs.existsSync(logs + "/check-private")) {
-      const checkpoint = fs.readFileSync(logs + "/check-private", "utf8");
-      const files = fs.readdirSync(descriptor.dir).map(file => fs.readFileSync(descriptor.dir + "/" + file, "utf8"));
-      if (fs.existsSync(checkpoint) || [${prompt}, ...files].some(text => text.includes("private rationale"))) process.exit(5);
-    }
     const correcting = process.env.TACK_LAUNCH_ROLE === "evaluation-retry";
     if (correcting && fs.existsSync(logs + "/correct-once")) {
       const retry = JSON.parse(fs.readFileSync(logs + "/correct-once", "utf8") || "null");
-      fs.appendFileSync(logs + "/corrections", side + " " + args[args.indexOf("--resume") + 1] + "\\n");
+      fs.appendFileSync(logs + "/corrections", args[args.indexOf("--resume") + 1] + "\\n");
       if (retry === "failed") process.exit(3);
-      if (retry) Object.assign(votes.at(-1), retry);
+      if (retry) Object.assign(evaluations.at(-1), retry);
     }
     const plan = JSON.parse(fs.readFileSync(answers, "utf8"));
-    Object.assign(usage, plan.usage?.[side]);
-    const change = correcting && fs.existsSync(logs + "/correct-once") ? null : plan[input.phase]?.[side];
+    Object.assign(usage, plan.usage);
+    const change = correcting && fs.existsSync(logs + "/correct-once") ? null : plan[input.phase];
     if (change === "failed") process.exit(3);
     if (change === "missing-index") fs.unlinkSync(descriptor.dir + "/" + descriptor.index);
-    else if (change === "missing") votes.pop();
-    else if (change) Object.assign(votes[0], change);
-    fs.writeFileSync(logs + "/" + input.phase + "-" + side, JSON.stringify(input));
+    else if (change === "missing") evaluations.pop();
+    else if (change) Object.assign(evaluations[0], change);
+    fs.writeFileSync(logs + "/" + input.phase, JSON.stringify(input));
   }
-  const structured_output = { votes:votes.map(({quote,question,missing,...rest})=>({
+  const structured_output = { evaluations:evaluations.map(({quote,question,missing,...rest})=>({
     ...(rest.judgment === "human-decision" ? { question, missing } : rest.judgment === "invalid-proof" ? { missing } : {}),
     quote_id:quote===""?0:Number(Object.keys(input.lines).find(id=>input.lines[id]===quote)),
     ...rest

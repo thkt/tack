@@ -44,7 +44,7 @@ test("an accepted assessment is bound to the measured base", () => {
       {
         phase: "initial" as const,
         cases: [item],
-        votes: { self: [vote], independent: [vote] },
+        evaluations: [vote],
       },
     ],
   };

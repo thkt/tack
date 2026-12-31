@@ -18,12 +18,14 @@ test("confirming one verified duplicate resolves only the same pending question"
     ],
   };
   const result = effective(record);
-  assert.ok(result.required.length > 0);
+  assert.deepEqual(result.required, record.pending);
   assert.deepEqual(result.pending, []);
   record.evidence[1] = {
     key: keys[1],
     ...assess({ condition: "read(1)" }),
     identity: keys[1],
   };
-  assert.deepEqual(effective(record).pending, [{ key: keys[1] }]);
+  const separate = effective(record);
+  assert.deepEqual(separate.required, [{ key: keys[0] }]);
+  assert.deepEqual(separate.pending, [{ key: keys[1] }]);
 });

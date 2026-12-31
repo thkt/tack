@@ -227,7 +227,7 @@ export function recordTurnUsage(
   const { parsed, event } = turn;
   const session = typeof parsed === "string" ? run.resume : parsed.session_id;
   const stored = objectOf(readJson(launchPath));
-  const baseline = baselineOf(stored ?? {}, run.fork ? run.resume : session);
+  const baseline = baselineOf(stored ?? {}, session);
   recordUsage(root, phase, provider, {
     session_id: session,
     baseline: baseline.output_tokens,

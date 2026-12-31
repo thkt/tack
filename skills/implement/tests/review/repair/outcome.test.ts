@@ -4,7 +4,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   assertSucceeded,
-  CLEAN,
   fakeRepairer,
   fakeReviewer,
   FINDING,
@@ -38,17 +37,13 @@ for (const expected of ["3", "4"])
         evidence: { ...QUOTED.evidence, occurrence: "hypothesis" },
       };
       fakeReviewer(f, {
-        ...CLEAN,
-        self: { reply: shaped("self", [item, other]) },
+        independent: { reply: shaped("review", [item, other]) },
       });
       const vote = { expected, observed: "1" };
       writeFileSync(
         join(f.logs, "assessment.json"),
         JSON.stringify({
-          initial: {
-            self: { ...vote, verification: "trace" },
-            independent: { ...vote, verification: "source" },
-          },
+          initial: { ...vote, verification: "source" },
         }),
       );
       assert.equal(reviewOut(f).verdict, "rejected");
@@ -68,10 +63,7 @@ for (const expected of ["3", "4"])
           v.observed,
           v.verification,
         ]),
-        [
-          [expected, "1", "trace"],
-          [expected, "1", "source"],
-        ],
+        [[expected, "1", "source"]],
       );
     },
   );

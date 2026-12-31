@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import {
   verdictChange,
   type Report,
-  type Vote,
+  type Evaluation,
 } from "../../../scripts/review/evidence.ts";
 import type { reviewReferences } from "../../../scripts/review/findings.ts";
 
@@ -11,21 +11,19 @@ interface TokenizedReport extends Report {
 }
 
 interface Input {
-  lines: string[];
   cases: TokenizedReport[];
   waivers: ReturnType<typeof reviewReferences>["waivers"];
   confirmations: { key: string }[];
-  verified: string[];
+  verified: string;
   previous: { key: string; state: string }[];
-  phase: string;
 }
 
 export const emptyProof = { kind: "none", path: "", content: "", rule: "" };
 
 export function answer(
   report: TokenizedReport,
-  choice: Partial<Vote> = {},
-): Vote {
+  choice: Partial<Evaluation> = {},
+): Evaluation {
   const { key, token, finding } = report;
   const judgment = choice.judgment ?? "human-decision";
   return {
@@ -50,13 +48,13 @@ export function answer(
   };
 }
 
-export function scriptedVotes(input: Input) {
+export function scriptedEvaluations(input: Input) {
   const { cases, verified, waivers, previous } = input;
   return cases.map((report, i) => {
     const { key, origin, finding, recheck } = report;
     const claim = finding.evidence;
-    const vote = answer(report);
-    if (!report.check.quote_valid) vote.quote = "";
+    const evaluation = answer(report);
+    if (!report.check.quote_valid) evaluation.quote = "";
     const regression =
       finding.proof.kind === "test" &&
       report.check.current?.verdict === "fails" &&
@@ -74,7 +72,7 @@ export function scriptedVotes(input: Input) {
       (origin === "required" && !open && recheck?.state !== "open") ||
       (!claim && !finding.quote && finding.proof.kind === "none")
     ) {
-      vote.judgment = "optional";
+      evaluation.judgment = "optional";
     } else if (
       regression ||
       document ||
@@ -82,9 +80,9 @@ export function scriptedVotes(input: Input) {
       (open && finding.quote) ||
       (recheck?.state === "open" &&
         finding.proof.kind === "ast-grep" &&
-        (vote.quote || input.confirmations.some((c) => c.key === key)))
+        (evaluation.quote || input.confirmations.some((c) => c.key === key)))
     ) {
-      vote.judgment = regression ? "regression" : "agreement";
+      evaluation.judgment = regression ? "regression" : "agreement";
     }
     if (claim?.occurrence === "queue.ts") {
       const same = cases
@@ -94,32 +92,33 @@ export function scriptedVotes(input: Input) {
             item.finding.condition === finding.condition &&
             item.finding.evidence?.impact === claim.impact,
         );
-      vote.duplicate = same?.key ?? "";
+      evaluation.duplicate = same?.key ?? "";
     }
-    if (recheck?.current.output.includes("Received: 9")) vote.observed = "9";
+    if (recheck?.current.output.includes("Received: 9"))
+      evaluation.observed = "9";
     for (const { round, key, target, evidence } of waivers) {
       if (verdictChange(target, report.check)) continue;
-      const before = (evidence?.confirmed as Vote[])?.[0];
-      const change = verified.join(" ").includes("production invokes")
+      const before = (evidence?.confirmed as Evaluation[])?.[0];
+      const change = verified.includes("production invokes")
         ? "verified production route"
         : existsSync("queue.ts") &&
             readFileSync("queue.ts", "utf8").includes("productionResult")
           ? "source production route"
-          : before?.observed !== vote.observed
+          : before?.observed !== evaluation.observed
             ? "observed current difference"
             : claim?.impact === "lost lock"
               ? "impact changed"
               : target.condition !== finding.condition
                 ? "different input"
                 : "";
-      if (change) vote.verification += " " + change;
+      if (change) evaluation.verification += " " + change;
       else {
-        vote.waivers = [
+        evaluation.waivers = [
           { round, key, reason: "same input and effect, exception remains" },
         ];
         break;
       }
     }
-    return vote;
+    return evaluation;
   });
 }

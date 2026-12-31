@@ -1,21 +1,17 @@
 import { effective } from "../../../../scripts/review/findings.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answer } from "../../fixtures/panel.ts";
-import { finding, required } from "../../fixtures/evidence.ts";
-import {
-  tokenFor,
-  checkVotes,
-  consensus,
-} from "../../../../scripts/review/evidence.ts";
+import { emptyProof } from "../../fixtures/panel.ts";
+import { finding, required, initialPanel } from "../../fixtures/evidence.ts";
+import { checkStage, classify } from "../../../../scripts/review/evidence.ts";
 function duplicateStage() {
-  const cases = (["self", "independent"] as const).map((side) => ({
-    key: "1-" + side + "-1",
-    side,
+  const cases = [1, 2].map((index) => ({
+    key: "1-independent-" + index,
+    side: "independent" as const,
     origin: "new" as const,
     finding: {
       ...finding,
-      proof: { kind: "none", content: "", path: "", rule: "" },
+      proof: emptyProof,
       quote: "",
     },
     check: {
@@ -25,48 +21,31 @@ function duplicateStage() {
       base: null,
     },
   }));
-  const votes = cases.map((c, i) =>
-    answer(
-      { ...c, token: tokenFor("d", "initial", c) },
-      {
-        ...required,
-        quote: "read(null) => " + (i + 2),
-        expected: String(i + 2),
-        duplicate: i ? cases[0].key : "",
-      },
-    ),
-  );
-  const stage = {
-    phase: "initial" as const,
+  const {
+    stages: [stage],
+  } = initialPanel(
     cases,
-    votes: { self: votes, independent: votes },
-  };
-  return { stage, votes };
+    cases.map((_, i) => ({
+      ...required,
+      quote: "read(null) => " + (i + 2),
+      expected: String(i + 2),
+      duplicate: i ? cases[0].key : "",
+    })),
+  );
+  return { stage, evaluations: stage.evaluations };
 }
 
 test("pending duplicates ask the actual question without inventing disagreement over paraphrases", () => {
-  const { stage, votes } = duplicateStage();
-  for (const [i, vote] of votes.entries())
-    Object.assign(vote, {
+  const { stage, evaluations } = duplicateStage();
+  for (const [i, evaluation] of evaluations.entries())
+    Object.assign(evaluation, {
       judgment: "human-decision",
-
       quote: "",
       expected: i ? "Retain the order" : "Keep the original order",
       question: "Which order applies?",
     });
-  checkVotes(stage, "d", [], []);
-  const questions = () => consensus(stage).map((v) => v.question);
-  assert.deepEqual(questions(), [
-    "Which order applies?",
-    "Which order applies?",
-  ]);
-  stage.votes.independent = structuredClone(votes);
-  stage.votes.independent[1].duplicate = "";
-  const disputed = consensus(stage);
-  assert.deepEqual(
-    disputed.map((item) => item.possible_duplicates),
-    [["1-independent-1"], ["1-self-1"]],
-  );
+  checkStage(stage, "d", [], []);
+  const questions = () => classify(stage).map((v) => v.question);
   assert.deepEqual(questions(), [
     "Which order applies?",
     "Which order applies?",
@@ -74,46 +53,46 @@ test("pending duplicates ask the actual question without inventing disagreement 
 });
 
 test("confirmed duplicates cannot prescribe incompatible results", () => {
-  const { stage, votes } = duplicateStage();
-  checkVotes(
+  const { stage, evaluations } = duplicateStage();
+  checkStage(
     stage,
     "d",
-    votes.map((v) => v.quote),
+    evaluations.map((v) => v.quote),
     [],
   );
   assert.deepEqual(
-    consensus(stage).map((v) => v.priority),
+    classify(stage).map((v) => v.priority),
     ["pending", "pending"],
   );
-  votes[1].quote = votes[0].quote;
-  assert.equal(consensus(stage)[0].priority, "pending");
-  votes[1].expected = votes[0].expected;
+  evaluations[1].quote = evaluations[0].quote;
+  assert.equal(classify(stage)[0].priority, "pending");
+  evaluations[1].expected = evaluations[0].expected;
 
   assert.deepEqual(
-    consensus(stage).map((v) => v.priority),
+    classify(stage).map((v) => v.priority),
     ["required", "required"],
   );
 });
 
 test("requiring the same repair covers both citations without sharing a waiver", () => {
-  const { stage, votes } = duplicateStage();
-  votes[1].expected = votes[0].expected;
+  const { stage, evaluations } = duplicateStage();
+  evaluations[1].expected = evaluations[0].expected;
   assert.deepEqual(
-    consensus(stage).map(({ priority, specification }) => [
+    classify(stage).map(({ priority, specification }) => [
       priority,
       specification,
     ]),
-    votes.map((v) => ["required", v.quote]),
+    evaluations.map((v) => ["required", v.quote]),
   );
   const pending = stage.cases.map(({ key }) => ({ key }));
   const decision = (judgment: string) =>
     effective({
       pending,
-      evidence: consensus(stage),
+      evidence: classify(stage),
       decisions: [{ key: pending[0].key, judgment, reason: "same outcome" }],
     });
   assert.deepEqual(decision("require").repairable, pending);
   assert.deepEqual(decision("waive").pending, pending.slice(1));
-  votes[1].expected = "3";
+  evaluations[1].expected = "3";
   assert.deepEqual(decision("require").pending, pending.slice(1));
 });

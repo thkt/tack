@@ -66,10 +66,10 @@ for (const { adapter, missing, stdout } of providers) {
     }
   });
 
-  test(`${adapter.command} accepts a new id only when forking a resumed session`, () => {
+  test(`${adapter.command} rejects a changed session id on resume`, () => {
     const outcome = outcomeOf({ stdout });
-    const resume = (id: string, fork = false) =>
-      decodeTurn(adapter, outcome, childRun({ resume: id, fork })).parsed;
+    const resume = (id: string) =>
+      decodeTurn(adapter, outcome, childRun({ resume: id })).parsed;
     const reply = resume("target");
     assert(typeof reply !== "string");
     assert.equal(reply.session_id, "target");
@@ -78,7 +78,6 @@ for (const { adapter, missing, stdout } of providers) {
       resume("other"),
       adapter.command + " returned a different session on resume.",
     );
-    assert.deepEqual(resume("other", true), reply);
   });
 }
 

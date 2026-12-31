@@ -77,12 +77,7 @@ const locks = ["owner", "expiry", "release"].map((name) =>
   example('read("' + name + '")', "1", "0"),
 );
 
-function reviewedQueue(
-  findings = [reverse],
-  line = quote,
-  independent: typeof findings = [],
-  checks = false,
-) {
+function reviewedQueue(findings = [reverse], line = quote, checks = false) {
   const f = fixture();
   fakeGh(f, { ...ISSUE_REPLY, body: "## 範囲\n- " + line });
   if (checks) {
@@ -108,8 +103,7 @@ exec '${process.execPath}' "$@"
   );
   assertSucceeded(implementAt(f));
   fakeReviewer(f, {
-    independent: { reply: shaped("other", independent) },
-    self: { reply: shaped("self", findings) },
+    independent: { reply: shaped("other", findings) },
   });
   reviewOut(f);
   return f;
@@ -148,7 +142,7 @@ test("the same failed mock needs an explicit requirement or a verified occurrenc
   );
   assert.deepEqual(
     lastReview(abnormal).required.map((item) => item.key),
-    ["1-self-1"],
+    ["1-independent-1"],
   );
   const f = queue(cases, general + "\n- read contract: contract.txt");
   const last = lastReview(f);
@@ -158,7 +152,7 @@ test("the same failed mock needs an explicit requirement or a verified occurrenc
   );
   assert.deepEqual(
     last.required.map((item) => item.key),
-    ["1-self-1"],
+    ["1-independent-1"],
   );
 });
 
@@ -170,10 +164,10 @@ test("confirmed duplicates reach repair once while both keys remain tracked", ()
     .split("\n")
     .filter((line) => line.startsWith('{"key"'));
   assert.equal(lines.length, 1);
-  assert.equal(JSON.parse(lines[0]).duplicates[0].key, "1-self-2");
+  assert.equal(JSON.parse(lines[0]).duplicates[0].key, "1-independent-2");
   assert.deepEqual(
     (launchRecord(worktreeOf(f)).repairs as { targets: string[] }[])[0].targets,
-    ["1-self-1", "1-self-2"],
+    ["1-independent-1", "1-independent-2"],
   );
 });
 
@@ -185,7 +179,7 @@ test("only the three independent lock regressions reach repair before the revers
   assertStopped(run(f, { action: "publishable", worktree }), "not-accepted");
   const before = launchFile(f);
   for (const [key, reason] of [
-    ["1-self-1", " "],
+    ["1-independent-1", " "],
     ["unknown", "reason"],
   ]) {
     assertStopped(run(f, [...args, key, "waive", reason]), "invalid-decision");
@@ -205,28 +199,29 @@ test("only the three independent lock regressions reach repair before the revers
   );
   fakeReviewer(f, CLEAN);
   const stopped = assertStopped(runLaunch(f), "review-pending");
-  assert.match(String(stopped.detail), /1-self-1.*expected behavior/);
+  assert.match(String(stopped.detail), /1-independent-1.*expected behavior/);
   assertStopped(
-    run(f, [...args, "1-self-1", "waive", "stale"]),
+    run(f, [...args, "1-independent-1", "waive", "stale"]),
     "review-stale",
   );
   assertStopped(run(f, { action: "publishable", worktree }), "review-pending");
   assert.equal(lastReview(f).verdict, "rejected");
-  assertSucceeded(decideFinding(f, "1-self-1", "waive", "order unspecified"));
+  assertSucceeded(
+    decideFinding(f, "1-independent-1", "waive", "order unspecified"),
+  );
   assert.equal(reviewOut(f).verdict, "accepted");
 });
 
-test("a waiver survives a new reporter and wording, but not a new measurement or another counterexample", () => {
-  const f = queue([reverse], quote, [
-    { ...reverse, problem: "reversed queue" },
-  ]);
-  assertSucceeded(decideFinding(f, "1-self-1", "waive", "order unspecified"));
+test("a waiver survives a new report and wording, but not a new measurement or another counterexample", () => {
+  const f = queue([reverse, { ...reverse, problem: "reversed queue" }]);
+  assertSucceeded(
+    decideFinding(f, "1-independent-1", "waive", "order unspecified"),
+  );
   assertStopped(
     run(f, { action: "publishable", worktree: worktreeOf(f) }),
     "not-accepted",
   );
   fakeReviewer(f, {
-    ...CLEAN,
     independent: {
       reply: shaped("other", [{ ...reverse, problem: "order differs" }]),
     },
@@ -246,8 +241,7 @@ test("a waiver survives a new reporter and wording, but not a new measurement or
     /order unspecified|order differs|reverse/,
   );
   fakeReviewer(f, {
-    ...CLEAN,
-    self: {
+    independent: {
       reply: shaped("again", [
         reverse,
         locks[0],
@@ -258,11 +252,11 @@ test("a waiver survives a new reporter and wording, but not a new measurement or
   const out = reviewOut(f);
   assert.deepEqual(
     out.required.map((item) => item.key),
-    ["3-self-2"],
+    ["3-independent-2"],
   );
   assert.deepEqual(
     effective(lastReview(f)).pending.map((item) => item.key),
-    ["3-self-3"],
+    ["3-independent-3"],
   );
   assert.match(JSON.stringify(lastReview(f).evidence), /impact changed/);
 });
@@ -276,12 +270,14 @@ for (const finding of [reverse, locks[0]])
       writeFileSync(join(worktree, ".ignore"), "queue.ts");
       const stale = launchFile(f);
       assertStopped(
-        decideFinding(f, "1-self-1", "waive", "not covered"),
+        decideFinding(f, "1-independent-1", "waive", "not covered"),
         "review-stale",
       );
       assert.equal(launchFile(f), stale);
       unlinkSync(join(worktree, ".ignore"));
-      assertSucceeded(decideFinding(f, "1-self-1", "waive", "not covered"));
+      assertSucceeded(
+        decideFinding(f, "1-independent-1", "waive", "not covered"),
+      );
       writeFileSync(join(worktree, ".ignore"), "queue.ts");
       commitChange(f);
       assertStopped(review(f), "proof-suppressed");
@@ -296,7 +292,7 @@ test("confirming reverse order allows the third repair after two different fixes
     example('read("second")', "2", "0"),
     reverse,
   ].entries()) {
-    const key = index + 1 + "-self-1";
+    const key = index + 1 + "-independent-1";
     assertSucceeded(
       decideFinding(
         f,
@@ -314,7 +310,9 @@ test("confirming reverse order allows the third repair after two different fixes
         REPAIR_REPLY,
     );
     assertSucceeded(repair(f));
-    fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", [next]) } });
+    fakeReviewer(f, {
+      independent: { reply: shaped("review", [next]) },
+    });
     reviewOut(f);
     const results = lastReview(f).rechecks as {
       key: string;
@@ -325,7 +323,7 @@ test("confirming reverse order allows the third repair after two different fixes
       results.map((item) => [item.key, item.state, item.current.verdict]),
       [
         [key, "fixed", "passes"],
-        ...(index ? [["1-self-1", "watch", "passes"]] : []),
+        ...(index ? [["1-independent-1", "watch", "passes"]] : []),
       ],
     );
   }
@@ -333,20 +331,22 @@ test("confirming reverse order allows the third repair after two different fixes
   assertSucceeded(
     decideFinding(
       f,
-      "3-self-1",
+      "3-independent-1",
       "require",
       "The existing guarantee includes reverse order",
     ),
   );
   assert.deepEqual(
     effective(lastReview(f)).repairable.map((x) => x.key),
-    ["3-self-1"],
+    ["3-independent-1"],
   );
 });
 
 test("a waived required finding still forces review and stays out of the PR", () => {
   const f = queue([locks[0]]);
-  assertSucceeded(decideFinding(f, "1-self-1", "waive", "private exception"));
+  assertSucceeded(
+    decideFinding(f, "1-independent-1", "waive", "private exception"),
+  );
   assertStopped(
     run(f, { action: "body", worktree: worktreeOf(f) }),
     "not-accepted",
@@ -366,9 +366,10 @@ test("a waived required finding still forces review and stays out of the PR", ()
 test("a changed observation invalidates a waiver, including on disk", () => {
   const f = queue();
   const worktree = worktreeOf(f);
-  assertSucceeded(decideFinding(f, "1-self-1", "waive", "order unspecified"));
+  assertSucceeded(
+    decideFinding(f, "1-independent-1", "waive", "order unspecified"),
+  );
   fakeReviewer(f, {
-    ...CLEAN,
     independent: { reply: shaped("other", [reverse]) },
   });
   assert.equal(reviewOut(f).verdict, "accepted");
@@ -382,7 +383,6 @@ test("a changed observation invalidates a waiver, including on disk", () => {
   writeFileSync(join(worktree, "queue.ts"), "export const read = () => 3;");
   commitChange(f);
   fakeReviewer(f, {
-    ...CLEAN,
     independent: {
       reply: shaped("new", [example(reverse.condition, "2", "3")]),
     },
@@ -405,7 +405,7 @@ for (const fixed of [false, true])
     commitChange(f);
     const before = launchFile(f);
     assertStopped(
-      decideFinding(f, "1-self-1", "waive", "stale"),
+      decideFinding(f, "1-independent-1", "waive", "stale"),
       "review-stale",
     );
     assert.equal(launchFile(f), before);
@@ -428,7 +428,7 @@ test("new verified reachability prevents automatic reuse of a mock-only decision
   assertSucceeded(
     decideFinding(
       f,
-      "1-self-1",
+      "1-independent-1",
       "waive",
       "Production never invokes this input",
     ),
@@ -436,7 +436,7 @@ test("new verified reachability prevents automatic reuse of a mock-only decision
   const reply = shaped("other", [reverse]);
   (reply.structured_output as Record<string, unknown>).verified =
     "queue.ts:1 production invokes read now, 5 calls observed";
-  fakeReviewer(f, { ...CLEAN, independent: { reply } });
+  fakeReviewer(f, { independent: { reply } });
   assert.equal(reviewOut(f).verdict, "rejected");
   assert.match(JSON.stringify(lastReview(f).evidence), /verified/);
 });
@@ -447,7 +447,7 @@ test("a new route in the cited file reopens a waiver even when the assertion fai
   assertSucceeded(
     decideFinding(
       f,
-      "1-self-1",
+      "1-independent-1",
       "waive",
       "No production path calls read with this input",
     ),
@@ -460,7 +460,6 @@ test("a new route in the cited file reopens a waiver even when the assertion fai
   );
   commitChange(f);
   fakeReviewer(f, {
-    ...CLEAN,
     independent: { reply: shaped("second", [reverse]) },
   });
   assertStopped(runLaunch(f), "review-pending");
@@ -489,7 +488,7 @@ test("a pending unquoted failure stays unresolved when a changed tree cannot run
   assertStopped(runLaunch(f), "review-pending");
   assert.deepEqual(
     effective(lastReview(f)).pending.map((entry) => entry.key),
-    ["1-self-1"],
+    ["1-independent-1"],
   );
 });
 
@@ -497,7 +496,12 @@ test("a moved finding with a renamed test still inherits a waiver after a blank 
   const f = queue();
   const worktree = worktreeOf(f);
   assertSucceeded(
-    decideFinding(f, "1-self-1", "waive", "Reverse order is unspecified"),
+    decideFinding(
+      f,
+      "1-independent-1",
+      "waive",
+      "Reverse order is unspecified",
+    ),
   );
   const path = join(worktree, "queue.ts");
   writeFileSync(path, "\n" + readFileSync(path, "utf8"));
@@ -513,7 +517,6 @@ test("a moved finding with a renamed test still inherits a waiver after a blank 
     },
   };
   fakeReviewer(f, {
-    ...CLEAN,
     independent: { reply: shaped("second", [renamed]) },
   });
   assert.equal(reviewOut(f).verdict, "accepted");
@@ -530,11 +533,10 @@ test("a carried failure inherits a waiver for the measured recheck only", () => 
   fakeReviewer(f, CLEAN);
   assert.equal(reviewOut(f).verdict, "rejected");
   assertSucceeded(
-    decideFinding(f, "1-self-1", "waive", "9 is an allowed result"),
+    decideFinding(f, "1-independent-1", "waive", "9 is an allowed result"),
   );
   const allowed = example(locks[0].condition, "1", "9");
   fakeReviewer(f, {
-    ...CLEAN,
     independent: { reply: shaped("other", [allowed]) },
   });
   assert.equal(reviewOut(f).verdict, "accepted");
@@ -544,7 +546,6 @@ test("a carried failure inherits a waiver for the measured recheck only", () => 
   );
   commitChange(f);
   fakeReviewer(f, {
-    ...CLEAN,
     independent: { reply: shaped("again", [locks[0]]) },
   });
   assert.equal(reviewOut(f).verdict, "rejected");
@@ -556,7 +557,9 @@ test("a carried failure inherits a waiver for the measured recheck only", () => 
 
 test("a later key refers directly to the original waiver after two empty rounds", () => {
   const f = queue();
-  assertSucceeded(decideFinding(f, "1-self-1", "waive", "order unspecified"));
+  assertSucceeded(
+    decideFinding(f, "1-independent-1", "waive", "order unspecified"),
+  );
   fakeReviewer(f, CLEAN);
   for (let i = 0; i < 2; i++) assert.equal(reviewOut(f).verdict, "accepted");
   const moved = {
@@ -564,14 +567,14 @@ test("a later key refers directly to the original waiver after two empty rounds"
     location: "moved.ts:8",
     proof: { ...reverse.proof, path: "another.test.ts" },
   };
-  fakeReviewer(f, { ...CLEAN, independent: { reply: shaped("new", [moved]) } });
+  fakeReviewer(f, { independent: { reply: shaped("new", [moved]) } });
   assert.equal(reviewOut(f).verdict, "accepted");
   const last = lastReview(f);
   const [item] = last.evidence as Record<string, unknown>[];
   assert.equal(item.key, "4-independent-1");
-  assert.deepEqual(item.inherited, { round: 1, key: "1-self-1" });
+  assert.deepEqual(item.inherited, { round: 1, key: "1-independent-1" });
   assert.deepEqual(assertSucceeded(runLaunch(f)).steps, []);
-  for (const inherited of [undefined, { round: 2, key: "1-self-1" }]) {
+  for (const inherited of [undefined, { round: 2, key: "1-independent-1" }]) {
     rewriteReview(f, -1, () => ({
       ...last,
       evidence: [{ ...item, inherited }],
@@ -581,7 +584,7 @@ test("a later key refers directly to the original waiver after two empty rounds"
 });
 
 test("a pending repair defers the final check and keeps independent targets on recovery", () => {
-  const f = queue([reverse, ...locks], quote, [], true);
+  const f = queue([reverse, ...locks], quote, true);
   fakeRepairer(
     f,
     "echo 'export const read = () => 1; const broken = true;' > queue.ts\n" +
@@ -611,7 +614,7 @@ test("a pending repair defers the final check and keeps independent targets on r
   assertStopped(runLaunch(f), "review-pending");
   assert.deepEqual(
     effective(lastReview(f)).pending.map((item) => item.key),
-    ["1-self-1"],
+    ["1-independent-1"],
   );
   assert.deepEqual(lastReview(f).required, []);
 });

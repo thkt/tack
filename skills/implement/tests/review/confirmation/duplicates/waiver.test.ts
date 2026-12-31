@@ -7,10 +7,13 @@ import {
   decisionTarget,
 } from "../../../../scripts/review/decisions.ts";
 import { effective } from "../../../../scripts/review/findings.ts";
-import { tokenFor } from "../../../../scripts/review/evidence.ts";
 import { sha256 } from "../../../../scripts/launch/state.ts";
-import { answer } from "../../fixtures/panel.ts";
-import { finding, required, missing } from "../../fixtures/evidence.ts";
+import {
+  finding,
+  required,
+  missing,
+  initialPanel,
+} from "../../fixtures/evidence.ts";
 test("an invalid proof for a waived conflicting outcome cannot block the confirmed valid repair", () => {
   const cases = [2, 3].map((n, i) => ({
     key: "1-self-" + (i + 1),
@@ -27,27 +30,10 @@ test("an invalid proof for a waived conflicting outcome cannot block the confirm
     },
     check: missing.self.treatments[0],
   }));
-  const phase = "initial" as const;
-  const votes = cases.map((c, i) =>
-    answer(
-      { ...c, token: tokenFor("d", phase, c) },
-      i
-        ? {
-            expected: "3",
-            duplicate: cases[0].key,
-            judgment: "invalid-proof",
-          }
-        : required,
-    ),
-  );
-  const stages = [{ phase, cases, votes: { self: votes, independent: votes } }];
-  const panel = {
-    context: "d",
-    lines: [finding.quote],
-    scope: {},
-    stages,
-    monitored: [],
-  };
+  const panel = initialPanel(cases, [
+    required,
+    { expected: "3", duplicate: cases[0].key, judgment: "invalid-proof" },
+  ]);
   const source = {
     ...missing,
     self: {

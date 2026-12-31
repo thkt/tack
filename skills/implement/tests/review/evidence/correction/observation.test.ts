@@ -12,7 +12,7 @@ import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
 import { tracked } from "../../../../scripts/review/findings.ts";
 import {
   type Report,
-  type Vote,
+  type Evaluation,
   type Stage,
   tokenFor,
 } from "../../../../scripts/review/evidence.ts";
@@ -23,9 +23,13 @@ test("a correction cannot conceal contradictory initial measurements", () => {
       current: { verdict: "passes" as const, output: "ok" },
       treatment: "not-shown" as const,
     };
-  const stage = (phase: Stage["phase"], c: Report, choice: Partial<Vote>) => {
+  const stage = (
+    phase: Stage["phase"],
+    c: Report,
+    choice: Partial<Evaluation>,
+  ) => {
     const v = answer({ ...c, token: tokenFor("d", phase, c) }, choice);
-    return { phase, cases: [c], votes: { self: [v], independent: [v] } };
+    return { phase, cases: [c], evaluations: [v] };
   };
   const fresh = {
     key: "1-self-1",

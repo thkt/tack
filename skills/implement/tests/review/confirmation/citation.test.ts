@@ -3,8 +3,8 @@ import { dependencyHistory } from "../dependency/fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  consensus,
-  checkVotes,
+  classify,
+  checkStage,
   tokenFor,
 } from "../../../scripts/review/evidence.ts";
 import { sha256 } from "../../../scripts/launch/state.ts";
@@ -17,7 +17,7 @@ import {
 import { effective } from "../../../scripts/review/findings.ts";
 import { finding, failed, required, optional } from "../fixtures/evidence.ts";
 import { answer } from "../fixtures/panel.ts";
-test("confirmation retains the specification line both reviewers cited", () => {
+test("confirmation retains the specification line the evaluator cited", () => {
   const key = "3-self-1",
     line = finding.quote;
   const check = {
@@ -37,13 +37,10 @@ test("confirmation retains the specification line both reviewers cited", () => {
   const stage = {
     phase: "initial" as const,
     cases: [item],
-    votes: {
-      self: [answer(report, { ...required, quote: line })],
-      independent: [answer(report, { quote: line })],
-    },
+    evaluations: [answer(report, { quote: line })],
   };
-  checkVotes(stage, "d", [line], []);
-  const evidence = consensus(stage);
+  checkStage(stage, "d", [line], []);
+  const evidence = classify(stage);
   assert.equal(evidence[0].priority, "pending");
   const pending = [targetOf(key, "self", item.finding, check, evidence[0])];
   const third = {
@@ -106,20 +103,17 @@ test("after two repairs the shared citation survives saving, confirmation and re
     fresh,
   ];
   const phase = "initial" as const;
-  const votes = (confirm: boolean) =>
-    cases.map((c) =>
-      answer(
-        { ...c, token: tokenFor("d", phase, c) },
-        c.key === key
-          ? { ...(confirm ? required : {}), quote: finding.quote }
-          : optional,
-      ),
-    );
+  const evaluations = cases.map((c) =>
+    answer(
+      { ...c, token: tokenFor("d", phase, c) },
+      c.key === key ? { quote: finding.quote } : optional,
+    ),
+  );
   const stages = [
     {
       phase,
       cases,
-      votes: { self: votes(false), independent: votes(true) },
+      evaluations,
     },
   ];
   const panel = {

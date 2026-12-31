@@ -62,7 +62,7 @@ test("a newly introduced match can disappear while an old match enters scope", a
       {
         phase: "initial" as const,
         cases: [c],
-        votes: { self: [v], independent: [v] },
+        evaluations: [v],
       },
     ],
   };
@@ -86,7 +86,7 @@ test("a newly introduced match can disappear while an old match enters scope", a
       {
         phase: "initial" as const,
         cases: [different],
-        votes: { self: [vote], independent: [vote] },
+        evaluations: [vote],
       },
     ],
   };

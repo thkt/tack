@@ -280,7 +280,7 @@ test("a harness script captures a TypeScript-only change outside the target with
   assert.equal(assertSucceeded(captureAt(f)).n, 3);
 });
 
-test("a fresh capture is required before review and both reviews receive the same external paths", () => {
+test("a fresh capture is required before review and the independent reviewer receives only the allowed external paths", () => {
   const f = capturing();
   fakeReviewer(f, CLEAN);
   assertStopped(review(f), "not-captured");
@@ -288,17 +288,15 @@ test("a fresh capture is required before review and both reviews receive the sam
   const { output } = assertSucceeded(captureAt(f));
   writeFileSync(join(String(output), "private.txt"), "not part of the capture");
   assert.equal(reviewOut(f).ok, true);
-  const dir = flagValue(callOf(f, "self").args, "--add-dir");
+  const { args, stdin, files } = callOf(f, "independent");
+  const dir = flagValue(args, "--add-dir");
   const media = join(String(output), "review");
-  for (const side of ["self", "independent"]) {
-    const { args, stdin, files } = callOf(f, side);
-    assert.equal(flagValue(args, "--add-dir"), dir);
-    assert.equal(args[args.indexOf("--add-dir") + 2], media);
-    assert.ok(!args.includes(String(output)));
-    assert.ok(stdin.includes(join(media, "list.png")));
-    assert.ok(!stdin.includes("capture.ts"));
-    assert.deepEqual(files, ["changes.diff"]);
-  }
+
+  assert.equal(args[args.indexOf("--add-dir") + 2], media);
+  assert.ok(!args.includes(String(output)));
+  assert.ok(stdin.includes(join(media, "list.png")));
+  assert.ok(!stdin.includes("capture.ts"));
+  assert.deepEqual(files, ["changes.diff"]);
   assert.deepEqual(readdirSync(media), ["list.png"]);
   assert.deepEqual(readFileSync(join(media, "list.png")), PNG);
   assert.ok(!existsSync(dir));

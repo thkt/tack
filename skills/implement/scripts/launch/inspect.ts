@@ -84,7 +84,6 @@ export const inspect = (
     head: git(["rev-parse", "HEAD"], prepared.gate.root),
     last_publication: objectOf(stored.publication),
     verified: {
-      self: objectOf(last?.self)?.verified ?? null,
       independent: objectOf(last?.independent)?.verified ?? null,
     },
     ...(last?.evidence || last?.decisions

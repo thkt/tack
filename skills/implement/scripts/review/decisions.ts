@@ -3,6 +3,8 @@ import {
   items,
   findingKey,
   lacksProof,
+  evaluationOf,
+  findingAction,
   resolveReview,
   effective,
   type Panel,
@@ -23,10 +25,10 @@ import {
 } from "./rechecks.ts";
 import {
   type Assessment,
-  checkVotes,
+  checkStage,
   verdictChange,
   openQuestion,
-  consensus,
+  classify,
   revisionOf,
   type Report,
   type Stage,
@@ -111,7 +113,7 @@ export function targetOf(
     assessment.specification || (check.quote_valid ? finding.quote : "");
   const observed =
     assessment.priority === "required" &&
-    items(assessment, "confirmed").some((v) => v.judgment === "regression");
+    evaluationOf(assessment)?.judgment === "regression";
   const basis =
     treatment === "in-scope"
       ? treatment
@@ -136,12 +138,17 @@ export function targetOf(
   };
 }
 
-export function previousMatches(previous: Item[], keys: readonly unknown[]) {
+export function previousMatches(previous: unknown[], keys: readonly unknown[]) {
   const remaining = new Set(keys);
   return (
-    previous.every(
-      (vote) => remaining.delete(vote.key) && STATES.includes(vote.state),
-    ) && remaining.size === 0
+    previous.every((value) => {
+      const item = objectOf(value);
+      return (
+        typeof item?.key === "string" &&
+        remaining.delete(item.key) &&
+        STATES.includes(item.state)
+      );
+    }) && remaining.size === 0
   );
 }
 
@@ -186,11 +193,11 @@ function validPeriods(stored: Item, reviews: unknown[]) {
   );
 }
 
-function hasReviews(
-  record: Item,
-): record is Item &
-  Record<Side, Item & { findings: unknown[]; treatments: unknown[] }> {
-  return SIDES.every((side) => {
+const reportersOf = (record: Item): readonly Side[] =>
+  "self" in record ? SIDES : ["independent"];
+
+function hasReviews(record: Item) {
+  return reportersOf(record).every((side) => {
     const review = objectOf(record[side]);
     return (
       Array.isArray(review?.findings) &&
@@ -252,6 +259,14 @@ function validStoredPanel(worktree: string, stored: Item, record: Item) {
     panel_seal,
     ...original
   } = record;
+  const stage = (record.panel as Panel).stages.at(-1);
+  if (stage && "votes" in stage) {
+    const { self, independent } = stage.votes as Record<Side, Item[]>;
+    original.evidence = items(original, "evidence").map((entry, i) => ({
+      ...entry,
+      confirmed: [self[i], independent[i]],
+    }));
+  }
   return panel_seal === sealPanel(worktree, stored, original);
 }
 
@@ -342,19 +357,15 @@ export function pendingProblem(pending: Item[], record: Item): Problem | null {
   const evidence = firstByKey(items(record, "evidence"));
   const gaps = pending.map(({ key, problem, question }) => {
     const entry = evidence.get(key) ?? {};
-    const votes = items(entry, "confirmed");
+    const { judgment, expected, verification, question_answered } =
+      evaluationOf(entry) ?? {};
     return {
       key,
       problem,
-      votes: votes.map(
-        ({ judgment, expected, verification, question_answered }, i) => ({
-          side: SIDES[i],
-          judgment,
-          expected,
-          verification,
-          question_answered,
-        }),
-      ),
+      judgment,
+      expected,
+      verification,
+      question_answered,
       question: question || undefined,
       missing: entry.missing,
       possible_duplicates: entry.possible_duplicates,
@@ -364,7 +375,7 @@ export function pendingProblem(pending: Item[], record: Item): Problem | null {
   return {
     reason: "review-pending",
     detail: gaps.map((gap) => JSON.stringify(gap)).join("\n"),
-    next: gaps.some((gap) => !gap.unverified && gap.votes.some(openQuestion))
+    next: gaps.some((gap) => !gap.unverified && openQuestion(gap))
       ? guide("ask", "finding-decision")
       : guide("report", "verification-incomplete"),
   };
@@ -423,11 +434,12 @@ export function decide(
   const reviews = listOf(stored, "reviews").with(-1, updated);
   writeLaunch(launchPath, { ...stored, reviews });
   const active = effective(updated);
-  const remaining =
-    active.repairable.length || active.unverified.length
-      ? null
-      : pendingProblem(active.pending, updated);
-  if (remaining) return { action: "decide", ok: true, ...remaining };
+  if (findingAction(active) === "pending")
+    return {
+      action: "decide",
+      ok: true,
+      ...pendingProblem(active.pending, updated),
+    };
   return {
     action: "decide",
     ok: true,
@@ -443,13 +455,13 @@ function validEmptyReview(worktree: string, stored: Item, record: Item) {
     !isDeepStrictEqual(record.rechecks, [])
   )
     return false;
-  for (const side of SIDES) {
+  for (const side of reportersOf(record)) {
     const reply = objectOf(record[side]);
     if (
       !reply ||
       !Array.isArray(reply.previous) ||
-      !previousMatches(items(reply, "previous"), []) ||
-      record[side].findings.length
+      reply.previous.length !== 0 ||
+      !isDeepStrictEqual(reply.findings, [])
     )
       return false;
   }
@@ -534,28 +546,27 @@ function checkedEvidence(
   { waivers, confirmations }: ReturnType<typeof reviewReferences>,
 ) {
   const { stages, lines, context } = panel;
-  const first = stages[0];
-  const last = stages.at(-1)!;
-  const verified = stages[1] ?? first;
-  if (stages.length > 2 || (stages[1] && verified.phase !== "verification"))
+  const [first, verified] = stages;
+  if (
+    stages.length > 2 ||
+    (stages.length === 2 && verified?.phase !== "verification")
+  )
     throw Error("Invalid verification stage");
-  const unresolved = new Set<number>();
   const invalid = new Set<number>();
   let requested = false;
-  if (verified.cases.length !== first.cases.length)
+  if (verified && verified.cases.length !== first.cases.length)
     throw Error("Incomplete verification");
   for (const [i, original] of first.cases.entries()) {
-    const revision = revisionOf(first, i);
-    const { correction, fault } = revision;
-    if (revision.unresolved) unresolved.add(i);
-
+    const { correction, fault } = revisionOf(first, i);
     const changed =
       correction && !isDeepStrictEqual(correction, original.finding.proof);
     if (original.needs_correction && !changed) invalid.add(i);
     if (correction || fault) requested = true;
+    if (!verified && original.fault?.change != null)
+      throw Error("Verification target changed");
+    if (!verified) continue;
     const actual = verified.cases[i];
-
-    if (verified !== first) checkMeasurements(actual);
+    checkMeasurements(actual);
     if (
       !sameContext(actual, original) ||
       actual.needs_correction !== original.needs_correction ||
@@ -574,10 +585,9 @@ function checkedEvidence(
     )
       throw Error("Verification target changed");
   }
-  if (requested !== (verified !== first))
-    throw Error("Incorrect verification phase");
+  if (requested !== !!verified) throw Error("Incorrect verification phase");
   const unexecuted = stages.flatMap((stage) =>
-    checkVotes(
+    checkStage(
       stage,
       context,
       lines,
@@ -586,11 +596,9 @@ function checkedEvidence(
       stage === first ? undefined : first,
     ),
   );
-  for (const i of unresolved)
-    for (const side of SIDES) unexecuted.push([i, first.votes[side][i]]);
-  return consensus(
+  const last = verified ?? first;
+  return classify(
     last,
-    unresolved,
     invalid,
     unexecuted,
     answeredKeys(last, history, confirmations),
@@ -616,30 +624,56 @@ function answeredKeys(
       items(original, "evidence").find((entry) => entry.key === key);
     if (!prior || prior.unverified || prior.priority !== "pending") continue;
     if (verdictChange(target, last.cases[index].check)) continue;
-    const votes = items(prior, "confirmed");
+    const evaluation = last.evaluations[index];
+    const previous = evaluationOf(prior);
     if (
-      SIDES.every((side, i) => {
-        const vote = last.votes[side][index];
-        const previous = votes[i];
-        return (
-          vote.judgment === "human-decision" &&
-          vote.question_answered === true &&
-          previous &&
-          (previous.judgment !== "invalid-proof" ||
-            last.cases[index].finding.proof.kind === "none")
-        );
-      })
+      evaluation.judgment === "human-decision" &&
+      evaluation.question_answered &&
+      previous &&
+      (previous.judgment !== "invalid-proof" ||
+        last.cases[index].finding.proof.kind === "none")
     )
       answered.add(key);
   }
   return answered;
 }
 
+function savedPanel(panel: Panel): Panel {
+  if (panel.stages.every((stage) => Array.isArray(stage.evaluations)))
+    return panel;
+  const stages = panel.stages.map((stage) => {
+    const { self, independent } = (
+      stage as unknown as { votes: Record<Side, Record<string, unknown>[]> }
+    ).votes;
+    const outcome = ({
+      verification: _verification,
+      occurrence: _occurrence,
+      observed: _observed,
+      impact: _impact,
+      ...fields
+    }: Item) => fields;
+    if (
+      "trials" in stage ||
+      !isDeepStrictEqual(self.map(outcome), independent.map(outcome))
+    )
+      throw Error("Unresolved earlier evaluation");
+    return {
+      ...stage,
+      evaluations: independent as unknown as Stage["evaluations"],
+    };
+  });
+  return { ...panel, stages };
+}
+
 function projectedReview(source: Item, stored: Item, index?: number) {
   const projection =
     source.panel === undefined
       ? { verdict: "accepted", required: [], rechecks: [] }
-      : project(source.panel as Panel, reviewHistory(stored, index), source);
+      : project(
+          savedPanel(source.panel as Panel),
+          reviewHistory(stored, index),
+          source,
+        );
   return { ...source, ...projection };
 }
 
@@ -743,7 +777,7 @@ export function project(
   }
   const expected = [
     ...trackedCases.filter((item) => !silent.has(item.key)),
-    ...SIDES.flatMap((side) => {
+    ...reportersOf(record).flatMap((side) => {
       const review = objectOf(record[side])!;
       return items(review, "findings").map((finding, i) => ({
         key: findingKey(Number(record.round), side, i),
@@ -761,8 +795,8 @@ export function project(
   const judged = trackedCases
     .filter((item) => item.origin === "required" && !settled.has(item.key))
     .map((item) => item.key);
-  for (const side of SIDES) {
-    if (!previousMatches(items(objectOf(record[side])!, "previous"), judged))
+  for (const side of reportersOf(record)) {
+    if (!previousMatches(listOf(objectOf(record[side])!, "previous"), judged))
       throw Error("Incomplete or unexpected previous judgments");
   }
   const watches = [...(panel.monitored ?? []), ...(last?.cases ?? [])].flatMap(
@@ -814,11 +848,11 @@ export function project(
     })
   )
     throw Error("Missing or altered report");
-  const expectedChecks = new Map(
+  const expectedChecks = firstByKey(
     rerunByProof(
       prior?.active.required ?? [],
       previous?.issue_digest !== issue,
-    ).map((item) => [item.key, item]),
+    ),
   );
   for (const item of first.cases) {
     checkMeasurements(item);
@@ -841,7 +875,10 @@ export function project(
   }
   const evidence = checkedEvidence(panel, history, references);
   const previouslyRequired = new Set(
-    last.cases.some((item) => item.origin === "watch")
+    last.cases.some(
+      (item, i) =>
+        item.origin === "watch" && evidence[i].priority === "required",
+    )
       ? references.period.flatMap((earlier) => {
           const active =
             earlier === prior?.record ? prior.active : effective(earlier);
@@ -877,7 +914,7 @@ export function project(
       if (
         (check.current?.verdict !== "passes" ||
           isDeepStrictEqual(finding.proof, first.cases[index].finding.proof)) &&
-        SIDES.some((s) =>
+        reportersOf(record).some((s) =>
           items(objectOf(record[s])!, "previous").some(
             (v) => v.key === key && v.state === "open",
           ),
@@ -895,7 +932,7 @@ export function project(
       const reopened =
         recheck?.state === "open"
           ? [{ side: "launch", reason: recheck.reason }]
-          : SIDES.flatMap((s) =>
+          : reportersOf(record).flatMap((s) =>
               items(objectOf(record[s])!, "previous")
                 .filter((v) => v.key === key && v.state === "open")
                 .map((v) => ({ side: s, reason: v.reason })),

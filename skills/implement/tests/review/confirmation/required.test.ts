@@ -1,13 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkVotes, tokenFor } from "../../../scripts/review/evidence.ts";
-import { finding, missing } from "../fixtures/evidence.ts";
-import { answer } from "../fixtures/panel.ts";
+import { checkStage } from "../../../scripts/review/evidence.ts";
+import {
+  finding,
+  missing,
+  initialPanel,
+  required,
+} from "../fixtures/evidence.ts";
 test("a carried regression is not a human confirmation of an uncited agreement", () => {
   const report = {
-    key: "1-self-1",
+    key: "1-independent-1",
     origin: "required" as const,
-    side: "self" as const,
+    side: "independent" as const,
     finding: { ...finding, quote: "" },
     check: {
       ...missing.self.treatments[0],
@@ -15,19 +19,14 @@ test("a carried regression is not a human confirmation of an uncited agreement",
       treatment: "fails-on-both" as const,
     },
   };
-  const vote = answer(
-    { ...report, token: tokenFor("d", "initial", report) },
-    { judgment: "agreement" },
-  );
-  const stage = {
-    phase: "initial" as const,
-    cases: [report],
-    votes: { self: [vote], independent: [vote] },
-  };
+  const {
+    stages: [stage],
+    context,
+  } = initialPanel([report], [required]);
   for (const confirmations of [[], [{ key: "other", round: 1 }]])
     assert.throws(
-      () => checkVotes(stage, "d", [], [], confirmations),
+      () => checkStage(stage, context, [], [], confirmations),
       /missing agreement quote/,
     );
-  checkVotes(stage, "d", [], [], [{ key: report.key, round: 1 }]);
+  checkStage(stage, context, [], [], [{ key: report.key, round: 1 }]);
 });

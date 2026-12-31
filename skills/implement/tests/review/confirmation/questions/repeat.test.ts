@@ -12,10 +12,13 @@ import {
 } from "../../../../scripts/review/findings.ts";
 import { finding, missing, initialPanel } from "../../fixtures/evidence.ts";
 import { emptyProof } from "../../fixtures/panel.ts";
-import { type Report, type Vote } from "../../../../scripts/review/evidence.ts";
+import {
+  type Report,
+  type Evaluation,
+} from "../../../../scripts/review/evidence.ts";
 import { sha256 } from "../../../../scripts/launch/state.ts";
 const key = "1-self-1";
-function answered(choice: Partial<Vote> = {}) {
+function answered(choice: Partial<Evaluation> = {}) {
   const check = {
       current: null,
       base: null,
@@ -27,7 +30,7 @@ function answered(choice: Partial<Vote> = {}) {
     c: Report,
     source: Record<string, unknown>,
     h: unknown[],
-    choice: Partial<Vote> = {},
+    choice: Partial<Evaluation> = {},
   ): Record<string, unknown> {
     const { saved, problem } = appendReview(
       ".",
@@ -59,7 +62,7 @@ function answered(choice: Partial<Vote> = {}) {
     ...missing.independent,
     previous: [{ key, state: "open", reason: "unchanged" }],
   };
-  const next = (vote: Partial<Vote>) =>
+  const next = (vote: Partial<Evaluation>) =>
     add(
       { ...tracked(a, "d")[0], check },
       { round: 2, issue_digest: "d", tree: "b", self: side, independent: side },

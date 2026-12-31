@@ -4,7 +4,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   assertSucceeded,
-  CLEAN,
   decideFinding,
   fakeRepairer,
   fakeReviewer,
@@ -31,23 +30,26 @@ for (const selected of ["2", "3"])
         action: "return 2",
       };
       fakeReviewer(f, {
-        ...CLEAN,
-        self: {
-          reply: shaped("self", [item, { ...item, condition: "read(1)" }]),
+        independent: {
+          reply: shaped("review", [item, { ...item, condition: "read(1)" }]),
         },
       });
-      const votes = { self: { expected: "2" }, independent: { expected: "3" } };
+      const evaluations = {
+        judgment: "human-decision",
+        question: "Which value applies?",
+        expected: selected,
+      };
       writeFileSync(
         join(f.logs, "assessment.json"),
-        JSON.stringify({ initial: votes }),
+        JSON.stringify({ initial: evaluations }),
       );
       assert.equal(reviewOut(f).verdict, "rejected");
       assertSucceeded(
-        decideFinding(f, "1-self-2", "waive", "unrelated waiver reason"),
+        decideFinding(f, "1-independent-2", "waive", "unrelated waiver reason"),
       );
       const reason =
         "Only " + selected + " applies under the existing contract";
-      assertSucceeded(decideFinding(f, "1-self-1", "require", reason));
+      assertSucceeded(decideFinding(f, "1-independent-1", "require", reason));
       fakeRepairer(f, REPAIR_REPLY);
       assertSucceeded(repair(f));
       const prompt = readFileSync(join(f.logs, "repair-stdin"), "utf8");
@@ -57,12 +59,12 @@ for (const selected of ["2", "3"])
       );
       assert.deepEqual(line.human_require, {
         round: 1,
-        key: "1-self-1",
+        key: "1-independent-1",
         reason,
       });
       assert.deepEqual(
         line.confirmed.map((v: { expected: string }) => v.expected),
-        ["2", "3"],
+        [selected],
       );
       assert.ok(!prompt.includes("unrelated waiver reason"));
     },

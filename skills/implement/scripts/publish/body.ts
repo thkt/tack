@@ -20,7 +20,7 @@ import { type BuiltBody, type ExpectedBody, mediaSection } from "./media.ts";
 import { markdown } from "bun";
 import { passedCheckText, passedCheckFor } from "../check.ts";
 import { mediaPath } from "../capture/capture.ts";
-import { type ReviewedChange } from "./pulls.ts";
+import type { Accepted } from "../workflow.ts";
 
 const HOME_OR_DRIVE = /(?<![\w/:])(?:file:\/\/\/|~\/|[A-Za-z]:\\)/;
 
@@ -63,7 +63,7 @@ const repoRootOf = (worktree: string): string[] => {
 
 const MEDIA_PATH = /^[\w@./-]+$/;
 
-const publicationInput = (facts: ReviewedChange) => {
+const publicationInput = (facts: Accepted) => {
   const { stored, launch } = facts.prepared;
   const { review, shot } = facts;
   const media = shot?.files.map((file) => mediaPath(file.name)) ?? [];
@@ -113,7 +113,7 @@ const missingBody = (
 });
 
 function compose(
-  facts: ReviewedChange,
+  facts: Accepted,
   { evidence, media }: PublicationInput,
   input: string,
 ): string | Problem {
@@ -140,12 +140,12 @@ function compose(
   return sections.join("\n\n").replaceAll("\\u0000", "\\^@") + "\n";
 }
 
-function targetId({ prepared: { gate, stored } }: ReviewedChange, key: string) {
+function targetId({ prepared: { gate, stored } }: Accepted, key: string) {
   return confirmation(gate.root, key, objectOf(stored.publication));
 }
 
 export function deliveryBody(
-  facts: ReviewedChange,
+  facts: Accepted,
   submission: { id: string; input: string },
 ): BuiltBody | Problem {
   const input = publicationInput(facts);
@@ -165,9 +165,7 @@ export function deliveryBody(
   };
 }
 
-export function expectedDelivery(
-  facts: ReviewedChange,
-): ExpectedBody | Problem {
+export function expectedDelivery(facts: Accepted): ExpectedBody | Problem {
   const input = publicationInput(facts);
   if (input.reason !== undefined) return input;
   const { stored, gate } = facts.prepared;
@@ -185,7 +183,7 @@ export function rememberDelivery(
   writeLaunch(launchPath, stored);
 }
 
-export function body(facts: ReviewedChange | Problem): Result {
+export function body(facts: Accepted | Problem): Result {
   if ("reason" in facts) return stopped("body", facts);
   const input = publicationInput(facts);
   if (input.reason !== undefined) return stopped("body", input);

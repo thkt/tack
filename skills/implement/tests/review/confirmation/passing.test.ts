@@ -87,7 +87,7 @@ test("confirming a disputed duplicate does not turn a valid passing proof into a
   assert.deepEqual(restored.pending, []);
 });
 
-test("a disagreement about duplication cannot make passing proofs repairable", () => {
+test("a duplicate with a conflicting expected result cannot make passing proofs repairable", () => {
   const check = {
     ...missing.self.treatments[0],
     current: { verdict: "passes" as const, output: "ok" },
@@ -103,20 +103,17 @@ test("a disagreement about duplication cannot make passing proofs repairable", (
     check,
   }));
   const phase = "initial" as const;
-  const initialVotes = cases.map((c) =>
+  const initialEvaluations = cases.map((c) =>
     answer({ ...c, token: tokenFor("d", phase, c) }, optional),
   );
   const stages = [
     {
       phase,
       cases,
-      votes: {
-        self: initialVotes,
-        independent: [
-          initialVotes[0],
-          { ...initialVotes[1], duplicate: cases[0].key },
-        ],
-      },
+      evaluations: [
+        initialEvaluations[0],
+        { ...initialEvaluations[1], expected: "3", duplicate: cases[0].key },
+      ],
     },
   ];
   const panel = { context: "d", lines: [finding.quote], scope: {}, stages };
@@ -163,7 +160,7 @@ test("a disagreement about duplication cannot make passing proofs repairable", (
       },
     ],
   };
-  const votes = next.map((c) =>
+  const evaluations = next.map((c) =>
     answer(
       { ...c, token: tokenFor("next", "initial", c) },
       "prior_candidates" in c && c.prior_candidates
@@ -180,7 +177,7 @@ test("a disagreement about duplication cannot make passing proofs repairable", (
       {
         phase: "initial" as const,
         cases: next,
-        votes: { self: votes, independent: votes },
+        evaluations,
       },
     ],
   };

@@ -46,7 +46,7 @@ test("a panel cannot erase a required previous judgment during replay", () => {
         {
           phase: "initial" as const,
           cases: [item],
-          votes: { self: [v], independent: [v] },
+          evaluations: [v],
         },
       ],
     };

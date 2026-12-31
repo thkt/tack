@@ -10,7 +10,10 @@ import {
 } from "../../fixtures/evidence.ts";
 import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
 import { tracked } from "../../../../scripts/review/findings.ts";
-import { type Report, type Vote } from "../../../../scripts/review/evidence.ts";
+import {
+  type Report,
+  type Evaluation,
+} from "../../../../scripts/review/evidence.ts";
 test("a new watch conflict stays unresolved on replay", () => {
   const check = missing.self.treatments[0],
     good = {
@@ -19,7 +22,7 @@ test("a new watch conflict stays unresolved on replay", () => {
       treatment: "not-shown" as const,
     };
   const history: Record<string, unknown>[] = [];
-  function make(cases: Report[], choices: Partial<Vote>[]) {
+  function make(cases: Report[], choices: Partial<Evaluation>[]) {
     const fresh = cases.filter((c) => c.origin === "new");
     const src = {
       ...missing,

@@ -247,7 +247,7 @@ const SIGNAL_ROWS: SignalRow[] = [
   {
     action: "review",
     arrange: () => implemented(),
-    claudes: 2,
+    claudes: 1,
     signals: ["SIGTERM"],
     keeps: keepsLaunchFile,
   },

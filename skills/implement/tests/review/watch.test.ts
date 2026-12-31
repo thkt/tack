@@ -58,7 +58,7 @@ for (const relapse of [true, false])
           },
           independent: missing.independent,
         };
-        const votes = cases.map((c) =>
+        const evaluations = cases.map((c) =>
           answer(
             { ...c, token: tokenFor("d", "initial", c) },
             c.check === good ? optional : required,
@@ -72,7 +72,7 @@ for (const relapse of [true, false])
             {
               phase: "initial" as const,
               cases,
-              votes: { self: votes, independent: votes },
+              evaluations,
             },
           ],
         };

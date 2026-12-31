@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { answer, emptyProof } from "../fixtures/panel.ts";
 import { finding, missing, required } from "../fixtures/evidence.ts";
 import {
-  checkVotes,
-  consensus,
+  checkStage,
+  classify,
   tokenFor,
 } from "../../../scripts/review/evidence.ts";
 import {
@@ -28,7 +28,7 @@ test("confirming one disputed expectation cannot authorize both contradictory re
     finding: { ...finding, action: "return " + (i + 2) },
     check: missing.self.treatments[0],
   }));
-  const votes = cases.map((c, i) =>
+  const evaluations = cases.map((c, i) =>
     answer(
       { ...c, token: tokenFor("d", "initial", c) },
       {
@@ -41,10 +41,10 @@ test("confirming one disputed expectation cannot authorize both contradictory re
   const stage = {
     phase: "initial" as const,
     cases,
-    votes: { self: votes, independent: votes },
+    evaluations,
   };
-  checkVotes(stage, "d", [finding.quote], []);
-  const evidence = consensus(stage);
+  checkStage(stage, "d", [finding.quote], []);
+  const evidence = classify(stage);
   assert.deepEqual(
     evidence.map((e) => e.priority),
     ["pending", "pending"],
@@ -85,7 +85,7 @@ test("confirming one outcome cannot authorize its contradictory duplicate", () =
     },
   }));
   const phase = "initial" as const;
-  const votes = cases.map((c, i) =>
+  const evaluations = cases.map((c, i) =>
     answer(
       { ...c, token: tokenFor("d", phase, c) },
       {
@@ -96,10 +96,10 @@ test("confirming one outcome cannot authorize its contradictory duplicate", () =
       },
     ),
   );
-  const stages = [{ phase, cases, votes: { self: votes, independent: votes } }];
+  const stages = [{ phase, cases, evaluations: evaluations }];
   const panel = {
     context: "d",
-    lines: stages[0].votes.self.map((v) => v.quote),
+    lines: stages[0].evaluations.map((v) => v.quote),
     scope: {},
     stages,
   };

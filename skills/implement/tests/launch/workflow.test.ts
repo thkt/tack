@@ -38,6 +38,7 @@ import {
 } from "../fixtures/launcher.ts";
 import { logLines } from "../fixtures/command.ts";
 import {
+  hideCommitChange,
   verifiedCommit,
   submitBody,
   PUBLISHED,
@@ -193,6 +194,17 @@ test("read access alone is enough to start, agree and finish local work", () => 
   assert.equal(originBranchOf(f), null);
 });
 
+test("local-only resume rejects a commit that differs from the reviewed working tree", () => {
+  const f = fresh();
+  fakeRounds(f, CLEAN_RUN);
+  const local = resume(f, start(f, "--no-publish"));
+  assert.equal(condition(local), "local-only");
+  const root = worktreeOf(f);
+  hideCommitChange(root);
+  assertStopped(run(f, ["resume", root]), "commit-mismatch");
+  assert.equal(originBranchOf(f), null);
+});
+
 test("resume requests Markdown, publishes once and leaves CI to a separate verification", () => {
   const f = fresh();
   fakeRounds(f, CLEAN_RUN);
@@ -267,11 +279,11 @@ test("resume requests Markdown, publishes once and leaves CI to a separate verif
   assert.equal(done.url, PR_URL);
 });
 
-test("resume reuses the publication across rounds until either review changes its evidence", () => {
+test("resume reuses the publication across rounds until the review changes its evidence", () => {
   const f = verifiedCommit();
   const worktree = worktreeOf(f);
   const first = assertSucceeded(run(f, ["resume", worktree]));
-  const revisit = (self: string, independent: string) => {
+  const revisit = (independent: string) => {
     const answer = (session: string, verified: string) => ({
       reply: {
         ...shaped(session),
@@ -279,7 +291,6 @@ test("resume reuses the publication across rounds until either review changes it
       },
     });
     fakeReviewer(f, {
-      self: answer("self-1", self),
       independent: answer("ind-1", independent),
     });
     assertSucceeded(review(f));
@@ -287,15 +298,11 @@ test("resume reuses the publication across rounds until either review changes it
     assert.equal(result.tree, first.tree);
     return result;
   };
-  assert.deepEqual(
-    args(revisit("self-1 checked", "ind-1 checked")),
-    args(first),
-  );
-  const second = revisit("printing unverified", "ind-1 checked");
+  assert.deepEqual(args(revisit("ind-1 checked")), args(first));
+  const second = revisit("printing unverified");
   assert.equal(condition(second), "publication-body");
-  const third = revisit("printing unverified", "CI unverified");
+  const third = revisit("CI unverified");
   assert.partialDeepStrictEqual(third.evidence, {
-    self: "printing unverified",
     independent: "CI unverified",
   });
   fakePublishGh(f);

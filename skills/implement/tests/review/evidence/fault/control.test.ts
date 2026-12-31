@@ -6,14 +6,18 @@ import {
   tokenFor,
   type Stage,
   type Report,
-  type Vote,
+  type Evaluation,
 } from "../../../../scripts/review/evidence.ts";
 import { answer } from "../../fixtures/panel.ts";
 import { finding, missing, optional, failed } from "../../fixtures/evidence.ts";
 test("an initial targeted fault needs a passing normal control", () => {
-  const stage = (phase: Stage["phase"], c: Report, choice: Partial<Vote>) => {
+  const stage = (
+    phase: Stage["phase"],
+    c: Report,
+    choice: Partial<Evaluation>,
+  ) => {
     const v = answer({ ...c, token: tokenFor("d", phase, c) }, choice);
-    return { phase, cases: [c], votes: { self: [v], independent: [v] } };
+    return { phase, cases: [c], evaluations: [v] };
   };
   const fault = { path: "queue.ts", before: "return 2", after: "return 1" };
   const read = (current: NonNullable<Report["check"]["current"]>) => {

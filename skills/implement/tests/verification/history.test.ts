@@ -30,15 +30,14 @@ for (const point of ["before review", "after review", "completion"]) {
     "A to B to A at " + point + " invalidates verification, reread and review",
     () => {
       const issue = { ...ISSUE_REPLY, title: "changed title" };
-      const clean = CLEAN_REVIEWS.self[0]!;
+      const clean = CLEAN_REVIEWS.independent[0]!;
       const { f, worktree, start, resume } = setup({
         ...REAGREEMENT,
-        self: [
+        independent: [
           clean,
           { ...clean, ...(point === "after review" ? { issue } : {}) },
           clean,
         ],
-        independent: Array(3).fill(CLEAN_REVIEWS.independent[0]),
       });
       assertSucceeded(start());
       if (point !== "after review") fakeGh(f, issue);

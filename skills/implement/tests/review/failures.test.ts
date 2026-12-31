@@ -36,7 +36,7 @@ test("a passing test measurement cannot contain assertion failures", () => {
         {
           phase: "initial" as const,
           cases: [c],
-          votes: { self: [v], independent: [v] },
+          evaluations: [v],
         },
       ],
     };

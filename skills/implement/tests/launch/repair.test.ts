@@ -2,14 +2,13 @@ import { writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   fakeReviewer,
-  SELF_REQUIRED,
-  SELF_OPTIONAL,
+  FIRST_REQUIRED,
+  OPTIONAL_FINDING,
   NO_PROOF,
   SCOPE_LINE,
   rejected,
   EARLIER_KEYS,
   judging,
-  allStates,
   BOTH_OPEN,
   reviewOut,
   lastReview,
@@ -68,8 +67,8 @@ const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF };
 
 const FIRST_ROUND_LINES = [
   JSON.stringify({
-    key: "1-self-1",
-    side: "self",
+    key: "1-independent-1",
+    side: "independent",
     location: "a.ts:1",
     condition: "c1",
     problem: "p1",
@@ -78,7 +77,7 @@ const FIRST_ROUND_LINES = [
     ...CITED,
   }),
   JSON.stringify({
-    key: "1-independent-1",
+    key: "1-independent-3",
     side: "independent",
     location: "",
     condition: "c3",
@@ -105,8 +104,10 @@ const assertRepairPrompt = (
     .filter((line) => line.startsWith('{"key"'))
     .map((line) => {
       const { confirmed, ...original } = JSON.parse(line);
-      assert.equal(confirmed.length, 2);
-      for (const vote of confirmed) assert.equal(vote.quote, SCOPE_LINE);
+      assert.deepEqual(
+        confirmed.map(({ quote }: { quote: string }) => quote),
+        [SCOPE_LINE],
+      );
       return original;
     });
   assert.deepEqual(
@@ -144,7 +145,7 @@ test("repair resumes the implement session, appends round 1 to repairs, and repo
   assert.equal(repairs.length, 1);
   assert.ok(!Number.isNaN(Date.parse(String(repairs[0].at))));
   assert.deepEqual(repairs[0], {
-    targets: ["1-self-1", "1-independent-1"],
+    targets: ["1-independent-1", "1-independent-3"],
     round: 1,
     review_round: 1,
     session_id: "s-1",
@@ -323,18 +324,12 @@ test("repair stops with child-failed and keeps launch.json when claude exits non
 test("repair passes a reopened finding carried from an earlier round with its key and reopened, before the new finding", () => {
   const f = rejected();
   fakeReviewer(f, {
-    self: {
-      reply: judging(
-        "self-2",
-        { "1-self-1": "fixed", "1-independent-1": "open" },
-        [{ ...SELF_REQUIRED, condition: "c9" }],
-      ),
-    },
     independent: {
-      reply: judging("ind-2", {
-        "1-self-1": "fixed",
-        "1-independent-1": "open",
-      }),
+      reply: judging(
+        "ind-2",
+        { "1-independent-1": "fixed", "1-independent-3": "open" },
+        [{ ...FIRST_REQUIRED, condition: "c9" }],
+      ),
     },
   });
   reviewOut(f);
@@ -345,21 +340,20 @@ test("repair passes a reopened finding carried from an earlier round with its ke
     baseOf(f),
     [
       JSON.stringify({
-        key: "1-independent-1",
+        key: "1-independent-3",
         side: "independent",
         location: "",
         condition: "c3",
         problem: "p3",
         action: "a3",
         reopened: [
-          { side: "self", reason: "self-2 saw 1-independent-1 open" },
-          { side: "independent", reason: "ind-2 saw 1-independent-1 open" },
+          { side: "independent", reason: "ind-2 saw 1-independent-3 open" },
         ],
         ...CITED,
       }),
       JSON.stringify({
-        key: "2-self-1",
-        side: "self",
+        key: "2-independent-1",
+        side: "independent",
         location: "a.ts:1",
         condition: "c9",
         problem: "p1",
@@ -374,7 +368,7 @@ test("repair passes a reopened finding carried from an earlier round with its ke
 test("repair refuses missing panel evidence or injected requirements before starting a child", () => {
   for (const change of [
     { panel: undefined },
-    { required: "1-self-1" },
+    { required: "1-independent-1" },
     { required: [] },
   ]) {
     const f = rejected();
@@ -487,11 +481,10 @@ test("repair rejects changing the comparison base after assessment", () => {
 test("agreed repair preserves the key and reason of the only reviewer who reopened it", () => {
   const f = rejected();
   fakeReviewer(f, {
-    self: { reply: judging("self-2", allStates("fixed")) },
     independent: {
       reply: judging("ind-2", {
-        "1-self-1": "open",
-        "1-independent-1": "fixed",
+        "1-independent-1": "open",
+        "1-independent-3": "fixed",
       }),
     },
   });
@@ -499,22 +492,22 @@ test("agreed repair preserves the key and reason of the only reviewer who reopen
     join(f.logs, "assessment.json"),
     JSON.stringify({
       initial: {
-        self: {
-          judgment: "agreement",
-        },
+        judgment: "agreement",
       },
     }),
   );
   const out = reviewOut(f);
   const expected = [
     {
-      key: "1-self-1",
-      side: "self",
+      key: "1-independent-1",
+      side: "independent",
       location: "a.ts:1",
       condition: "c1",
       problem: "p1",
       action: "a1",
-      reopened: [{ side: "independent", reason: "ind-2 saw 1-self-1 open" }],
+      reopened: [
+        { side: "independent", reason: "ind-2 saw 1-independent-1 open" },
+      ],
       basis: "quoted",
       quote: SCOPE_LINE,
       proof: NO_PROOF,
@@ -528,19 +521,10 @@ test("agreed repair preserves the key and reason of the only reviewer who reopen
   const record = lastReview(f) as {
     verdict: string;
     required: unknown[];
-    self: { previous: unknown[] };
     independent: { previous: unknown[] };
   };
   assert.deepEqual(record.required, expected);
   assert.equal(record.verdict, "rejected");
-  assert.deepEqual(
-    record.self.previous,
-    (
-      judging("self-2", allStates("fixed")).structured_output as {
-        previous: unknown[];
-      }
-    ).previous,
-  );
   assert.deepEqual(
     out.reviews.independent.previous,
     record.independent.previous,
@@ -548,7 +532,7 @@ test("agreed repair preserves the key and reason of the only reviewer who reopen
   assert.equal(record.independent.previous.length, 2);
 });
 
-test("an earlier finding that both reviews judge open lists self then independent in reopened", () => {
+test("an earlier finding that the reviewer judges open retains its reason in reopened", () => {
   const f = rejected();
   fakeReviewer(f, BOTH_OPEN);
   const out = reviewOut(f);
@@ -557,24 +541,17 @@ test("an earlier finding that both reviews judge open lists self then independen
     EARLIER_KEYS,
   );
   assert.deepEqual(out.required[0].reopened, [
-    { side: "self", reason: "self-2 saw 1-self-1 open" },
-    { side: "independent", reason: "ind-2 saw 1-self-1 open" },
+    { side: "independent", reason: "ind-2 saw 1-independent-1 open" },
   ]);
 });
 
 test("an earlier finding judged withdrawn does not stay required", () => {
   const f = rejected();
   fakeReviewer(f, {
-    self: {
-      reply: judging("self-2", {
-        "1-self-1": "withdrawn",
-        "1-independent-1": "fixed",
-      }),
-    },
     independent: {
       reply: judging("ind-2", {
-        "1-self-1": "withdrawn",
-        "1-independent-1": "fixed",
+        "1-independent-1": "withdrawn",
+        "1-independent-3": "fixed",
       }),
     },
   });
@@ -583,31 +560,25 @@ test("an earlier finding judged withdrawn does not stay required", () => {
   assert.equal(out.verdict, "accepted");
 });
 
-test("in round 2 the earlier finding still open comes before the new required finding 2-self-2, keyed by its position after an optional finding", () => {
+test("in round 2 the earlier finding still open comes before the new required finding 2-independent-2, keyed by its position after an optional finding", () => {
   const f = rejected();
   fakeReviewer(f, {
-    self: {
-      reply: judging(
-        "self-2",
-        { "1-self-1": "fixed", "1-independent-1": "open" },
-        [SELF_OPTIONAL, { ...SELF_REQUIRED, condition: "c9" }],
-      ),
-    },
     independent: {
-      reply: judging("ind-2", {
-        "1-self-1": "fixed",
-        "1-independent-1": "open",
-      }),
+      reply: judging(
+        "ind-2",
+        { "1-independent-1": "fixed", "1-independent-3": "open" },
+        [OPTIONAL_FINDING, { ...FIRST_REQUIRED, condition: "c9" }],
+      ),
     },
   });
   const out = reviewOut(f);
   assert.deepEqual(
     out.required.map((entry) => entry.key),
-    ["1-independent-1", "2-self-2"],
+    ["1-independent-3", "2-independent-2"],
   );
   assert.deepEqual(out.required[1], {
-    key: "2-self-2",
-    side: "self",
+    key: "2-independent-2",
+    side: "independent",
     location: "a.ts:1",
     condition: "c9",
     problem: "p1",

@@ -1,10 +1,5 @@
 import { type Finding } from "./treatments.ts";
-import {
-  type Vote,
-  requiredJudgment,
-  type Report,
-  type Stage,
-} from "./evidence.ts";
+import { requiredJudgment, type Report, type Stage } from "./evidence.ts";
 import { SIDES, type Side, listOf } from "../launch/state.ts";
 import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
 type Item = Record<string, unknown>;
@@ -47,25 +42,21 @@ export function relationsOf(record: Item, assessments = assessmentsOf(record)) {
   }
   const stage = items(panel, "stages").at(-1);
   if (stage) {
-    const votes = objectOf(stage.votes) ?? {};
+    const evaluations = listOf(stage, "evaluations");
     items(stage, "cases").forEach((report, i) => {
       const link = links.get(report.key);
       if (!link) return;
-      const pair = SIDES.map((side) => objectOf(listOf(votes, side)[i]) ?? {});
+      const evaluation = objectOf(evaluations[i]) ?? {};
       link.depends_on = [
         ...new Set(
           [
             ...listOf(report, "prior_dependencies"),
-            ...pair.flatMap((vote) => listOf(vote, "depends_on")),
+            ...listOf(evaluation, "depends_on"),
           ].map(String),
         ),
       ];
       const leader = objectOf(report.prior_duplicate)?.key;
-      if (
-        leader &&
-        silent.has(leader) &&
-        !pair.every((vote) => vote.separation)
-      )
+      if (leader && silent.has(leader) && !evaluation.separation)
         link.identity = leader;
     });
   }
@@ -82,35 +73,30 @@ export function relationsOf(record: Item, assessments = assessmentsOf(record)) {
 
 type Group = ReturnType<typeof relationsOf>["group"];
 
+export const evaluationOf = (entry: Item) =>
+  objectOf(listOf(entry, "confirmed")[0]);
+
 function sharesDecision(assessments: Item[], group: Group) {
-  const votes = new Map(
-    assessments.map((item) => [
-      item.key,
-      items(item, "confirmed") as unknown as Vote[],
-    ]),
+  const evaluations = new Map(
+    assessments.map((item) => [item.key, evaluationOf(item)]),
   );
   return (key: unknown, other: unknown, judgment: "require" | "waive") => {
     if (key === other) return true;
     if (group(key) !== group(other)) return false;
-    const a = votes.get(key) ?? [];
-    const b = votes.get(other) ?? [];
-    if (!a.length || !b.length) return true;
-    if (a.length !== SIDES.length || b.length !== SIDES.length) return false;
-    const pair = [...a, ...b];
+    const a = evaluations.get(key);
+    const b = evaluations.get(other);
+    if (!a || !b) return true;
     if (
-      !pair.every(
-        (v) =>
-          typeof v.expected === "string" &&
-          v.expected.trim() === a[0].expected.trim(),
-      )
+      typeof a.expected !== "string" ||
+      typeof b.expected !== "string" ||
+      a.expected.trim() !== b.expected.trim()
     )
       return false;
     return (
-      pair.every(
-        (v) => typeof v.quote === "string" && v.quote === a[0].quote,
-      ) ||
+      (typeof a.quote === "string" && a.quote === b.quote) ||
       (judgment === "require" &&
-        pair.every((v) => requiredJudgment(v.judgment)))
+        requiredJudgment(a.judgment) &&
+        requiredJudgment(b.judgment))
     );
   };
 }
@@ -121,6 +107,16 @@ export interface EffectiveReview {
   repairable: Item[];
   pending: Item[];
   waived: Map<unknown, Item>;
+}
+
+export function findingAction({
+  repairable,
+  unverified,
+  pending,
+}: EffectiveReview) {
+  if (repairable.length) return "repair";
+  if (unverified.length) return "recheck";
+  return pending.length ? "pending" : "clear";
 }
 
 function humanDecisions(
@@ -162,8 +158,7 @@ function humanDecisions(
 }
 
 export const lacksProof = (entry: Item) =>
-  entry.unverified ||
-  items(entry, "confirmed").some((vote) => vote.judgment === "invalid-proof");
+  entry.unverified || evaluationOf(entry)?.judgment === "invalid-proof";
 
 export function resolveReview(record: Item) {
   const assessments = assessmentsOf(record);
@@ -173,52 +168,51 @@ export function resolveReview(record: Item) {
     assessments,
     group,
   );
-  const required = [
-    ...items(record, "required"),
-    ...confirmed.map(({ target }) => target),
-  ];
+  const confirmedTargets = new Set(confirmed.map(({ target }) => target));
   const waiting = pending.filter(
-    (item) => !waived.has(item.key) && !required.includes(item),
+    (item) => !waived.has(item.key) && !confirmedTargets.has(item),
   );
-  const passed = (item: Item) => objectOf(item.current)?.verdict === "passes";
   const selected = new Set(
-    decisions
-      .values()
-      .filter((d) => d.judgment === "require")
-      .map((d) => d.key),
+    decisions.filter((d) => d.judgment === "require").map((d) => d.key),
   );
-  const open = required.filter(
-    (item) =>
-      !waived.has(item.key) && (!passed(item) || selected.has(item.key)),
-  );
-  const remaining = assessments.filter((entry) => !waived.has(entry.key));
   const invalid = new Set(
-    remaining.filter(lacksProof).map((entry) => group(entry.key)),
+    assessments
+      .filter((entry) => !waived.has(entry.key) && lacksProof(entry))
+      .map((entry) => group(entry.key)),
   );
-  const unverified = open.filter(
-    (item) => passed(item) || invalid.has(group(item.key)),
-  );
-  const blocked = new Set(
-    [...waiting, ...unverified].map((item) => group(item.key)),
-  );
-  const excluded = new Set(waived.keys().map(group));
-  const openKeys = new Set(open.map((item) => item.key));
-  for (let size = -1; size !== blocked.size;) {
-    size = blocked.size;
+  const open: Item[] = [];
+  const unverified: Item[] = [];
+  for (const item of [...items(record, "required"), ...confirmedTargets]) {
+    if (waived.has(item.key)) continue;
+    const passed = objectOf(item.current)?.verdict === "passes";
+    if (passed && !selected.has(item.key)) continue;
+    open.push(item);
+    if (passed || invalid.has(group(item.key))) unverified.push(item);
+  }
+  function repairable() {
+    const blocked = new Set(
+      [...waiting, ...unverified].map((item) => group(item.key)),
+    );
+    if (!blocked.size || !open.length) return open;
+    const excluded = new Set(waived.keys().map(group));
+    const openKeys = new Set(open.map((item) => item.key));
+    const dependents = new Map<unknown, Set<unknown>>();
     for (const [key, link] of links) {
-      if (excluded.has(group(key)) && !openKeys.has(key)) continue;
-      if (
-        [...link.depends_on, ...link.possible_duplicates].some((k) =>
-          blocked.has(group(k)),
-        )
-      )
-        blocked.add(group(key));
+      const owner = group(key);
+      if (excluded.has(owner) && !openKeys.has(key)) continue;
+      for (const target of [...link.depends_on, ...link.possible_duplicates])
+        dependents
+          .getOrInsertComputed(group(target), () => new Set<unknown>())
+          .add(owner);
     }
+    for (const key of blocked)
+      for (const dependent of dependents.get(key) ?? []) blocked.add(dependent);
+    return open.filter((item) => !blocked.has(group(item.key)));
   }
   const active: EffectiveReview = {
     required: open,
     unverified,
-    repairable: open.filter((item) => !blocked.has(group(item.key))),
+    repairable: repairable(),
     pending: waiting,
     waived,
   };
@@ -329,7 +323,9 @@ function waiverSources(
       reason,
       tree: record.tree,
       target,
-      verified: SIDES.map((side) => objectOf(record[side])?.verified),
+      verified: SIDES.filter((side) => side in record).map(
+        (side) => objectOf(record[side])?.verified,
+      ),
       evidence: evidence.get(key),
       recheck: rechecks.get(key),
     };
@@ -374,25 +370,26 @@ export function trackedFrom(
   issue: string,
 ): (ActiveFinding | WatchedFinding)[] {
   const same = last.issue_digest === issue;
-  const stage = (last.panel as Panel | undefined)?.stages.at(-1);
+  const panel = last.panel as Panel | undefined;
+  const stage = panel?.stages.at(-1);
   const reports = firstByKey(stage?.cases ?? []);
   const assessments = firstByKey(entriesOfLast);
   const entries = [...previous.required, ...(same ? previous.pending : [])];
-  const dependenciesOf = (key: unknown) =>
-    same
-      ? (links.get(key)?.depends_on ?? []).filter(
-          (target) => target !== key && !previous.waived.has(target),
-        )
-      : [];
   const leaders = new Map<unknown, string>();
-  const duplicateOf = (key: string) => {
-    if (!same) return undefined;
+  function priorLinks(key: string) {
+    if (!same) return {};
     const leader = leaders.getOrInsert(group(key), key);
-    return leader === key ? undefined : { key: leader };
-  };
+    const dependencies = links
+      .get(key)
+      ?.depends_on.filter(
+        (target) => target !== key && !previous.waived.has(target),
+      );
+    return {
+      ...(leader !== key && { prior_duplicate: { key: leader } }),
+      ...(dependencies?.length && { prior_dependencies: dependencies }),
+    };
+  }
   const targets = entries.map((item, index) => {
-    const prior_duplicate = duplicateOf(String(item.key));
-    const prior_dependencies = dependenciesOf(item.key);
     const finding =
       reports.get(item.key)?.finding ?? (item as unknown as Finding);
     const origin =
@@ -416,9 +413,7 @@ export function trackedFrom(
       evidence &&
       (evidence.needs_correction ||
         (finding.proof.kind !== "none" &&
-          items(evidence, "confirmed").some(
-            (vote) => vote.judgment === "invalid-proof",
-          )));
+          evaluationOf(evidence)?.judgment === "invalid-proof"));
     return {
       key: String(item.key),
       side: item.side as Side,
@@ -427,38 +422,31 @@ export function trackedFrom(
       ...(pending_corrections ? { pending_corrections } : {}),
       ...(pending_faults ? { pending_faults } : {}),
       ...(prior_candidates.length ? { prior_candidates } : {}),
-      ...(prior_duplicate ? { prior_duplicate } : {}),
-      ...(prior_dependencies.length ? { prior_dependencies } : {}),
+      ...priorLinks(String(item.key)),
       ...(needsCorrection ? { needs_correction: true } : {}),
     };
   });
   if (!same) return targets;
-  const panel = last.panel as Panel | undefined;
-  const watches = new Map<string, WatchedFinding>();
-  for (const { key, side, finding, check } of [
-    ...(panel?.monitored ?? []),
-    ...(stage?.cases ?? []),
-  ]) {
-    if (finding.proof.kind !== "none" && !previous.waived.has(key))
-      watches.set(key, {
-        key,
-        side,
-        finding,
-        origin: "watch",
-        passed: check.current?.verdict === "passes",
-      });
+  const active = new Set(targets.map((item) => item.key));
+  const watches: WatchedFinding[] = [];
+  for (const { key, side, finding, check } of Iterator.concat(
+    panel?.monitored ?? [],
+    stage?.cases ?? [],
+  )) {
+    if (
+      active.has(key) ||
+      previous.waived.has(key) ||
+      finding.proof.kind === "none"
+    )
+      continue;
+    watches.push({
+      key,
+      side,
+      finding,
+      origin: "watch",
+      passed: check.current?.verdict === "passes",
+      ...priorLinks(key),
+    });
   }
-  for (const item of entries) watches.delete(String(item.key));
-  return [
-    ...targets,
-    ...Array.from(watches.values(), (item) => {
-      const prior_duplicate = duplicateOf(item.key);
-      const prior_dependencies = dependenciesOf(item.key);
-      return {
-        ...item,
-        ...(prior_duplicate ? { prior_duplicate } : {}),
-        ...(prior_dependencies.length ? { prior_dependencies } : {}),
-      };
-    }),
-  ];
+  return [...targets, ...watches];
 }

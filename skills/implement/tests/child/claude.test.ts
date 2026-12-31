@@ -42,18 +42,6 @@ useLaunchFixture();
 const argvOf = (extra: Partial<ChildRun>): string[] =>
   claudeArgv(childRun(extra), {});
 
-test("claudeArgv puts --fork-session right after --resume <id> when fork and resume are passed, and leaves it out when fork comes without resume", () => {
-  const forked = argvOf({ resume: "s-7", fork: true });
-  const at = forked.indexOf("--resume");
-  assert.deepEqual(forked.slice(at, at + 3), [
-    "--resume",
-    "s-7",
-    "--fork-session",
-  ]);
-  assert.ok(!argvOf({ fork: true }).includes("--fork-session"));
-  assert.ok(!argvOf({ resume: "s-7" }).includes("--fork-session"));
-});
-
 test("claudeArgv passes --session-id with the sessionId value when it is given, and no --session-id when it is not", () => {
   const sessionId = "0b5c1f3e-2a4d-4e6f-8a9b-1c2d3e4f5a6b";
   assert.equal(flagValue(argvOf({ sessionId }), "--session-id"), sessionId);
@@ -94,8 +82,8 @@ test("implementation and verification can use the shell without granting blanket
 });
 
 test("Claude can read the assigned evaluation directory", () => {
-  const argv = argvOf({ schema: {}, evidenceDirs: ["/evidence for self"] });
-  assert.equal(flagValue(argv, "--add-dir"), "/evidence for self");
+  const argv = argvOf({ schema: {}, evidenceDirs: ["/review evidence"] });
+  assert.equal(flagValue(argv, "--add-dir"), "/review evidence");
   assert.ok(!argvOf({ schema: {} }).includes("--add-dir"));
 });
 

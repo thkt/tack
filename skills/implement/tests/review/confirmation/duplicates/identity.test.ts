@@ -10,7 +10,7 @@ import { tracked, effective } from "../../../../scripts/review/findings.ts";
 import {
   tokenFor,
   type Report,
-  type Vote,
+  type Evaluation,
 } from "../../../../scripts/review/evidence.ts";
 import { sha256 } from "../../../../scripts/launch/state.ts";
 import { answer, emptyProof } from "../../fixtures/panel.ts";
@@ -36,7 +36,7 @@ test("an unrelated repair retains an established duplicate when both reports rem
   const history: Record<string, unknown>[] = [];
   function add(
     cases: Report[],
-    choices: Partial<Vote>[],
+    choices: Partial<Evaluation>[],
     previous: unknown[] = [],
   ) {
     const fresh = cases.filter((c) => c.origin === "new");
@@ -52,7 +52,7 @@ test("an unrelated repair retains an established duplicate when both reports rem
       self: side,
       independent: { findings: [], treatments: [], previous },
     };
-    const votes = cases.map((c, i) =>
+    const evaluations = cases.map((c, i) =>
       answer({ ...c, token: tokenFor("ctx", "initial", c) }, choices[i]),
     );
     const panel = {
@@ -64,7 +64,7 @@ test("an unrelated repair retains an established duplicate when both reports rem
         {
           phase: "initial" as const,
           cases,
-          votes: { self: votes, independent: votes },
+          evaluations,
         },
       ],
     };

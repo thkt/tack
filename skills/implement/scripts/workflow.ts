@@ -109,7 +109,8 @@ export interface Accepted {
   prepared: Prepared;
   kind: "done";
   review: CurrentReview;
-  state: WorktreeState;
+  head: string;
+  tree: string;
   shot: ReusedCapture | null;
   agreement: IssueText;
 }
@@ -218,6 +219,12 @@ export function nextOf(
   );
   if ("reason" in agreement) return { kind: "stop", ...agreement };
   if (running && unfinished) return unfinished;
+  if (state.done && state.tree !== plan.tree)
+    return {
+      kind: "stop",
+      reason: "commit-mismatch",
+      detail: `Commit ${state.head} in ${gate.root} does not match the reviewed tree ${plan.tree}.`,
+    };
   const command = checkForTree(prepared, plan.tree, "final", state.done);
   if (command && "reason" in command) return { kind: "stop", ...command };
   if (running && (!state.done || command))
@@ -233,11 +240,14 @@ export function nextOf(
       kind: "stop",
       ...unverifiedCheck("No passing local check for the reviewed tree."),
     };
+  if (!state.done)
+    return { kind: "stop", reason: "not-done", detail: state.detail };
   return {
     kind: "done",
     prepared,
     review: current,
-    state,
+    head: state.head,
+    tree: state.tree,
     shot,
     agreement,
   };

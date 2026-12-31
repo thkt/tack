@@ -40,7 +40,7 @@ test("an independent repair cannot erase a disputed duplicate relationship", () 
   }));
   const panel = (cases: Report[]) => {
     const phase = "initial" as const;
-    const votes = cases.map((c) =>
+    const evaluations = cases.map((c) =>
       answer(
         { ...c, token: tokenFor("d", phase, c) },
         c.finding.action === "lock" && c.origin === "required"
@@ -59,7 +59,7 @@ test("an independent repair cannot erase a disputed duplicate relationship", () 
       lines: [finding.quote],
       scope: {},
       monitored: [],
-      stages: [{ phase, cases, votes: { self: votes, independent: votes } }],
+      stages: [{ phase, cases, evaluations: evaluations }],
     };
   };
   const p = panel(cases);
@@ -93,11 +93,7 @@ test("an independent repair cannot erase a disputed duplicate relationship", () 
   );
   const separate = panel(next);
   const stage = separate.stages[0];
-  stage.votes.independent = structuredClone(stage.votes.self);
-  stage.votes.self[2].separation =
-    "The second proof follows a different input path.";
-  assert.deepEqual(effective(project(separate, [first], two)).repairable, []);
-  stage.votes.independent[2].separation = "The paths have different effects.";
+  stage.evaluations[2].separation = "The paths have different effects.";
   assert.deepEqual(
     effective(project(separate, [first], two)).repairable.map(
       (item) => item.action,

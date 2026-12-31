@@ -67,7 +67,6 @@ export const runChild = async (
   const outcome = await adapter.once({
     ...run,
     role: usagePhase.role,
-    side: phase.side,
   });
   holding?.ended();
   const turn = decodeTurn(adapter, outcome, run);

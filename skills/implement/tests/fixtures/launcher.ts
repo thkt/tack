@@ -636,7 +636,6 @@ export const shaped = (
 });
 
 export const CLEAN = {
-  self: { reply: shaped("self-1") },
   independent: { reply: shaped("ind-1") },
 };
 
@@ -647,17 +646,12 @@ export function fakeReviewer(f: Fixture, plan: Record<string, Step>): void {
     `
 const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : null;
 const name = process.env.TACK_LAUNCH_ROLE === "again" ? "again-" + resumed : process.env.TACK_LAUNCH_ROLE;
-const evidence = args.includes("--add-dir") && (name === "self" || name === "independent")
+const evidence = args.includes("--add-dir") && name === "independent"
   ? args[args.indexOf("--add-dir") + 1] : undefined;
 const files = evidence && fs.readdirSync(evidence);
 const diff = evidence && fs.readFileSync(evidence + "/changes.diff", "utf8");
 fs.appendFileSync(logs + "/calls", name + "\\n");
 fs.writeFileSync(logs + "/" + name + ".json", JSON.stringify({ cwd: process.cwd(), args, stdin, files, diff }));
-if (name === "self" || name === "independent") {
-  fs.writeFileSync(logs + "/started-" + name, "");
-  const other = logs + "/started-" + (name === "self" ? "independent" : "self");
-  if (!waitForValue(() => fs.existsSync(other), 10000)) process.exit(9);
-}
 const step = JSON.parse(fs.readFileSync(logs + "/plan.json", "utf8"))[name] || {};
 if (step.edit) fs.writeFileSync(step.edit, "changed by the reviewer\\n");
 for (const argv of step.git || []) require("node:child_process").execFileSync("git", argv, { stdio: "ignore" });
@@ -766,7 +760,7 @@ export const QUOTED = { evidence: DOC, quote: SCOPE_LINE, proof: NO_PROOF };
 
 export const UNQUOTED = { quote: "", proof: NO_PROOF };
 
-export const SELF_REQUIRED = {
+export const FIRST_REQUIRED = {
   ...QUOTED,
   location: "a.ts:1",
   condition: "c1",
@@ -774,7 +768,7 @@ export const SELF_REQUIRED = {
   action: "a1",
 };
 
-export const SELF_OPTIONAL = {
+export const OPTIONAL_FINDING = {
   ...UNQUOTED,
   location: "a.ts:2",
   condition: "c2",
@@ -782,7 +776,7 @@ export const SELF_OPTIONAL = {
   action: "a2",
 };
 
-export const INDEPENDENT_REQUIRED = {
+export const SECOND_REQUIRED = {
   ...QUOTED,
   location: "",
   condition: "c3",
@@ -791,8 +785,9 @@ export const INDEPENDENT_REQUIRED = {
 };
 
 export const REJECTED: Record<string, Step> = {
-  self: { reply: shaped("self-1", [SELF_REQUIRED, SELF_OPTIONAL]) },
-  independent: { reply: shaped("ind-1", [INDEPENDENT_REQUIRED]) },
+  independent: {
+    reply: shaped("ind-1", [FIRST_REQUIRED, OPTIONAL_FINDING, SECOND_REQUIRED]),
+  },
 };
 
 export const REPAIR_REPLY = `echo '{"type":"result","session_id":"s-1","result":"repaired","total_cost_usd":0.7,"duration_ms":900}'\n`;
@@ -811,7 +806,7 @@ export interface Stored extends Record<string, unknown> {
   repairs: Record<string, unknown>[];
 }
 
-export const EARLIER_KEYS = ["1-self-1", "1-independent-1"];
+export const EARLIER_KEYS = ["1-independent-1", "1-independent-3"];
 
 export const judging = (
   session: string,
@@ -836,7 +831,6 @@ export const allStates = (state: string): Record<string, string> =>
   Object.fromEntries(EARLIER_KEYS.map((key) => [key, state]));
 
 export const BOTH_OPEN: Record<string, Step> = {
-  self: { reply: judging("self-2", allStates("open")) },
   independent: { reply: judging("ind-2", allStates("open")) },
 };
 
@@ -913,7 +907,6 @@ export type Script = Partial<
     | "resolve"
     | "verify"
     | "implement"
-    | "self"
     | "independent"
     | "repair"
     | "reread"
@@ -923,7 +916,6 @@ export type Script = Partial<
 >;
 
 export const CLEAN_REVIEWS = {
-  self: [CLEAN.self],
   independent: [CLEAN.independent],
 };
 
@@ -1037,7 +1029,6 @@ export const IMPLEMENTED: Turn = {
 export const CLEAN_RUN = { implement: [IMPLEMENTED], ...CLEAN_REVIEWS };
 
 export const twoReviews = {
-  self: [CLEAN.self, CLEAN.self],
   independent: [CLEAN.independent, CLEAN.independent],
 };
 

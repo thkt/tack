@@ -7,7 +7,6 @@ import { oneLine, nonEmpty } from "../../../_lib/repository.ts";
 export interface ChildRun {
   prompt: string;
   role?: string;
-  side?: "self" | "independent";
   writeReport?: boolean;
   model: string | undefined;
   effort: string | undefined;
@@ -15,7 +14,6 @@ export interface ChildRun {
   cwd: string;
   timeoutMs: number;
   resume?: string;
-  fork?: boolean;
   evidenceDirs?: string[];
   sessionId?: string;
   onSession?: (id: string) => void;
@@ -130,7 +128,7 @@ export async function runOnce(
 ): Promise<ChildOutcome> {
   const startedAt = Date.now();
   const env = run.role
-    ? { ...process.env, TACK_LAUNCH_ROLE: run.role, TACK_LAUNCH_SIDE: run.side }
+    ? { ...process.env, TACK_LAUNCH_ROLE: run.role }
     : process.env;
   const gated = !!holding;
   const child = spawnGroup(command, argv, run.cwd, env);
@@ -206,7 +204,6 @@ export function decodeTurn(
   const turn = decode(outcome, run);
   if (
     run.resume &&
-    !run.fork &&
     typeof turn.parsed !== "string" &&
     turn.parsed.session_id !== run.resume
   )

@@ -36,7 +36,7 @@ import {
 import {
   CHANGED_BODY,
   CLEAN,
-  SELF_OPTIONAL,
+  OPTIONAL_FINDING,
   shaped,
   FEATURE_TITLE,
   REPO_REPLY,
@@ -710,8 +710,7 @@ test("a changed review invalidates the publication request before sending", () =
 
 test("optional findings never trigger issue filing, including on retries", () => {
   const f = acceptedWithChanges(null, {
-    ...CLEAN,
-    self: { reply: shaped("self-1", [SELF_OPTIONAL]) },
+    independent: { reply: shaped("ind-1", [OPTIONAL_FINDING]) },
   });
   fakePublishGh(f);
   assertSucceeded(publish(f));

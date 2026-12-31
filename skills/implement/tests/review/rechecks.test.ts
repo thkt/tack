@@ -111,7 +111,9 @@ const finding = (
 });
 
 const firstRound = (f: Fixture, findings: Record<string, unknown>[]): Out => {
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", findings) } });
+  fakeReviewer(f, {
+    independent: { reply: shaped("ind-1", findings) },
+  });
   const out = reviewOut(f);
   if (
     findings[0]?.quote === "" &&
@@ -121,7 +123,7 @@ const firstRound = (f: Fixture, findings: Record<string, unknown>[]): Out => {
     const result = assertSucceeded(
       decideFinding(
         f,
-        "1-self-1",
+        "1-independent-1",
         "require",
         "The repository contract forbids this call here.",
       ),
@@ -144,7 +146,7 @@ const nextRound = (f: Fixture, plan = CLEAN): Out => {
 
 const callCount = (f: Fixture) => logLines(f, "calls").length;
 
-test("a proven test finding whose proof passes after the repair is fixed in rechecks, leaves required, and is shown to both reviews only in the rechecked paragraph under the review schema", () => {
+test("a proven test finding whose proof passes after the repair is fixed in rechecks, leaves required, and is shown to the reviewer only in the rechecked paragraph under the review schema", () => {
   const f = proofImplemented();
   const [first] = firstRound(f, [finding("", NEGATIVE)]).required;
   assert.equal(first.basis, "proven");
@@ -157,25 +159,20 @@ test("a proven test finding whose proof passes after the repair is fixed in rech
       state,
       current.verdict,
     ]),
-    [["1-self-1", "fixed", "passes"]],
+    [["1-independent-1", "fixed", "passes"]],
   );
   assert.deepEqual(
     outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) })).unresolved,
     [],
   );
   assert.deepEqual(lastReview(f).rechecks, out.rechecks);
-  for (const side of ["self", "independent"] as const) {
-    const { stdin, args } = callOf(f, side);
-    assert.deepEqual(
-      historyRows(stdin, "rechecked").map(({ key, state }) => [key, state]),
-      [["1-self-1", "fixed"]],
-    );
-    assert.deepEqual(historyRows(stdin, "earlier"), []);
-    assert.deepEqual(
-      JSON.parse(flagValue(args, "--json-schema")),
-      REVIEW_SCHEMA,
-    );
-  }
+  const { stdin, args } = callOf(f, "independent");
+  assert.deepEqual(
+    historyRows(stdin, "rechecked").map(({ key, state }) => [key, state]),
+    [["1-independent-1", "fixed"]],
+  );
+  assert.deepEqual(historyRows(stdin, "earlier"), []);
+  assert.deepEqual(JSON.parse(flagValue(args, "--json-schema")), REVIEW_SCHEMA);
   assert.ok(
     callOf(f, "independent").stdin.includes(
       "The implementing session replied to the earlier findings",
@@ -190,7 +187,7 @@ test("a proven test finding whose proof still fails after the repair stays requi
   const out = nextRound(f);
   assert.deepEqual(
     out.rechecks.map(({ key, state }) => [key, state]),
-    [["1-self-1", "open"]],
+    [["1-independent-1", "open"]],
   );
   const [carried] = out.required;
   const { reopened, ...kept } = carried;
@@ -269,12 +266,12 @@ test("a quoted ast-grep finding whose matches the base also had stays open until
   const fixed = nextRound(f);
   assert.deepEqual(
     fixed.rechecks.map(({ key, state }) => [key, state]),
-    [["1-self-1", "fixed"]],
+    [["1-independent-1", "fixed"]],
   );
   assert.deepEqual(fixed.required, []);
 });
 
-test("a quoted finding without a proof and a quoted finding whose proof could not run when it became required are judged by the reviews in previous, even when the proof would now pass", () => {
+test("a quoted finding without a proof and a quoted finding whose proof could not run when it became required are judged by the reviewer in previous, even when the proof would now pass", () => {
   const f = proofImplemented();
   const spinning = join(f.root, "spinning");
   writeFileSync(spinning, "");
@@ -285,9 +282,8 @@ test("a quoted finding without a proof and a quoted finding whose proof could no
     "expect(double(2)).toBe(4)",
   );
   fakeReviewer(f, {
-    ...CLEAN,
-    self: {
-      reply: shaped("self-1", [
+    independent: {
+      reply: shaped("ind-1", [
         finding(SCOPE_LINE, passesOnceUnmarked, "c1"),
         finding(SCOPE_LINE, NO_PROOF, "c2"),
       ]),
@@ -307,25 +303,26 @@ test("a quoted finding without a proof and a quoted finding whose proof could no
       (entry.current as Record<string, unknown> | null)?.verdict,
     ]),
     [
-      ["1-self-1", "quoted", "unrunnable"],
-      ["1-self-2", "quoted", undefined],
+      ["1-independent-1", "quoted", "unrunnable"],
+      ["1-independent-2", "quoted", undefined],
     ],
   );
-  const judgedFixed = { "1-self-1": "fixed", "1-self-2": "fixed" };
+  const judgedFixed = {
+    "1-independent-1": "fixed",
+    "1-independent-2": "fixed",
+  };
   const out = nextRound(f, {
-    self: { reply: judging("self-2", judgedFixed) },
     independent: { reply: judging("ind-2", judgedFixed) },
   });
   assert.deepEqual(out.rechecks, []);
   assert.deepEqual(out.required, []);
-  for (const side of ["self", "independent"])
-    assert.deepEqual(
-      JSON.parse(flagValue(callOf(f, side).args, "--json-schema")),
-      JUDGING_SCHEMA,
-    );
+  assert.deepEqual(
+    JSON.parse(flagValue(callOf(f, "independent").args, "--json-schema")),
+    JUDGING_SCHEMA,
+  );
 });
 
-test("a rerun proof that cannot run within LAUNCH_PROOF_TIMEOUT_MS goes to the reviews as an earlier finding and is settled by their judgment", () => {
+test("a rerun proof that cannot run within LAUNCH_PROOF_TIMEOUT_MS goes to the reviewer for judgment", () => {
   const f = proofImplemented();
   const spinning = join(f.root, "spinning");
   const negativeUntilMarked = spinsWhile(
@@ -343,8 +340,7 @@ test("a rerun proof that cannot run within LAUNCH_PROOF_TIMEOUT_MS goes to the r
   );
   writeFileSync(spinning, "");
   fakeReviewer(f, {
-    self: { reply: judging("self-2", { "1-self-1": "fixed" }) },
-    independent: { reply: judging("ind-2", { "1-self-1": "open" }) },
+    independent: { reply: judging("ind-2", { "1-independent-1": "open" }) },
   });
   const out = assertSucceeded(
     run(
@@ -355,22 +351,22 @@ test("a rerun proof that cannot run within LAUNCH_PROOF_TIMEOUT_MS goes to the r
   ) as unknown as Out;
   assert.deepEqual(
     out.rechecks.map(({ key, state, reason }) => [key, state, reason]),
-    [["1-self-1", "unrunnable", "timeout"]],
+    [["1-independent-1", "unrunnable", "timeout"]],
   );
-  const stdin = callOf(f, "self").stdin;
+  const stdin = callOf(f, "independent").stdin;
   assert.deepEqual(
     historyRows(stdin, "earlier").map((row) => row.key),
-    ["1-self-1"],
+    ["1-independent-1"],
   );
   assert.deepEqual(historyRows(stdin, "rechecked"), []);
   assert.deepEqual(out.required, []);
   assert.deepEqual(
     (lastReview(f).pending as { key: string }[]).map((entry) => entry.key),
-    ["1-self-1"],
+    ["1-independent-1"],
   );
 });
 
-test("after the Issue changes and agree is called, the reviews judge a quoted finding with a proof and may withdraw it, while a proof finding with an empty quote stays with launch.ts", () => {
+test("after the Issue changes and agree is called, the reviewer judges a quoted finding with a proof and may withdraw it, while a proof finding with an empty quote stays with launch.ts", () => {
   const f = proofImplemented();
   firstRound(f, [
     finding(SCOPE_LINE, BOTH_FAIL, "c1"),
@@ -382,26 +378,27 @@ test("after the Issue changes and agree is called, the reviews judge a quoted fi
   });
   assertSucceeded(agree(f));
   const plan = {
-    self: { reply: judging("self-2", { "1-self-1": "withdrawn" }) },
-    independent: { reply: judging("ind-2", { "1-self-1": "withdrawn" }) },
+    independent: {
+      reply: judging("ind-2", { "1-independent-1": "withdrawn" }),
+    },
   };
   const out = nextRound(f, plan);
   assert.deepEqual(
     out.rechecks.map(({ key, state }) => [key, state]),
-    [["1-self-2", "open"]],
+    [["1-independent-2", "open"]],
   );
   assert.deepEqual(
     out.required.map((entry) => entry.key),
-    ["1-self-2"],
+    ["1-independent-2"],
   );
-  const stdin = callOf(f, "self").stdin;
+  const stdin = callOf(f, "independent").stdin;
   assert.deepEqual(
     historyRows(stdin, "earlier").map((row) => row.key),
-    ["1-self-1"],
+    ["1-independent-1"],
   );
   assert.deepEqual(
     historyRows(stdin, "rechecked").map(({ key, state }) => [key, state]),
-    [["1-self-2", "open"]],
+    [["1-independent-2", "open"]],
   );
 });
 
@@ -479,20 +476,14 @@ const NOT_SUPPRESSING: [string, string][] = [
 ];
 
 for (const [what, edit] of NOT_SUPPRESSING) {
-  test(`review runs the reviews and adds a round when after the last round ${what}`, () => {
+  test(`review adds a round when after the last round ${what}`, () => {
     const f = rejected();
     repaired(f, edit);
     const out = nextRound(f, {
-      self: {
-        reply: judging("self-2", {
-          "1-self-1": "fixed",
-          "1-independent-1": "fixed",
-        }),
-      },
       independent: {
         reply: judging("ind-2", {
-          "1-self-1": "fixed",
           "1-independent-1": "fixed",
+          "1-independent-3": "fixed",
         }),
       },
     });
@@ -501,7 +492,7 @@ for (const [what, edit] of NOT_SUPPRESSING) {
   });
 }
 
-test("review runs the reviews and adds a round when after the last round an install key changes in a bunfig.toml that has a preload line", () => {
+test("review adds a round when after the last round an install key changes in a bunfig.toml that has a preload line", () => {
   const f = implemented();
   const worktree = worktreeOf(f);
   writeFileSync(
@@ -516,9 +507,8 @@ test("review runs the reviews and adds a round when after the last round an inst
     f,
     "sed -i.bak 's/exact = true/exact = false/' bunfig.toml && rm bunfig.toml.bak\n",
   );
-  const allFixed = { "1-self-1": "fixed", "1-independent-1": "fixed" };
+  const allFixed = { "1-independent-1": "fixed", "1-independent-3": "fixed" };
   const out = nextRound(f, {
-    self: { reply: judging("self-2", allFixed) },
     independent: { reply: judging("ind-2", allFixed) },
   });
   assert.equal(out.verdict, "accepted");
@@ -597,7 +587,7 @@ test("an in-scope finding keeps in_scope and out_of_scope in launch.json, passes
   );
   const repairPromptLine = readFileSync(join(f.logs, "repair-stdin"), "utf8")
     .split("\n")
-    .find((line) => line.includes('"key":"1-self-1"'));
+    .find((line) => line.includes('"key":"1-independent-1"'));
   assert.ok(
     repairPromptLine?.includes(`"in_scope":${JSON.stringify([CALC_MATCH])}`),
     repairPromptLine,
@@ -606,7 +596,7 @@ test("an in-scope finding keeps in_scope and out_of_scope in launch.json, passes
   const out = nextRound(f);
   assert.deepEqual(
     out.rechecks.map(({ key, state }) => [key, state]),
-    [["1-self-1", "fixed"]],
+    [["1-independent-1", "fixed"]],
   );
   assert.deepEqual(out.required, []);
   const summary = outputOf(
@@ -617,18 +607,18 @@ test("an in-scope finding keeps in_scope and out_of_scope in launch.json, passes
     (summary.unresolved as Record<string, unknown>[]).map(
       ({ key, kind, matches }) => [key, kind, matches],
     ),
-    [["1-self-1", "out-of-scope", [A_MATCH]]],
+    [["1-independent-1", "out-of-scope", [A_MATCH]]],
   );
-  const rechecked = callOf(f, "self")
+  const rechecked = callOf(f, "independent")
     .stdin.split("\n")
-    .find((line) => line.includes('"key":"1-self-1"'));
+    .find((line) => line.includes('"key":"1-independent-1"'));
   assert.ok(
     rechecked?.includes(`"in_scope":${JSON.stringify([CALC_MATCH])}`),
     rechecked,
   );
 });
 
-test("an in-scope finding whose in-scope match the repair left is open, stays required, and is shown to the reviews with its in_scope", () => {
+test("an in-scope finding whose in-scope match the repair left is open, stays required, and is shown to the reviewer with its in_scope", () => {
   const f = proofImplemented();
   firstRound(f, [finding("", SCOPED)]);
   repaired(f, UNRELATED_EDIT);
@@ -640,7 +630,7 @@ test("an in-scope finding whose in-scope match the repair left is open, stays re
   );
   assert.deepEqual(
     out.required.map((entry) => [entry.key, entry.in_scope]),
-    [["1-self-1", [CALC_MATCH]]],
+    [["1-independent-1", [CALC_MATCH]]],
   );
 });
 
@@ -685,8 +675,7 @@ test("in one round the rechecks and the treatments share one scope, so launch.ts
   repaired(f, UNRELATED_EDIT);
   const { path, log } = countingAstGrep(f);
   fakeReviewer(f, {
-    ...CLEAN,
-    self: { reply: shaped("self-2", [finding("", SCOPED, "c2")]) },
+    independent: { reply: shaped("ind-2", [finding("", SCOPED, "c2")]) },
   });
   const out = assertSucceeded(
     run(
@@ -701,7 +690,7 @@ test("in one round the rechecks and the treatments share one scope, so launch.ts
   );
   assert.deepEqual(
     out.required.map((entry) => [entry.key, entry.basis]),
-    [["1-self-1", "in-scope"]],
+    [["1-independent-1", "in-scope"]],
   );
   assert.deepEqual(readFileSync(log, "utf8").split("\n").filter(Boolean), [
     "scan",

@@ -54,7 +54,7 @@ const NO_TESTCASE = {
 const ANY_CONSOLE = astGrepProof("console.log($A)");
 const CONSOLE_ONE = astGrepProof("console.log(1)");
 
-const SELF_FINDINGS = [
+const PROOF_FINDINGS = [
   { quote: "", proof: BASE_PASSES },
   { ...QUOTED, proof: BOTH_FAIL },
   { quote: "", proof: BOTH_FAIL },
@@ -72,7 +72,7 @@ const SELF_FINDINGS = [
   ...(index === 0 ? NEGATIVE_INPUT : {}),
 }));
 
-const INDEPENDENT_FINDINGS = [
+const EXTRA_FINDINGS = [
   { ...UNQUOTED, ...FINDING },
   { ...FINDING, ...NEGATIVE_INPUT, quote: "", proof: BASE_PASSES },
 ];
@@ -93,7 +93,6 @@ type Reviewed = {
   record: {
     verdict: string;
     required: Record<string, unknown>[];
-    self: { treatments: Treated[] };
     independent: { treatments: Treated[] };
   };
 };
@@ -104,16 +103,17 @@ const sharedReview = (): Reviewed => {
   if (reviewed !== null) return reviewed;
   const f = proofImplemented();
   fakeReviewer(f, {
-    self: { reply: shaped("self-1", SELF_FINDINGS) },
-    independent: { reply: shaped("ind-1", INDEPENDENT_FINDINGS) },
+    independent: {
+      reply: shaped("ind-1", [...PROOF_FINDINGS, ...EXTRA_FINDINGS]),
+    },
   });
   const out = reviewOut(f) as unknown as Reviewed["out"];
   reviewed = { out, record: lastReview(f) as unknown as Reviewed["record"] };
   return reviewed;
 };
 
-const selfTreated = (position: number): Treated =>
-  sharedReview().record.self.treatments[position - 1];
+const treatedAt = (position: number): Treated =>
+  sharedReview().record.independent.treatments[position - 1];
 
 const requiredOf = (key: string): Record<string, unknown> | undefined =>
   sharedReview().record.required.find((entry) => entry.key === key);
@@ -122,7 +122,7 @@ test("a test proof that passes on the base and fails on the current tree with an
   const { out, record } = sharedReview();
   assert.equal(out.verdict, "rejected");
   assert.equal(record.verdict, "rejected");
-  const treated = selfTreated(1);
+  const treated = treatedAt(1);
   assert.deepEqual(Object.keys(treated), [
     "treatment",
     "quote_valid",
@@ -138,18 +138,21 @@ test("a test proof that passes on the base and fails on the current tree with an
     ],
     ["proven", false, "fails", "passes"],
   );
-  const required = requiredOf("1-self-1");
+  const required = requiredOf("1-independent-1");
   assert.equal(required?.basis, "proven");
   assert.deepEqual(required?.proof, BASE_PASSES);
   assert.deepEqual(
     [required?.current, required?.base],
     [treated.current, treated.base],
   );
-  assert.deepEqual(out.reviews.self.treatments, record.self.treatments);
+  assert.deepEqual(
+    out.reviews.independent.treatments,
+    record.independent.treatments,
+  );
 });
 
 test("a test proof that fails on both trees is required as quoted with a valid quote, and treated fails-on-both without one", () => {
-  const quoted = selfTreated(2);
+  const quoted = treatedAt(2);
   assert.deepEqual(
     [
       quoted.treatment,
@@ -159,18 +162,18 @@ test("a test proof that fails on both trees is required as quoted with a valid q
     ],
     ["quoted", true, "fails", "fails"],
   );
-  assert.equal(requiredOf("1-self-2")?.basis, "quoted");
-  assert.equal(requiredOf("1-self-2")?.quote, SCOPE_LINE);
-  const unquoted = selfTreated(3);
+  assert.equal(requiredOf("1-independent-2")?.basis, "quoted");
+  assert.equal(requiredOf("1-independent-2")?.quote, SCOPE_LINE);
+  const unquoted = treatedAt(3);
   assert.deepEqual(
     [unquoted.treatment, unquoted.current?.verdict, unquoted.base?.verdict],
     ["fails-on-both", "fails", "fails"],
   );
-  assert.equal(requiredOf("1-self-3"), undefined);
+  assert.equal(requiredOf("1-independent-3"), undefined);
 });
 
 test("a proof that passes on the current tree is treated not-shown with a valid quote, is also measured on the base, and is not required", () => {
-  const treated = selfTreated(4);
+  const treated = treatedAt(4);
   assert.deepEqual(
     [
       treated.treatment,
@@ -180,11 +183,11 @@ test("a proof that passes on the current tree is treated not-shown with a valid 
     ],
     ["not-shown", true, "passes", "passes"],
   );
-  assert.equal(requiredOf("1-self-4"), undefined);
+  assert.equal(requiredOf("1-independent-4"), undefined);
 });
 
 test("a proof that cannot run on the current tree is required as quoted with a valid quote and treated current-unrunnable without one, and both record base results", () => {
-  const quoted = selfTreated(5);
+  const quoted = treatedAt(5);
   assert.deepEqual(
     [
       quoted.treatment,
@@ -194,35 +197,35 @@ test("a proof that cannot run on the current tree is required as quoted with a v
     ],
     ["quoted", "unrunnable", "no-testcase", "no-testcase"],
   );
-  assert.equal(requiredOf("1-self-5")?.basis, "quoted");
-  const unquoted = selfTreated(6);
+  assert.equal(requiredOf("1-independent-5")?.basis, "quoted");
+  const unquoted = treatedAt(6);
   assert.deepEqual(
     [unquoted.treatment, unquoted.current?.verdict, unquoted.base?.verdict],
     ["current-unrunnable", "unrunnable", "unrunnable"],
   );
-  assert.equal(requiredOf("1-self-6"), undefined);
+  assert.equal(requiredOf("1-independent-6"), undefined);
 });
 
 test("an ast-grep proof matching what the change added stays nonmandatory with the base match of a.ts, and one matching only what the base had is out-of-scope", () => {
-  const added = selfTreated(7);
+  const added = treatedAt(7);
   assert.equal(added.treatment, "proven");
   assert.deepEqual(added.base?.matches, [
     { file: "a.ts", text: "console.log(1)", line: 1, end_line: 1 },
   ]);
-  assert.equal(requiredOf("1-self-7"), undefined);
-  assert.equal(selfTreated(8).treatment, "out-of-scope");
-  assert.equal(requiredOf("1-self-8"), undefined);
+  assert.equal(requiredOf("1-independent-7"), undefined);
+  assert.equal(treatedAt(8).treatment, "out-of-scope");
+  assert.equal(requiredOf("1-independent-8"), undefined);
 });
 
 test("a finding with no proof is required as quoted with a valid quote and treated unproven with an empty one", () => {
-  assert.deepEqual(selfTreated(9), {
+  assert.deepEqual(treatedAt(9), {
     treatment: "quoted",
     quote_valid: true,
     current: null,
     base: null,
   });
-  assert.equal(requiredOf("1-self-9")?.basis, "quoted");
-  assert.deepEqual(selfTreated(10), {
+  assert.equal(requiredOf("1-independent-9")?.basis, "quoted");
+  assert.deepEqual(treatedAt(10), {
     treatment: "unproven",
     quote_valid: false,
     current: null,
@@ -230,10 +233,16 @@ test("a finding with no proof is required as quoted with a valid quote and treat
   });
 });
 
-test("the key of a required finding counts every finding of its review, so only the second independent finding being required gives 1-independent-2", () => {
+test("the key of a required finding counts every finding of its review, so the last required finding gives 1-independent-12", () => {
   assert.deepEqual(
     sharedReview().record.required.map((entry) => entry.key),
-    ["1-self-1", "1-self-2", "1-self-5", "1-self-9", "1-independent-2"],
+    [
+      "1-independent-1",
+      "1-independent-2",
+      "1-independent-5",
+      "1-independent-9",
+      "1-independent-12",
+    ],
   );
 });
 
@@ -267,9 +276,12 @@ test("negative",()=>{
         proof: testProof("second.test.ts", source),
       };
       fakeReviewer(f, {
-        self: { reply: shaped("self-1", [first, second]) },
         independent: {
-          reply: shaped("ind-1", [{ ...first, ...QUOTED, proof: first.proof }]),
+          reply: shaped("ind-1", [
+            first,
+            second,
+            { ...first, ...QUOTED, proof: first.proof },
+          ]),
         },
       });
       const result = review(f, {}, { LAUNCH_TEST_JOBS: String(jobs) });
@@ -297,14 +309,12 @@ test("negative",()=>{
       ]);
       assert.equal(peak, jobs);
       assert.equal(active.size, 0);
-      const { self, independent } = lastReview(
-        f,
-      ) as unknown as Reviewed["record"];
-      assert.equal(self.treatments[0].treatment, "proven");
-      assert.equal(independent.treatments[0].treatment, "quoted");
+      const { independent } = lastReview(f) as unknown as Reviewed["record"];
+      assert.equal(independent.treatments[0].treatment, "proven");
+      assert.equal(independent.treatments[2].treatment, "quoted");
       assert.deepEqual(
-        self.treatments[0].current,
         independent.treatments[0].current,
+        independent.treatments[2].current,
       );
     },
   );
@@ -320,8 +330,9 @@ test("a test proof at the path of a tracked file runs over it in the expanded tr
     rule: "",
   };
   fakeReviewer(f, {
-    ...CLEAN,
-    self: { reply: shaped("self-1", [{ quote: "", proof, ...FINDING }]) },
+    independent: {
+      reply: shaped("ind-1", [{ quote: "", proof, ...FINDING }]),
+    },
   });
   reviewOut(f);
   assert.equal(
@@ -330,8 +341,8 @@ test("a test proof at the path of a tracked file runs over it in the expanded tr
   );
   assert.equal(git(worktreeOf(f), "rev-parse", "HEAD"), head);
   const [treated] = (
-    lastReview(f) as unknown as { self: { treatments: Treated[] } }
-  ).self.treatments;
+    lastReview(f) as unknown as { independent: { treatments: Treated[] } }
+  ).independent.treatments;
   assert.deepEqual(
     [treated.treatment, treated.current?.verdict],
     ["not-shown", "passes"],
@@ -349,8 +360,9 @@ test("a proof that writes into the worktree stops the review with tree-changed a
     rule: "",
   };
   fakeReviewer(f, {
-    ...CLEAN,
-    self: { reply: shaped("self-1", [{ quote: "", proof, ...FINDING }]) },
+    independent: {
+      reply: shaped("ind-1", [{ quote: "", proof, ...FINDING }]),
+    },
   });
   assertStopped(review(f), "tree-changed");
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
@@ -367,7 +379,6 @@ const askedAgain = (f: Fixture): string => callOf(f, "again-ind-1").stdin;
 test("a review whose proof path lacks .test., whose proof kind is unknown, or whose quote_id is outside the list is asked once more naming each finding, and the valid reply is used", () => {
   const f = implemented();
   fakeReviewer(f, {
-    self: CLEAN.self,
     independent: { reply: shaped("ind-1", INVALID_FINDINGS) },
     "again-ind-1": CLEAN.independent,
   });
@@ -389,7 +400,6 @@ test("a review that gives the invalid findings again stops with review-failed an
   const before = launchRecord(worktreeOf(f));
   const reply = shaped("ind-1", INVALID_FINDINGS);
   fakeReviewer(f, {
-    self: CLEAN.self,
     independent: { reply },
     "again-ind-1": { reply },
   });
@@ -408,8 +418,9 @@ test("SIGTERM to launch.ts during review ends the process group of the running p
     rule: "",
   };
   fakeReviewer(f, {
-    ...CLEAN,
-    self: { reply: shaped("self-1", [{ quote: "", proof, ...FINDING }]) },
+    independent: {
+      reply: shaped("ind-1", [{ quote: "", proof, ...FINDING }]),
+    },
   });
   const ended = await signalWhileCommandWaits(
     f,

@@ -101,7 +101,8 @@ await mock.module("../skills/implement/scripts/capture/capture.ts", () => ({
 }));
 const { separateReviewer } =
   await import("../skills/implement/scripts/review/history.ts");
-const { nextOf } = await import("../skills/implement/scripts/workflow.ts");
+const { nextOf } =
+  await import("../skills/implement/scripts/launch/workflow.ts");
 
 for (const id of [undefined, "", "worker", "self", "independent"]) {
   assert.equal(
@@ -111,7 +112,7 @@ for (const id of [undefined, "", "worker", "self", "independent"]) {
 }
 
 const { panelContext } =
-  await import("../skills/implement/scripts/review/decisions.ts");
+  await import("../skills/implement/scripts/review/records.ts");
 const reviewedSide = (session_id: string) => ({
   previous: [],
   findings: [],
@@ -154,7 +155,6 @@ for (let mask = 0; mask < 512; mask++) {
     reviews: [
       {
         round: 1,
-        self: reviewedSide("self"),
         independent: reviewedSide("independent"),
         required: [],
         rechecks: [],
@@ -208,16 +208,18 @@ for (let mask = 0; mask < 512; mask++) {
       timeoutRetry(current, command, agreed),
     );
   }
-  if (next.kind === "done") {
-    for (const id of ["s", "self"]) {
-      stored.reviews[0].independent.session_id = id;
-      seal();
-      assert.deepEqual(nextOf(".", prepared, running ? "run" : "inspect"), {
-        kind: "call",
-        action: "review",
-      });
-    }
-  }
+  if (next.kind !== "done") continue;
+  const expectNewReview = (id: string) => {
+    stored.reviews[0].independent.session_id = id;
+    seal();
+    assert.deepEqual(nextOf(".", prepared, running ? "run" : "inspect"), {
+      kind: "call",
+      action: "review",
+    });
+  };
+  expectNewReview(stored.implement.session_id);
+  Object.assign(stored.reviews[0], { self: reviewedSide("self") });
+  expectNewReview("self");
 }
 console.log(
   "nextOf agrees with the TLA-ts resume model (512 cases and 128 timeout pairs)",

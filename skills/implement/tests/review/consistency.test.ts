@@ -2,7 +2,7 @@ import { recordProblem } from "../../scripts/review/history.ts";
 import { replayProblem, savedReviews } from "./fixtures/replay.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sealPanel, restoreReviews } from "../../scripts/review/decisions.ts";
+import { sealPanel, restoreReviews } from "../../scripts/review/records.ts";
 import { effective } from "../../scripts/review/findings.ts";
 import { dependencyHistory } from "./dependency/fixture.ts";
 import { missing, required } from "./fixtures/evidence.ts";

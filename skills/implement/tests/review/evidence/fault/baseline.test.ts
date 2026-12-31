@@ -1,18 +1,15 @@
 import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answer } from "../../fixtures/panel.ts";
+import { answer } from "../../fixtures/answers.ts";
 import { finding, missing, optional, failed } from "../../fixtures/evidence.ts";
-import {
-  appendReview,
-  project,
-  sealPanel,
-} from "../../../../scripts/review/decisions.ts";
+import { appendReview, sealPanel } from "../../../../scripts/review/records.ts";
+import { project } from "../../../../scripts/review/verdict.ts";
 import {
   tokenFor,
   type Stage,
   type Report,
-  type Vote,
+  type Evaluation,
 } from "../../../../scripts/review/evidence.ts";
 test("an immediate fault needs a passing normal control to demonstrate detection", () => {
   const c = {
@@ -26,10 +23,10 @@ test("an immediate fault needs a passing normal control to demonstrate detection
   const stage = (
     phase: Stage["phase"],
     item: Report,
-    choice: Partial<Vote>,
+    choice: Partial<Evaluation>,
   ) => {
     const v = answer({ ...item, token: tokenFor("d", phase, item) }, choice);
-    return { phase, cases: [item], votes: { self: [v], independent: [v] } };
+    return { phase, cases: [item], evaluations: [v] };
   };
   const panel = {
     context: "d",

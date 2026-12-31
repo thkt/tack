@@ -31,7 +31,7 @@ import {
   fakeReviewer,
   implemented,
   flagValue,
-  SELF_REQUIRED,
+  FIRST_REQUIRED,
   REJECTED,
   REPAIR_REPLY,
   EDIT_FILE,
@@ -125,7 +125,7 @@ const replying = (turn: Turn, result: string): Turn => ({
 const REPLY_OPENING =
   "The implementing session replied to the earlier findings";
 
-test("run on a prepared worktree implements, reviews, and completes with accepted round 1 when both reviews find nothing", () => {
+test("run on a prepared worktree implements, reviews, and completes with accepted round 1 when independent review finds nothing", () => {
   const f = prepared();
   const implemented: Turn = {
     ...IMPLEMENTED,
@@ -150,7 +150,7 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
     report: "run implement reply",
     provider: "claude",
     launch_file: launchPathOf(f),
-    cost_usd: 2.5,
+    cost_usd: 1.5,
     attempts: stored.attempts,
     steps: [
       { action: "implement", ok: true, cost_usd: 0.5, duration_ms: 1200 },
@@ -160,7 +160,7 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
         round: 1,
         verdict: "accepted",
         required_keys: [],
-        cost_usd: 2,
+        cost_usd: 1,
       },
     ],
   });
@@ -168,7 +168,7 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
     run(f, { action: "inspect", worktree: worktreeOf(f) }),
   );
   assert.deepEqual(summary.recorded_runs, [
-    { provider: "claude", cost_usd: 2.5 },
+    { provider: "claude", cost_usd: 1.5 },
   ]);
   assert.equal(summary.review_output_tokens, null);
   assert.deepEqual(
@@ -190,7 +190,6 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
     [
       ["implement", 1, 1200, 0.5, null],
       ["review", 1, 10, 1, null],
-      ["review", 1, 10, 1, null],
     ],
   );
   assert.equal(Object.hasOwn(storedLaunch(f), "recorded_runs"), false);
@@ -202,13 +201,11 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
 
 const REJECTED_SCRIPT: Script = {
   implement: [IMPLEMENTED],
-  self: [REJECTED.self as Turn],
   independent: [REJECTED.independent as Turn],
 };
 
 const ROUND_TRIP_SCRIPT: Script = {
   ...REJECTED_SCRIPT,
-  self: [REJECTED.self as Turn, judged("self-2", allStates("fixed"))],
   independent: [
     REJECTED.independent as Turn,
     judged("ind-2", allStates("fixed")),
@@ -261,7 +258,7 @@ test("run repairs a rejected round and completes when the next review judges eve
       round: 1,
       verdict: "rejected",
       required_keys: EARLIER_KEYS,
-      cost_usd: 2,
+      cost_usd: 1,
     },
     {
       action: "repair",
@@ -277,10 +274,10 @@ test("run repairs a rejected round and completes when the next review judges eve
       round: 2,
       verdict: "accepted",
       required_keys: [],
-      cost_usd: 2,
+      cost_usd: 1,
     },
   ]);
-  assert.equal(out.cost_usd, 0.5 + 2 + 0.25 + 2);
+  assert.equal(out.cost_usd, 0.5 + 1 + 0.25 + 1);
   const logs = () =>
     outputOf(run(f, { action: "inspect", worktree: worktreeOf(f) }))
       .latest_run as string;
@@ -318,7 +315,6 @@ test("run stops with disagreement after one repair when the repair changes nothi
   const f = prepared();
   fakeRounds(f, {
     ...REJECTED_SCRIPT,
-    self: [REJECTED.self as Turn, BOTH_OPEN.self as Turn],
     independent: [REJECTED.independent as Turn, BOTH_OPEN.independent as Turn],
     repair: [replying(UNCHANGED, reportReply("nothing to change")), UNCHANGED],
   });
@@ -343,7 +339,6 @@ test("run completes when the repair changes nothing and the next review withdraw
   const f = prepared();
   fakeRounds(f, {
     ...REJECTED_SCRIPT,
-    self: [REJECTED.self as Turn, judged("self-2", allStates("withdrawn"))],
     independent: [
       REJECTED.independent as Turn,
       judged("ind-2", allStates("withdrawn")),
@@ -360,15 +355,10 @@ test("run repairs again without stopping when the repair changes nothing and the
   const f = prepared();
   fakeRounds(f, {
     ...REJECTED_SCRIPT,
-    self: [
-      REJECTED.self as Turn,
-      judged("self-2", allStates("withdrawn"), [SELF_REQUIRED]),
-      judged("self-3", { "2-self-1": "fixed" }),
-    ],
     independent: [
       REJECTED.independent as Turn,
-      judged("ind-2", allStates("withdrawn")),
-      judged("ind-3", { "2-self-1": "fixed" }),
+      judged("ind-2", allStates("withdrawn"), [FIRST_REQUIRED]),
+      judged("ind-3", { "2-independent-1": "fixed" }),
     ],
     repair: [UNCHANGED, REPAIRED],
   });
@@ -381,7 +371,7 @@ test("run repairs again without stopping when the repair changes nothing and the
     "repair",
     "review",
   ]);
-  assert.deepEqual(out.steps[3].required_keys, ["2-self-1"]);
+  assert.deepEqual(out.steps[3].required_keys, ["2-independent-1"]);
   assert.equal(out.rounds, 3);
 });
 
@@ -389,11 +379,6 @@ test("run stops with not-converging after round 3 when the same finding stays op
   const f = prepared();
   fakeRounds(f, {
     ...REJECTED_SCRIPT,
-    self: [
-      REJECTED.self as Turn,
-      BOTH_OPEN.self as Turn,
-      judged("self-3", allStates("open")),
-    ],
     independent: [
       REJECTED.independent as Turn,
       BOTH_OPEN.independent as Turn,
@@ -421,22 +406,23 @@ for (const acceptedAt of [4, 11]) {
   test(`run with a new key each round accepts at round ${acceptedAt}`, () => {
     const f = prepared();
     const rounds = Array.from({ length: acceptedAt }, (_, i) => i + 1);
-    const votes = (n: number) =>
-      n === 1 ? {} : { [`${n - 1}-self-1`]: "fixed" };
+    const evaluations = (n: number) =>
+      n === 1 ? {} : { [`${n - 1}-independent-1`]: "fixed" };
     fakeRounds(f, {
       implement: [IMPLEMENTED],
-      self: rounds.map((n) =>
+      independent: rounds.map((n) =>
         judged(
-          `self-${n}`,
-          votes(n),
-          n === acceptedAt ? [] : [{ ...SELF_REQUIRED, condition: `c${n}` }],
+          `reviewer-${n}`,
+          evaluations(n),
+          n === acceptedAt ? [] : [{ ...FIRST_REQUIRED, condition: `c${n}` }],
         ),
       ),
-      independent: rounds.map((n) => judged(`ind-${n}`, votes(n))),
       repair: rounds.slice(1).map(() => REPAIRED),
     });
     let result = runLaunch(f);
-    const keys = rounds.map((n) => (n === acceptedAt ? [] : [`${n}-self-1`]));
+    const keys = rounds.map((n) =>
+      n === acceptedAt ? [] : [`${n}-independent-1`],
+    );
     if (acceptedAt === 11) {
       const paused = assertStopped(result, "step-limit", "ask") as RunOut;
       assert.equal(paused.steps.length, 20);
@@ -478,31 +464,25 @@ const quotedCounterexample = (
 test("three distinct failures citing one requirement can all be repaired", () => {
   const f = proofImplemented();
   fakeRounds(f, {
-    self: [
-      {
-        reply: shaped("self-1", [quotedCounterexample("repair 0", "c1")]),
-      },
-      {
-        reply: shaped("self-2", [quotedCounterexample("repair 1", "c2")]),
-      },
-      {
-        reply: shaped("self-3", [quotedCounterexample("repair 2", "c3")]),
-      },
-      { reply: shaped("self-4") },
-    ],
     independent: [
-      { reply: shaped("ind-1") },
-      { reply: shaped("ind-2") },
-      { reply: shaped("ind-3") },
-      { reply: shaped("ind-4") },
+      {
+        reply: shaped("reviewer-1", [quotedCounterexample("repair 0", "c1")]),
+      },
+      {
+        reply: shaped("reviewer-2", [quotedCounterexample("repair 1", "c2")]),
+      },
+      {
+        reply: shaped("reviewer-3", [quotedCounterexample("repair 2", "c3")]),
+      },
+      { reply: shaped("reviewer-4") },
     ],
     repair: [REPAIRED, REPAIRED, REPAIRED],
   });
   const out = assertSucceeded(runLaunch(f)) as RunOut;
   assert.deepEqual(reviewKeysOf(out), [
-    ["1-self-1"],
-    ["2-self-1"],
-    ["3-self-1"],
+    ["1-independent-1"],
+    ["2-independent-1"],
+    ["3-independent-1"],
     [],
   ]);
   assert.equal(out.verdict, "accepted");
@@ -533,14 +513,13 @@ test("run stops with the reason and detail of a review that fails, and review is
   const f = prepared();
   fakeRounds(f, {
     implement: [IMPLEMENTED],
-    self: [{ reply: shaped("self-1") }],
     independent: [{ reply: "not json" }],
   });
   const out = assertStopped(runLaunch(f), "review-failed") as RunOut;
   assert.deepEqual(out.steps.at(-1), {
     action: "review",
     ok: false,
-    cost_usd: 1,
+    cost_usd: 0,
     reason: "review-failed",
   });
   assert.equal(out.rounds, 0);
@@ -567,7 +546,6 @@ test("run stops with the reason and detail of a repair whose change launch.ts ca
 test("run on a worktree whose round 1 was rejected starts with repair", () => {
   const f = rejected();
   fakeRounds(f, {
-    self: [judged("self-2", allStates("fixed"))],
     independent: [judged("ind-2", allStates("fixed"))],
     repair: [REPAIRED],
   });
@@ -612,7 +590,6 @@ test("run starts with review when the tree changed and was committed after the l
   writeFileSync(join(worktreeOf(f), "README.md"), "edited outside run\n");
   commitChange(f);
   fakeRounds(f, {
-    self: [{ reply: shaped("self-2") }],
     independent: [{ reply: shaped("ind-2") }],
   });
   const out = ranOk(f);
@@ -639,14 +616,7 @@ test("resume rejects unprepared, missing and non-Git worktrees before starting a
   assert.deepEqual(roundCalls(f), []);
 });
 
-const ROUND_TRIP_ROLES = [
-  "implement",
-  "independent",
-  "independent",
-  "repair",
-  "self",
-  "self",
-];
+const ROUND_TRIP_ROLES = ["implement", "independent", "independent", "repair"];
 
 const earlierReport = "previous implementation limits";
 const EMPTY_SUMMARY = reportReply("");
@@ -680,7 +650,6 @@ for (const [option, value, reply, lead] of [
       join(f.logs, "independent-1-stdin"),
       "utf8",
     );
-    const self = readFileSync(join(f.logs, "self-1-stdin"), "utf8");
     if (lead)
       assert.ok(
         independent.includes(
@@ -689,8 +658,6 @@ for (const [option, value, reply, lead] of [
       );
     else assert.ok(!independent.includes(REPLY_OPENING));
     assert.ok(!independent.includes(earlierReport));
-    for (const text of [REPLY_OPENING, earlierReport])
-      assert.ok(!self.includes(text), text);
   });
 }
 
@@ -712,7 +679,7 @@ test("resume forwards provider-specific effort to the implementer and reviewers"
   assertSucceeded(run(f, ["resume", worktreeOf(f), "--effort", "fast"]));
   assert.deepEqual(
     roundCalls(f).map(({ args }) => flagValue(args, "--effort")),
-    ["fast", "fast", "fast", "fast"],
+    ["fast", "fast", "fast"],
   );
 });
 
@@ -808,7 +775,6 @@ test("run starts with reread when implement wrote no issue_digest, and rejects a
     ({ issue_digest: _digest, empty_seal: _seal, ...last }) => last,
   );
   fakeRounds(g, {
-    self: [{ reply: shaped("self-2") }],
     independent: [{ reply: shaped("ind-2") }],
   });
   assertStopped(runLaunch(g), "review-inconsistent");
@@ -823,7 +789,6 @@ test("run after agree on an accepted worktree rereads, reviews again, and comple
     const f = agreedAfterChange(accepted);
     fakeRounds(f, {
       reread: [turn],
-      self: [{ reply: shaped("self-2") }],
       independent: [{ reply: shaped("ind-2") }],
     });
     const result = runLaunch(f);
@@ -866,14 +831,13 @@ test("run after agree on a rejected worktree rereads first and then reviews the 
   const f = agreedAfterChange(rejected);
   fakeRounds(f, {
     reread: [REREAD_EDITED],
-    self: [judged("self-2", allStates("fixed"))],
     independent: [judged("ind-2", allStates("fixed"))],
   });
   assert.deepEqual(actionsOf(ranOk(f)), ["reread", "review"]);
-  const self = roundCalls(f).find((call) => call.role === "self");
-  assert.ok(self);
+  const reviewer = roundCalls(f).find((call) => call.role === "independent");
+  assert.ok(reviewer);
   assert.deepEqual(
-    JSON.parse(flagValue(self.args, "--json-schema")),
+    JSON.parse(flagValue(reviewer.args, "--json-schema")),
     JUDGING_SCHEMA,
   );
 });
@@ -971,16 +935,15 @@ for (const [reason, script] of [
     assertStopped(repair(f), reason);
     fakeRounds(f, {
       continue: [replying(CONTINUED, reportReply("continued"))],
-      self: [judged("self-2", allStates("fixed"))],
       independent: [judged("ind-2", allStates("fixed"))],
     });
     const out = ranOk(f);
     assert.deepEqual(actionsOf(out), ["continue", "review"]);
     assert.equal(out.report, "continued");
-    const self = roundCalls(f).find((call) => call.role === "self");
-    assert.ok(self);
+    const reviewer = roundCalls(f).find((call) => call.role === "independent");
+    assert.ok(reviewer);
     assert.deepEqual(
-      JSON.parse(flagValue(self.args, "--json-schema")),
+      JSON.parse(flagValue(reviewer.args, "--json-schema")),
       JUDGING_SCHEMA,
     );
   });
@@ -991,7 +954,6 @@ test("run on an accepted worktree edited outside run without a commit starts wit
   writeFileSync(join(worktreeOf(f), "README.md"), "edited outside run\n");
   fakeRounds(f, {
     continue: [CONTINUED],
-    self: [{ reply: shaped("self-2") }],
     independent: [{ reply: shaped("ind-2") }],
   });
   assert.equal(ranOk(f).steps[0].action, "continue");
@@ -1012,7 +974,6 @@ test("run after agree on a worktree whose change is not committed starts with re
   fakeRounds(f, {
     reread: [REREAD_EDITED],
     continue: [CONTINUED],
-    self: [{ reply: shaped("self-1") }],
     independent: [{ reply: shaped("ind-1") }],
   });
   assert.deepEqual(actionsOf(ranOk(f)), ["reread", "review"]);
@@ -1207,7 +1168,7 @@ test("while run waits for the implement claude, its record has action run and ho
   assert.equal((out.holder as Record<string, unknown>).action, "run");
 });
 
-test("while run waits for the two review claudes after implement, its children record holds those two pids and not the implement claude's", async () => {
+test("while run waits for independent review after implement, its children record holds the reviewer pid and not the implement claude's", async () => {
   const f = prepared();
   writeFileSync(
     join(f.bin, "claude"),
@@ -1230,14 +1191,14 @@ wait
   await using waiting = await startWaiting(
     f,
     { action: "run", worktree: worktreeOf(f) },
-    2,
+    1,
   );
   const children = readHolder(f, waiting.pid, ".children") as number[];
   assert.deepEqual(
     children.toSorted((a, b) => a - b),
     pidsIn(f, "hanging-claude-pids").sort((a, b) => a - b),
   );
-  assert.equal(children.length, 2);
+  assert.equal(children.length, 1);
   assert.ok(!children.includes(pidsIn(f, "implement-pid")[0]));
   assert.equal((await waiting.stop("SIGTERM")).code, 143);
   const { run_id } = JSON.parse(
@@ -1280,7 +1241,6 @@ test("run that continues an unfinished implement and repairs a rejected round ta
   const f = unfinished();
   fakeRounds(f, {
     continue: [replying(CONTINUED, reportReply("continued"))],
-    self: [REJECTED.self as Turn, judged("self-2", allStates("fixed"))],
     independent: [
       REJECTED.independent as Turn,
       judged("ind-2", allStates("fixed")),
@@ -1342,9 +1302,9 @@ test("run stops with disagreement when the repair changes nothing and the rerun 
     },
   };
   fakeRounds(f, {
-    self: [
+    independent: [
       {
-        reply: shaped("self-1", [
+        reply: shaped("reviewer-1", [
           {
             ...FINDING,
             quote: "",
@@ -1356,9 +1316,8 @@ test("run stops with disagreement when the repair changes nothing and the rerun 
           },
         ]),
       },
-      { reply: shaped("self-2") },
+      { reply: shaped("reviewer-2") },
     ],
-    independent: [{ reply: shaped("ind-1") }, { reply: shaped("ind-2") }],
     repair: [unchanged, unchanged],
   });
   const out = assertStopped(runLaunch(f), "disagreement") as unknown as {
@@ -1371,7 +1330,7 @@ test("run stops with disagreement when the repair changes nothing and the rerun 
   );
   assert.deepEqual(
     out.required.map((entry) => entry.key),
-    ["1-self-1"],
+    ["1-independent-1"],
   );
 });
 

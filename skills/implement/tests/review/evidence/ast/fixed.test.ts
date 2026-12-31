@@ -1,7 +1,7 @@
 import { finding, failed } from "../../fixtures/evidence.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { targetOf } from "../../../../scripts/review/decisions.ts";
+import { targetOf } from "../../../../scripts/review/verdict.ts";
 import { recheckOf } from "../../../../scripts/review/rechecks.ts";
 for (const scoped of [true, false])
   test("a persistent match remains open, scoped=" + scoped, async () => {

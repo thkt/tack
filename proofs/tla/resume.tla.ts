@@ -50,8 +50,8 @@ export const completion = () =>
   (!failed &&
     isolated &&
     agreed &&
-    ((current && committed) ||
-      (!current && !required && !command && (!running || committed))));
+    committed &&
+    (current || (!required && !command)));
 export const recheck = () =>
   (result === "finalize") ===
   (!failed &&

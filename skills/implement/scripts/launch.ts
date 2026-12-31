@@ -51,14 +51,14 @@ import {
 } from "./launch/recovery.ts";
 import { endCommands } from "./processes.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
-import { decide, restoreReviews } from "./review/decisions.ts";
+import { decide } from "./review/decisions.ts";
+import { restoreReviews } from "./review/records.ts";
 import { recordProblem } from "./review/history.ts";
 import { implement } from "./implement.ts";
 import { inspect, runFields } from "./launch/inspect.ts";
-import { repair } from "./rounds.ts";
+import { repair } from "./launch/rounds.ts";
 import { agree, type AgreementInput } from "./launch/agreement.ts";
 import {
-  publicationTarget,
   publishable,
   publishFactsOf,
   recordedProblem,
@@ -123,7 +123,7 @@ const recovery: Record<
   fresh: (call) => implement({ ...call, fresh: true }),
   repair,
   async continue(call) {
-    const { continueWork } = await import("./workflow.ts");
+    const { continueWork } = await import("./launch/workflow.ts");
     const input = process.stdin.isTTY ? "" : readFileSync(0, "utf8").trim();
     if (!input) return continueWork(call);
     const { commit, tree, reason } = parseObject(input) ?? {};
@@ -179,7 +179,7 @@ const holderStopped = (
 export const runLogged = async (
   call: WorktreeCall,
   gateDir: string,
-): Promise<import("./workflow.ts").RoundResult> => {
+): Promise<import("./launch/workflow.ts").RoundResult> => {
   const failed = (error: unknown) =>
     stopped("run", { reason: "log-failed", detail: String(error) });
   let dir: string;
@@ -201,7 +201,7 @@ export const runLogged = async (
     writeSync(2, `${JSON.stringify({ run_id, next })}\n`);
   };
   process.once("exit", onExit);
-  const { runRounds } = await import("./workflow.ts");
+  const { runRounds } = await import("./launch/workflow.ts");
   const { target, summarize, ...result } = await runRounds(call, dir).finally(
     () => process.off("exit", onExit),
   );
@@ -578,23 +578,18 @@ const resume = async ([
           ),
         ),
       };
-    if (!result.ok || result.verdict !== "accepted")
-      return { ...result, summary };
+    if (!result.ok) return { ...result, summary };
+    if (!target || summary.head !== target.head)
+      return { ...mismatch(), summary };
     if (summary.no_publish)
       return {
         ...result,
         summary,
         next: guide("report", "local-only"),
       };
-    if (
-      summary.head &&
-      objectOf(summary.last_publication)?.commit === summary.head
-    )
+    if (objectOf(summary.last_publication)?.commit === target.head)
       return { ...verifyPublication(call), summary };
-    return {
-      ...(target ? body(publicationTarget(target)) : mismatch()),
-      summary,
-    };
+    return { ...body(target), summary };
   };
   const local = mode === "--run-id" || flags["--inspect"] === "local";
   const report = async () => {

@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { project } from "../../../../scripts/review/decisions.ts";
+import { project } from "../../../../scripts/review/verdict.ts";
 import {
   tokenFor,
   type Report,
-  type Vote,
+  type Evaluation,
   type Stage,
 } from "../../../../scripts/review/evidence.ts";
-import { answer } from "../../fixtures/panel.ts";
+import { answer } from "../../fixtures/answers.ts";
 import { finding, missing, optional } from "../../fixtures/evidence.ts";
 test("a final verification cannot accept an unexecuted fault request", () => {
   const report = {
@@ -22,16 +22,15 @@ test("a final verification cannot accept an unexecuted fault request", () => {
   const phaseOf = (
     phase: Stage["phase"],
     c: Report,
-    s: Partial<Vote>,
-    i: Partial<Vote>,
+    i: Partial<Evaluation>,
   ) => {
-    const vote = (choice: Partial<Vote>) => [
+    const vote = (choice: Partial<Evaluation>) => [
       answer({ ...c, token: tokenFor("d", phase, c) }, choice),
     ];
     return {
       phase,
       cases: [c],
-      votes: { self: vote(s), independent: vote(i) },
+      evaluations: vote(i),
     };
   };
   const revised: Report = {
@@ -48,13 +47,8 @@ test("a final verification cannot accept an unexecuted fault request", () => {
     fault: { path: "queue.ts", before: "return 1", after: "return 2" },
   };
   const stages = [
-    phaseOf(
-      "initial",
-      report,
-      { judgment: "invalid-proof", correction: a },
-      { judgment: "invalid-proof", correction: a },
-    ),
-    phaseOf("verification", revised, agreed, agreed),
+    phaseOf("initial", report, { judgment: "invalid-proof", correction: a }),
+    phaseOf("verification", revised, agreed),
   ];
   const result = project(
     { context: "d", lines: [finding.quote], scope: {}, stages },
@@ -65,13 +59,13 @@ test("a final verification cannot accept an unexecuted fault request", () => {
   assert.ok("pending" in result);
   assert.deepEqual(result.evidence[0].pending_faults, [agreed.fault]);
   assert.equal(result.pending[0].question, "");
-  const finish = (vote: Partial<Vote>) =>
+  const finish = (vote: Partial<Evaluation>) =>
     project(
       {
         context: "d",
         lines: [finding.quote],
         scope: {},
-        stages: stages.with(-1, phaseOf("verification", revised, vote, vote)),
+        stages: stages.with(-1, phaseOf("verification", revised, vote)),
       },
       [],
       missing,

@@ -44,7 +44,7 @@ import {
   reused,
   useLaunchFixture,
   answeringClaude,
-  SELF_REQUIRED,
+  FIRST_REQUIRED,
 } from "../../fixtures/launcher.ts";
 import { agreedAfterChange } from "../../fixtures/publish.ts";
 import {
@@ -102,7 +102,7 @@ const role = ["self", "independent", "again"].includes(phase) ? phase : action =
 if (schema && !["evaluation", "evaluation-retry"].includes(phase)) fs.copyFileSync(args[args.indexOf("--output-schema") + 1], logs + "/codex-schema-" + role + ".json");
 `,
     `
-const parent = action === "fork" || action === "resume" ? session : null;
+const parent = action === "resume" ? session : null;
 const thread = action === "resume" ? session : turn.thread;
 const { own, total } = usageFor(parent, turn.thread && thread);
 recordCall({ args, stdin, env: { CODEX_THREAD_ID: process.env.CODEX_THREAD_ID ?? null }, n, own, total });
@@ -316,9 +316,8 @@ test("after a resume that ends with no rollout found for thread id, implement st
 test("review reads findings from the last agent_message JSON, and asks a review whose message has no such shape once more with codex exec resume <its id>", () => {
   const f = codexImplemented();
   fakeCodex(f, {
-    self: [{ thread: "t-self", message: "prose, not JSON" }],
-    again: [{ thread: "t-self", message: findingsOf([]) }],
-    independent: [{ thread: "t-ind", message: findingsOf([SELF_REQUIRED]) }],
+    independent: [{ thread: "t-ind", message: "prose" }],
+    again: [{ thread: "t-ind", message: findingsOf([FIRST_REQUIRED]) }],
   });
   const assessment = {
     input_tokens: 7,
@@ -327,7 +326,7 @@ test("review reads findings from the last agent_message JSON, and asks a review 
   };
   writeFileSync(
     join(f.logs, "assessment.json"),
-    JSON.stringify({ usage: { independent: assessment } }),
+    JSON.stringify({ usage: assessment }),
   );
   const out = assertSucceeded(
     run(f, { action: "review", worktree: worktreeOf(f) }),
@@ -338,69 +337,59 @@ test("review reads findings from the last agent_message JSON, and asks a review 
     ["1-independent-1"],
   );
   const calls = codexCalls(f);
-  const self = calls.find(({ role }) => role === "self");
   const again = calls.filter(({ role }) => role === "again");
   const independent = calls.find(({ role }) => role === "independent");
-  assert.ok(self && independent);
-  const twice = sumOf([self.own, again[0].own]);
-  assert.deepEqual(out.reviews.self.usage, twice);
-  const evaluated = sumOf([independent.own, assessment]);
+  assert.ok(independent);
+  const evaluated = sumOf([independent.own, again[0].own, assessment]);
   assert.deepEqual(out.reviews.independent.usage, evaluated);
-  assert.ok(!("thread_usage" in out.reviews.self));
+  assert.ok(!("thread_usage" in out.reviews.independent));
   const stored = storedOf(f);
   const recorded = stored.reviews.at(-1)!;
-  assert.deepEqual(recorded.self.usage, twice);
-  assert.deepEqual(stored.thread_usage["t-self"], again[0].total);
   assert.deepEqual(recorded.independent.usage, evaluated);
-  assert.deepEqual(stored.thread_usage["t-ind"], independent.total);
-  assert.ok(!("cost_usd" in out.reviews.self));
-  assert.deepEqual(self?.args.slice(3, 5), ["fork", "t-impl"]);
+  assert.deepEqual(stored.thread_usage["t-ind"], again[0].total);
+  assert.ok(!("cost_usd" in out.reviews.independent));
   assert.equal(again.length, 1);
-  assert.deepEqual(again[0].args.slice(3, 5), ["resume", "t-self"]);
+  assert.deepEqual(again[0].args.slice(3, 5), ["resume", "t-ind"]);
   assert.ok(again[0].args.includes("--output-schema"));
 });
 
-test("codex gets a review schema whose findings carry quote_id and proof and no required, and neither review in the output or the record has a verdict", () => {
+test("codex gets a review schema whose findings carry quote_id and proof and no required, and only the round has a verdict", () => {
   const f = codexImplemented();
   fakeCodex(f, {
-    self: [{ thread: "t-self", message: findingsOf([]) }],
-    independent: [{ thread: "t-ind", message: findingsOf([SELF_REQUIRED]) }],
+    independent: [{ thread: "t-ind", message: findingsOf([FIRST_REQUIRED]) }],
   });
   const result = run(f, { action: "review", worktree: worktreeOf(f) });
   assert.equal(result.status, 0, result.stdout);
-  for (const role of ["self", "independent"]) {
-    const schema = JSON.parse(
-      readFileSync(join(f.logs, `codex-schema-${role}.json`), "utf8"),
-    );
-    const finding = schema.properties.findings.items;
-    assert.deepEqual(
-      Object.keys(finding.properties).sort(),
-      [
-        "action",
-        "condition",
-        "evidence",
-        "location",
-        "problem",
-        "proof",
-        "quote_id",
-      ],
-      role,
-    );
-    assert.deepEqual(
-      finding.properties.proof.properties.kind.enum,
-      ["none", "test", "ast-grep"],
-      role,
-    );
-    assert.ok(!finding.required.includes("required"), role);
-  }
+  const role = "independent";
+  const schema = JSON.parse(
+    readFileSync(join(f.logs, `codex-schema-${role}.json`), "utf8"),
+  );
+  const finding = schema.properties.findings.items;
+  assert.deepEqual(
+    Object.keys(finding.properties).sort(),
+    [
+      "action",
+      "condition",
+      "evidence",
+      "location",
+      "problem",
+      "proof",
+      "quote_id",
+    ],
+    role,
+  );
+  assert.deepEqual(
+    finding.properties.proof.properties.kind.enum,
+    ["none", "test", "ast-grep"],
+    role,
+  );
+  assert.ok(!finding.required.includes("required"), role);
   const out = outputOf(result) as {
     reviews: Record<string, Record<string, unknown>>;
   };
   const stored = storedOf(f);
-  for (const side of ["self", "independent"]) {
-    assert.ok(!Object.hasOwn(out.reviews[side], "verdict"), side);
-    assert.ok(!Object.hasOwn(stored.reviews[0][side], "verdict"), side);
-  }
+  assert.ok(!Object.hasOwn(out.reviews.independent, "verdict"));
+  assert.ok(!Object.hasOwn(stored.reviews[0].independent, "verdict"));
 });
 
 test("run on a worktree implemented with codex keeps using codex without a flag or CODEX_THREAD_ID, reads previous from the second review, and returns provider, usage, and a 0 cost_usd", () => {
@@ -410,15 +399,8 @@ test("run on a worktree implemented with codex keeps using codex without a flag 
     { key: "1-independent-1", state, reason: `seen ${state}` },
   ];
   fakeCodex(f, {
-    self: [
-      { thread: "t-self-1", message: findingsOf([]) },
-      {
-        thread: "t-self-2",
-        message: findingsOf([], { previous: previous("fixed") }),
-      },
-    ],
     independent: [
-      { thread: "t-ind-1", message: findingsOf([SELF_REQUIRED]) },
+      { thread: "t-ind-1", message: findingsOf([FIRST_REQUIRED]) },
       {
         thread: "t-ind-2",
         message: findingsOf([], { previous: previous("fixed") }),
@@ -456,11 +438,9 @@ test("run on a worktree implemented with codex keeps using codex without a flag 
     stored.thread_usage["t-impl"],
     sumOf([USAGE, repairCall.own]),
   );
-  assert.deepEqual(stored.thread_usage["t-self-2"], lastOf("self").total);
   assert.deepEqual(stored.thread_usage["t-ind-2"], lastOf("independent").total);
   for (const [label, record, usage] of [
     ["implement", stored.implement, USAGE],
-    ["self", lastReview.self, lastOf("self").own],
     ["independent", lastReview.independent, lastOf("independent").own],
     ["repair", stored.repairs.at(-1)!, repairCall.own],
   ] as const) {
@@ -478,12 +458,8 @@ test("a codex run that implements, reviews, repairs, and reviews again totals ex
   ];
   fakeCodex(f, {
     implement: [IMPLEMENTED],
-    self: [
-      { thread: "t-self-1", message: findingsOf([]) },
-      { thread: "t-self-2", message: findingsOf([], { previous }) },
-    ],
     independent: [
-      { thread: "t-ind-1", message: findingsOf([SELF_REQUIRED]) },
+      { thread: "t-ind-1", message: findingsOf([FIRST_REQUIRED]) },
       { thread: "t-ind-2", message: findingsOf([], { previous }) },
     ],
     resume: [{ thread: "t-impl", change: true, message: "repaired" }],
@@ -499,7 +475,7 @@ test("a codex run that implements, reviews, repairs, and reviews again totals ex
     ["implement", "review", "repair", "review"],
   );
   const calls = codexCalls(f);
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 4);
   assert.deepEqual(out.usage, sumOf(calls.map(({ own }) => own)));
   const progress = result.stderr
     .trim()
@@ -507,7 +483,7 @@ test("a codex run that implements, reviews, repairs, and reviews again totals ex
     .map((line) => JSON.parse(line).total_usage);
   assert.deepEqual(
     progress,
-    [1, 3, 4, 6].map((n) => sumOf(calls.slice(0, n).map(({ own }) => own))),
+    [1, 2, 3, 4].map((n) => sumOf(calls.slice(0, n).map(({ own }) => own))),
   );
   const summary = outputOf(
     run(f, { action: "inspect", worktree: worktreeOf(f) }),
@@ -527,9 +503,9 @@ test("a codex run that implements, reviews, repairs, and reviews again totals ex
     ),
     [
       ["implement", 1],
-      ...Array(4).fill(["review", 1]),
+      ...Array(2).fill(["review", 1]),
       ["repair", 1],
-      ...Array(4).fill(["review", 2]),
+      ...Array(2).fill(["review", 2]),
     ],
   );
   const implementCall = calls.find(
@@ -538,10 +514,9 @@ test("a codex run that implements, reviews, repairs, and reviews again totals ex
   assert.deepEqual(out.steps[0].usage, implementCall.own);
 });
 
-test("a self review that forks the implementing thread counts only its own call, and an independent review asked once more counts both of its calls", () => {
+test("an independent review asked once more counts both of its calls", () => {
   const f = codexImplemented();
   fakeCodex(f, {
-    self: [{ thread: "t-self", message: findingsOf([]) }],
     independent: [{ thread: "t-ind", message: "prose, not JSON" }],
     again: [{ thread: "t-ind", message: findingsOf([]) }],
   });
@@ -549,43 +524,45 @@ test("a self review that forks the implementing thread counts only its own call,
     run(f, { action: "review", worktree: worktreeOf(f) }),
   ) as ReviewOutput;
   const calls = codexCalls(f);
-  const self = calls.find(({ role }) => role === "self") as CodexCall;
   const independent = calls.find(
     ({ role }) => role === "independent",
   ) as CodexCall;
   const again = calls.find(({ role }) => role === "again") as CodexCall;
   assert.deepEqual(again.args.slice(3, 5), ["resume", "t-ind"]);
-  assert.deepEqual(self.total, sumOf([USAGE, self.own]));
-  assert.deepEqual(out.reviews.self.usage, self.own);
   assert.deepEqual(
     out.reviews.independent.usage,
     sumOf([independent.own, again.own]),
   );
 });
 
-test("a review whose self side is readable and whose independent side is not shows only the self call in the run step", () => {
+test("an unreadable review adds no usage in the run step", () => {
   const f = codexImplemented();
   fakeCodex(f, {
-    self: [{ thread: "t-self", message: findingsOf([]) }],
     independent: [{ thread: "t-ind", exit: 3 }],
   });
   const out = assertStopped(
     run(f, { action: "run", worktree: worktreeOf(f) }),
     "review-failed",
   ) as StepOutput;
-  const self = codexCalls(f).find(({ role }) => role === "self") as CodexCall;
   assert.deepEqual(
     out.steps.map(({ action }) => action),
     ["review"],
   );
-  assert.deepEqual(out.steps[0].usage, self.own);
-  assert.deepEqual(out.usage, self.own);
+  assert.deepEqual(out.steps[0].usage, {
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    output_tokens: 0,
+  });
+  assert.deepEqual(out.usage, {
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    output_tokens: 0,
+  });
 });
 
 const rejectedReview = (f: Fixture): void => {
   fakeCodex(f, {
-    self: [{ thread: "t-self", message: findingsOf([]) }],
-    independent: [{ thread: "t-ind", message: findingsOf([SELF_REQUIRED]) }],
+    independent: [{ thread: "t-ind", message: findingsOf([FIRST_REQUIRED]) }],
     resume: [{ thread: "t-impl", change: true, message: "repaired" }],
   });
   assert.equal(run(f, { action: "review", worktree: worktreeOf(f) }).status, 0);
@@ -612,7 +589,6 @@ test("a component of the returned total that is below the recorded total of the 
 test("after a reread stops with commit-failed, the next run commits the reviewed tree without another charge", () => {
   const f = agreedAfterChange(codexImplemented);
   fakeCodex(f, {
-    self: [{ thread: "t-self", message: findingsOf([]) }],
     independent: [{ thread: "t-ind", message: findingsOf([]) }],
 
     resume: [{ thread: "t-impl", change: true, message: "reread once" }],
@@ -690,12 +666,11 @@ test("launch.ts passes -m to codex only when --model is given", () => {
   assert.equal(args[args.indexOf("-m") + 1], "gpt-5.5");
 });
 
-test("after launch.ts is ended by SIGTERM while both review codex runs wait, its TMPDIR holds no launch-codex-schema- directory and both codex runs end", async () => {
+test("after launch.ts is ended by SIGTERM while the codex reviewer waits, its TMPDIR holds no launch-codex-schema- directory and the reviewer ends", async () => {
   const f = codexImplemented();
   const temp = join(f.root, "launch-tmp");
   mkdirSync(temp);
   fakeCodex(f, {
-    self: [{ thread: "t-self", hang: true }],
     independent: [{ thread: "t-ind", hang: true }],
   });
   await using launch = spawnLaunch(
@@ -706,14 +681,14 @@ test("after launch.ts is ended by SIGTERM while both review codex runs wait, its
   const schemaDirs = () =>
     readdirSync(temp).filter((name) => name.startsWith("launch-codex-schema-"));
   assert.ok(
-    await waitFor(() => hangingPids(f).length === 2, 20_000),
-    "both review codex runs started",
+    await waitFor(() => hangingPids(f).length === 1, 20_000),
+    "the codex reviewer started",
   );
   const pids = hangingPids(f);
   assert.equal(
     schemaDirs().length,
-    2,
-    "the schema directory of each review exists before the signal",
+    1,
+    "the schema directory of the review exists before the signal",
   );
   assert.equal((await launch.stop("SIGTERM")).code, 143);
   assert.deepEqual(schemaDirs(), []);
@@ -840,16 +815,12 @@ test("review usage crosses 150000 without stopping, including after SIGTERM duri
     const worktree = worktreeOf(f);
     fakeCodex(f, {
       implement: [{ ...IMPLEMENTED, output: 200000 }],
-      self: [
-        { thread: "self-1", output: 349999, message: findingsOf([]) },
-        {
-          thread: "self-2",
-          output: 200002,
-          message: findingsOf([], { previous }),
-        },
-      ],
       independent: [
-        { thread: "ind-1", output: 0, message: findingsOf([SELF_REQUIRED]) },
+        {
+          thread: "ind-1",
+          output: 149999,
+          message: findingsOf([FIRST_REQUIRED]),
+        },
         {
           thread: "ind-2",
           output: null,
@@ -894,9 +865,9 @@ test("review usage crosses 150000 without stopping, including after SIGTERM duri
     const after = inspect();
     assert.equal(
       (after.summary as Record<string, unknown>).review_output_tokens,
-      150001,
+      150000,
     );
-    assert.match(String(after.warning), /150001/);
+    assert.match(String(after.warning), /150000/);
     assert.ok(
       (
         after.summary as { usage_history: Record<string, unknown>[] }
@@ -913,14 +884,13 @@ test("review usage crosses 150000 without stopping, including after SIGTERM duri
 test("retrying an invalid review with the same cumulative usage counts the session only once", () => {
   const f = codexImplemented();
   fakeCodex(f, {
-    self: [{ thread: "self", output: 12, message: findingsOf([]) }],
     independent: [{ thread: "ind", output: 42, message: "invalid" }],
     again: [{ thread: "ind", output: 42, message: findingsOf([]) }],
   });
   const worktree = worktreeOf(f);
   assertSucceeded(run(f, { action: "run", worktree }));
   const summary = outputOf(run(f, { action: "inspect", worktree }));
-  assert.equal(summary.review_output_tokens, 52);
+  assert.equal(summary.review_output_tokens, 42);
   const history = summary.usage_history as Record<string, unknown>[];
   assert.deepEqual(
     history

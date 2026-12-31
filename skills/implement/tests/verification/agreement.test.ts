@@ -57,7 +57,7 @@ const roundsFixture = replayFixture(() => {
   return plannedFixture(f);
 });
 
-test("the test author runs first and the implementation uses the same checkout before both reviews", () => {
+test("the test author runs first and the implementation uses the same checkout before independent review", () => {
   const f = roundsFixture();
   const joined = join(f.logs, "joined");
   const testSource =
@@ -99,7 +99,7 @@ fs.writeFileSync(logs+"/"+role+"-head",exec.execFileSync("git",["rev-parse","HEA
   const good = measure();
   fs.writeFileSync(logs + "/" + role + "-checks", JSON.stringify([bad, good]));
 }
-if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + role + "-result", fs.readFileSync(logs + "/joined"));
+if (role === "independent") fs.writeFileSync(logs + "/" + role + "-result", fs.readFileSync(logs + "/joined"));
 `,
   });
   assertSucceeded(run(f, args));
@@ -131,8 +131,7 @@ if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + rol
       "gap.test.ts",
     ),
   );
-  for (const reviewer of ["independent", "self"])
-    assert.equal(readLog(f, reviewer + "-result"), "true");
+  assert.equal(readLog(f, "independent-result"), "true");
   const saved = (record: Record<string, unknown>) => {
     const impl = record.implement as {
       session_id: string;
@@ -165,7 +164,7 @@ if (role === "self" || role === "independent") fs.writeFileSync(logs + "/" + rol
     roundCalls(f)
       .map((c) => c.role)
       .sort(),
-    ["implement", "independent", "self", "verify"],
+    ["implement", "independent", "verify"],
   );
 });
 const beforeLateCompletion = replayFixture(() => {
@@ -256,7 +255,7 @@ if (role === "${late}" && index === ${lateIndex}) {
       .map((call) => call.role);
     assert.ok(fresh.includes("verify"));
     assert.ok(fresh.includes("implement") || fresh.includes("reread"));
-    assert.ok(fresh.includes("independent") && fresh.includes("self"));
+    assert.ok(fresh.includes("independent") && !fresh.includes("self"));
     assert.equal(readFileSync(join(root, "answer.txt"), "utf8"), "new-work");
     assert.equal(child.exitCode, null);
     return { old, approved };

@@ -24,7 +24,6 @@ import {
 } from "../../scripts/review/treatments.ts";
 import {
   assertSucceeded,
-  CLEAN,
   commitFile,
   fakeClaude,
   fakeReviewer,
@@ -412,9 +411,8 @@ test("a pending finding preserves mixed matches in order, including repeated mat
     0,
   );
   fakeReviewer(f, {
-    ...CLEAN,
-    self: {
-      reply: shaped("self-1", [
+    independent: {
+      reply: shaped("ind-1", [
         {
           ...findingOf(callRule("mixed")),
           evidence: {
@@ -594,7 +592,7 @@ const recheckAfterRepair = async (
   const treated = await treatedBy(rule);
   assert.equal(treated.treatment, "in-scope");
   const entry = {
-    key: "1-self-1",
+    key: "1-independent-1",
     proof: findingOf(rule).proof,
     basis: "in-scope",
     ...treated,

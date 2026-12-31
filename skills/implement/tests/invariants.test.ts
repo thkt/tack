@@ -17,10 +17,10 @@ import {
   type Judgment,
   type Match,
 } from "../scripts/proof.ts";
-import { boundedNext } from "../scripts/workflow.ts";
+import { boundedNext } from "../scripts/launch/workflow.ts";
 import { reviewOrderProblem, reviewPlan } from "../scripts/review/history.ts";
-import { answer } from "./review/fixtures/panel.ts";
-import { consensus } from "../scripts/review/evidence.ts";
+import { answer } from "./review/fixtures/answers.ts";
+import { classify } from "../scripts/review/evidence.ts";
 import { finding, missing } from "./review/fixtures/evidence.ts";
 import { effective } from "../scripts/review/findings.ts";
 import { recheckOf } from "../scripts/review/rechecks.ts";
@@ -276,14 +276,11 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
     const choices = (["agreement", "human-decision", "optional"] as const).map(
       (judgment) => [answer({ ...report, token: "test" }, { judgment })],
     );
-    const pairs = choices.flatMap((self) =>
-      choices.map((independent) => ({ self, independent })),
-    );
-    const priorities = pairs.flatMap((votes) => {
-      const stage = { phase: "initial" as const, cases: [report], votes };
+    const priorities = choices.flatMap((evaluations) => {
+      const stage = { phase: "initial" as const, cases: [report], evaluations };
       return [
-        consensus(stage)[0].priority,
-        consensus(stage, new Set([0]))[0].priority,
+        classify(stage)[0].priority,
+        classify(stage, new Set([0]))[0].priority,
       ];
     });
     const index = 128 + priorities.length;
@@ -300,7 +297,7 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
           return {
             key,
             identity: bit(1) ? "first" : key,
-            confirmed: [vote, vote],
+            confirmed: [vote],
           };
         });
         const decisions = [{ key: bit(0) ? "a" : "b", judgment: "require" }];
@@ -326,7 +323,7 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
       const evidence = ["a", "b"].map((key, i) => ({
         key,
         identity: "a",
-        confirmed: [vote, vote],
+        confirmed: [vote],
         depends_on: bit(2 + i) ? ["order"] : [],
       }));
       const pending = ["a", "b", "order"].map((key) => ({

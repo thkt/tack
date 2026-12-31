@@ -1,17 +1,16 @@
 import type { Stage } from "./evidence.ts";
 import { checkRecordProblem } from "../check.ts";
+import { decisionTarget, pendingProblem } from "./decisions.ts";
+import { decisionProblem } from "./records.ts";
 import {
-  decisionTarget,
-  pendingProblem,
-  decisionProblem,
-} from "./decisions.ts";
-import {
+  items,
   reviewHistory,
   type EffectiveReview,
   needsReview,
   agreementPeriod,
   resolveReview,
   effective,
+  findingAction,
 } from "./findings.ts";
 import { type Problem, guide } from "../launch/recovery.ts";
 import { finishedSessionOf, listOf, lastOf } from "../launch/state.ts";
@@ -48,7 +47,7 @@ export const currentReviewOf = (stored: Record<string, unknown>) =>
 export const separateReviewer = (
   id: unknown,
   implemented: unknown,
-  self: unknown,
+  self?: unknown,
 ) => nonEmpty(id) && id !== implemented && id !== self;
 
 export function reviewStatus(stored: Record<string, unknown>, issue: string) {
@@ -73,16 +72,13 @@ export function reviewPlan(
   const { current, repairing, sameIssue, pending } = status;
   if (!current) return { kind: "review" } as const;
   const changed = tree !== null && tree !== current.tree;
-  const repairable = current.repairable.length > 0;
-  if (pending.length) {
-    const refresh =
-      changed || repairing || (!repairable && current.unverified.length > 0);
-    if (refresh || !repairable)
-      return {
-        kind: refresh ? "refresh" : "stop",
-        pending: pendingProblem(pending, current)!,
-        repairing,
-      } as const;
+  const action = findingAction(current);
+  if (pending.length && (changed || repairing || action !== "repair")) {
+    return {
+      kind: changed || repairing || action === "recheck" ? "refresh" : "stop",
+      pending: pendingProblem(pending, current)!,
+      repairing,
+    } as const;
   }
   if (
     tree === null ||
@@ -92,8 +88,9 @@ export function reviewPlan(
     current.agreement_generation !== stored.agreement_generation
   )
     return { kind: "review" } as const;
-  if (repairable) return { kind: "repair", status } as const;
-  if (needsReview(current)) return { kind: "review" } as const;
+  if (action === "repair") return { kind: "repair", status } as const;
+  if (action === "recheck" || needsReview(current))
+    return { kind: "review" } as const;
   const independentId = objectOf(current.independent)?.session_id;
   if (
     independentId !== undefined &&
@@ -118,12 +115,14 @@ function repairProgress(
   prior: Record<string, unknown>[],
 ) {
   const attempts = new Map<unknown, { count: number; latest: boolean }>();
-  const repairs = listOf(stored, "repairs");
-  if (!prior.length || !repairs.length) return attempts;
-  const repairsByRound = Map.groupBy(
-    repairs.map(objectOf),
-    (repair) => repair?.review_round,
-  );
+  const repairsByRound = new Map<unknown, Set<unknown>>();
+  for (const repair of items(stored, "repairs")) {
+    const sent = repairsByRound.getOrInsertComputed(
+      repair.review_round,
+      () => new Set<unknown>(),
+    );
+    for (const key of listOf(repair, "targets")) sent.add(key);
+  }
   const last = prior.at(-1);
   for (const record of prior) {
     const sent = repairsByRound.get(record.round);
@@ -135,13 +134,9 @@ function repairProgress(
     for (const key of attempts.keys())
       if (!unresolved.has(key)) attempts.delete(key);
     if (!sent) continue;
-    for (const { key } of active.repairable) {
-      if (
-        !sent.some(
-          (repair) => repair && listOf(repair, "targets").includes(key),
-        )
-      )
-        continue;
+    for (const { key } of active.repairable.filter((item) =>
+      sent.has(item.key),
+    )) {
       attempts.set(key, {
         count: (attempts.get(key)?.count ?? 0) + 1,
         latest: record === last,

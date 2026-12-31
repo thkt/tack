@@ -36,9 +36,9 @@ import {
   review,
   callOf,
   flagValue,
-  SELF_REQUIRED,
-  SELF_OPTIONAL,
-  INDEPENDENT_REQUIRED,
+  FIRST_REQUIRED,
+  OPTIONAL_FINDING,
+  SECOND_REQUIRED,
   NO_PROOF,
   QUOTED,
   SCOPE_LINE,
@@ -81,8 +81,8 @@ const CITED = { basis: "quoted", quote: SCOPE_LINE, proof: NO_PROOF };
 
 const earlier = [
   {
-    key: "1-self-1",
-    side: "self",
+    key: "1-independent-1",
+    side: "independent",
     location: "a.ts:1",
     condition: "c1",
     problem: "p1",
@@ -90,7 +90,7 @@ const earlier = [
     ...CITED,
   },
   {
-    key: "1-independent-1",
+    key: "1-independent-3",
     side: "independent",
     location: "",
     condition: "c3",
@@ -109,26 +109,19 @@ function checkPrompts(
   judges: boolean,
   label = "review",
 ) {
-  const self = callOf(f, "self");
   const independent = callOf(f, "independent");
-  assertIncludesAll(self.stdin, ["try to refute", "#42"], label);
-  for (const { stdin, args } of [self, independent]) {
-    assert.ok(stdin.includes(`git diff ${base}`), label);
-    assertIssueInPrompt(stdin, ISSUE_REPLY, label);
-    assert.ok(!stdin.includes(PUBLISHED_MARKER), label);
-    assert.equal(stdin.includes(JUDGING_MARKER), judges, label);
-    assert.deepEqual(
-      historyRows(stdin, "earlier"),
-      judges ? earlier : [],
-      label,
-    );
-    assert.deepEqual(
-      JSON.parse(flagValue(args, "--json-schema")),
-      judges ? JUDGING_SCHEMA : REVIEW_SCHEMA,
-      label,
-    );
-  }
-  return { self, independent };
+  const { stdin, args } = independent;
+  assert.ok(stdin.includes(`git diff ${base}`), label);
+  assertIssueInPrompt(stdin, ISSUE_REPLY, label);
+  assert.ok(!stdin.includes(PUBLISHED_MARKER), label);
+  assert.equal(stdin.includes(JUDGING_MARKER), judges, label);
+  assert.deepEqual(historyRows(stdin, "earlier"), judges ? earlier : [], label);
+  assert.deepEqual(
+    JSON.parse(flagValue(args, "--json-schema")),
+    judges ? JUDGING_SCHEMA : REVIEW_SCHEMA,
+    label,
+  );
+  return independent;
 }
 
 const FINDING = {
@@ -140,7 +133,7 @@ const FINDING = {
 
 const callsOf = (f: Fixture) => logLines(f, "calls");
 
-test("review returns accepted round 1 and appends its record to launch.json when both reviews find nothing", () => {
+test("review returns accepted round 1 and appends its record to launch.json when the independent review finds nothing", () => {
   const f = implemented();
   const before = launchRecord(worktreeOf(f));
   fakeReviewer(f, CLEAN);
@@ -156,15 +149,6 @@ test("review returns accepted round 1 and appends its record to launch.json when
     required: [],
     rechecks: [],
     reviews: {
-      self: {
-        findings: [],
-        treatments: [],
-        previous: [],
-        verified: "self-1 checked",
-        session_id: "self-1",
-        cost_usd: 1,
-        duration_ms: 10,
-      },
       independent: {
         findings: [],
         treatments: [],
@@ -176,7 +160,7 @@ test("review returns accepted round 1 and appends its record to launch.json when
       },
     },
   });
-  assert.deepEqual(callsOf(f).sort(), ["independent", "self"]);
+  assert.deepEqual(callsOf(f).sort(), ["independent"]);
   const after = storedLaunch(f);
   const { reviews, ...rest } = after;
   assert.deepEqual(rest, before);
@@ -190,13 +174,6 @@ test("review returns accepted round 1 and appends its record to launch.json when
     tree,
     issue_digest: digestOf(ISSUE_REPLY),
     at: reviews[0].at,
-    self: {
-      session_id: "self-1",
-      findings: [],
-      treatments: [],
-      previous: [],
-      verified: "self-1 checked",
-    },
     independent: {
       session_id: "ind-1",
       findings: [],
@@ -207,41 +184,30 @@ test("review returns accepted round 1 and appends its record to launch.json when
   });
 });
 
-test("review starts self as a fork of the implement session and independent as a new session, both in the worktree with the read-only tools and the schema", () => {
+test("review starts a single independent session in the worktree with the read-only tools and the schema", () => {
   const f = implemented();
   fakeReviewer(f, CLEAN);
   assertSucceeded(review(f));
-  const { self, independent } = checkPrompts(f, baseOf(f), false);
-  assert.equal(flagValue(self.args, "--system-prompt-snapshot"), "off");
-  const at = self.args.indexOf("--resume");
-  assert.ok(existsSync(join(f.logs, "started-self")));
-  assert.ok(existsSync(join(f.logs, "started-independent")));
-  assert.deepEqual(self.args.slice(at, at + 3), [
-    "--resume",
-    "s-1",
-    "--fork-session",
-  ]);
-  assert.ok(!independent.args.includes("--resume"));
-  for (const call of [self, independent]) {
-    assert.match(call.diff ?? "", /\+change/m);
-    assert.equal(call.cwd, realpathSync(worktreeOf(f)));
-    assert.equal(flagValue(call.args, "--tools"), "Read,Glob,Grep");
-    assert.ok(!call.args.includes("--allowedTools"));
-    assert.equal(flagValue(call.args, "--permission-prompts"), "none");
-    assert.equal(flagValue(call.args, "--disallowedTools"), "mcp__*");
-    assert.ok(call.args.includes("--restricted"));
-    assert.ok(call.args.includes("--strict-mcp-config"));
-    const dir = flagValue(call.args, "--add-dir");
-    assert.ok(call.stdin.includes(join(dir, "changes.diff")));
-    assert.ok(!existsSync(dir));
-    assert.equal(flagValue(call.args, "--model"), "opus");
-    assert.equal(flagValue(call.args, "--output-format"), "json");
-    assert.ok(!call.args.includes("--verbose"));
-  }
-  assert.deepEqual(callsOf(f).sort(), ["independent", "self"]);
+  const call = checkPrompts(f, baseOf(f), false);
+  assert.ok(!call.args.includes("--resume"));
+  assert.match(call.diff ?? "", /\+change/m);
+  assert.equal(call.cwd, realpathSync(worktreeOf(f)));
+  assert.equal(flagValue(call.args, "--tools"), "Read,Glob,Grep");
+  assert.ok(!call.args.includes("--allowedTools"));
+  assert.equal(flagValue(call.args, "--permission-prompts"), "none");
+  assert.equal(flagValue(call.args, "--disallowedTools"), "mcp__*");
+  assert.ok(call.args.includes("--restricted"));
+  assert.ok(call.args.includes("--strict-mcp-config"));
+  const dir = flagValue(call.args, "--add-dir");
+  assert.ok(call.stdin.includes(join(dir, "changes.diff")));
+  assert.ok(!existsSync(dir));
+  assert.equal(flagValue(call.args, "--model"), "opus");
+  assert.equal(flagValue(call.args, "--output-format"), "json");
+  assert.ok(!call.args.includes("--verbose"));
+  assert.deepEqual(callsOf(f).sort(), ["independent"]);
 });
 
-test("review gives both reviews the base commit that launch.json records, not HEAD or origin's main", () => {
+test("review gives the reviewer the base commit that launch.json records, not HEAD or origin's main", () => {
   const f = prepared();
   const base = moveBaseToParent(f);
   git(worktreeOf(f), "reset", "--hard", base);
@@ -252,37 +218,28 @@ test("review gives both reviews the base commit that launch.json records, not HE
   );
   fakeReviewer(f, CLEAN);
   assertSucceeded(review(f, { model: "sonnet" }));
-  const calls = checkPrompts(f, base, false);
-  for (const { args } of Object.values(calls))
-    assert.equal(flagValue(args, "--model"), "sonnet");
+  const call = checkPrompts(f, base, false);
+  assert.equal(flagValue(call.args, "--model"), "sonnet");
 });
 
-test("the round is rejected with ok true when either side reports a finding that quotes a scope line, and neither review in the output or the record has a verdict", () => {
-  for (const side of ["self", "independent"] as const) {
-    const f = implemented();
-    fakeReviewer(f, {
-      ...CLEAN,
-      [side]: { reply: shaped(`${side}-1`, [{ ...QUOTED, ...FINDING }]) },
-    });
-    const out = assertSucceeded(review(f)) as {
-      verdict: string;
-      reviews: Record<string, Record<string, unknown>>;
-    };
-    assert.equal(out.verdict, "rejected", side);
-    const record = (
-      launchRecord(worktreeOf(f)) as {
-        reviews: Record<string, Record<string, unknown>>[];
-      }
-    ).reviews[0];
-    assert.equal(record.verdict, "rejected");
-    for (const name of ["self", "independent"]) {
-      assert.ok(
-        !Object.hasOwn(out.reviews[name], "verdict"),
-        `${side} ${name}`,
-      );
-      assert.ok(!Object.hasOwn(record[name], "verdict"), `${side} ${name}`);
+test("the round is rejected with ok true when independent review reports a finding that quotes a scope line, and only the round has a verdict", () => {
+  const f = implemented();
+  fakeReviewer(f, {
+    independent: { reply: shaped("ind-1", [{ ...QUOTED, ...FINDING }]) },
+  });
+  const out = assertSucceeded(review(f)) as {
+    verdict: string;
+    reviews: Record<string, Record<string, unknown>>;
+  };
+  assert.equal(out.verdict, "rejected");
+  const record = (
+    launchRecord(worktreeOf(f)) as {
+      reviews: Record<string, Record<string, unknown>>[];
     }
-  }
+  ).reviews[0];
+  assert.equal(record.verdict, "rejected");
+  assert.ok(!Object.hasOwn(out.reviews.independent, "verdict"));
+  assert.ok(!Object.hasOwn(record.independent, "verdict"));
 });
 
 test("a design principle alone without a quote or proof is unproven and the round is accepted", () => {
@@ -292,14 +249,16 @@ test("a design principle alone without a quote or proof is unproven and the roun
     ...FINDING,
     problem: "Move this validation into a separate module.",
   };
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self-1", [finding]) } });
+  fakeReviewer(f, {
+    independent: { reply: shaped("ind-1", [finding]) },
+  });
   const out = assertSucceeded(review(f)) as {
     verdict: string;
-    reviews: { self: { findings: unknown[]; treatments: unknown[] } };
+    reviews: { independent: { findings: unknown[]; treatments: unknown[] } };
   };
   assert.equal(out.verdict, "accepted");
-  assert.deepEqual(out.reviews.self.findings, [finding]);
-  assert.deepEqual(out.reviews.self.treatments, [
+  assert.deepEqual(out.reviews.independent.findings, [finding]);
+  assert.deepEqual(out.reviews.independent.treatments, [
     { treatment: "unproven", quote_valid: false, current: null, base: null },
   ]);
 });
@@ -321,7 +280,6 @@ test("a second review is round 2 and leaves two records in launch.json", () => {
 test("an API error cannot approve a review or trigger a second request even with a complete result", () => {
   const f = implemented();
   fakeReviewer(f, {
-    ...CLEAN,
     independent: {
       reply: {
         ...shaped("ind-1"),
@@ -333,25 +291,24 @@ test("an API error cannot approve a review or trigger a second request even with
   });
   const failure = assertStopped(review(f), "review-failed");
   assert.match(String(failure.detail), /rate limited/);
-  assert.deepEqual(callsOf(f).sort(), ["independent", "self"]);
+  assert.deepEqual(callsOf(f).sort(), ["independent"]);
 });
 
 test("a review that gives no structured_output is asked once more in its own session without a fork, and its reply is used", () => {
   const f = implemented();
   fakeReviewer(f, {
-    ...CLEAN,
-    self: {
-      reply: { session_id: "self-1", result: "prose", total_cost_usd: 3 },
+    independent: {
+      reply: { session_id: "ind-1", result: "prose", total_cost_usd: 3 },
     },
-    "again-self-1": { reply: shaped("self-1", [], 2) },
+    "again-ind-1": { reply: shaped("ind-1", [], 2) },
   });
   const out = assertSucceeded(review(f)) as {
-    reviews: { self: Record<string, unknown> };
+    reviews: { independent: Record<string, unknown> };
   };
-  assert.equal(out.reviews.self.cost_usd, 2);
-  const again = callOf(f, "again-self-1");
+  assert.equal(out.reviews.independent.cost_usd, 2);
+  const again = callOf(f, "again-ind-1");
   assert.match(again.stdin, /structured_output/);
-  assert.equal(flagValue(again.args, "--resume"), "self-1");
+  assert.equal(flagValue(again.args, "--resume"), "ind-1");
   assert.ok(!again.args.includes("--fork-session"));
   assert.deepEqual(
     JSON.parse(flagValue(again.args, "--json-schema")),
@@ -363,7 +320,7 @@ test("a review that gives no structured_output is asked once more in its own ses
   );
 });
 
-test("review stops with review-failed, keeps launch.json, and returns the readable side when one side gives no readable result", () => {
+test("review stops with review-failed, keeps launch.json, and returns no review when the reviewer gives no readable result", () => {
   const unshaped = { session_id: "ind-1", result: "prose" };
   const cases: [string, Record<string, Step>][] = [
     [
@@ -386,7 +343,7 @@ test("review stops with review-failed, keeps launch.json, and returns the readab
   for (const [label, plan] of cases) {
     const f = implemented();
     const before = launchRecord(worktreeOf(f));
-    fakeReviewer(f, { self: CLEAN.self, ...plan });
+    fakeReviewer(f, { ...plan });
     const out = assertStopped(review(f), "review-failed") as {
       action: string;
       detail: string;
@@ -395,8 +352,7 @@ test("review stops with review-failed, keeps launch.json, and returns the readab
     assert.equal(out.action, "review", label);
     assert.match(out.detail, /independent/, label);
     assert.doesNotMatch(out.detail, /\bself\b/, label);
-    assert.deepEqual(Object.keys(out.reviews), ["self"], label);
-    assert.equal(out.reviews.self.session_id, "self-1", label);
+    assert.deepEqual(Object.keys(out.reviews), [], label);
     assert.deepEqual(launchRecord(worktreeOf(f)), before, label);
     assert.ok(
       callsOf(f).filter((name) => name.startsWith("again-")).length <= 1,
@@ -405,14 +361,13 @@ test("review stops with review-failed, keeps launch.json, and returns the readab
   }
 });
 
-test("review stops with review-failed naming both sides when neither gives a readable result", () => {
+test("review stops with review-failed when the reviewer gives a readable result", () => {
   const f = implemented();
-  fakeReviewer(f, { self: { reply: "not json" }, independent: { exit: 4 } });
+  fakeReviewer(f, { independent: { exit: 4 } });
   const out = assertStopped(review(f), "review-failed") as {
     detail: string;
     reviews: Record<string, unknown>;
   };
-  assert.match(out.detail, /self/);
   assert.match(out.detail, /independent/);
   assert.deepEqual(out.reviews, {});
 });
@@ -420,13 +375,15 @@ test("review stops with review-failed naming both sides when neither gives a rea
 test("review stops with tree-changed and keeps launch.json when a review edits the worktree", () => {
   const f = implemented();
   const before = launchRecord(worktreeOf(f));
-  fakeReviewer(f, { ...CLEAN, self: { ...CLEAN.self, edit: "README.md" } });
+  fakeReviewer(f, {
+    independent: { ...CLEAN.independent, edit: "README.md" },
+  });
   const out = assertStopped(review(f), "tree-changed", "verify") as {
     reviews: Record<string, unknown>;
     next: { args: string[] };
   };
   assert.deepEqual(out.next.args, ["resume", worktreeOf(f)]);
-  assert.deepEqual(Object.keys(out.reviews).sort(), ["independent", "self"]);
+  assert.deepEqual(Object.keys(out.reviews).sort(), ["independent"]);
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
 });
 
@@ -435,9 +392,8 @@ test("review stops with head-moved and keeps launch.json when a review commits i
   const before = launchRecord(worktreeOf(f));
   const head = git(worktreeOf(f), "rev-parse", "HEAD");
   fakeReviewer(f, {
-    ...CLEAN,
-    self: {
-      ...CLEAN.self,
+    independent: {
+      ...CLEAN.independent,
       git: [["commit", "--allow-empty", "-m", "by the reviewer"]],
     },
   });
@@ -447,7 +403,7 @@ test("review stops with head-moved and keeps launch.json when a review commits i
   };
   assert.match(out.detail, new RegExp(`was ${head} on refs/heads/`));
   assert.notEqual(git(worktreeOf(f), "rev-parse", "HEAD"), head);
-  assert.deepEqual(Object.keys(out.reviews).sort(), ["independent", "self"]);
+  assert.deepEqual(Object.keys(out.reviews).sort(), ["independent"]);
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
 });
 
@@ -455,8 +411,7 @@ test("review stops with head-moved rather than review-failed when a review commi
   const f = implemented();
   const before = launchRecord(worktreeOf(f));
   fakeReviewer(f, {
-    ...CLEAN,
-    self: {
+    independent: {
       git: [["commit", "--allow-empty", "-m", "by the reviewer"]],
       exit: 4,
     },
@@ -464,7 +419,7 @@ test("review stops with head-moved rather than review-failed when a review commi
   const out = assertStopped(review(f), "head-moved", "ask") as {
     reviews: Record<string, unknown>;
   };
-  assert.deepEqual(Object.keys(out.reviews), ["independent"]);
+  assert.deepEqual(Object.keys(out.reviews), []);
   assert.deepEqual(launchRecord(worktreeOf(f)), before);
 });
 
@@ -490,7 +445,6 @@ for (const [mode, command] of [
     const before = launchRecord(worktreeOf(f));
     interceptGit(f, `[ "$1" = symbolic-ref ] && exit 1`);
     fakeReviewer(f, {
-      ...CLEAN,
       independent: { ...CLEAN.independent, git: [[...command]] },
     });
     const out = assertStopped(review(f), "head-moved", "ask");
@@ -498,8 +452,8 @@ for (const [mode, command] of [
     assert.match(
       String(out.detail),
       mode === "branch"
-        ? /on refs\/heads\/reviewer-branch after them/
-        : /on a detached HEAD after them/,
+        ? /on refs\/heads\/reviewer-branch after review/
+        : /on a detached HEAD after review/,
     );
     assert.deepEqual(launchRecord(worktreeOf(f)), before);
   });
@@ -537,24 +491,24 @@ test("review stops with not-prepared, not-implemented, or not-done and starts no
   assert.deepEqual(callsOf(unchecked), []);
 });
 
-test("review lists the required findings of round 1 as self then independent with keys named by round, side, and position among all findings, and no reopened", () => {
+test("review lists the required findings of round 1 in submission order with keys named by round, side, and position among all findings, and no reopened", () => {
   const f = implemented();
   fakeReviewer(f, {
-    self: {
-      reply: shaped("self-1", [
-        SELF_REQUIRED,
-        SELF_OPTIONAL,
-        { ...SELF_REQUIRED, condition: "c4" },
+    independent: {
+      reply: shaped("ind-1", [
+        FIRST_REQUIRED,
+        OPTIONAL_FINDING,
+        { ...FIRST_REQUIRED, condition: "c4" },
+        SECOND_REQUIRED,
       ]),
     },
-    independent: { reply: shaped("ind-1", [INDEPENDENT_REQUIRED]) },
   });
   const out = reviewOut(f);
   const treatment = { reopened: [], current: null, base: null };
   const expected = [
     { ...earlier[0], ...treatment },
-    { ...earlier[0], key: "1-self-3", condition: "c4", ...treatment },
-    { ...earlier[1], ...treatment },
+    { ...earlier[0], key: "1-independent-3", condition: "c4", ...treatment },
+    { ...earlier[1], key: "1-independent-4", ...treatment },
   ];
   assert.deepEqual(out.required, expected);
   assert.deepEqual(lastReview(f).required, expected);
@@ -583,7 +537,7 @@ test("review gives the round-1 prompts and schema when the last record has no re
   }
 });
 
-test("a review after a round with required findings gives both reviews the earlier findings in order and the judging paragraph, with the judging schema", () => {
+test("a review after a round with required findings gives the reviewer the earlier findings in order and the judging paragraph, with the judging schema", () => {
   const f = rejected();
   fakeReviewer(f, BOTH_OPEN);
   reviewOut(f);
@@ -596,9 +550,8 @@ test("the implementing session's reply to the last reviewed round reaches only t
   assertSucceeded(repair(f));
   fakeReviewer(f, BOTH_OPEN);
   reviewOut(f);
-  const { self, independent } = checkPrompts(f, baseOf(f), true);
+  const independent = checkPrompts(f, baseOf(f), true);
   assert.ok(replyIn(independent.stdin, "repaired"));
-  assert.ok(!replyIn(self.stdin, "repaired"));
 });
 
 test("no review gets the reply paragraph when the last repair answered another round, its reply is empty, or there is no repair", () => {
@@ -618,16 +571,14 @@ test("no review gets the reply paragraph when the last repair answered another r
     fakeReviewer(f, BOTH_OPEN);
     if (label === "another round") reviewOut(f);
     reviewOut(f);
-    const calls = checkPrompts(f, baseOf(f), true, label);
-    for (const { stdin } of Object.values(calls))
-      assert.ok(!replyIn(stdin, "repaired"), label);
+    const call = checkPrompts(f, baseOf(f), true, label);
+    assert.ok(!replyIn(call.stdin, "repaired"), label);
   }
 });
 
-test("review is accepted with no required finding when both reviews judge every earlier finding fixed and report nothing new", () => {
+test("review is accepted with no required finding when the reviewer judges every earlier finding fixed and reports nothing new", () => {
   const f = rejected();
   fakeReviewer(f, {
-    self: { reply: judging("self-2", allStates("fixed")) },
     independent: { reply: judging("ind-2", allStates("fixed")) },
   });
   const out = reviewOut(f);
@@ -648,25 +599,37 @@ test("a judging review whose previous is missing, misses a key, names an unknown
   const entry = (key: string, state = "fixed") => ({ key, state, reason: "r" });
   const cases: [string, unknown, string[]][] = [
     ["no previous", undefined, ["previous"]],
-    ["a key is missing", [entry("1-self-1")], ["previous", "1-independent-1"]],
+    [
+      "a key is missing",
+      [entry("1-independent-1")],
+      ["previous", "1-independent-3"],
+    ],
     [
       "an unknown key",
-      [entry("1-self-1"), entry("1-independent-1"), entry("9-self-1")],
-      ["previous", "9-self-1"],
+      [
+        entry("1-independent-1"),
+        entry("1-independent-3"),
+        entry("9-independent-1"),
+      ],
+      ["previous", "9-independent-1"],
     ],
     [
       "a key twice with every key present",
-      [entry("1-self-1"), entry("1-independent-1"), entry("1-self-1")],
-      ["previous", "1-self-1", "more than once"],
+      [
+        entry("1-independent-1"),
+        entry("1-independent-3"),
+        entry("1-independent-1"),
+      ],
+      ["previous", "1-independent-1", "more than once"],
     ],
     [
       "a key twice",
-      [entry("1-self-1"), entry("1-self-1")],
-      ["previous", "1-self-1", "1-independent-1"],
+      [entry("1-independent-1"), entry("1-independent-1")],
+      ["previous", "1-independent-1", "1-independent-3"],
     ],
     [
       "an unknown state",
-      [entry("1-self-1"), entry("1-independent-1", "gone")],
+      [entry("1-independent-1"), entry("1-independent-3", "gone")],
       ["previous"],
     ],
   ];
@@ -674,7 +637,6 @@ test("a judging review whose previous is missing, misses a key, names an unknown
     const f = rejected();
     const before = launchRecord(worktreeOf(f));
     fakeReviewer(f, {
-      self: BOTH_OPEN.self,
       independent: { reply: withPrevious(previous) },
       "again-ind-2": { reply: withPrevious(previous) },
     });
@@ -698,9 +660,8 @@ test("a judging review whose previous is missing, misses a key, names an unknown
 
 test("an independent review whose finding has no proof is asked once more naming findings", () => {
   const f = implemented();
-  const { proof, ...finding } = INDEPENDENT_REQUIRED;
+  const { proof, ...finding } = SECOND_REQUIRED;
   fakeReviewer(f, {
-    self: CLEAN.self,
     independent: { reply: shaped("ind-1", [finding]) },
     "again-ind-1": {
       reply: shaped("ind-1", [{ ...finding, proof }]),
@@ -708,7 +669,7 @@ test("an independent review whose finding has no proof is asked once more naming
   });
   const out = assertSucceeded(review(f)) as ReviewOutput;
   assert.equal(out.verdict, "rejected");
-  assert.deepEqual(callsOf(f).sort(), ["again-ind-1", "independent", "self"]);
+  assert.deepEqual(callsOf(f).sort(), ["again-ind-1", "independent"]);
   assertIncludesAll(callOf(f, "again-ind-1").stdin, ["findings", "proof"]);
   assert.deepEqual(out.reviews.independent.findings, [{ ...finding, proof }]);
 });
@@ -735,14 +696,13 @@ test("invalid publication fields leave the accepted review intact for retry", ()
   assert.ok(typeof body === "string" && body.includes(PUBLISHED.body));
   assert.equal(assertSucceeded(writeBody(f)).body, body);
   assert.deepEqual(launchRecord(worktreeOf(f)).reviews, before.reviews);
-  assert.deepEqual(callsOf(f).sort(), ["independent", "self"]);
+  assert.deepEqual(callsOf(f).sort(), ["independent"]);
 });
 
 test("a judging review asked once more for a previous that misses a key uses the reply when it judges every key", () => {
   const f = rejected();
   fakeReviewer(f, {
-    self: BOTH_OPEN.self,
-    independent: { reply: judging("ind-2", { "1-self-1": "open" }) },
+    independent: { reply: judging("ind-2", { "1-independent-1": "open" }) },
     "again-ind-2": BOTH_OPEN.independent,
   });
   const out = reviewOut(f);
@@ -760,15 +720,16 @@ test("review stops with requirements-changed, starts no claude, and invalidates 
   assertInvalidated(f, before);
 });
 
-test("review stops with requirements-changed, invalidates verification, and returns both reviews when the body changes while the reviews run", () => {
+test("review stops with requirements-changed, invalidates verification, and returns the review when the body changes during review", () => {
   const f = implemented();
   const before = launchRecord(worktreeOf(f));
-  fakeReviewer(f, { ...CLEAN, self: { ...CLEAN.self, issue: CHANGED_BODY } });
+  fakeReviewer(f, {
+    independent: { ...CLEAN.independent, issue: CHANGED_BODY },
+  });
   const out = assertStopped(review(f), "requirements-changed") as {
     reviews: Record<string, Record<string, unknown>>;
   };
-  assert.deepEqual(Object.keys(out.reviews).sort(), ["independent", "self"]);
-  assert.equal(out.reviews.self.session_id, "self-1");
+  assert.deepEqual(Object.keys(out.reviews).sort(), ["independent"]);
   assert.equal(out.reviews.independent.session_id, "ind-1");
   assertInvalidated(f, before);
 });
@@ -797,15 +758,13 @@ test("the next round's independent review gets the repair's replies of both turn
   assertSucceeded(repair(f));
   fakeReviewer(f, BOTH_OPEN);
   reviewOut(f);
-  const { independent } = checkPrompts(f, baseOf(f), true);
+  const independent = checkPrompts(f, baseOf(f), true);
   assert.ok(replyIn(independent.stdin, JOINED_REPLY));
 });
 
-for (const session of ["s-1", "self-1"]) {
-  test("independent reviewer cannot reuse " + session, () => {
-    const f = implemented();
-    fakeReviewer(f, { ...CLEAN, independent: { reply: shaped(session) } });
-    assertStopped(review(f), "review-failed");
-    assert.equal(launchRecord(worktreeOf(f)).reviews, undefined);
-  });
-}
+test("independent reviewer cannot reuse the implementation session", () => {
+  const f = implemented();
+  fakeReviewer(f, { independent: { reply: shaped("s-1") } });
+  assertStopped(review(f), "review-failed");
+  assert.equal(launchRecord(worktreeOf(f)).reviews, undefined);
+});

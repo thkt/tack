@@ -115,7 +115,6 @@ test("unread agreement, interrupted verification and blocked integration resume 
   assert.deepEqual(unread.roles().sort(), [
     "implement",
     "independent",
-    "self",
     "verify",
   ]);
 
@@ -130,7 +129,6 @@ test("unread agreement, interrupted verification and blocked integration resume 
   assert.deepEqual(interrupted.roles().sort(), [
     "implement",
     "independent",
-    "self",
     "verify",
     "verify",
   ]);

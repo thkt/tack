@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { convergenceStop } from "../../../scripts/review/history.ts";
 
-import { emptyProof } from "../fixtures/panel.ts";
+import { emptyProof } from "../fixtures/answers.ts";
 test("a repair claiming only an unknown target cannot erase a delivered attempt", () => {
   const key = "1-self-1",
     v = { key, state: "open", reason: "still wrong" };

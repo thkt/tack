@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { assessment, finding, required } from "../fixtures/evidence.ts";
-import { emptyProof } from "../fixtures/panel.ts";
+import { emptyProof } from "../fixtures/answers.ts";
 for (const method of ["measurement", "execution-path"] as const)
   test("a regression can be verified by " + method, () => {
     const item = { ...finding, quote: "", proof: emptyProof };

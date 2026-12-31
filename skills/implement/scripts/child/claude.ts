@@ -69,7 +69,6 @@ export const claudeArgv = (
   if (resume) {
     if (reviewing) argv.push("--system-prompt-snapshot", "off");
     argv.push("--resume", resume);
-    if (run.fork) argv.push("--fork-session");
   }
   if (sessionId) argv.push("--session-id", sessionId);
   if (schema) argv.push("--json-schema", JSON.stringify(schema));

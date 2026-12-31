@@ -56,7 +56,7 @@ test("agreement evidence must cite a complete supplied line, even without a runn
   assert.equal(result.specification, line);
   assert.deepEqual(
     result.confirmed.map((v) => v.quote),
-    [line, line],
+    [line],
   );
   assert.throws(
     () => cite("Keep locks"),
@@ -75,7 +75,10 @@ test("an agreed finding can stand without a runnable base, a regression needs a 
   const regression = { ...required, judgment: "regression" as const };
   assert.equal(assess({}, failed, base, required).priority, "required");
   assert.equal(assess({}, failed, passing, regression).priority, "required");
-  assert.equal(assess({}, failed, passing, optional).priority, "optional");
+  assert.throws(
+    () => assess({}, failed, passing, optional),
+    /measured regression/,
+  );
   const unresolved = assess({}, failed, passing, {
     missing: ["observed difference"],
   });

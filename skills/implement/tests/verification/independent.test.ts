@@ -58,7 +58,7 @@ test("the test author works without hypotheses and is not repeated on implementa
   assert.equal(calls.filter((role) => role === "implement").length, 2);
   assert.equal(calls[0], "verify");
   assertSequence(calls, "verify");
-  assert.deepEqual(roles().slice(3).sort(), ["independent", "self"]);
+  assert.deepEqual(roles().slice(3).sort(), ["independent"]);
 });
 
 test("a fixture cannot replace an executable test", () => {
@@ -150,7 +150,7 @@ test("verification rejects Issue drift after implementation without committing e
   );
 });
 
-test("verification catches a missed boundary before either review, then checks the integrated fix", () => {
+test("verification catches a missed boundary before review, then checks the integrated fix", () => {
   const { start, worktree, roles } = setup(
     {
       verify: [{ acceptance: true, reply: verified }],
@@ -174,7 +174,7 @@ test("verification catches a missed boundary before either review, then checks t
     true,
   );
   assertSucceeded(fixed.start());
-  assert.deepEqual(fixed.roles().slice(-2).sort(), ["independent", "self"]);
+  assert.deepEqual(fixed.roles().slice(-1), ["independent"]);
   writeFileSync(join(fixed.worktree, "package.json"), "{}");
   git(fixed.worktree, "commit", "-am", "remove check", "--amend");
   assertStopped(review(fixed.f), "check-unverified");

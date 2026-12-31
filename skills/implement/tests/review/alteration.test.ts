@@ -1,5 +1,5 @@
 import { replayProblem } from "./fixtures/replay.ts";
-import { sealPanel } from "../../scripts/review/decisions.ts";
+import { sealPanel } from "../../scripts/review/records.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { dependencyHistory } from "./dependency/fixture.ts";

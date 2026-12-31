@@ -1,15 +1,16 @@
 import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answer, emptyProof } from "../../fixtures/panel.ts";
+import { answer, emptyProof } from "../../fixtures/answers.ts";
 import { finding, missing, optional } from "../../fixtures/evidence.ts";
-import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
+import { project } from "../../../../scripts/review/verdict.ts";
+import { sealPanel } from "../../../../scripts/review/records.ts";
 import { tracked } from "../../../../scripts/review/findings.ts";
 import {
   tokenFor,
   type Stage,
   type Report,
-  type Vote,
+  type Evaluation,
 } from "../../../../scripts/review/evidence.ts";
 test("a deferred executable correction cannot disappear because the original proof was none", () => {
   const check = { ...missing.self.treatments[0], current: null, base: null };
@@ -20,14 +21,14 @@ test("a deferred executable correction cannot disappear because the original pro
     finding: { ...finding, proof: emptyProof },
     check,
   };
-  const stage = (phase: Stage["phase"], c: Report, a: Partial<Vote>, b = a) => {
-    const vote = (x: Partial<Vote>) => [
+  const stage = (phase: Stage["phase"], c: Report, a: Partial<Evaluation>) => {
+    const vote = (x: Partial<Evaluation>) => [
       answer({ ...c, token: tokenFor("d", phase, c) }, x),
     ];
     return {
       phase,
       cases: [c],
-      votes: { self: vote(a), independent: vote(b) },
+      evaluations: vote(a),
     };
   };
   const source = {
@@ -40,13 +41,16 @@ test("a deferred executable correction cannot disappear because the original pro
     scope: {},
     monitored: [],
     stages: [
+      stage("initial", item, {
+        judgment: "invalid-proof",
+        correction: finding.proof,
+      }),
       stage(
-        "initial",
-        item,
-        { judgment: "invalid-proof", correction: finding.proof },
+        "verification",
+        { ...item, finding, check: missing.self.treatments[0] },
         {
           judgment: "invalid-proof",
-          correction: { ...finding.proof, path: "other.test.ts" },
+          correction: { ...finding.proof, path: "revised.test.ts" },
         },
       ),
     ],
@@ -56,7 +60,7 @@ test("a deferred executable correction cannot disappear because the original pro
   assert.equal(first.verdict, "rejected");
   assert.ok(first.evidence);
   assert.equal(first.evidence[0].needs_correction, true);
-  const next = { ...tracked(first, "d")[0], check };
+  const next = { ...tracked(first, "d")[0], check: missing.self.treatments[0] };
   const second = { ...panel, stages: [stage("initial", next, optional)] };
   const src = {
     round: 2,
@@ -71,7 +75,10 @@ test("a deferred executable correction cannot disappear because the original pro
   assert.equal(result.verdict, "rejected");
   const corrected = {
     ...next,
-    finding,
+    finding: {
+      ...finding,
+      proof: { ...finding.proof, path: "revised.test.ts" },
+    },
     check: {
       ...missing.self.treatments[0],
       current: { verdict: "passes" as const, output: "ok" },
@@ -83,7 +90,7 @@ test("a deferred executable correction cannot disappear because the original pro
     stages: [
       stage("initial", next, {
         judgment: "invalid-proof",
-        correction: finding.proof,
+        correction: corrected.finding.proof,
       }),
       stage("verification", corrected, optional),
     ],

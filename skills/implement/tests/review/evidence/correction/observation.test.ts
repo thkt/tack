@@ -1,18 +1,19 @@
 import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answer } from "../../fixtures/panel.ts";
+import { answer } from "../../fixtures/answers.ts";
 import {
   finding,
   missing,
   optional,
   required,
 } from "../../fixtures/evidence.ts";
-import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
+import { project } from "../../../../scripts/review/verdict.ts";
+import { sealPanel } from "../../../../scripts/review/records.ts";
 import { tracked } from "../../../../scripts/review/findings.ts";
 import {
   type Report,
-  type Vote,
+  type Evaluation,
   type Stage,
   tokenFor,
 } from "../../../../scripts/review/evidence.ts";
@@ -23,9 +24,13 @@ test("a correction cannot conceal contradictory initial measurements", () => {
       current: { verdict: "passes" as const, output: "ok" },
       treatment: "not-shown" as const,
     };
-  const stage = (phase: Stage["phase"], c: Report, choice: Partial<Vote>) => {
+  const stage = (
+    phase: Stage["phase"],
+    c: Report,
+    choice: Partial<Evaluation>,
+  ) => {
     const v = answer({ ...c, token: tokenFor("d", phase, c) }, choice);
-    return { phase, cases: [c], votes: { self: [v], independent: [v] } };
+    return { phase, cases: [c], evaluations: [v] };
   };
   const fresh = {
     key: "1-self-1",

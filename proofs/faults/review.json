@@ -1,0 +1,16 @@
+{
+  "module": "skills/implement/scripts/review/evidence.ts",
+  "test": "skills/implement/tests/review/evaluation/assessment.test.ts",
+  "faults": [
+    {
+      "from": "evaluation.judgment === \"optional\" &&\n      !evaluation.waivers?.length",
+      "to": "false",
+      "filter": "a measured regression cannot be dismissed"
+    },
+    {
+      "from": "if (answered || requiredJudgment(judgment))",
+      "to": "if (answered || requiredJudgment(judgment) || judgment === \"invalid-proof\")",
+      "filter": "a defective proof without a correction"
+    }
+  ]
+}

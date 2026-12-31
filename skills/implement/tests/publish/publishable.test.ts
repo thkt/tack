@@ -35,6 +35,7 @@ import {
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
 import {
+  hideCommitChange,
   verifiedCommit,
   publicationStop,
   assertPublication,
@@ -369,14 +370,10 @@ for (const stage of ["first", "stacked"]) {
   test(`a hidden difference between the reviewed files and the ${stage} commit calls for human review`, () => {
     const f = stage === "first" ? acceptedWithChanges() : stacked().f;
     const worktree = worktreeOf(f);
-    const path = join(worktree, "README.md");
-    const reviewed = readFileSync(path);
-    writeFileSync(path, "unreviewed\n");
-    git(worktree, "commit", "--amend", "--no-edit", "--", "README.md");
-    git(worktree, "update-index", "--assume-unchanged", "README.md");
-    writeFileSync(path, reviewed);
+    const { path, reviewed } = hideCommitChange(worktree);
     const head = git(worktree, "rev-parse", "HEAD");
     const stopped = assertBothStop(f, "commit-mismatch");
+    assertStopped(runLaunch(f), "commit-mismatch");
     const detail = String(stopped.detail);
     assert.ok(detail.includes(String(lastReview(f).tree)));
     assert.ok(detail.includes(head));

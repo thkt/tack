@@ -1,12 +1,12 @@
 import {
-  checkVotes,
-  consensus,
+  checkStage,
+  classify,
   tokenFor,
-  type Vote,
+  type Evaluation,
   type Report,
   type Stage,
 } from "../../../scripts/review/evidence.ts";
-import { answer } from "./panel.ts";
+import { answer } from "./answers.ts";
 import type { Finding, Treated } from "../../../scripts/review/treatments.ts";
 
 export const failed = {
@@ -15,10 +15,10 @@ export const failed = {
 };
 export function initialPanel(
   cases: Report[],
-  choices: Partial<Vote>[],
+  choices: Partial<Evaluation>[],
   monitored: Report[] = [],
 ) {
-  const votes = cases.map((c, i) =>
+  const evaluations = cases.map((c, i) =>
     answer({ ...c, token: tokenFor("d", "initial", c) }, choices[i]),
   );
   return {
@@ -30,7 +30,7 @@ export function initialPanel(
       {
         phase: "initial" as const,
         cases,
-        votes: { self: votes, independent: votes },
+        evaluations,
       },
     ],
   };
@@ -57,7 +57,7 @@ export const finding = {
 export function assessment(
   item: Finding,
   check: Treated,
-  choice: Partial<Vote> = {},
+  choice: Partial<Evaluation> = {},
   lines: string[] = [],
 ) {
   const report: Report = {
@@ -73,10 +73,10 @@ export function assessment(
   const stage: Stage = {
     phase: "initial",
     cases: [report],
-    votes: { self: [vote], independent: [structuredClone(vote)] },
+    evaluations: [vote],
   };
-  checkVotes(stage, context, [item.quote, ...lines], []);
-  const { key: _, ...result } = consensus(stage)[0];
+  checkStage(stage, context, [item.quote, ...lines], []);
+  const { key: _, ...result } = classify(stage)[0];
   return result;
 }
 
@@ -86,7 +86,7 @@ export const assess = (
   change: Partial<Finding> = {},
   current = failed,
   base: Treated["base"] = failed,
-  choice: Partial<Vote> = {},
+  choice: Partial<Evaluation> = {},
 ) =>
   assessment(
     { ...finding, ...change },

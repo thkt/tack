@@ -3,7 +3,7 @@
   "test": "skills/implement/tests/verification/independent.test.ts",
   "faults": [
     {
-      "from": "draft.paths.includes(path) ||\n          (action === \"implement\" && isProofPath(path))",
+      "from": "(draft.paths.includes(path) && !(correcting && required.has(path))) ||\n          (action === \"implement\" && isProofPath(path))",
       "to": "false",
       "filter": "verification conflict preserves"
     }

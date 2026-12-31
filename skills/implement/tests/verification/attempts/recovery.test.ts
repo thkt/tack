@@ -176,7 +176,7 @@ for (const [mode, change, edit] of [
         roles().filter((r) => r === "verify").length,
         changed ? 2 : 1,
       );
-      assert.deepEqual(roles().slice(-2).sort(), ["independent", "self"]);
+      assert.deepEqual(roles().slice(-1), ["independent"]);
     },
   );
 }

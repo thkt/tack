@@ -71,7 +71,7 @@ for (const waiting of [false, true]) {
       );
       assert.deepEqual(
         lastReview(f).required.map((item) => item.key),
-        ["1-self-1"],
+        ["1-independent-1"],
       );
       const prompt = dispatch(f, fixed);
       assert.ok(prompt.includes(regression.condition));
@@ -97,11 +97,15 @@ test("answering a pending question leaves optional work advisory", () => {
   assert.equal(lastReview(f).verdict, "rejected");
   assertStopped(publishable(f), "review-pending");
   assertSucceeded(
-    decideFinding(f, "1-self-1", "waive", "only finite integers are covered"),
+    decideFinding(
+      f,
+      "1-independent-1",
+      "waive",
+      "only finite integers are covered",
+    ),
   );
   fakeReviewer(f, {
-    ...CLEAN,
-    self: { reply: shaped("fresh", [pending, improvement]) },
+    independent: { reply: shaped("fresh", [pending, improvement]) },
   });
   reviewOut(f);
   settled(f);
@@ -128,7 +132,12 @@ test("a mandatory change removing the duplicate leaves no stale improvement afte
   reviewOut(f);
   assertStopped(runLaunch(f), "review-pending");
   assertSucceeded(
-    decideFinding(f, "1-self-2", "waive", "only finite integers are covered"),
+    decideFinding(
+      f,
+      "1-independent-2",
+      "waive",
+      "only finite integers are covered",
+    ),
   );
   fakeReviewer(f, CLEAN);
   reviewOut(f);

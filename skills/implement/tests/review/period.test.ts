@@ -134,7 +134,7 @@ test("a failing optional test stays in the next assessment", () => {
               check: { current: failed },
             },
           ],
-          votes: { self: [] },
+          evaluations: [],
         },
       ],
     },

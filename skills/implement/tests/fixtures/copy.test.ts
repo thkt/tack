@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import * as fc from "fast-check";
 import { launchStorage } from "../../scripts/launch/state.ts";
-import { panelContext } from "../../scripts/review/decisions.ts";
+import { panelContext } from "../../scripts/review/records.ts";
 import {
   interceptGit,
   planFor,

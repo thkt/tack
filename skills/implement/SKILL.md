@@ -35,8 +35,8 @@ Show redacted `reason`, `detail`, unfinished work and exact saved locations. Pre
 - At `open-agreed-issue`, explain the changes and run `start <issue>` to present a new agreement. Keep `--no-publish` for local work and wait for consent.
 - At `verification-incomplete`, keep the run stopped. Compare all gaps and failures with the agreement and preserved behavior. Report each with its evidence. Route specification gaps to `/scoping`, identify the owner and timing for missing measurements, and investigate unexplained failures. Ask only for decisions that require a human. Preserve the tests and implementation.
 - Run an offered `--recover fresh` only on explicit request. Explain that it restarts both workers in place and preserves the originals.
-- For unresolved reviews at `report`, explain both judgments and the evidence needed to resolve them. Keep the finding open. Do not request a require/waive decision at this stop.
-- `finding-decision` — ask only the reviewers’ open questions supported by adequate proof. Show the evidence. Append the human’s key, `require` or `waive`, and reason to `summary.decision_args` only when complete. Distinguish waivers from fixes. Keep optional findings local.
+- For unresolved reviews at `report`, explain the evaluation and the evidence needed to resolve them. Keep the finding open. Do not request a require/waive decision at this stop.
+- `finding-decision` — show the evidence and ask only the unresolved questions it supports. Append the human’s key, `require` or `waive`, and reason to `summary.decision_args` only when complete. Distinguish waivers from fixes. Keep optional findings local.
 - `joined-diff` — explain the excluded paths and allowed test and fixture locations. Nothing from the proposal was integrated. Ask whether to leave both workspaces and records untouched for inspection or restart with helpers in test files, `test/fixtures/` or `tests/fixtures/`. Inspection leaves the run stopped. Approval of the files alone cannot unblock it. Ask again if unclear. Never offer in-place approval, regeneration or resume.
 - `base-changed` — offer resume from the saved worktree or restart.
 

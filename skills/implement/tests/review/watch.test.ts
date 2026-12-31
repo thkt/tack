@@ -1,11 +1,12 @@
 import { replayProblem } from "./fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { project, sealPanel } from "../../scripts/review/decisions.ts";
+import { project } from "../../scripts/review/verdict.ts";
+import { sealPanel } from "../../scripts/review/records.ts";
 import { tracked } from "../../scripts/review/findings.ts";
 import { tokenFor } from "../../scripts/review/evidence.ts";
 import { finding, missing, required, optional } from "./fixtures/evidence.ts";
-import { answer } from "./fixtures/panel.ts";
+import { answer } from "./fixtures/answers.ts";
 import { recheckOf } from "../../scripts/review/rechecks.ts";
 for (const relapse of [true, false])
   test(
@@ -58,7 +59,7 @@ for (const relapse of [true, false])
           },
           independent: missing.independent,
         };
-        const votes = cases.map((c) =>
+        const evaluations = cases.map((c) =>
           answer(
             { ...c, token: tokenFor("d", "initial", c) },
             c.check === good ? optional : required,
@@ -72,7 +73,7 @@ for (const relapse of [true, false])
             {
               phase: "initial" as const,
               cases,
-              votes: { self: votes, independent: votes },
+              evaluations,
             },
           ],
         };

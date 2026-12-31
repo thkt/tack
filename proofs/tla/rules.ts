@@ -17,7 +17,8 @@ export function decision(
   if (committed && isolated && current) return "done";
   if (command) return running ? "finalize" : "stop";
   if (!isolated || required || current) return "stop";
-  return running && !committed ? "finalize" : "done";
+  if (committed) return "done";
+  return running ? "finalize" : "stop";
 }
 
 export const timeoutRetry = (

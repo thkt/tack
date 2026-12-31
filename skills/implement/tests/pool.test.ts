@@ -1,6 +1,6 @@
 import { verifiedAgreement } from "./fixtures/agreement.ts";
 import { reviewPlan } from "../scripts/review/history.ts";
-import { resumePlan } from "../scripts/workflow.ts";
+import { resumePlan } from "../scripts/launch/workflow.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fc from "fast-check";

@@ -153,7 +153,8 @@ const launch = {
   issue_digest: "d",
 };
 if (enabled("check")) {
-  const { nextOf } = await import("../skills/implement/scripts/workflow.ts");
+  const { nextOf } =
+    await import("../skills/implement/scripts/launch/workflow.ts");
   const blocked = (
     checks: unknown,
     check_required: boolean,
@@ -490,6 +491,7 @@ if (enabled("resume") || enabled("capture")) {
     ...commitsModule,
     worktreeStateOf: () => ({
       done: !mediaCase() || bit(4),
+      tree: "tree",
       unreadable: bit(5),
       head: "head",
     }),
@@ -518,7 +520,8 @@ if (enabled("resume") || enabled("capture")) {
             : 3
       ],
   }));
-  const { nextOf } = await import("../skills/implement/scripts/workflow.ts");
+  const { nextOf } =
+    await import("../skills/implement/scripts/launch/workflow.ts");
   const verify = (stored: Record<string, unknown>, running: boolean) => {
     const next = nextOf(
       ".",
@@ -644,14 +647,14 @@ if (enabled("resume") || enabled("capture")) {
   const { tracked } =
     await import("../skills/implement/scripts/review/findings.ts");
   const { appendReview, restoreReviews } =
-    await import("../skills/implement/scripts/review/decisions.ts");
+    await import("../skills/implement/scripts/review/records.ts");
   const { savedReviews } =
     await import("../skills/implement/tests/review/fixtures/replay.ts");
   const { finding, initialPanel, required } =
     await import("../skills/implement/tests/review/fixtures/evidence.ts");
   const { emptyProof } =
-    await import("../skills/implement/tests/review/fixtures/panel.ts");
-  const key = "1-self-1";
+    await import("../skills/implement/tests/review/fixtures/answers.ts");
+  const key = "1-independent-1";
   const cache = new Map<string, Record<string, unknown>>();
   function history(
     open: boolean,
@@ -691,7 +694,7 @@ if (enabled("resume") || enabled("capture")) {
         };
         const report = {
           key,
-          side: "self" as const,
+          side: "independent" as const,
           origin: "new" as const,
           finding: { ...finding, proof: emptyProof },
           check,
@@ -701,18 +704,16 @@ if (enabled("resume") || enabled("capture")) {
             open && round > 1
               ? [{ key, state: "open", reason: "unresolved" }]
               : [];
-          const independent = { findings: [], treatments: [], previous };
           const source = {
             round,
             tree: current ? "tree" : "old",
             issue_digest,
             agreement_generation,
             ...(reviewedMedia() ? { capture: 1 } : {}),
-            independent,
-            self:
+            independent:
               open && round === 1
                 ? { findings: [report.finding], treatments: [check], previous }
-                : independent,
+                : { findings: [], treatments: [], previous },
           };
           const panel = open
             ? initialPanel(

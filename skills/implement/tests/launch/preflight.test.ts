@@ -325,7 +325,7 @@ test("a verification retry counts only new calls and rechecks the blocked role f
   }[];
   assert.equal(attempts.at(-1)?.verification.condition, "version");
   const second = assertSucceeded(resume());
-  assert.equal(second.cost_usd, 2.625);
+  assert.equal(second.cost_usd, 1.625);
   const prompt = (name: string) =>
     readFileSync(join(f.logs, name + "-stdin"), "utf8");
   assert.match(prompt("verify-1"), /previously blocked version/);

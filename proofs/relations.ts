@@ -1,27 +1,21 @@
 import assert from "node:assert/strict";
-import { project } from "../skills/implement/scripts/review/decisions.ts";
+import { project } from "../skills/implement/scripts/review/verdict.ts";
 import {
   effective,
   relationsOf,
   tracked,
 } from "../skills/implement/scripts/review/findings.ts";
+import type { Report } from "../skills/implement/scripts/review/evidence.ts";
+import { emptyProof } from "../skills/implement/tests/review/fixtures/answers.ts";
 import {
-  tokenFor,
-  type Report,
-  type Vote,
-} from "../skills/implement/scripts/review/evidence.ts";
-import {
-  answer,
-  emptyProof,
-} from "../skills/implement/tests/review/fixtures/panel.ts";
-import {
+  initialPanel,
   finding,
   missing,
   optional,
   required,
 } from "../skills/implement/tests/review/fixtures/evidence.ts";
 
-const keys = ["1-self-1", "1-self-2", "1-self-3"];
+const keys = ["1-independent-1", "1-independent-2", "1-independent-3"];
 const partitions = ["012", "002", "010", "011", "000"];
 const states = ["required", "pending", "optional", "watch", "waived", "absent"];
 const bad = missing.self.treatments[0];
@@ -58,25 +52,6 @@ function expected(state: string[], groups: string, edges: number[][]) {
     .join();
 }
 
-function panelOf(
-  cases: Report[],
-  choices: Partial<Vote>[],
-  monitored: Report[],
-) {
-  const phase = "initial" as const;
-  const votes = cases.map((c, i) =>
-    answer({ ...c, token: tokenFor("d", phase, c) }, choices[i]),
-  );
-  const stages = [{ phase, cases, votes: { self: votes, independent: votes } }];
-  return {
-    context: "d",
-    lines: [finding.quote],
-    scope: {},
-    stages,
-    monitored,
-  };
-}
-
 interface Scenario {
   history: Record<string, unknown>[];
   replay: Record<string, unknown>[];
@@ -91,7 +66,7 @@ function start(
 ): Scenario {
   const cases = keys.map((key, i): Report => ({
     key,
-    side: "self",
+    side: "independent",
     origin: "new",
     finding: {
       ...finding,
@@ -100,18 +75,19 @@ function start(
     },
     check: (mask >> i) & 1 ? none : transition ? bad : good,
   }));
-  const panel = panelOf(
+  const panel = initialPanel(
     cases,
     nodes.map((i) => ({
       ...(transition ? {} : optional),
       duplicate: +before[i] === i ? "" : keys[+before[i]],
       depends_on: edges[i].map((j) => keys[j]),
     })),
-    [],
   );
   const source = {
-    ...missing,
-    self: {
+    issue_digest: "d",
+    round: 1,
+    tree: "tree",
+    independent: {
       findings: cases.map((c) => c.finding),
       treatments: cases.map((c) => c.check),
     },
@@ -123,20 +99,19 @@ function start(
       ...c,
       check: (mask >> i) & 1 ? none : settle ? good : bad,
     }));
-    const stage = panelOf(
+    const stage = initialPanel(
       reports,
       reports.map((c, i) => ({
         ...(settle ? optional : {}),
         separation: c.prior_duplicate && !settle ? "Distinct trigger" : "",
         duplicate: +groups[i] === i ? "" : keys[+groups[i]],
       })),
-      [],
     );
     const source = {
-      ...missing,
+      issue_digest: "d",
       round: history.length + 1,
       tree: "tree" + history.length,
-      self: missing.independent,
+      independent: missing.independent,
     };
     history.push({
       ...source,
@@ -220,23 +195,23 @@ function verify(before: string, after: string): number {
         ? []
         : [
             {
-              key: round + "-self-1",
-              side: "self",
+              key: round + "-independent-1",
+              side: "independent",
               origin: "new",
               finding,
               check: good,
             },
           ];
-      const panel = panelOf(
+      const panel = initialPanel(
         [...cases, ...fresh],
         [...choices, ...fresh.map(() => optional)],
         monitored,
       );
       const src = {
-        ...missing,
+        issue_digest: "d",
         round,
         tree: "final",
-        self: {
+        independent: {
           findings: fresh.map((c) => c.finding),
           treatments: fresh.map((c) => c.check),
         },

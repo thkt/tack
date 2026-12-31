@@ -1,15 +1,16 @@
 import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
+import { project } from "../../../../scripts/review/verdict.ts";
+import { sealPanel } from "../../../../scripts/review/records.ts";
 import {
   tokenFor,
   type Stage,
   type Report,
-  type Vote,
+  type Evaluation,
 } from "../../../../scripts/review/evidence.ts";
 import { finding, missing, optional } from "../../fixtures/evidence.ts";
-import { answer, emptyProof } from "../../fixtures/panel.ts";
+import { answer, emptyProof } from "../../fixtures/answers.ts";
 test("a corrected executable proof cannot retain the absent measurements of the original report", () => {
   const check = {
     treatment: "quoted" as const,
@@ -24,9 +25,13 @@ test("a corrected executable proof cannot retain the absent measurements of the 
     finding: { ...finding, proof: emptyProof },
     check,
   };
-  const stage = (phase: Stage["phase"], c: Report, choice: Partial<Vote>) => {
+  const stage = (
+    phase: Stage["phase"],
+    c: Report,
+    choice: Partial<Evaluation>,
+  ) => {
     const v = answer({ ...c, token: tokenFor("d", phase, c) }, choice);
-    return { phase, cases: [c], votes: { self: [v], independent: [v] } };
+    return { phase, cases: [c], evaluations: [v] };
   };
   const panel = {
     context: "d",

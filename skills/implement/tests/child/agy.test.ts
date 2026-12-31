@@ -105,13 +105,13 @@ test("a new implementing session runs agy with the common flags and the implemen
 test("agy adds only the assigned evaluation directory to its read-only workspace", async () => {
   const call = await invoke({
     schema: SCHEMA,
-    evidenceDirs: ["/evidence for self"],
+    evidenceDirs: ["/review evidence"],
   });
   assertArgs(
     call.argv,
     REVIEWING_SETTINGS,
     "--add-dir",
-    "/evidence for self",
+    "/review evidence",
     "--json-schema",
     SCHEMA,
   );
@@ -120,18 +120,6 @@ test("agy adds only the assigned evaluation directory to its read-only workspace
 test("a resumed implementing session adds --conversation <id> after the common flags and keeps the implementing settings", async () => {
   const call = await callOf({ resume: "c-impl" });
   assertArgs(call.argv, IMPLEMENTING_SETTINGS, "--conversation", "c-impl");
-});
-
-test("the self review resumes the implementing conversation with --conversation <id>, passes the schema inline, and uses the reviewing settings", async () => {
-  const call = await callOf({ resume: "c-impl", fork: true, schema: SCHEMA });
-  assertArgs(
-    call.argv,
-    REVIEWING_SETTINGS,
-    "--conversation",
-    "c-impl",
-    "--json-schema",
-    SCHEMA,
-  );
 });
 
 test("the independent review starts a new conversation with --json-schema and the reviewing settings", async () => {

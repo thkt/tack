@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { finding } from "../../fixtures/evidence.ts";
-import { targetOf } from "../../../../scripts/review/decisions.ts";
+import { targetOf } from "../../../../scripts/review/verdict.ts";
 import { recheckOf } from "../../../../scripts/review/rechecks.ts";
 test("a specification supplied during assessment preserves the checked match scope", async () => {
   const a = { file: "a.ts", line: 1, end_line: 1, text: "read(null)" },

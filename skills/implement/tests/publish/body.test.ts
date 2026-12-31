@@ -18,15 +18,15 @@ import {
   shaped,
   fakeReviewer,
   implemented,
-  SELF_OPTIONAL,
-  INDEPENDENT_REQUIRED,
+  FIRST_REQUIRED,
+  OPTIONAL_FINDING,
+  SECOND_REQUIRED,
   UNQUOTED,
   rewriteReview,
   REJECTED,
   repair,
   rejected,
   judging,
-  allStates,
   reviewOut,
   lastReview,
   fakeRounds,
@@ -112,11 +112,11 @@ test("body preserves source links and handoff in the submitted Markdown", () => 
   assert.equal(bodyText(f), expectedBody({ commit, code }));
 });
 
-test("body omits optional findings from both reviews", () => {
+test("body omits optional findings", () => {
   const f = committed(null, {
-    self: { reply: shaped("self-1", [SELF_OPTIONAL]) },
     independent: {
       reply: shaped("ind-1", [
+        OPTIONAL_FINDING,
         {
           ...UNQUOTED,
           location: "b.ts:3",
@@ -185,8 +185,8 @@ test("body rejects inconsistent optional treatments", () => {
 });
 
 const REPAIRED_JUDGMENTS = {
-  "1-self-1": "fixed",
-  "1-independent-1": "withdrawn",
+  "1-independent-1": "fixed",
+  "1-independent-3": "withdrawn",
 };
 
 function uncommittedAfterReview(): Fixture {
@@ -215,7 +215,6 @@ function afterRepair(f: Fixture, roundOne: Record<string, Step> = REJECTED) {
   });
   assertSucceeded(repair(f));
   fakeReviewer(f, {
-    self: { reply: judging("self-2", allStates("fixed")) },
     independent: { reply: judging("ind-2", REPAIRED_JUDGMENTS) },
   });
   assert.equal(reviewOut(f).verdict, "accepted");
@@ -227,7 +226,7 @@ const acceptedAfterRepair = reused(
     afterRepair(implemented(), roundOne),
 );
 
-test("an agreement change during publication discards the reply and keeps both reviews", () => {
+test("an agreement change during publication discards the reply and keeps the review history", () => {
   const f = acceptedWithChanges();
   const before = launchRecord(worktreeOf(f));
   const request = assertSucceeded(
@@ -263,7 +262,6 @@ test("resume retries only publication after repair, reuses the result and invali
   const resume = () => assertSucceeded(run(f, ["resume", worktree]));
   const request = resume();
   assert.partialDeepStrictEqual(request.evidence, {
-    self: "self-2 checked",
     independent: "ind-2 checked",
   });
   assert.ok(!Object.hasOwn(request.evidence as object, "required"));
@@ -312,7 +310,7 @@ test("a contradictory open judgment blocks even a saved body", () => {
     ...independent,
     previous: [
       ...(independent.previous as unknown[]),
-      { key: "1-self-1", state: "open", reason: "later duplicate" },
+      { key: "1-independent-1", state: "open", reason: "later duplicate" },
     ],
   }));
   assertStopped(writeBody(f), "review-inconsistent");
@@ -332,7 +330,9 @@ test("body leaves out an optional finding that only an earlier round reported", 
     ...REJECTED,
     independent: {
       reply: shaped("ind-1", [
-        INDEPENDENT_REQUIRED,
+        FIRST_REQUIRED,
+        OPTIONAL_FINDING,
+        SECOND_REQUIRED,
         {
           ...UNQUOTED,
           location: "",

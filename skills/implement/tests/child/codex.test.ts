@@ -109,33 +109,6 @@ test("a resumed implementing session runs codex exec -C <cwd> resume <id> --json
   assert.equal(call.cwd, call.dir);
 });
 
-test("the self review runs codex exec -C <cwd> fork <id> --json --output-schema <file> with sandbox_mode read-only, and the file holds the schema", async () => {
-  const call = await callOf({ resume: "t-impl", fork: true, schema: SCHEMA });
-  assert.deepEqual(call.argv, [
-    "exec",
-    "-C",
-    call.dir,
-    "fork",
-    "t-impl",
-    "--json",
-    "--output-schema",
-    schemaFileOf(call.argv),
-    "-c",
-    'sandbox_mode="read-only"',
-    ...COMMON,
-    "-",
-  ]);
-  assert.deepEqual(call.schema, SCHEMA);
-  assert.ok(
-    !schemaFileOf(call.argv).startsWith(call.dir),
-    "the schema file is outside the working directory",
-  );
-  assert.ok(
-    !existsSync(schemaFileOf(call.argv)),
-    "the schema file is removed after the child ends",
-  );
-});
-
 test("the independent review runs codex exec --json -s read-only -C <cwd> --output-schema <file>, the common settings, and -", async () => {
   const call = await callOf({ schema: SCHEMA });
   assert.deepEqual(call.argv, [
@@ -151,6 +124,14 @@ test("the independent review runs codex exec --json -s read-only -C <cwd> --outp
     "-",
   ]);
   assert.deepEqual(call.schema, SCHEMA);
+  assert.ok(
+    !schemaFileOf(call.argv).startsWith(call.dir),
+    "the schema file is outside the working directory",
+  );
+  assert.ok(
+    !existsSync(schemaFileOf(call.argv)),
+    "the schema file is removed after the child ends",
+  );
 });
 
 test("asking a review again runs codex exec -C <cwd> resume <review id> --json --output-schema <file> with sandbox_mode read-only", async () => {

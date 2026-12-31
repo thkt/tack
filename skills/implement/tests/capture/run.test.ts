@@ -60,7 +60,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { panelContext } from "../../scripts/review/decisions.ts";
+import { panelContext } from "../../scripts/review/records.ts";
 import { captureStateOf } from "../../scripts/capture/capture.ts";
 import { preparedAt } from "../../scripts/launch/state.ts";
 import { inspect } from "../../scripts/launch/inspect.ts";
@@ -124,14 +124,13 @@ function assertNeedsScript(f: Fixture) {
   assert.equal(callCount(f, "capture"), 0);
 }
 
-test("both reviews follow the planned capture on the implemented tree", () => {
+test("independent review follows the planned capture on the implemented tree", () => {
   const f = screenRun(WRITE_PNG);
   const out = ranOk(f);
   const summary = assertSucceeded(
     run(f, { action: "inspect", worktree: worktreeOf(f) }),
   );
   assert.deepEqual(summary.verified, {
-    self: "self-1 checked",
     independent: "ind-1 checked",
   });
   assert.deepEqual(actionsOf(out), ["implement", "capture", "review"]);
@@ -178,7 +177,6 @@ test("a repair can require the first capture before reviewers see the fix", () =
   const f = prepared({ check: "true" });
   fakeRounds(f, {
     implement: [IMPLEMENTED],
-    self: [REJECTED.self as Turn],
     independent: [REJECTED.independent as Turn],
     repair: [{ change: true, reply: reported(true) }],
   });
@@ -189,10 +187,6 @@ test("after a repair that changes a screen file, run captures again before the n
   const f = plannedCapture(WRITE_PNG);
   fakeRounds(f, {
     implement: [SCREEN_IMPLEMENTED],
-    self: [
-      REJECTED.self as Turn,
-      { reply: judging("self-2", allStates("fixed")) },
-    ],
     independent: [
       REJECTED.independent as Turn,
       { reply: judging("ind-2", allStates("fixed")) },
@@ -362,7 +356,6 @@ test("an unplanned screen change needs a script and damaged media require a new 
         reply: reported(true),
       },
     ],
-    self: [{ reply: shaped("self-1") }, { reply: shaped("self-2") }],
     independent: [{ reply: shaped("ind-1") }, { reply: shaped("ind-2") }],
   });
   assertNeedsScript(f);

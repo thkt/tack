@@ -152,7 +152,7 @@ test("interrupting joined files stops every active group and resumes without res
     { total_cost_usd: 0.5 },
   );
   const resumed = assertSucceeded(run(f, ["resume", worktree]));
-  assert.equal(resumed.cost_usd, 2);
+  assert.equal(resumed.cost_usd, 1);
   assert.equal(
     roundCalls(f).filter((call) => call.role === "implement").length,
     1,

@@ -1,12 +1,12 @@
 import { replayProblem } from "../fixtures/replay.ts";
-import {
-  panelContext,
-  appendReview,
-} from "../../../scripts/review/decisions.ts";
+import { panelContext, appendReview } from "../../../scripts/review/records.ts";
 import { tracked } from "../../../scripts/review/findings.ts";
 import assert from "node:assert/strict";
 
-import { type Report, type Vote } from "../../../scripts/review/evidence.ts";
+import {
+  type Report,
+  type Evaluation,
+} from "../../../scripts/review/evidence.ts";
 import { initialPanel, finding, missing } from "../fixtures/evidence.ts";
 export function dependencyHistory() {
   const history: (Record<string, unknown> & { required: unknown[] })[] = [],
@@ -25,7 +25,7 @@ export function dependencyHistory() {
   });
   function add(
     cases: Report[],
-    choices: Partial<Vote>[],
+    choices: Partial<Evaluation>[],
     monitored: Report[] = [],
   ) {
     const news = cases.filter((c) => c.origin === "new");

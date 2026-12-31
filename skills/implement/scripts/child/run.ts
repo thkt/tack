@@ -21,7 +21,7 @@ import { type Problem } from "../launch/recovery.ts";
 import { type Provider, providerOf } from "./provider.ts";
 import { preflight } from "../launch/preflight.ts";
 import { implementationSchema, reportSchema } from "../prompts.ts";
-import { restoreReviews } from "../review/decisions.ts";
+import { restoreReviews } from "../review/records.ts";
 
 export const CHILD_TIMEOUT_MS = 3_600_000;
 
@@ -67,7 +67,6 @@ export const runChild = async (
   const outcome = await adapter.once({
     ...run,
     role: usagePhase.role,
-    side: phase.side,
   });
   holding?.ended();
   const turn = decodeTurn(adapter, outcome, run);

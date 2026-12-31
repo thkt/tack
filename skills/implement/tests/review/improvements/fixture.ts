@@ -5,7 +5,6 @@ import {
   checkedPackage,
   commitToBase,
   assertSucceeded,
-  CLEAN,
   fakeClaude,
   fakeGh,
   fakeRepairer,
@@ -120,7 +119,9 @@ const implementedImprovement = reused((source: string) => {
 
 export function start(findings: Record<string, unknown>[], source = fixed) {
   const f = implementedImprovement(source);
-  fakeReviewer(f, { ...CLEAN, self: { reply: shaped("self", findings) } });
+  fakeReviewer(f, {
+    independent: { reply: shaped("review", findings) },
+  });
   reviewOut(f);
   return f;
 }

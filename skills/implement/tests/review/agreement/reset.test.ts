@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { missing, required } from "../fixtures/evidence.ts";
 
-import { panelContext, sealPanel } from "../../../scripts/review/decisions.ts";
+import { panelContext, sealPanel } from "../../../scripts/review/records.ts";
 import { tracked } from "../../../scripts/review/findings.ts";
 import {
   currentReviewOf,
@@ -51,7 +51,7 @@ test("re-agreement cannot erase a required finding with an empty review", () => 
   );
 });
 
-test("a clean round after re-agreement still needs both complete reviews", () => {
+test("a clean round after re-agreement needs a complete independent review and validates any saved self review", () => {
   const first = pendingReview();
   const check = (second: object) =>
     replayProblem({
@@ -63,7 +63,9 @@ test("a clean round after re-agreement still needs both complete reviews", () =>
   assert.equal(check(clean), null);
   for (const side of ["self", "independent"] as const) {
     const { [side]: review, ...damaged } = clean;
-    assert.equal(check(damaged)?.reason, "review-inconsistent", side);
+    if (side === "independent")
+      assert.equal(check(damaged)?.reason, "review-inconsistent");
+    else assert.equal(check(damaged), null);
     assert.equal(
       check({
         ...clean,

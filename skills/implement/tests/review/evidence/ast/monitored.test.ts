@@ -2,7 +2,8 @@ import { replayProblem } from "../../fixtures/replay.ts";
 import { dependencyHistory } from "../../dependency/fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
+import { project } from "../../../../scripts/review/verdict.ts";
+import { sealPanel } from "../../../../scripts/review/records.ts";
 import { finding, optional } from "../../fixtures/evidence.ts";
 test("a silent passing syntax watch cannot retain a match", () => {
   const pass = {

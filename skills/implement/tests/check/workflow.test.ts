@@ -136,11 +136,9 @@ const success =
   "launch.ts: `check:feedback` passed for the reviewed tree (exit code 0).";
 
 function assertReviewBoundary(f: Fixture): void {
-  for (const side of ["self", "independent"]) {
-    const { stdin } = callOf(f, side);
-    assert.ok(!stdin.includes(success), side);
-    assert.doesNotMatch(stdin, /private-check/);
-  }
+  const { stdin } = callOf(f, "independent");
+  assert.ok(!stdin.includes(success));
+  assert.doesNotMatch(stdin, /private-check/);
 }
 
 test("only publication reports final check success, separately from unverified work", () => {
@@ -168,7 +166,6 @@ test("only publication reports final check success, separately from unverified w
     body: `${gap}\n\n## Remaining work and owners\n\n${followUp}`,
   };
   fakeReviewer(f, {
-    self: CLEAN.self,
     independent: { reply: { ...CLEAN.independent.reply, structured_output } },
   });
   assertSucceeded(review(f));
@@ -237,7 +234,6 @@ test("rejected and repaired candidates stay uncommitted until the accepted tree 
   assertSucceeded(repair(f));
   assert.deepEqual(checkCalls(f), []);
   fakeReviewer(f, {
-    self: { reply: judging("self-3", allStates("fixed")) },
     independent: { reply: judging("ind-3", allStates("fixed")) },
   });
   const accepted = assertSucceeded(review(f));

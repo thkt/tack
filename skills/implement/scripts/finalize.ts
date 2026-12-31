@@ -61,9 +61,7 @@ export async function finalize(
     return stop(
       unverifiedCheck("Review or verification changed during the final check."),
     );
-  const action = joined?.action;
   if (check) {
-    if (check.outcome === "failed") check.action = String(action);
     writeLaunch(launchPath, {
       ...stored,
       checks: [...listOf(stored, "checks"), check],

@@ -940,7 +940,7 @@ export interface RunOut extends StepOutput {
   ok: boolean;
   verdict: string | null;
   required: Record<string, unknown>[];
-  report: Record<string, string> | null;
+  report: string | null;
   rounds: number;
   provider: string;
   cost_usd: number;

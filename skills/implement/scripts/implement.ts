@@ -1,10 +1,5 @@
 import { existsSync } from "node:fs";
-import {
-  runnerOf,
-  nonEmpty,
-  objectOf,
-  parseObject,
-} from "../../_lib/repository.ts";
+import { runnerOf, nonEmpty, objectOf } from "../../_lib/repository.ts";
 import { checkAcceptance } from "./verification/acceptance.ts";
 import { beginAttempt, resumeTree } from "./verification/attempts.ts";
 import {
@@ -54,12 +49,7 @@ import {
   implementationBlock,
   preflight,
 } from "./launch/preflight.ts";
-import {
-  type Report as WorkReport,
-  promptFor,
-  reportOf,
-  resumePrompt,
-} from "./prompts.ts";
+import { promptFor, reportOf, resumePrompt } from "./prompts.ts";
 import { checkCommandOf, checkFailure, failedCheckOf } from "./check.ts";
 import { reviewedAt } from "./review/decisions.ts";
 import { agreedTextOf, issueChange } from "./launch/context.ts";
@@ -78,17 +68,16 @@ const alreadyImplemented = (worktree: string): string =>
 export function workReply(reply: Record<string, unknown>) {
   const report = reportOf(reply.structured_output) ?? reportOf(reply.result);
   return report
-    ? { reply: report.outside, report }
+    ? { reply: report.report, capture_required: report.capture_required }
     : { reply: typeof reply.result === "string" ? reply.result : "" };
 }
 
 export const shownOf = (
   provider: Provider,
   reply: Record<string, unknown>,
-  work: { reply: string; report?: WorkReport },
+  work: { reply: string },
 ) => ({
-  result: work.report ? work.reply : reply.result,
-  ...(work.report && { report: work.report }),
+  result: work.reply,
   ...spentOf(provider, reply),
   duration_ms: reply.duration_ms,
 });
@@ -223,7 +212,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     return stop({
       reason: "check-environment",
       detail: "launcher: executable " + runner.file,
-      next: resumeWith(worktree, "executable-path"),
+      next: resumeWith(worktree, "check-environment"),
     });
   if (fresh) {
     if (!currentHandoff(prepared))
@@ -347,11 +336,11 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const prompt =
       promptFor(launch.issue, launch.repository, issueText) +
       "\n" +
-      preflight("implement", launch);
+      preflight("implement", launch.base);
     const outcome = await runChild(
       provider,
       {
-        ...reportingRun(worker),
+        ...reportingRun(worker, "implement"),
         prompt,
         sessionId,
         onSession: sessionId === undefined ? onSession : undefined,
@@ -369,7 +358,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     const prompt =
       resumePrompt(launch.issue, launch.repository, issueText, launch.base) +
       "\n" +
-      preflight("implement", launch, objectOf(prior?.implementation));
+      preflight("implement", launch.base, objectOf(prior?.implementation));
     const baseline = baselineOf(stored, id);
     const outcome = await resumeImplementing(worker, prompt, id, launchPath, {
       action: "implement",
@@ -405,25 +394,16 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     termination = child.outcome.failure?.reason ?? "invalid-response";
     const replied = sessionReplyOf(child.outcome);
     if (typeof replied === "string") return replied;
+    const tree = treeHash(directory);
+    const beforeEdits = tree === acceptedDraft(stored)?.tree;
+    blocked =
+      implementationBlock(replied.structured_output, worktree, beforeEdits) ??
+      implementationBlock(replied.result, worktree, beforeEdits);
+    if (blocked) return blocked.detail;
     if (!answered(replied))
       return "Missing implementation session or completion answer.";
-    for (const value of [replied.structured_output, replied.result]) {
-      const outside = (
-        typeof value === "string" ? parseObject(value) : objectOf(value)
-      )?.outside;
-      const condition = implementationBlock(outside);
-      if (!condition) continue;
-      blocked = {
-        reason: "check-environment",
-        detail: "implementation: " + condition,
-        condition,
-        next: resumeWith(worktree, "implementation-environment"),
-      };
-      return blocked.detail;
-    }
     const reply = sinceBaseline(provider, replied, child.baseline);
     const work = workReply(reply);
-    const tree = treeHash(directory);
     if (
       !tree ||
       !saveWork(
@@ -516,7 +496,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
     });
   writeLaunch(launchPath, {
     ...stored,
-    ...(child.work.report?.capture_required && { capture_required: true }),
+    ...(child.work.capture_required && { capture_required: true }),
     ...threadUsageOf(readJson(launchPath)),
     pending_implementation: undefined,
     delivered_implementation: undefined,

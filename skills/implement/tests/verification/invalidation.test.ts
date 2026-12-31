@@ -47,7 +47,6 @@ for (const change of ["agreement", "base"]) {
           session_id: id,
           result: JSON.stringify({
             expected: id,
-            conditions: [{ clause: id, method: "test" }],
             findings: [],
           }),
         };

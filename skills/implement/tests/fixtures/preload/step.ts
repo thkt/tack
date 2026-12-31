@@ -15,7 +15,6 @@ await mock.module("../../../scripts/verification/independent.ts", () => ({
   verify: async () => null,
   acceptedDraft: () => ({ patch: "" }),
   passedIntegration: () => true,
-  pendingVerification: () => false,
   reviewTree: ({ gate: { root }, stored, launch }: Prepared) => {
     const tree = treeHash(root);
     const status = worktreeStateOf(root, stored, launch);

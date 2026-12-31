@@ -74,7 +74,7 @@ import { agreedAfterChange } from "../fixtures/publish.ts";
 
 useLaunchFixture();
 
-test("inspect reads all rounds and both replies without changing the record", () => {
+test("inspect reads all rounds and chronological reports without changing the record", () => {
   const f = prepared();
   const worktree = worktreeOf(f);
   const inspect = () => {
@@ -90,7 +90,7 @@ test("inspect reads all rounds and both replies without changing the record", ()
   assert.equal(empty.head, git(worktree, "rev-parse", "HEAD"));
   assert.equal(empty.last_publication, null);
   assert.deepEqual(empty.verified, { self: null, independent: null });
-  assert.equal(empty.latest_reply, null);
+  assert.equal(empty.report, null);
   assert.equal(empty.reviews, null);
   assert.equal(empty.recorded_runs, null);
   assert.equal(empty.unresolved, null);
@@ -107,7 +107,11 @@ test("inspect reads all rounds and both replies without changing the record", ()
     continues: [{ reply: "continued", at: "2026-01-03" }],
     checks: [
       { log_tail: "old" },
-      { outcome: "failed", action: "implement", log_tail: "test failed" },
+      {
+        outcome: "failed",
+        tree: git(worktree, "rev-parse", "HEAD^{tree}"),
+        log_tail: "test failed",
+      },
     ],
     captures: [{ log_tail: "old" }, { log_tail: "capture failed" }],
     publication: { commit: "a".repeat(40), number: 9 },
@@ -134,8 +138,11 @@ test("inspect reads all rounds and both replies without changing the record", ()
   );
   assert.deepEqual(summary.last_check, record.checks[1]);
   assert.deepEqual(summary.last_capture, record.captures[1]);
-  assert.equal(summary.implement_reply, "first");
-  assert.equal(summary.latest_reply, "latest");
+  assert.equal(summary.report, "latest");
+  assert.deepEqual(
+    (summary.report_history as { reply: string }[]).map((row) => row.reply),
+    ["first", "fix", "continued", "latest"],
+  );
   assert.equal(launchFile(f), before);
   writeFileSync(launchPathOf(f), "{");
   assertStopped(run(f, { action: "inspect", worktree }), "not-prepared");
@@ -182,10 +189,7 @@ test("inspect only accepts a check on the reviewed tree", () => {
     inspect(installed, [check], [{ ...capture, outcome: "failed" }]),
     null,
   );
-  assert.equal(
-    inspect(tree, [check, { tree, action: "repair", outcome: "failed" }]),
-    null,
-  );
+  assert.equal(inspect(tree, [check, { tree, outcome: "failed" }]), null);
   assert.equal(inspect(null, [{ ...check, tree: null }]), null);
   assert.equal(inspect(tree, []), null);
 });

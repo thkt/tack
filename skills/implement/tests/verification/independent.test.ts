@@ -26,7 +26,7 @@ import {
   plannedFixture,
   worktreeOf,
 } from "../fixtures/launcher.ts";
-import { verified } from "./fixtures/replies.ts";
+import { draft, finding, verified } from "./fixtures/replies.ts";
 import { setup, freshVerification } from "./fixtures/setup.ts";
 
 useLaunchFixture();
@@ -241,7 +241,7 @@ test("mixed verification preserves the reviewed test and reports excluded files 
   const scenario = setup(
     {
       verify: [
-        { files, reply: verified },
+        { files, reply: draft("v", "pending", [finding("limit unclear")]) },
         { files: { "accepted.test.ts": "clean" }, reply: verified },
       ],
       implement: [{ ...IMPLEMENTED, files: { "implementation.ts": "kept" } }],
@@ -252,6 +252,7 @@ test("mixed verification preserves the reviewed test and reports excluded files 
   );
   const { start, worktree, read, roles } = scenario;
   const stopped = assertStopped(start(), "verification-non-test", "ask");
+  assert.match(String(stopped.detail), /limit unclear/);
   assert.deepEqual(roles(), ["verify"]);
   assert.ok(!existsSync(join(worktree, "implementation.ts")));
   assert.equal(read("README.md"), "readme\n");

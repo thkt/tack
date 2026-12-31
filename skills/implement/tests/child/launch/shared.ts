@@ -34,18 +34,15 @@ interface Stored extends Record<string, unknown> {
 export const storedOf = (f: Fixture) => launchRecord(worktreeOf(f)) as Stored;
 
 export const report = {
-  outside: "実装済み",
-  cannot_reach: "なし",
-  better_approach: "別案",
+  report: "実装済み",
   capture_required: false,
 };
 
 export function checkReport(f: Fixture, provider: Provider) {
   const out = assertSucceeded(implementAt(f, { provider }));
-  assert.equal(out.result, report.outside);
+  assert.equal(out.result, report.report);
   const stored = implementRecordOf(f);
-  assert.equal(stored.reply, report.outside);
-  assert.deepEqual(stored.report, report);
+  assert.equal(stored.reply, report.report);
 }
 
 export function checkUsageDrop(

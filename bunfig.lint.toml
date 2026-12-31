@@ -1,0 +1,55 @@
+[lint]
+flavor = "oxlint"
+ignorePatterns = ["node_modules/**"]
+
+[lint.rules]
+no-unused-vars = ["error", { argsIgnorePattern = "^_", varsIgnorePattern = "^_" }]
+prefer-const = "error"
+"typescript/no-unnecessary-type-conversion" = "error"
+"unicorn/prefer-at" = "error"
+"unicorn/no-unnecessary-slice-end" = "error"
+"unicorn/no-unnecessary-array-flat-depth" = "error"
+"unicorn/no-useless-iterator-to-array" = "error"
+no-dupe-else-if = "error"
+no-useless-catch = "error"
+"unicorn/no-useless-promise-resolve-reject" = "error"
+no-useless-call = "error"
+no-useless-assignment = "error"
+no-lonely-if = "error"
+"unicorn/no-lonely-if" = "error"
+no-else-return = "error"
+no-unneeded-ternary = "error"
+no-useless-return = "error"
+no-restricted-syntax = [
+  "error",
+  { selector = "IfStatement[alternate=null][consequent.type=ReturnStatement][consequent.argument.raw=false]:not([test.type=LogicalExpression]) + IfStatement[alternate=null][consequent.type=ReturnStatement][consequent.argument.raw=false]:not([test.type=LogicalExpression])", message = "Combine adjacent simple false guards with ||, preserving evaluation order." },
+  { selector = "ArrayExpression > SpreadElement[argument.consequent.type=ArrayExpression][argument.alternate.type=ArrayExpression] + SpreadElement[argument.consequent.type=ArrayExpression][argument.alternate.type=ArrayExpression] + SpreadElement[argument.consequent.type=ArrayExpression][argument.alternate.type=ArrayExpression]", message = "Build the array in order with conditional pushes." },
+]
+
+[[lint.overrides]]
+files = ["bin/**/*.ts", "hooks/**/*.ts", "proofs/**/*.ts", "skills/**/*.ts"]
+excludeFiles = ["**/tests/**"]
+
+[lint.overrides.rules]
+"typescript/no-unnecessary-type-assertion" = "error"
+
+[[lint.overrides]]
+files = ["skills/implement/scripts/**/*.ts"]
+
+[lint.overrides.rules]
+"typescript/prefer-optional-chain" = "error"
+"unicorn/prefer-number-properties" = "error"
+"unicorn/prefer-spread" = "error"
+
+[[lint.overrides]]
+files = ["**/tests/**/*.ts"]
+
+[lint.overrides.rules]
+"typescript/no-floating-promises" = ["error", { allowForKnownSafeCalls = [{ from = "package", package = "node:test", name = "test" }] }]
+
+[[lint.overrides]]
+files = ["**/*.ts"]
+
+[lint.overrides.rules]
+no-restricted-globals = ["error", { name = "Bun", message = "Library code stays runnable on both node and bun. Use a node: API instead." }]
+no-restricted-imports = ["error", { patterns = ["bun:*"] }]

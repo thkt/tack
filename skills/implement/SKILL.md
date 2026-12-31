@@ -7,7 +7,7 @@ description: Implement an agreed GitHub Issue, verify and review changes, or fix
 
 ## Objective
 
-Deliver the agreed behavior with evidence. Treat reproduced counterexamples as failures and missing measurements as unverified. Use `summary.report` when available. Distinguish local results from the published commit and CI, including warnings.
+Deliver the agreed behavior with evidence. Treat reproduced counterexamples as failures and missing measurements as unverified. Compare `summary.report` with the agreement. After revisions, check `report_history` via `inspect.local` for unresolved items. Report missing evidence due now and resolve it before claiming completion or publishing. Hand off later checks with their owner and timing. Distinguish local results from the published commit and CI, including warnings.
 
 ## Responsibilities
 
@@ -28,11 +28,13 @@ At `agreement`, identify mandatory submission checks from base instructions and 
 Show redacted `reason`, `detail`, unfinished work and exact saved locations. Preserve originals and records. Ask on uncertainty or repeated stops.
 
 - For status only, use `inspect.local` or `inspect.publication` and stop. Resume from stderr only for matching worktree and `run_id`. Otherwise use `resume <worktree> --inspect local` and report uncertainty. Never guess paths.
-- Environment failure — identify the missing prerequisite from the affected worker’s evidence.
+- At `verify / check-retry`, compare `summary.last_check` with the base and agreement. After a transient failure or environment fix, run `next.args` once with empty stdin to retry the same tree. Only for a reproduced defect introduced within scope, supply `{"tree":"<last_check.tree>","reason":"<sanitized reproduction and evidence>"}` on stdin to request a correction. Report pre-existing, unrelated, mixed, uncertain or repeated failures. Never weaken checks.
+- At `check-environment`, preserve partial work and resolve the prerequisite within existing permissions before resuming.
 - At `open-agreed-issue`, explain the changes and run `start <issue>` to present a new agreement. Keep `--no-publish` for local work and wait for consent.
-- On acceptance failure, preserve the tests and implementation. Check all unmet conditions and failures against the agreement and contracts it preserves. Identify missing decisions for `/scoping` before re-agreement. Report unexplained failures or missing measurements for investigation before retrying.
-- At `ask / expected-result`, explain the conflict and what would change on retry. Run the offered `--recover fresh` only on explicit request. It restarts both workers in place and preserves the originals.
-- `finding-decision` — show evidence and gaps. Append the human’s key, `require` or `waive`, and reason to `summary.decision_args` only when complete. Distinguish waivers from fixes. Keep optional findings local.
+- At `verification-incomplete`, keep the run stopped. Compare all gaps and failures with the agreement and preserved behavior. Report each with its evidence. Route specification gaps to `/scoping`, identify the owner and timing for missing measurements, and investigate unexplained failures. Ask only for decisions that require a human. Preserve the tests and implementation.
+- Run an offered `--recover fresh` only on explicit request. Explain that it restarts both workers in place and preserves the originals.
+- For unresolved reviews at `report`, explain both judgments and the evidence needed to resolve them. Keep the finding open. Do not request a require/waive decision at this stop.
+- `finding-decision` — ask only the reviewers’ open questions supported by adequate proof. Show the evidence. Append the human’s key, `require` or `waive`, and reason to `summary.decision_args` only when complete. Distinguish waivers from fixes. Keep optional findings local.
 - `joined-diff` — explain the excluded paths and allowed test and fixture locations. Nothing from the proposal was integrated. Ask whether to leave both workspaces and records untouched for inspection or restart with helpers in test files, `test/fixtures/` or `tests/fixtures/`. Inspection leaves the run stopped. Approval of the files alone cannot unblock it. Ask again if unclear. Never offer in-place approval, regeneration or resume.
 - `base-changed` — offer resume from the saved worktree or restart.
 

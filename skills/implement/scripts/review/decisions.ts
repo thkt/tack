@@ -13,12 +13,13 @@ import {
   checkVotes,
   verdictChange,
   requiredJudgment,
+  openQuestion,
   consensus,
   revisionOf,
   type Report,
   type Stage,
 } from "./evidence.ts";
-import { type GateLocation, readJson, treeHash } from "../../../_lib/gate.ts";
+import { readJson, treeHash } from "../../../_lib/gate.ts";
 import {
   SIDES,
   type Side,
@@ -198,6 +199,10 @@ function humanDecisions(
   return result;
 }
 
+const lacksProof = (entry: Item) =>
+  entry.unverified ||
+  items(entry, "confirmed").some((vote) => vote.judgment === "invalid-proof");
+
 export function resolveReview(record: Item) {
   const assessments = assessmentsOf(record);
   const { links, group } = relationsOf(record, assessments);
@@ -226,13 +231,7 @@ export function resolveReview(record: Item) {
   );
   const remaining = assessments.filter((entry) => !waived.has(entry.key));
   const invalid = new Set(
-    remaining
-      .filter(
-        (entry) =>
-          entry.unverified ||
-          items(entry, "confirmed").some((v) => v.judgment === "invalid-proof"),
-      )
-      .map((entry) => group(entry.key)),
+    remaining.filter(lacksProof).map((entry) => group(entry.key)),
   );
   const unverified = open.filter(
     (item) => passed(item) || invalid.has(group(item.key)),
@@ -495,16 +494,17 @@ function replayReviews(
       record.panel !== undefined || record.panel_seal !== undefined
         ? validStoredPanel(worktree, stored, record)
         : validEmptyReview(worktree, stored, record) &&
-          !tracked(
-            objectOf(reviewHistory(stored, index).at(-1)),
-            String(record.issue_digest),
-          ).length;
+          (!objectOf(reviews[index - 1])?.panel ||
+            !tracked(
+              objectOf(reviewHistory(stored, index).at(-1)),
+              String(record.issue_digest),
+            ).length);
     if (!valid) return bad;
     if (record.decisions !== undefined) {
       if (!Array.isArray(record.decisions) || !record.decisions.length)
         return bad;
-      const { decisions: _, ...original } = record;
-      const replay: Item = { ...original };
+      const { decisions: _, ...replay } = record;
+      const applied: Item[] = [];
       for (const decision of items(record, "decisions")) {
         if (
           !validDecision(replay, decision) ||
@@ -518,7 +518,8 @@ function replayReviews(
             )
         )
           return bad;
-        replay.decisions = [...items(replay, "decisions"), decision];
+        applied.push(decision);
+        replay.decisions = applied;
       }
     }
   }
@@ -547,24 +548,36 @@ function validDecision(record: Item, { judgment, key, reason }: Item) {
   return targets.filter((item) => item.key === key).length === 1;
 }
 
-export function pendingProblem(pending: Item[]): Problem | null {
+export function pendingProblem(pending: Item[], record: Item): Problem | null {
   if (!pending.length) return null;
-  const detail = pending
-    .map(
-      (item) =>
-        item.key +
-        " " +
-        item.problem +
-        " " +
-        (nonEmpty(item.question) ? item.question : "Proof needs correction."),
-    )
-    .join("\n");
+  const evidence = firstByKey(assessmentsOf(record));
+  const gaps = pending.map(({ key, problem, question }) => {
+    const entry = evidence.get(key) ?? {};
+    const votes = items(entry, "confirmed");
+    return {
+      key,
+      problem,
+      votes: votes.map(
+        ({ judgment, expected, verification, question_answered }, i) => ({
+          side: SIDES[i],
+          judgment,
+          expected,
+          verification,
+          question_answered,
+        }),
+      ),
+      question: question || undefined,
+      missing: entry.missing,
+      possible_duplicates: entry.possible_duplicates,
+      unverified: !!lacksProof(entry),
+    };
+  });
   return {
     reason: "review-pending",
-    detail,
-    next: pending.some((item) => item.question === "")
-      ? guide("report", "verification-incomplete")
-      : guide("ask", "finding-decision"),
+    detail: gaps.map((gap) => JSON.stringify(gap)).join("\n"),
+    next: gaps.some((gap) => !gap.unverified && gap.votes.some(openQuestion))
+      ? guide("ask", "finding-decision")
+      : guide("report", "verification-incomplete"),
   };
 }
 
@@ -579,8 +592,7 @@ export function decide(
   const record = lastOf(stored, "reviews");
   if (
     !record ||
-    objectOf(reviewHistory(stored).at(-1))?.issue_digest !==
-      launch.issue_digest ||
+    lastOf(stored, "agreement_changes")?.after === record.round ||
     target !== decisionTarget(gate.root, stored, record) ||
     record.issue_digest !== launch.issue_digest ||
     lastOf(stored, "repairs")?.review_round === record.round ||
@@ -625,7 +637,7 @@ export function decide(
   const remaining =
     active.repairable.length || active.unverified.length
       ? null
-      : pendingProblem(active.pending);
+      : pendingProblem(active.pending, updated);
   if (remaining) return { action: "decide", ok: true, ...remaining };
   return {
     action: "decide",
@@ -654,7 +666,9 @@ export function reviewHistory(stored: Item, limit?: number) {
   }
   if (start === count)
     return [{ ...objectOf(reviews[count - 1]), issue_digest: null }];
-  return reviews.slice(start, count);
+  return !start && count === reviews.length
+    ? reviews
+    : reviews.slice(start, count);
 }
 
 export function agreementPeriod(history: unknown[], issue: unknown): Item[] {
@@ -1062,11 +1076,11 @@ function answeredKeys(
   return answered;
 }
 
-function projectedReview(source: Item, history: unknown[]) {
+function projectedReview(source: Item, stored: Item, index?: number) {
   const projection =
     source.panel === undefined
       ? { verdict: "accepted", required: [], rechecks: [] }
-      : project(source.panel as Panel, history, source);
+      : project(source.panel as Panel, reviewHistory(stored, index), source);
   return { ...source, ...projection };
 }
 
@@ -1090,7 +1104,7 @@ export function restoreReviews(stored: Item) {
     } = record;
     try {
       reviews[index] = {
-        ...projectedReview(source, reviewHistory(stored, index)),
+        ...projectedReview(source, stored, index),
         ...record,
       };
     } catch {
@@ -1100,8 +1114,8 @@ export function restoreReviews(stored: Item) {
   }
 }
 
-export function reviewedAt(worktree: string, gate?: GateLocation) {
-  const prepared = preparedAt(worktree, gate);
+export function reviewedAt(worktree: string) {
+  const prepared = preparedAt(worktree);
   if (prepared) restoreReviews(prepared.stored);
   return prepared;
 }
@@ -1113,10 +1127,7 @@ export function appendReview(
   panel?: Panel,
 ) {
   const earlier = listOf(stored, "reviews") as Item[];
-  const record = projectedReview(
-    panel ? { ...source, panel } : source,
-    reviewHistory(stored),
-  );
+  const record = projectedReview(panel ? { ...source, panel } : source, stored);
   const sealed = panel
     ? { ...record, panel_seal: sealPanel(worktree, stored, record) }
     : { ...record, empty_seal: panelContext(worktree, stored, record) };

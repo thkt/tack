@@ -7,7 +7,11 @@ import {
 import { createTempDir, removeTempDir } from "../../../_lib/sweep-temp-dirs.ts";
 import { correctionPrompt, prepareEvaluation } from "./evaluation.ts";
 import { isDeepStrictEqual } from "node:util";
-import { currentHandoff, reviewTree } from "../verification/independent.ts";
+import {
+  acceptedDraft,
+  currentHandoff,
+  reviewTree,
+} from "../verification/independent.ts";
 import {
   type Phase,
   baselineOf,
@@ -265,14 +269,6 @@ const recordOf = ({
   usage,
 });
 
-const repairReplyTo = (
-  stored: Record<string, unknown>,
-  reviewRound: unknown,
-): string | null => {
-  const reply = repairAnswering(stored, reviewRound)?.reply;
-  return typeof reply === "string" && reply ? reply : null;
-};
-
 export const review = async (
   call: WorktreeCall,
   onReady?: (prepared: Prepared, tree: string, command: string[]) => void,
@@ -350,7 +346,7 @@ export const review = async (
   const blocked =
     reviewProblem(gate.root, stored) ??
     (last?.tree === tree && !last.unverified.length && !repairing
-      ? pendingProblem(pendingBefore)
+      ? pendingProblem(pendingBefore, last)
       : null);
   if (blocked) return stop(blocked);
   const previous = latest ? trackedFrom(latest, launch.issue_digest) : [];
@@ -384,8 +380,7 @@ export const review = async (
     (result) => result.key,
   );
   const judged = required.filter((entry) => !settledByKey.has(entry.key));
-  const reply =
-    required.length === 0 ? null : repairReplyTo(stored, last?.round);
+  const repair = required.length ? repairAnswering(stored, last?.round) : null;
   const requiredByKey = Map.groupBy(required, (entry) => entry.key);
   const rechecked = settled.map(({ key, state }) => ({
     ...requiredByKey.get(key)?.[0],
@@ -396,11 +391,15 @@ export const review = async (
   if (files && "error" in files)
     return stop({ ...unreadable, detail: files.error });
   const prompts = reviewPrompts(launch, issueText, {
-    sources: files ?? { capture: shot },
+    sources: {
+      ...files,
+      capture: shot,
+      independentTree: repair ? acceptedDraft(stored)?.tree : undefined,
+    },
     pending: pendingBefore,
     judged,
     rechecked,
-    reply,
+    reply: nonEmpty(repair?.reply) ? repair.reply : null,
   });
   const common = {
     model,

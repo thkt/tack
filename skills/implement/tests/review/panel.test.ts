@@ -151,7 +151,45 @@ test("a saved panel reconstructs the verdict and requires its original seal on r
   assertStopped(runLaunch(f), "review-inconsistent");
 });
 
-test("independent disagreement goes directly to a human", () => {
+test("a disagreement about evidence stays blocked without inventing a human decision", () => {
+  const f = scenario({
+    initial: {
+      self: { judgment: "agreement", verification: "documented requirement" },
+      independent: {
+        judgment: "optional",
+        verification: "outside the requirement",
+      },
+    },
+  });
+  reviewOut(f);
+  const stop = assertStopped(runLaunch(f), "review-pending", "report");
+  assert.partialDeepStrictEqual(JSON.parse(String(stop.detail)), {
+    key: "1-self-1",
+    votes: [
+      {
+        side: "self",
+        judgment: "agreement",
+        verification: "documented requirement",
+      },
+      {
+        side: "independent",
+        judgment: "optional",
+        verification: "outside the requirement",
+      },
+    ],
+  });
+  assert.deepEqual(effective(lastReview(f)).repairable, []);
+});
+
+test("a reviewer question cannot authorize an invalid proof", () => {
+  const f = scenario({ initial: { self: defective, independent: unresolved } });
+  reviewOut(f);
+  const stop = assertStopped(runLaunch(f), "review-pending", "report");
+  assert.match(String(stop.detail), /implementation measurement/);
+  assert.ok(String(stop.detail).includes(unresolved.question));
+});
+
+test("an explicit open decision goes to a human with the reviewer's question", () => {
   const f = scenario({ initial: { independent: unresolved } });
   reviewOut(f);
   assert.deepEqual(
@@ -159,7 +197,8 @@ test("independent disagreement goes directly to a human", () => {
     ["initial"],
   );
   assert.equal(effective(lastReview(f)).pending.length, 1);
-  assertStopped(runLaunch(f), "review-pending");
+  const stop = assertStopped(runLaunch(f), "review-pending", "ask");
+  assert.equal(JSON.parse(String(stop.detail)).question, unresolved.question);
 });
 
 test("the pending conclusion blocks dependent repairs only", () => {

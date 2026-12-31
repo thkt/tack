@@ -1,3 +1,5 @@
+import { verified } from "../verification/fixtures/replies.ts";
+import { freshVerification } from "../verification/fixtures/setup.ts";
 import { JUDGING_SCHEMA } from "../review/fixtures/schema.ts";
 import { twoCommits, rejectCommit } from "./fixture.ts";
 import {
@@ -112,17 +114,8 @@ const judged = (
   reply: judging(session, states, findings),
 });
 
-const reportReply = (
-  outside: string,
-  cannot_reach: string,
-  better_approach: string,
-) =>
-  JSON.stringify({
-    outside,
-    cannot_reach,
-    better_approach,
-    capture_required: false,
-  });
+const reportReply = (report: string) =>
+  JSON.stringify({ report, capture_required: false });
 
 const replying = (turn: Turn, result: string): Turn => ({
   ...turn,
@@ -154,7 +147,7 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
     verdict: "accepted",
     required: [],
     rounds: 1,
-    report: { reply: "run implement reply" },
+    report: "run implement reply",
     provider: "claude",
     launch_file: launchPathOf(f),
     cost_usd: 2.5,
@@ -202,7 +195,7 @@ test("run on a prepared worktree implements, reviews, and completes with accepte
   );
   assert.equal(Object.hasOwn(storedLaunch(f), "recorded_runs"), false);
   assert.deepEqual(summary.verdicts, ["accepted"]);
-  assert.deepEqual(out.report, { reply: "run implement reply" });
+  assert.deepEqual(out.report, "run implement reply");
   assert.deepEqual(summary.report, out.report);
   assert.equal(summary.capture_script, undefined);
 });
@@ -222,6 +215,36 @@ const ROUND_TRIP_SCRIPT: Script = {
   ],
   repair: [REPAIRED],
 };
+
+test("required repair can correct an independent assertion but cannot replace its case", () => {
+  const boundary = (expected: boolean, name = "limit") =>
+    `import {test,expect} from "bun:test"; import {allowed} from "./value"; test("${name}",()=>expect(allowed(11)).toBe(${expected}));`;
+  const limit = (max: number) => ({
+    "value.ts": `export const allowed = (n:number) => n <= ${max};`,
+  });
+  const runRepair = (test: string) =>
+    freshVerification(
+      {
+        ...ROUND_TRIP_SCRIPT,
+        verify: [
+          { reply: verified, files: { "limit.test.ts": boundary(true) } },
+        ],
+        implement: [{ ...IMPLEMENTED, files: limit(11) }],
+        repair: [
+          { ...REPAIRED, files: { ...limit(10), "limit.test.ts": test } },
+        ],
+      },
+      limit(9),
+    );
+  const accepted = runRepair(boundary(false));
+  assert.equal(assertSucceeded(accepted.start()).verdict, "accepted");
+  assert.equal(accepted.read("limit.test.ts"), boundary(false));
+  const removed = runRepair(boundary(false, "another case"));
+  assert.match(
+    String(assertStopped(removed.start(), "verification-failed").detail),
+    /Missing or duplicate case/,
+  );
+});
 
 test("run repairs a rejected round and completes when the next review judges every finding fixed, logging each action and the running cost", () => {
   const f = prepared();
@@ -297,21 +320,12 @@ test("run stops with disagreement after one repair when the repair changes nothi
     ...REJECTED_SCRIPT,
     self: [REJECTED.self as Turn, BOTH_OPEN.self as Turn],
     independent: [REJECTED.independent as Turn, BOTH_OPEN.independent as Turn],
-    repair: [
-      replying(
-        UNCHANGED,
-        reportReply("nothing to change", "repair limit", "repair idea"),
-      ),
-      UNCHANGED,
-    ],
+    repair: [replying(UNCHANGED, reportReply("nothing to change")), UNCHANGED],
   });
   const out = assertStopped(runLaunch(f), "disagreement") as RunOut;
   assert.equal(out.action, "run");
   assert.equal(out.ok, false);
-  assert.deepEqual(out.report, {
-    cannot_reach: "repair limit",
-    better_approach: "repair idea",
-  });
+  assert.equal(out.report, "nothing to change");
   assert.deepEqual(
     out.required.map((entry) => entry.key),
     EARLIER_KEYS,
@@ -634,38 +648,24 @@ const ROUND_TRIP_ROLES = [
   "self",
 ];
 
-const REPORT_TEXTS = ["the scope has no bound", "use a parser"];
-const EMPTY_SUMMARY = reportReply("", "the scope has no bound", "use a parser");
+const earlierReport = "previous implementation limits";
+const EMPTY_SUMMARY = reportReply("");
 for (const [option, value, reply, lead] of [
-  [
-    "model",
-    "sonnet",
-    reportReply("fixed the finding", "the scope has no bound", "use a parser"),
-    "fixed the finding",
-  ],
+  ["model", "sonnet", reportReply("fixed the finding"), "fixed the finding"],
   ["effort", "high", "fixed the finding", "fixed the finding"],
   ["effort", undefined, EMPTY_SUMMARY, ""],
 ] as const) {
-  test(`run forwards --${option} (${value ?? "omitted"}) and only the public repair reply to independent review`, () => {
+  test(`run forwards --${option} (${value ?? "omitted"}) and only the latest repair reply to independent review`, () => {
     const f = prepared();
     fakeRounds(f, {
       ...ROUND_TRIP_SCRIPT,
-      implement: [
-        replying(
-          IMPLEMENTED,
-          reportReply("finished", "implement limit", "implement idea"),
-        ),
-      ],
+      implement: [replying(IMPLEMENTED, reportReply(earlierReport))],
       repair: [replying(REPAIRED, reply)],
     });
     const result = runLaunch(f, { [option]: value });
     const out = assertSucceeded(result) as RunOut;
     assert.equal(out.rounds, 2);
-    if (reply.startsWith("{"))
-      assert.deepEqual(out.report, {
-        cannot_reach: "the scope has no bound",
-        better_approach: "use a parser",
-      });
+    assert.equal(out.report, lead || earlierReport);
     const calls = roundCalls(f);
     assert.deepEqual(calls.map((call) => call.role).sort(), ROUND_TRIP_ROLES);
     for (const { args, role } of calls) {
@@ -688,9 +688,8 @@ for (const [option, value, reply, lead] of [
         ),
       );
     else assert.ok(!independent.includes(REPLY_OPENING));
-    for (const text of REPORT_TEXTS)
-      assert.ok(!independent.includes(text), text);
-    for (const text of [REPLY_OPENING, ...REPORT_TEXTS])
+    assert.ok(!independent.includes(earlierReport));
+    for (const text of [REPLY_OPENING, earlierReport])
       assert.ok(!self.includes(text), text);
   });
 }
@@ -817,10 +816,7 @@ test("run starts with reread when implement wrote no issue_digest, and rejects a
 
 test("run after agree on an accepted worktree rereads, reviews again, and completes, whether or not the reread edits", () => {
   for (const turn of [
-    replying(
-      REREAD_EDITED,
-      reportReply("reread", "reread limit", "reread idea"),
-    ),
+    replying(REREAD_EDITED, reportReply("reread")),
     REREAD_UNCHANGED,
   ]) {
     const label = turn.edit ? "edited" : "unchanged";
@@ -835,11 +831,7 @@ test("run after agree on an accepted worktree rereads, reviews again, and comple
     const out = runOut(result);
     assert.equal(out.verdict, "accepted", label);
     assert.equal(out.rounds, 2, label);
-    if (turn.edit)
-      assert.deepEqual(out.report, {
-        cannot_reach: "reread limit",
-        better_approach: "reread idea",
-      });
+    if (turn.edit) assert.equal(out.report, "reread");
     assert.deepEqual(actionsOf(out), ["reread", "review"], label);
     assert.deepEqual(
       out.steps[0],
@@ -978,21 +970,13 @@ for (const [reason, script] of [
     fakeRepairer(f, script);
     assertStopped(repair(f), reason);
     fakeRounds(f, {
-      continue: [
-        replying(
-          CONTINUED,
-          reportReply("continued", "continue limit", "continue idea"),
-        ),
-      ],
+      continue: [replying(CONTINUED, reportReply("continued"))],
       self: [judged("self-2", allStates("fixed"))],
       independent: [judged("ind-2", allStates("fixed"))],
     });
     const out = ranOk(f);
     assert.deepEqual(actionsOf(out), ["continue", "review"]);
-    assert.deepEqual(out.report, {
-      cannot_reach: "continue limit",
-      better_approach: "continue idea",
-    });
+    assert.equal(out.report, "continued");
     const self = roundCalls(f).find((call) => call.role === "self");
     assert.ok(self);
     assert.deepEqual(
@@ -1266,84 +1250,47 @@ wait
   assert.equal(summary.recorded_runs, null);
 });
 
-test("structured implementation reports survive inspection without interpreting headings in the summary", () => {
-  const f = prepared();
-  const report = {
-    outside:
-      "完了\n## What the Issue cannot reach\nother\n## A better approach\nother",
-    cannot_reach: "制約",
-    better_approach: "提案",
-    capture_required: false,
-  };
-  fakeRounds(f, {
-    implement: [
-      {
-        ...IMPLEMENTED,
-        reply: { session_id: "s-1", structured_output: report },
-      },
-    ],
-    ...CLEAN_REVIEWS,
+for (const structured of [true, false]) {
+  test(`${structured ? "structured" : "plain"} reports preserve Markdown in the run, saved reply and inspection`, () => {
+    const f = prepared();
+    const report =
+      "完了\n## What the Issue cannot reach\nCheck deployment.\n## A better approach\nAsk the owner.";
+    const reply = structured
+      ? { structured_output: { report, capture_required: false } }
+      : { result: report };
+    fakeRounds(f, {
+      implement: [{ ...IMPLEMENTED, reply: { session_id: "s-1", ...reply } }],
+      ...CLEAN_REVIEWS,
+    });
+    const out = ranOk(f);
+    assert.equal(out.report, report);
+    assert.equal(
+      JSON.parse(readFileSync(String(out.launch_file), "utf8")).implement.reply,
+      report,
+    );
+    assert.equal(
+      assertSucceeded(run(f, { action: "inspect", worktree: worktreeOf(f) }))
+        .report,
+      report,
+    );
   });
-  const out = ranOk(f);
-  assert.deepEqual(out.report, {
-    cannot_reach: "制約",
-    better_approach: "提案",
-  });
-  const saved = JSON.parse(
-    readFileSync(String(out.launch_file), "utf8"),
-  ).implement;
-  assert.equal(saved.reply, report.outside);
-  assert.deepEqual(saved.report, report);
-  const inspected = assertSucceeded(
-    run(f, { action: "inspect", worktree: worktreeOf(f) }),
-  );
-  assert.deepEqual(inspected.report, out.report);
-});
-
-test("plain replies retain their full text without interpreting Markdown headings", () => {
-  const f = prepared();
-  const reply =
-    "finished\n## What the Issue cannot reach\nexample\n## A better approach\nexample";
-  fakeRounds(f, {
-    implement: [replying(IMPLEMENTED, reply)],
-    ...CLEAN_REVIEWS,
-  });
-  const out = ranOk(f);
-  assert.deepEqual(out.report, { reply });
-  assert.equal(
-    JSON.parse(readFileSync(String(out.launch_file), "utf8")).implement.reply,
-    reply,
-  );
-});
+}
 
 test("run that continues an unfinished implement and repairs a rejected round takes report from the repair reply", () => {
   const f = unfinished();
   fakeRounds(f, {
-    continue: [
-      replying(
-        CONTINUED,
-        reportReply("continued", "continue limit", "continue idea"),
-      ),
-    ],
+    continue: [replying(CONTINUED, reportReply("continued"))],
     self: [REJECTED.self as Turn, judged("self-2", allStates("fixed"))],
     independent: [
       REJECTED.independent as Turn,
       judged("ind-2", allStates("fixed")),
     ],
-    repair: [
-      replying(
-        REPAIRED,
-        reportReply("repaired", "repair limit", "repair idea"),
-      ),
-    ],
+    repair: [replying(REPAIRED, reportReply("repaired"))],
   });
   const out = ranOk(f);
   assert.deepEqual(actionsOf(out), ["continue", "review", "repair", "review"]);
   assert.equal(out.verdict, "accepted");
-  assert.deepEqual(out.report, {
-    cannot_reach: "repair limit",
-    better_approach: "repair idea",
-  });
+  assert.equal(out.report, "repaired");
 });
 
 test("unavailable usage history warns without blocking review", () => {

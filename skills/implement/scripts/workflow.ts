@@ -45,9 +45,8 @@ import {
   type ReusedCapture,
 } from "./capture/capture.ts";
 import {
-  checkCommandOf,
   checkFailure,
-  checkRecoveryOf,
+  failedCheckOf,
   checkForTree,
   startIsolation,
   type Isolation,
@@ -138,26 +137,16 @@ export function nextOf(
   if (problem) return { kind: "stop", ...problem };
   const resume = resumePlan(prepared);
   if (resume) return resume;
-  const { failed, recheck } = checkRecoveryOf(stored);
+  const failed = failedCheckOf(stored);
   const retry = typeof purpose === "object" ? purpose.retryTree : undefined;
   const running = purpose === "run" || retry !== undefined;
   if (retry !== undefined) {
-    if (recheck?.tree !== retry)
+    if (failed?.tree !== retry)
       return {
         kind: "stop",
         ...unverifiedCheck("The failed check changed during integration."),
       };
-  } else if (failed) {
-    if (
-      running &&
-      (recheck ||
-        failed.action === "continue" ||
-        checkCommandOf(worktree, launch.required_scripts) === null)
-    ) {
-      return { kind: "stop", ...checkFailure(worktree, failed) };
-    }
-    return { kind: "call", action: "continue" };
-  }
+  } else if (failed) return { kind: "stop", ...checkFailure(worktree, failed) };
   const tree = treeHash(gate.root);
   if (retry !== undefined && tree !== retry)
     return {
@@ -304,20 +293,6 @@ export const boundedNext = <T extends Next>(
   return next;
 };
 
-function afterStep(
-  action: StepAction | "finalize",
-  result: Result,
-): "advance" | "stop" | "blocked" {
-  if (result.ok) return "advance";
-  if (action === "continue") {
-    if (result.reason === "check-failed" && result.round === undefined)
-      return "blocked";
-    return result.reason === "nothing-to-continue" ? "advance" : "stop";
-  }
-  if (action === "capture" || action === "review") return "stop";
-  return result.reason === "check-failed" ? "advance" : "stop";
-}
-
 export type RoundResult = Result & {
   target?: Accepted;
   summarize?: () => Result;
@@ -403,10 +378,12 @@ export const runRounds = async (
             stepsByAction[next.action](childCall, begin),
           );
     prepared = reviewedAt(worktree);
-    const decision = afterStep(action, result);
-    if (decision === "blocked") return finish(problemOf(result));
     const problem = measured && record(action, result, measured);
     if (problem) return finish(problem);
-    if (decision === "stop") return finish(problemOf(result));
+    if (
+      !result.ok &&
+      !(action === "continue" && result.reason === "nothing-to-continue")
+    )
+      return finish(problemOf(result));
   }
 };

@@ -30,54 +30,44 @@ test("a verification patch without history cannot authorize integration", () => 
   assert.match(String(stop.detail), /Missing verification history/);
 });
 
-for (const kind of ["technical", "question", "change"]) {
-  test("preserve unresolved " + kind + " without automatic correction", () => {
-    const blocker = {
-      kind,
+test("mixed gaps stay visible together on resume and prevent implementation", () => {
+  const findings = [
+    {
       clause: "limit",
       example: "ten",
-      reason: "uncertain",
-      remaining: "confirm",
-    };
-    const { start, resume, roles, worktree } = setup({
-      verify: [
-        {
-          reply: {
-            session_id: "verifier",
-            result: JSON.stringify({
-              expected: "pending",
-              findings: [blocker],
-            }),
-          },
+      reason: "boundary unspecified",
+      remaining: "decide whether ten is included",
+    },
+    {
+      clause: "latency",
+      example: "load test",
+      reason: "no measurement endpoint",
+      remaining: "provide a measurement environment",
+    },
+  ];
+  const { start, resume, roles } = setup({
+    verify: [
+      {
+        reply: {
+          session_id: "verifier",
+          result: JSON.stringify({ expected: "pending", findings }),
         },
-      ],
-    });
-    for (const attempt of [start, resume]) {
-      const result = assertStopped(
-        attempt(),
-        kind === "technical"
-          ? "verification-technical"
-          : "verification-conflict",
-      );
-      assert.match(String(result.detail), /confirm/);
-    }
-    assert.ok(preparedAt(worktree)?.stored.verification);
-    assert.equal(roles().filter((role) => role === "verify").length, 1);
-    assertNoReview(roles());
+      },
+    ],
   });
-}
+  for (const attempt of [start, resume]) {
+    const result = assertStopped(attempt(), "verification-conflict", "report");
+    assert.deepEqual(JSON.parse(String(result.detail)).findings, findings);
+    assert.partialDeepStrictEqual(result.next, {
+      condition: "verification-incomplete",
+    });
+  }
+  assert.deepEqual(roles(), ["verify"]);
+});
 
 for (const [field, result, reason] of [
-  [
-    "conditions",
-    { expected: "ready", findings: [] },
-    /Missing test patch, conditions or expected results/,
-  ],
-  [
-    "findings",
-    { expected: "ready", conditions: [{ clause: "ready", method: "test" }] },
-    /Missing or invalid draft findings/,
-  ],
+  ["expected", { findings: [] }, /Missing test patch or expected results/],
+  ["findings", { expected: "ready" }, /Missing or invalid draft findings/],
   ["feature details", { preflight: "feature" }, /Unexpected draft fields/],
 ] as const)
   test(`a draft without ${field} cannot authorize integration`, () => {
@@ -106,7 +96,6 @@ test("an unrecognized objection cannot silently authorize a complete draft", () 
           session_id: "verifier",
           result: JSON.stringify({
             expected: "known",
-            conditions: [{ clause: "known", method: "test" }],
             findings: [],
             objection: "unresolved",
           }),

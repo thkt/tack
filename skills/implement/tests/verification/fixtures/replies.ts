@@ -1,5 +1,4 @@
-export const finding = (kind: string, example: string) => ({
-  kind,
+export const finding = (example: string) => ({
   clause: "same agreement",
   example,
   reason: "distinguish outcomes",
@@ -14,7 +13,6 @@ export const draft = (
   result: JSON.stringify({
     expected,
     findings,
-    conditions: [{ clause: expected, method: "test" }],
   }),
 });
 export const verified = draft("v", "allow ten");

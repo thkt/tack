@@ -242,7 +242,7 @@ const launchOf = (value: unknown): Launch | null => {
   )
     return null;
   const check = lastOf(fields, "checks");
-  if (check?.outcome === "failed" && !nonEmpty(check.action)) return null;
+  if (check?.outcome === "failed" && !nonEmpty(check.tree)) return null;
   const restrictions: Restrictions = {};
   if (fields.required_scripts !== undefined) {
     if (!validScripts(fields.required_scripts)) return null;

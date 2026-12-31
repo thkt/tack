@@ -89,11 +89,9 @@ const reported = (capture_required: boolean) => ({
   session_id: "s-1",
   result: "done",
   structured_output: {
-    outside: capture_required
+    report: capture_required
       ? "Changed the checkout interaction"
       : "Internal refactor",
-    cannot_reach: "none",
-    better_approach: "none",
     capture_required,
   },
 });

@@ -10,7 +10,7 @@
     "lint:changed": "bun run lint --changed=HEAD && bun bin/lint-lines.ts --changed=HEAD",
     "lint:staged": "bun run lint --staged && bun bin/lint-lines.ts --staged",
     "typecheck": "bun check --no-script",
-    "lint": "bun lint --no-script --type-aware --max-warnings=0 bin hooks proofs skills",
+    "lint": "bun --config=bunfig.lint.toml lint --no-script --type-aware --max-warnings=0 bin hooks proofs skills",
     "check:edit": "bun bin/check-edit.ts",
     "check:static": "bun run format:check && bun run lint && ast-grep test && ast-grep scan bin hooks proofs skills && bun run typecheck",
     "test": "bun test --parallel=7 --timings=./test-timings.json ./skills ./hooks",

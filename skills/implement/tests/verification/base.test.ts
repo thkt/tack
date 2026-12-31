@@ -1,4 +1,4 @@
-import { pendingVerification } from "../../scripts/verification/independent.ts";
+import { acceptedDraft } from "../../scripts/verification/independent.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -25,10 +25,10 @@ test("an accepted verification cannot be reused against another comparison commi
   fakeRounds(f, CLEAN_RUN);
   assertSucceeded(startIssue(f));
   const accepted = launchRecord(worktreeOf(f));
-  assert.equal(pendingVerification(accepted), false);
+  assert.ok(acceptedDraft(accepted));
   const base = moveBaseToParent(f);
-  assert.equal(pendingVerification({ ...accepted, base }), true);
-  assert.equal(pendingVerification(launchRecord(worktreeOf(f))), true);
+  assert.equal(acceptedDraft({ ...accepted, base }), null);
+  assert.equal(acceptedDraft(launchRecord(worktreeOf(f))), null);
   const result = run(f, ["resume", worktreeOf(f)]);
   const stop = assertStopped(result, "review-inconsistent", "ask");
   assert.match(String(stop.detail), /Invalid evidence.*review round 1/);

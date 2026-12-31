@@ -191,7 +191,7 @@ test("only publication reports final check success, separately from unverified w
 for (const [label, change] of Object.entries({
   missing: null,
   stale: { tree: "other" },
-  failed: { outcome: "failed", action: "continue" },
+  failed: { outcome: "failed" },
   inconsistent: { exit_code: 1 },
 })) {
   test(`review evidence excludes the ${label} latest check`, () => {
@@ -210,7 +210,7 @@ for (const [label, change] of Object.entries({
     fakeReviewer(f, CLEAN);
     assertSucceeded(review(f));
     assertReviewBoundary(f);
-    if (label === "failed") assertStopped(writeBody(f), "not-accepted");
+    if (label === "failed") assertStopped(writeBody(f), "check-failed");
     else if (label === "inconsistent")
       assertStopped(writeBody(f), "check-unverified");
     else assert.ok(!bodyText(f).includes(success));

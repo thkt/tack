@@ -240,9 +240,10 @@ test("resume requests Markdown, publishes once and leaves CI to a separate verif
   const full = details(f);
   assert.deepEqual(full.reviews, launchRecord(worktreeOf(f)).reviews);
   assert.deepEqual(summary.verified, full.verified);
-  assert.deepEqual(summary.implement_reply, full.implement_reply);
+  assert.equal(summary.report, full.report);
+  assert.ok(!("report_history" in summary));
   assert.ok(JSON.stringify(summary).length < JSON.stringify(full).length);
-  assert.deepEqual(summary.report, { reply: "finished" });
+  assert.deepEqual(summary.report, "finished");
   assert.equal(originBranchOf(f), null);
   fakePublishGh(f);
   const invalid = args(request).with(-1, "a".repeat(64));
@@ -358,6 +359,24 @@ test("a tampered delivery digest cannot be used for recovery or replace the subm
   );
   assert.equal(ghCallsOf(f, "create").length, 1);
   assert.deepEqual(ghCallsOf(f, "edit"), []);
+});
+
+test("re-agreement rejects replacing saved evidence with the derived review before changing permissions", () => {
+  const f = fresh();
+  fakeRounds(f, CLEAN_RUN);
+  resume(f, start(f, "--no-publish"));
+  const plan = start(f);
+  const projected = launchRecord(worktreeOf(f));
+  rewriteLaunch(f, () => projected);
+  const result = run(f, [...args(plan), "--allow-publish"]);
+  assert.equal(launchRecord(worktreeOf(f)).no_publish, true);
+  assertStopped(result, "confirmation-mismatch");
+  const retry = start(f);
+  assertStopped(
+    run(f, [...args(retry), "--allow-publish"]),
+    "review-inconsistent",
+  );
+  assert.equal(launchRecord(worktreeOf(f)).no_publish, true);
 });
 
 test("local-only stays local on existing work and capture pauses before the next review", () => {
@@ -881,12 +900,12 @@ test("submission rejects changing a selected check or using shell syntax", () =>
   assert.equal(existsSync(worktreeOf(f)), false);
 });
 
-test("a failed typecheck stops submission before commit after one retry", () => {
+test("a failed typecheck stops submission before commit without retrying", () => {
   const { result, root, before, checks, calls } = submission("typecheck");
   const stop = assertStopped(result, "check-failed");
   assert.ok(String(stop.detail).startsWith("typecheck exited 5 "));
   assert.equal(git(root, "rev-parse", "HEAD"), before);
-  assert.equal(checks.length, 2);
+  assert.equal(checks.length, 1);
   for (const check of checks)
     assert.deepEqual(check.results, {
       lint: 0,
@@ -897,7 +916,7 @@ test("a failed typecheck stops submission before commit after one retry", () => 
     });
   assert.equal(checks.at(-1)?.script, "typecheck");
   const ran = names.slice(0, 4);
-  assert.deepEqual(calls(), [...ran, ...ran]);
+  assert.deepEqual(calls(), ran);
 });
 test("submission runs in one isolated copy and only repeats when the order changes", () => {
   const { f, result, root, before, checks, calls } = submission();
@@ -945,7 +964,7 @@ test("a previously passing check that fails on retry stops without calling a rep
   const blocked = assertStopped(
     run(f, retry, { CHECK_OFFLINE: "yes" }),
     "check-failed",
-    "ask",
+    "verify",
   );
   assert.equal(headOf(f), before);
   assert.deepEqual(calls(), [...names, names[0]]);

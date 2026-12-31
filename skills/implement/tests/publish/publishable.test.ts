@@ -704,12 +704,11 @@ for (const [history, expected, check_required] of [
     const tree = lastReview(f).tree;
     const checks = history.map((entry) => ({
       tree,
-      action: "implement",
       ...entry,
     }));
     rewriteLaunch(f, (stored) => ({ ...stored, check_required, checks }));
     if (expected === "check-failed") {
-      assertStopped(publishable(f), "not-accepted");
+      assertStopped(publishable(f), "check-failed");
       assertStopped(runLaunch(f), "check-failed");
     } else if (expected === "unverified") {
       assertBothStop(f, "check-unverified");

@@ -23,7 +23,6 @@ import {
   launchRecord,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
-import { implementationBlock } from "../../scripts/launch/preflight.ts";
 import { setup } from "../verification/fixtures/setup.ts";
 
 useLaunchFixture();
@@ -162,34 +161,50 @@ for (const kind of ["bun-lint", "bun-check"]) {
   });
 }
 
-test("implementation preflight accepts whitespace and redacts missing or unknown codes only after a leading marker", () => {
-  assert.equal(implementationBlock("preflight: cache"), "cache");
-  assert.equal(implementationBlock("preflight:"), "feature");
-  assert.equal(implementationBlock("preflight:private-value"), "feature");
-  for (const value of [
-    "none",
-    "see preflight:cache",
-    "preflight",
-    undefined,
-    {},
-  ])
-    assert.equal(implementationBlock(value), null);
-});
-
-for (const [outside, condition, other] of [
-  ["preflight:cache", "cache", "none"],
-  ["  preflight: bun-lint  \n", "bun-lint", "None"],
-  ["preflight:baseline", "baseline", "N/A"],
-  ["preflight:private-value", "feature", "未確認"],
-]) {
+for (const [code, change] of [
+  ["private-value", false],
+  ["version", true],
+] as const) {
   test(
-    "implementation resumes without repeating accepted verification after " +
-      JSON.stringify(outside),
+    "invalid preflight cannot authorize submission or expose raw codes: " +
+      code,
     () => {
       const result = JSON.stringify({
-        outside,
-        cannot_reach: other,
-        better_approach: other,
+        report: { preflight: code },
+        capture_required: false,
+      });
+      const { start, roles, worktree } = setup({
+        implement: [{ change, reply: { session_id: "s-1", result } }],
+      });
+      const stop = assertStopped(start(), "check-unverified", "resume");
+      assert.deepEqual(roles(), ["verify", "implement"]);
+      assert.doesNotMatch(
+        JSON.stringify([stop, launchRecord(worktree)]),
+        /private-value/,
+      );
+    },
+  );
+}
+
+test("reports stay data, including blocked checks and handoffs", () => {
+  const report =
+    "preflight:version\nFault check needs a browser. Evaluation owner checks live output after publication.";
+  const result = JSON.stringify({ report, capture_required: false });
+  const { start, roles } = setup({
+    implement: [{ ...IMPLEMENTED, reply: { session_id: "s-1", result } }],
+  });
+  const { summary } = assertSucceeded(start());
+  assert.partialDeepStrictEqual(summary, { report });
+  assert.equal(roles().filter((role) => role === "implement").length, 1);
+});
+
+for (const condition of ["cache", "bun-lint", "baseline"]) {
+  test(
+    "implementation resumes without repeating accepted verification after " +
+      condition,
+    () => {
+      const result = JSON.stringify({
+        report: { preflight: condition },
         capture_required: false,
       });
       const reply =
@@ -201,10 +216,6 @@ for (const [outside, condition, other] of [
       });
       const stop = assertStopped(start(), "check-environment", "resume");
       assert.equal(stop.detail, "implementation: " + condition);
-      assert.doesNotMatch(
-        JSON.stringify([stop, launchRecord(worktree)]),
-        /private-value/,
-      );
       const attempts = launchRecord(worktree).attempts as {
         implementation: { condition: string };
       }[];
@@ -301,8 +312,7 @@ test("a verification retry counts only new calls and rechecks the blocked role f
         },
         reply: {
           session_id: "next",
-          result:
-            '{"expected":"ready","conditions":[{"clause":"ready","method":"test"}],"findings":[]}',
+          result: '{"expected":"ready","findings":[]}',
           total_cost_usd: 0.125,
         },
       },
@@ -325,31 +335,18 @@ test("a verification retry counts only new calls and rechecks the blocked role f
 test("a required repository check runs after joining, without requiring CI for local work", () => {
   const body =
     ISSUE_REPLY.body +
-    "\n## 検証\n- ローカル検査必須\n実装担当は公開前に bun run check:feedback を実行。公開後に CI を確認。";
+    "\n## 検証\n- ローカル検査必須\n実装担当は公開前に全件検査を実行。公開後に CI を確認。";
   const { f, worktree } = setup({}, true, body);
   const plan = assertSucceeded(
     run(f, ["start", "42", "--repo", f.repo, "--no-publish"]),
   );
   assertSucceeded(run(f, (plan.next as { args: string[] }).args));
-  const assignment = (name: string) => {
-    const prompt = readFileSync(join(f.logs, name + "-0-stdin"), "utf8");
-    assert.ok(prompt.includes("check:feedback"));
-    assert.ok(prompt.includes("survey " + launchRecord(worktree).base));
-    const line = prompt
-      .split("\n")
-      .find((line) => line.startsWith("CHECK_PLAN "));
-    assert.ok(line, name);
-    const plan = JSON.parse(line.slice(11));
-    assert.equal(plan.repository.owner, "launcher");
-    assert.equal(plan.repository.required, true);
-    assert.equal(plan.repository.after, "integration");
-    assert.equal(plan.ci, "not-requested");
-    return plan.task;
-  };
-  assert.equal(assignment("implement"), "implementation-tests");
-  assert.equal(assignment("verify"), "base-acceptance");
-
   const record = launchRecord(worktree);
+  for (const role of ["verify", "implement"]) {
+    const prompt = readFileSync(join(f.logs, role + "-0-stdin"), "utf8");
+    assert.ok(prompt.includes("survey " + record.base));
+    assert.doesNotMatch(prompt, /check:feedback/);
+  }
   assert.equal(record.check_required, true);
   assert.ok(
     (record.checks as { isolated: boolean; exit_code: number }[]).some(

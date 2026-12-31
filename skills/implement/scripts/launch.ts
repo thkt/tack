@@ -62,8 +62,8 @@ import {
 } from "./launch/recovery.ts";
 import { endCommands } from "./processes.ts";
 import { requirementsOf } from "../../_lib/issue.ts";
-import { decide, reviewedAt } from "./review/decisions.ts";
-import { recordProblem, reviewOrderProblem } from "./review/history.ts";
+import { decide, restoreReviews } from "./review/decisions.ts";
+import { recordProblem } from "./review/history.ts";
 import { implement } from "./implement.ts";
 import { inspect, runFields } from "./inspect.ts";
 import { repair } from "./rounds.ts";
@@ -254,7 +254,11 @@ const recovery: Record<
     const { continueWork } = await import("./workflow.ts");
     const input = process.stdin.isTTY ? "" : readFileSync(0, "utf8").trim();
     if (!input) return continueWork(call);
-    const { commit, reason } = parseObject(input) ?? {};
+    const { commit, tree, reason } = parseObject(input) ?? {};
+    if (tree !== undefined)
+      return commit === undefined && nonEmpty(tree) && nonEmpty(reason)
+        ? continueWork(call, { tree, reason })
+        : mismatch();
     if (!nonEmpty(reason) || !nonEmpty(commit)) return mismatch();
     const facts = publishFactsOf(call.worktree, "repair");
     if ("reason" in facts) return stopped("continue", facts);
@@ -340,7 +344,7 @@ export const runLogged = async (
 };
 
 const currentWorktree = (worktree: string, gate?: GateLocation) => {
-  const prepared = reviewedAt(worktree, gate);
+  const prepared = preparedAt(worktree, gate);
   if (
     !prepared ||
     prepared.gate.root !== worktree ||
@@ -637,9 +641,17 @@ const resume = async ([
       return mismatch();
     if (mode === "--verify")
       return verifyPublication(call, flags[mode], prepared);
-    if (mode === "--decide") {
+    if (
+      agreement &&
+      agreement.plan.state_digest !== confirmation(prepared.stored)
+    )
+      return mismatch();
+    if (mode === "--decide" || agreement) {
+      restoreReviews(prepared.stored);
       const problem = recordProblem(worktree, prepared.stored);
-      if (problem) return stopped("decide", problem);
+      if (problem) return stopped(agreement ? "agree" : "decide", problem);
+    }
+    if (mode === "--decide") {
       return decide(
         prepared,
         flags[mode],
@@ -666,13 +678,8 @@ const resume = async ([
         next: resumeWith(worktree, "recovery-result"),
       };
     }
-    const problem = reviewOrderProblem(prepared.stored);
-    if (problem) return stopped("resume", problem);
     if (agreement) {
-      const { plan } = agreement;
-      if (plan.state_digest !== confirmation(prepared.stored))
-        return mismatch();
-      const agreed = agree(prepared, plan, restrictions);
+      const agreed = agree(prepared, agreement.plan, restrictions);
       if (!agreed.ok) return agreed;
     }
     const {

@@ -8,7 +8,6 @@ export function verifiedAgreement(base: string, issue_digest: string) {
       baseline: [{ path: "file.test.ts", cases: [] }],
       expected: "test",
       session_id: "verifier",
-      conditions: [{ clause: "test", method: "test" }],
       patch,
       paths: ["file.test.ts"],
       findings: [],

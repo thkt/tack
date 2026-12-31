@@ -27,12 +27,12 @@ test("run stops before starting the child if the check disappears while preparin
 fi`,
   );
   const out = assertStopped(runLaunch(f), "check-failed");
-  assert.deepEqual(logLines(f, "removed-lockfile"), ["{}"]);
+
   assert.equal(callCount(f, "continue"), 0);
   assert.equal(out.detail, failure.detail);
   assert.deepEqual(out.steps, []);
   assert.equal(launchFile(f), before);
-  const direct = assertStopped(continueWork(f), "child-failed");
-  assert.equal(callCount(f, "continue"), 1);
-  assert.match(String(direct.detail), /child-started/);
+  assertStopped(continueWork(f), "tree-changed");
+  assert.deepEqual(logLines(f, "removed-lockfile"), ["{}"]);
+  assert.equal(callCount(f, "continue"), 0);
 });

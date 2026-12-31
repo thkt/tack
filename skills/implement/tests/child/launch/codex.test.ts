@@ -212,7 +212,7 @@ test("a --provider value other than claude, codex, or agy prints the usage and e
   }
 });
 
-test("codex saves report fields separately and shows the work summary", () => {
+test("codex saves and displays the implementation report", () => {
   const f = prepared();
   fakeCodex(f, { implement: [{ ...IMPLEMENTED, message: report }] });
   checkReport(f, "codex");
@@ -937,9 +937,7 @@ test("a blocked implementation accounts for the completed turn in progress and i
       {
         thread: "stopped",
         message: {
-          outside: "preflight:cache",
-          cannot_reach: "none",
-          better_approach: "none",
+          report: { preflight: "unknown" },
           capture_required: false,
         },
       },
@@ -947,7 +945,7 @@ test("a blocked implementation accounts for the completed turn in progress and i
   });
   const worktree = worktreeOf(f);
   const result = run(f, { action: "run", worktree, provider: "codex" });
-  const out = assertStopped(result, "check-environment");
+  const out = assertStopped(result, "check-unverified");
   const [call] = codexCalls(f);
   assert.deepEqual(out.usage, call.own);
   assert.deepEqual(JSON.parse(result.stderr).total_usage, call.own);

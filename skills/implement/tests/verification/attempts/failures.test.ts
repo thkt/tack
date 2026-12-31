@@ -168,9 +168,7 @@ test("save draft absence", () => {
 });
 test("repaired environment files require confirmation before resuming the worker", () => {
   const result = JSON.stringify({
-    outside: "preflight:feature",
-    cannot_reach: "none",
-    better_approach: "none",
+    report: { preflight: "executable" },
     capture_required: false,
   });
   const { f, start, worktree, resume, roles, read } = setup({

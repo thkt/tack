@@ -16,7 +16,6 @@ import {
 useLaunchFixture();
 const prepared = replayFixture(() => prepareVerification(fixture()));
 const question = (example: string, reason: string) => ({
-  kind: "question",
   clause: "V1",
   example,
   reason,
@@ -26,21 +25,20 @@ for (const { name, findings, malformed } of [
   {
     name: "a malformed sibling finding does not erase an initial pre-test question",
     findings: [question("save or reject require", "two readings remain")],
-    malformed: { kind: "technical" },
+    malformed: { clause: "V7" },
   },
   {
     name: "invalid initial draft retains independently readable outstanding items",
     findings: [
       question("save versus reject require", "both readings remain"),
       {
-        kind: "technical",
         clause: "V7",
         example: "mapping unavailable",
         reason: "missing table",
         remaining: "recover the table",
       },
     ],
-    malformed: { kind: "invalid" },
+    malformed: { ...question("unreadable", "missing"), remaining: "" },
   },
 ]) {
   test(name, () => {
@@ -54,7 +52,11 @@ for (const { name, findings, malformed } of [
         },
       ],
     });
-    const stop = assertStopped(implementAt(f), "verification-conflict", "ask");
+    const stop = assertStopped(
+      implementAt(f),
+      "verification-conflict",
+      "report",
+    );
     assert.partialDeepStrictEqual(launchRecord(worktreeOf(f)).verification, {
       rejectedDrafts: [{ findings }],
     });

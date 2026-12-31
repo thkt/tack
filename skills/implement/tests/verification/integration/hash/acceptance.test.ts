@@ -14,12 +14,11 @@ import {
   commitToBase,
   continueWork,
   fakeClaude,
-  fakeContinuer,
+  assertStopped,
   fixture,
   git,
   headOf,
   implementAndFinalize,
-  acceptAndFinalize,
   launchRecord,
   outputOf,
   prepare,
@@ -33,7 +32,7 @@ import { committed, publishable } from "../../../fixtures/publish.ts";
 useLaunchFixture();
 
 for (const firstExit of [0, 1])
-  test(`a check-time edit is checked on resume before a success can authorize the edited tree: first exit ${firstExit}`, () => {
+  test(`a check-time edit blocks retry until the checked tree is restored: first exit ${firstExit}`, () => {
     const f = fixture();
     commitToBase(f, {
       "package.json": JSON.stringify({
@@ -46,8 +45,8 @@ for (const firstExit of [0, 1])
     });
     writeFileSync(
       join(f.logs, "editor.ts"),
-      `import {appendFileSync,existsSync,readFileSync,statSync,utimesSync,writeFileSync} from "node:fs";
-appendFileSync(process.env.LOGS+"/check-inputs",JSON.stringify(readFileSync("watched.txt","utf8"))+"\\n");
+      `import {existsSync,readFileSync,statSync,utimesSync,writeFileSync} from "node:fs";
+if (readFileSync("watched.txt","utf8")!=="safe0000\\n") process.exit(2);
 if (!existsSync(process.env.LOGS+"/edited")) {
 const before=statSync("watched.txt"); writeFileSync("watched.txt","safe1111\\n"); utimesSync("watched.txt",before.atime,before.mtime);
 writeFileSync(process.env.LOGS+"/edited","yes");
@@ -68,38 +67,28 @@ exec '${process.execPath}' "$LOGS/editor.ts"
       f,
       "touch -t 202601010000 watched.txt\n" + SESSION_CHANGE + SESSION_REPLY,
     );
-    const first = outputOf(implementAndFinalize(f));
-    const root = worktreeOf(f),
-      current = treeHash(root);
-    assert.equal(readFileSync(join(root, "watched.txt"), "utf8"), "safe1111\n");
-    const inputs = () =>
-      readFileSync(join(f.logs, "check-inputs"), "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-    assert.equal(inputs()[0], "safe0000\n");
+    assertStopped(implementAndFinalize(f), "tree-changed");
+    const root = worktreeOf(f);
+    const watched = join(root, "watched.txt");
+    assert.equal(readFileSync(watched, "utf8"), "safe1111\n");
     const checks = () =>
-      launchRecord(root).checks as { tree: string; outcome: string }[];
-    function assertChecked() {
-      assert.equal(inputs().at(-1), "safe1111\n");
-      assert.equal(checks().at(-1)?.tree, treeHash(root));
-    }
-    function assertUncommitted() {
-      assert.equal(headOf(f), originalHead);
-      if (
-        checks().some(
-          (check) => check.outcome === "passed" && check.tree === current,
-        )
-      )
-        assert.equal(inputs().at(-1), "safe1111\n");
-    }
-    if (first.ok === true) return assertChecked();
-    assertUncommitted();
-    fakeContinuer(f, SESSION_REPLY);
+      launchRecord(root).checks as {
+        tree: string;
+        outcome: string;
+        changed?: boolean;
+      }[];
+    const [failed] = checks();
+    assert.equal(failed.changed, true);
+    assert.notEqual(failed.tree, treeHash(root));
+    assertStopped(continueWork(f), "tree-changed");
+    assert.deepEqual(checks(), [failed]);
+    assert.equal(headOf(f), originalHead);
+    assert.equal(readFileSync(watched, "utf8"), "safe1111\n");
+    writeFileSync(watched, "safe0000\n");
     assertSucceeded(continueWork(f));
-    const resumed = outputOf(acceptAndFinalize(f));
-    if (resumed.ok === true) return assertChecked();
-    assertUncommitted();
+    assert.equal(checks().at(-1)?.outcome, "passed");
+    assert.equal(git(root, "rev-parse", "HEAD^{tree}"), failed.tree);
+    assert.equal(checks().at(-1)?.tree, failed.tree);
   });
 
 for (const edit of [

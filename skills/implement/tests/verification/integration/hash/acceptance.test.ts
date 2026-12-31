@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import {
   readFileSync,
@@ -12,7 +11,6 @@ import test from "node:test";
 import { treeHash } from "../../../../../_lib/gate.ts";
 import {
   assertSucceeded,
-  launchEnv,
   commitToBase,
   continueWork,
   fakeClaude,
@@ -25,7 +23,6 @@ import {
   launchRecord,
   outputOf,
   prepare,
-  reused,
   SESSION_CHANGE,
   SESSION_REPLY,
   useLaunchFixture,
@@ -140,105 +137,4 @@ for (const edit of [
     assert.equal(git(root, "ls-files", "--stage"), index);
     assert.equal(treeHash(root), current);
   });
-}
-
-const copyEditFixture = reused(() => {
-  const f = fixture();
-  commitToBase(f, {
-    "package.json": JSON.stringify({ name: "copy-edit", private: true }),
-    "package-lock.json": "{}\n",
-    "watched.txt": "safe0000\n",
-  });
-  assertSucceeded(prepare(f));
-  return f;
-});
-
-for (const phase of ["installation", "tests"] as const) {
-  for (const boundary of ["independent", "implementation", "joined"] as const) {
-    test(`real integration stops successful ${phase} edits inside the ${boundary} copy`, () => {
-      const f = copyEditFixture();
-      const root = worktreeOf(f);
-      const runPath = join(f.logs, "copy-edit-driver.ts");
-      const editorPath = join(f.logs, "copy-editor.ts");
-      const active = join(f.logs, "integration-active");
-      const event = join(f.logs, "copy-edit-event");
-      writeFileSync(
-        editorPath,
-        `import {existsSync,readFileSync,writeFileSync,statSync,utimesSync} from "node:fs";
-const active=${JSON.stringify(active)};
-if(existsSync(active)&&process.argv[2]===${JSON.stringify(phase)}){
-const copy=existsSync("branch.test.ts") && existsSync("independent.test.ts")?"joined":existsSync("independent.test.ts")?"independent":"implementation";
-if(copy===${JSON.stringify(boundary)}&&!existsSync(${JSON.stringify(event)})){
-const before=statSync("watched.txt");writeFileSync("watched.txt","safe1111\\n");utimesSync("watched.txt",before.atime,before.mtime);
-writeFileSync(${JSON.stringify(event)},JSON.stringify({root:process.cwd(),phase:process.argv[2],content:readFileSync("watched.txt","utf8")}));
-}
-}`,
-      );
-      writeFileSync(
-        join(f.bin, "npm"),
-        `#!/bin/sh
-if [ "$1" = ci ]; then
-  '${process.execPath}' '${editorPath}' installation || exit $?
-  exit 0
-fi
-if [ "$1" = test ]; then
-  '${process.execPath}' '${editorPath}' tests || exit $?
-  shift
-  [ "$1" = -- ] && shift
-  exec '${process.execPath}' test "$@"
-fi
-exit 93
-`,
-        { mode: 0o755 },
-      );
-      const scripts = join(import.meta.dirname, "../../../../scripts");
-      writeFileSync(
-        runPath,
-        `import assert from "node:assert/strict";
-import {readFileSync,writeFileSync,existsSync} from "node:fs";
-import {join} from "node:path";
-import {preparedAt,writeLaunch} from ${JSON.stringify(join(scripts, "launch/state.ts"))};
-import {verify} from ${JSON.stringify(join(scripts, "verification/independent.ts"))};
-import {integrateCopy} from ${JSON.stringify(join(scripts, "verification/join.ts"))};
-import {git,treeHash} from ${JSON.stringify(join(import.meta.dirname, "../../../../../_lib/gate.ts"))};
-const p=preparedAt(${JSON.stringify(root)});
-p.stored.verification={base:p.launch.base,body:"copy content",issue_digest:p.launch.issue_digest};writeLaunch(p.launchPath,p.stored);
-assert.equal(await verify(p,"copy content",async dir=>{
-writeFileSync(join(dir,"independent.test.ts"),'import {test,expect} from "bun:test";test("independent content",()=>expect(1+1).toBe(2));\\n');
-return {session_id:"copy-verifier",result:JSON.stringify({expected:"content assertions execute",conditions:[{clause:"content",method:"test"}],findings:[]})};
-}),null);
-writeFileSync(join(p.gate.root,"branch.test.ts"),'import {test,expect} from "bun:test";test("branch content",()=>expect(2+2).toBe(4));\\n');
-const before=treeHash(p.gate.root),head=git(["rev-parse","HEAD"],p.gate.root);
-const index=git(["rev-parse","--path-format=absolute","--git-path","index"],p.gate.root),bytes=readFileSync(index);
-writeFileSync(${JSON.stringify(active)},"yes");
-let mapped=false;
-const problem=await integrateCopy(p,"copy-implementer",async()=>{mapped=true;throw new Error("altered copy reached authorization");},()=>null);
-assert.ok(existsSync(${JSON.stringify(event)}),"edit must actually execute: "+JSON.stringify(problem));
-const event=JSON.parse(readFileSync(${JSON.stringify(event)},"utf8"));
-assert.notEqual(event.root,p.gate.root);
-assert.equal(event.content,"safe1111\\n");
-assert.ok(problem,"successful process edit must stop integration");
-assert.equal(problem.reason,"verification-technical");
-assert.ok(problem.detail.endsWith(${JSON.stringify(phase === "installation" ? "Installation changed the copy." : "Tests changed the copy.")}),problem.detail);
-assert.equal(mapped,false);
-assert.equal(p.stored.integration,undefined);
-assert.equal(treeHash(p.gate.root),before);
-assert.equal(git(["rev-parse","HEAD"],p.gate.root),head);
-assert.deepEqual(readFileSync(index),bytes);
-assert.equal(readFileSync(join(p.gate.root,"watched.txt"),"utf8"),"safe0000\\n");
-console.log(JSON.stringify({phase:${JSON.stringify(phase)},boundary:${JSON.stringify(boundary)},edit:event,stopped:true}));
-`,
-      );
-      const ran = spawnSync(process.execPath, [runPath], {
-        env: launchEnv(f),
-        encoding: "utf8",
-        maxBuffer: 64 * 1024 * 1024,
-      });
-      assert.equal(ran.status, 0, ran.stderr);
-      const result = outputOf(ran);
-      assert.equal(result.phase, phase);
-      assert.equal(result.boundary, boundary);
-      assert.equal(result.stopped, true);
-    });
-  }
 }

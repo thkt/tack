@@ -62,10 +62,7 @@ test("resume refuses a record without independent verification before starting w
 
 test("a missing isolation result requires checking again without recreating the draft", () => {
   const f = fixture();
-  commitToBase(f, {
-    ...checkedPackage("echo passed"),
-    ".gitignore": "node_modules\n",
-  });
+  commitToBase(f, checkedPackage("echo passed"));
   fakeRounds(f, CLEAN_RUN);
   const worktree = worktreeOf(f);
   const plan = assertPlan(run(f, ["start", "42", "--repo", f.repo]));
@@ -131,7 +128,6 @@ test("failed isolation after acceptance remains recoverable without authorizing 
   const f = fixture();
   commitToBase(f, {
     ...checkedPackage("sh check.sh"),
-    ".gitignore": "node_modules\n",
     "check.sh":
       'if test -f "$LOGS/recheck"; then bun -e \'require("hidden-only")\'; fi\n',
   });

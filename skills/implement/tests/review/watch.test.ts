@@ -5,11 +5,10 @@ import { project, tracked, sealPanel } from "../../scripts/review/decisions.ts";
 import { tokenFor } from "../../scripts/review/evidence.ts";
 import { finding, missing, required, optional } from "./fixtures/evidence.ts";
 import { answer } from "./fixtures/panel.ts";
-import { convergenceStop } from "../../scripts/review/history.ts";
 import { recheckOf } from "../../scripts/review/rechecks.ts";
 for (const relapse of [true, false])
   test(
-    "a watched failure counts only when first required, relapse=" + relapse,
+    "a watched failure returns to required on regression, relapse=" + relapse,
     async () => {
       const pass = { verdict: "passes" as const, output: "ok" },
         bad = missing.self.treatments[0],
@@ -80,13 +79,8 @@ for (const relapse of [true, false])
         reviews.push({ ...r, panel_seal: sealPanel(".", {}, r) });
         assert.equal(replayProblem({ reviews }), null);
       }
-      const stop = convergenceStop(".", { reviews });
-      if (relapse) assert.equal(stop, null);
-      else
-        assert.ok(
-          stop?.kind === "stop" &&
-            stop.reason === "not-settling" &&
-            stop.detail.includes("round 3 (1-self-1)"),
-        );
+      assert.ok(
+        reviews.at(-1)?.required.some((item) => item.key === "1-self-1"),
+      );
     },
   );

@@ -1,21 +1,14 @@
-import { reducedAssertions, twoReviews } from "../fixtures/setup.ts";
-import {
-  existsSync,
-  readdirSync,
-  readFileSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { invalidateWork } from "../../../scripts/launch/issue.ts";
 import {
   type Fixture,
   launchFile,
-  launchPathOf,
   interceptGit,
   CLEAN_REVIEWS,
+  REAGREEMENT,
   commitToBase,
   git,
   rewriteLaunch,
@@ -64,14 +57,13 @@ for (const reason of ["agreement", "base"] as const) {
   });
 }
 
-test("a verification stop preserves the saved implementation before any retry", () => {
+test("a verification stop leaves implementation unstarted", () => {
   const f = fixture();
   fakeGh(f, ISSUE_REPLY);
   fakeRounds(f, { implement: [IMPLEMENTED], verify: [{ exit: 1 }] });
   assertStopped(startIssue(f), "verification-failed");
   const saved = launchRecord(worktreeOf(f));
-  assert.equal((saved.implement as { session_id: string }).session_id, "s-1");
-  assert.ok((saved.implement as { tree: string }).tree);
+  assert.equal(saved.implement, undefined);
   assert.ok(saved.verification);
 });
 
@@ -80,10 +72,7 @@ const interruptedImplementation = replayFixture(
     const f = fixture();
     fakeRounds(f, {
       ...CLEAN_REVIEWS,
-      verify: ["old", "new"].map((session_id) => ({
-        files: { "ok.test.ts": sampleTest(session_id) },
-        reply: draft(session_id, "ok"),
-      })),
+      verify: REAGREEMENT.verify,
       implement: [
         { exit: 1, change: edit },
         ...(again ? [{ exit: 1, change: true }] : []),
@@ -124,7 +113,10 @@ for (const [mode, change, edit] of [
         commitToBase(f, { "edition.txt": "updated" });
         const base = git(f.repo, "rev-parse", "HEAD");
         git(root, "merge", "--ff-only", base);
-        if (edit === "clean") unlinkSync(file);
+        if (edit === "clean") {
+          unlinkSync(file);
+          unlinkSync(join(root, "result.test.ts"));
+        }
         rewriteLaunch(f, (record) => ({ ...record, base }));
       } else if (changed)
         fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " new" });
@@ -132,7 +124,7 @@ for (const [mode, change, edit] of [
       const result = changed ? startIssue(f) : resume();
       if (changed) {
         const current = launchRecord(root);
-        const active = current.parallel_runs as {
+        const active = current.attempts as {
           attempt: number;
         }[];
         assert.deepEqual(
@@ -143,7 +135,7 @@ for (const [mode, change, edit] of [
         const last = history.at(-1);
         assert.ok(last);
         assert.equal(last.reason, change);
-        assert.deepEqual(last.parallel_runs, saved.parallel_runs);
+        assert.deepEqual(last.attempts, saved.attempts);
         assert.deepEqual(last.implement, saved.implement);
         assert.deepEqual(last.verification, saved.verification);
       }
@@ -177,8 +169,8 @@ for (const [mode, change, edit] of [
           "updated",
         );
       assert.equal(
-        readFileSync(join(root, "ok.test.ts"), "utf8"),
-        sampleTest(changed ? "new" : "old"),
+        readFileSync(join(root, "result.test.ts"), "utf8"),
+        sampleTest("verify 0"),
       );
       assert.equal(
         roles().filter((r) => r === "verify").length,
@@ -193,124 +185,6 @@ const checks = (id: string) => ({
   files: { "result.test.ts": sampleTest(id) },
   reply: draft(id, "observable outcome"),
 });
-
-const submittedImplementation = replayFixture((reviewed: boolean) => {
-  const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, {
-    ...CLEAN_REVIEWS,
-    implement: ["old", "new"].map((id) => ({
-      files: { "CHANGE.md": id },
-      reply: { session_id: id, result: id },
-    })),
-    verify: [...(reviewed ? [] : [{ exit: 1 }]), checks("retry")],
-  });
-  const first = startIssue(f);
-  if (reviewed) assertSucceeded(first);
-  else assertStopped(first, "verification-failed");
-  return f;
-});
-
-for (const [mode, recovery, edit] of [
-  ["fresh", "fresh"],
-  ["resume", "resume"],
-  ["edit", "resume", "peer"],
-  ["delete", "resume", "delete"],
-  ["fresh with edit", "fresh", "peer"],
-  ["worker edited", "resume", "worker"],
-  ["fresh after review", "reviewed"],
-  ["fresh after review with edit", "reviewed", "peer"],
-  ["fresh late edit", "fresh", "late"],
-] as const) {
-  test(
-    `implementation handoff checks the submitted tree on ${mode}`,
-    { timeout: 60000 },
-    () => {
-      const reviewed = recovery === "reviewed";
-      const fresh = recovery !== "resume";
-      const f = submittedImplementation(reviewed);
-      const root = worktreeOf(f);
-      const file = join(root, "CHANGE.md");
-      assert.equal(readFileSync(file, "utf8"), "old");
-      const old = launchRecord(root);
-      if (edit === "worker")
-        writeFileSync(
-          join((old.implement as { dir: string }).dir, "CHANGE.md"),
-          "changed",
-        );
-      if (edit === "peer") writeFileSync(file, "peer");
-      if (edit === "delete") unlinkSync(file);
-      if (edit === "late")
-        roundWorker(f, {
-          beforeChange: `if (role === "implement") fs.writeFileSync(${JSON.stringify(file)}, "late peer");`,
-        });
-      const before = () => ({
-        calls: roundCalls(f),
-        record: launchFile(f),
-        copies: readdirSync(dirname(launchPathOf(f))).sort(),
-      });
-      const snapshot = before();
-      const result = run(f, [
-        "resume",
-        root,
-        ...(fresh ? ["--recover", "fresh"] : []),
-      ]);
-      if (edit === "late") {
-        assertStopped(result, "verification-failed");
-        assert.equal(readFileSync(file, "utf8"), "late peer");
-        assert.equal(
-          roundCalls(f).filter((call) => call.role === "implement").length,
-          2,
-        );
-        return;
-      }
-      if (fresh && edit === "peer") {
-        assertStopped(result, "verification-failed");
-        assert.equal(readFileSync(file, "utf8"), "peer");
-        assert.deepEqual(before(), snapshot);
-        return;
-      }
-      if (edit) {
-        assertStopped(result, "verification-failed");
-        assert.ok(
-          !roundCalls(f).some((call) =>
-            ["self", "independent"].includes(call.role),
-          ),
-        );
-        if (edit === "delete") assert.equal(existsSync(file), false);
-        else
-          assert.equal(
-            readFileSync(file, "utf8"),
-            edit === "worker" ? "old" : "peer",
-          );
-        return;
-      }
-      assertSucceeded(result);
-      const expected = fresh ? "new" : "old";
-      const record = launchRecord(root);
-      assert.equal(
-        readFileSync(join(root, "CHANGE.md"), "utf8").trim(),
-        expected,
-      );
-      assert.equal(
-        (record.implement as { session_id: string }).session_id,
-        expected,
-      );
-      assert.equal(
-        (record.integration as { session: string }).session,
-        expected,
-      );
-      assert.equal(
-        roundCalls(f).filter((call) => call.role === "implement").length,
-        fresh ? 2 : 1,
-      );
-      if (reviewed) {
-        assert.notDeepEqual(record.integration, old.integration);
-        assert.equal(record.reviews, undefined);
-      }
-    },
-  );
-}
 
 test(
   "verification and comparison install dependencies and pin absolute and relative submodules",
@@ -399,76 +273,13 @@ if (role === "verify")
     );
     assert.equal(draft.installed, true);
     assert.equal(draft.pinned, true);
-    checkCopy(draft.dir);
+    for (const [name, head] of pins)
+      assert.equal(git(join(draft.dir, name), "rev-parse", "HEAD"), head);
     const { dir } = launchRecord(worktreeOf(f)).integration as { dir: string };
     checkCopy(dir);
     assert.ok(!existsSync(join(dir, ".git", "refs", "remotes", "origin")));
   },
 );
-
-const appliedIntegration = replayFixture(restoreIntegration);
-for (const edited of [false, true]) {
-  test(
-    `resume from an applied integration before completion, edited=${edited}`,
-    { timeout: 60000 },
-    () => {
-      const f = appliedIntegration("interrupt");
-      const { worktree: root, resume } = f;
-      if (edited) writeFileSync(join(root, "CHANGE.md"), "peer");
-      const copies = () =>
-        readdirSync(dirname(launchPathOf(f)))
-          .filter((name) => name.startsWith("verification-"))
-          .sort();
-      const before = copies();
-      const result = resume();
-      if (edited) {
-        const stopped = assertStopped(result, "verification-failed");
-        assert.match(String(stopped.detail), /Working tree no longer matches/);
-        assert.deepEqual(copies(), before);
-        assert.equal(readFileSync(join(root, "CHANGE.md"), "utf8"), "peer");
-      } else {
-        assertSucceeded(result);
-        assert.equal(
-          readFileSync(join(root, "ok.test.ts"), "utf8"),
-          sampleTest("v0"),
-        );
-      }
-      const calls = roundCalls(f);
-      for (const role of ["implement", "verify"])
-        assert.equal(calls.filter((c) => c.role === role).length, 1);
-    },
-  );
-}
-
-const branch = sampleTest("branch");
-function startIntegration(mode: "conflict" | "interrupt" | "reread") {
-  const f = fixture();
-  fakeGh(f, ISSUE_REPLY);
-  fakeRounds(f, {
-    implement: [
-      mode === "conflict"
-        ? { ...IMPLEMENTED, files: { "ok.test.ts": branch } }
-        : IMPLEMENTED,
-      IMPLEMENTED,
-    ],
-    verify: ["v0", "v1"].map((session_id) => ({
-      files: {
-        ...(mode === "interrupt" ? reducedAssertions : {}),
-        "ok.test.ts": sampleTest(mode === "reread" ? "same" : session_id),
-      },
-      reply: draft(session_id, "ok"),
-    })),
-    reread: [{ ...IMPLEMENTED, change: false }],
-    ...twoReviews,
-  });
-  if (mode === "interrupt")
-    writeFileSync(join(f.logs, "interrupt-mapping"), "implement");
-  const first = startIssue(f);
-  const root = worktreeOf(f);
-  const resume = () => run(f, ["resume", root]);
-
-  return { ...f, first, worktree: root, resume };
-}
 
 function rebaseIntegration(f: Fixture, root: string) {
   commitToBase(f, { "edition.txt": "updated" });
@@ -477,107 +288,6 @@ function rebaseIntegration(f: Fixture, root: string) {
   rewriteLaunch(f, (record) => ({ ...record, base, reviews: undefined }));
   return base;
 }
-
-test(
-  "applied integration retains its restoration source on reread fresh",
-  { timeout: 120000 },
-  () => {
-    const f = startIntegration("reread");
-    const { first, worktree: root } = f;
-    assertSucceeded(first);
-    const base = rebaseIntegration(f, root);
-    fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
-    assertSucceeded(startIssue(f));
-    const record = launchRecord(root);
-    assert.equal((record.integration as { base: string }).base, base);
-    assert.notEqual((record.implement as { base: string }).base, base);
-    assertSucceeded(run(f, ["resume", root, "--recover", "fresh"]));
-    assert.equal(git(root, "show", "HEAD:edition.txt"), "updated");
-    assert.equal(
-      readFileSync(join(root, "CHANGE.md"), "utf8").trim(),
-      "implement 1",
-    );
-  },
-);
-
-function restoreIntegration(mode: "conflict" | "interrupt") {
-  const manual = mode === "conflict";
-  const f = startIntegration(mode);
-  const { first, worktree: root, resume } = f;
-  assertStopped(first, manual ? "test-conflict" : "verification-failed");
-  const pending = launchRecord(root);
-  if (manual) {
-    writeFileSync(join(root, "branch.test.ts"), branch);
-    writeFileSync(join(root, "ok.test.ts"), sampleTest("v0"));
-  }
-  assertSucceeded(resume());
-  const { integration } = launchRecord(root);
-  rewriteLaunch(f, () => ({
-    ...pending,
-    integration,
-    test_conflict: undefined,
-  }));
-
-  return { ...f, pending, integration };
-}
-
-for (const mode of ["manual", "manual edited", "manual stale receipt"]) {
-  test(
-    "applied integration retains its restoration source on " + mode,
-    { timeout: 120000 },
-    () => {
-      const f = appliedIntegration("conflict");
-      const { pending, integration, worktree: root, resume } = f;
-      if (mode === "manual stale receipt") {
-        const stale = {
-          ...pending,
-          integration,
-          agreement_generation: Number(pending.agreement_generation ?? 0) + 1,
-        };
-        assert.equal(
-          invalidateWork(stale, "base", {}).previous_implementation,
-          pending.delivered_implementation,
-        );
-        rewriteLaunch(f, () => ({
-          ...pending,
-          integration: { ...(integration as object), generation: -1 },
-          test_conflict: undefined,
-        }));
-        assertStopped(resume(), "verification-failed");
-      } else if (mode === "manual edited") {
-        writeFileSync(join(root, "CHANGE.md"), "peer");
-        assertStopped(resume(), "verification-failed");
-        assert.equal(readFileSync(join(root, "CHANGE.md"), "utf8"), "peer");
-      } else assertSucceeded(resume());
-      assert.equal(readFileSync(join(root, "branch.test.ts"), "utf8"), branch);
-      assert.equal(
-        roundCalls(f).filter((c) => c.role === "implement").length,
-        1,
-      );
-    },
-  );
-}
-
-test(
-  "applied integration retains its restoration source on reagree",
-  { timeout: 120000 },
-  () => {
-    const f = appliedIntegration("interrupt");
-    const { integration, worktree: root } = f;
-    fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
-    assertSucceeded(startIssue(f));
-    assert.equal(git(root, "show", "HEAD:ok.test.ts"), sampleTest("v1").trim());
-    assert.equal(
-      readFileSync(join(root, "CHANGE.md"), "utf8").trim(),
-      "implement 1",
-    );
-    assert.deepEqual(
-      (launchRecord(root).invalidated_work as { integration: unknown }[])[0]
-        ?.integration,
-      integration,
-    );
-  },
-);
 
 const beforeReread = replayFixture(
   (stop: "verification-failed" | "child-failed") => {
@@ -590,6 +300,7 @@ const beforeReread = replayFixture(
       verify: [
         checks("old"),
         ...(stop === "verification-failed" ? [{ exit: 1 }] : []),
+        checks("new"),
         checks("new"),
       ],
     });

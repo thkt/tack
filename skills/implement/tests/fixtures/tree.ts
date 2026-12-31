@@ -58,27 +58,21 @@ function contents(root: string) {
   }
 }
 
-export function fixtureTree(
-  read: (
-    root: string,
-    paths?: string[],
-    expected?: string,
-  ) => ReturnType<typeof treeHash>,
-) {
+export function fixtureTree(read: typeof treeHash) {
   const latest = new Map<
     string,
     { key: string; tree: string; paths: string[] }
   >();
-  return (root: string, paths?: string[], expected?: string) => {
+  return (root: string, paths?: string[]) => {
     const key = contents(root);
-    if (!key) return read(root, paths, expected);
+    if (!key) return read(root, paths);
     const saved = latest.get(root);
     if (saved?.key === key) {
       paths?.push(...saved.paths);
       return saved.tree;
     }
     const names: string[] = [];
-    const tree = read(root, names, expected);
+    const tree = read(root, names);
     paths?.push(...names);
     if (tree && contents(root) === key)
       latest.set(root, { key, tree, paths: names });

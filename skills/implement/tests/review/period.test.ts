@@ -28,7 +28,7 @@ const blocked = {
   evidence: [{ key: entry.key, depends_on: ["order"] }],
 };
 const stop = (reviews: ReturnType<typeof round>[], sent: number[] = []) =>
-  convergenceStop(".", {
+  convergenceStop({
     reviews,
     repairs: sent.map((review_round) => ({
       review_round,
@@ -47,28 +47,6 @@ test("only delivered rounds count through an interruption until resolution", () 
     stop([round(1), round(2), { ...round(3), required: [] }, round(4)], [1, 2]),
     null,
   );
-});
-test("eligibility counts once at the original round after verification or dependency resolution", () => {
-  for (const gate of [{ unverified: true }, { depends_on: ["order"] }]) {
-    const target = item("3-self-1");
-    const third = {
-      ...round(3, target),
-      pending: [{ key: "order" }],
-      evidence: [{ key: target.key, ...gate }],
-    };
-    const reviews = [round(1), round(2, item("2")), third];
-    assert.equal(stop(reviews), null);
-    const fourth = {
-      ...round(4, target),
-      required: [{ ...target, reopened: [{ side: "launch" }] }],
-    };
-    const result = convergenceStop(".", { reviews: [...reviews, fourth] });
-    assert.ok(
-      result?.kind === "stop" &&
-        result.reason === "not-settling" &&
-        result.detail.includes("round 3 (3-self-1)"),
-    );
-  }
 });
 test("a restored text does not restore old decisions or counts", () => {
   const first = {
@@ -137,36 +115,6 @@ test("count delivered attempts through every sequence of blocked, interrupted, r
       result?.kind === "stop" && result.reason === "not-converging",
       unresolved >= 2,
       String(mask),
-    );
-  }
-});
-test("merging and separating does not move a test to the round of a different non-test or waived key", () => {
-  const b = item("2-self-1");
-  const c = item("3-self-1");
-  for (const waive of [false, true]) {
-    const one = {
-      ...round(1),
-      required: [
-        { ...entry, proof: { ...finding.proof, kind: "none" } },
-        item("other"),
-      ],
-    };
-    const two = {
-      ...round(2),
-      required: [one.required[0], b],
-      evidence: [
-        { key: b.key, identity: entry.key },
-        { key: entry.key, identity: entry.key },
-      ],
-    };
-    const three = {
-      ...round(3),
-      required: [one.required[0], b, c],
-      decisions: waive ? [{ key: entry.key, judgment: "waive" }] : [],
-    };
-    const result = convergenceStop(".", { reviews: [one, two, three] });
-    assert.ok(
-      result?.kind === "stop" && result.detail.includes("round 2 (2-self-1)"),
     );
   }
 });

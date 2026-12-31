@@ -1,3 +1,4 @@
+import { draft } from "../verification/fixtures/replies.ts";
 import { scriptedClaude, scriptedTurn, logLines } from "./command.ts";
 import { realGit } from "../../../_lib/tests/fixtures/git.ts";
 import type { LaunchStep, PrepareOptions, WorktreeStep } from "./step.ts";
@@ -957,33 +958,16 @@ export const ranOk = (f: Fixture): RunOut =>
 export const actionsOf = (out: RunOut): unknown[] =>
   out.steps.map((step) => step.action);
 
-export const resolution = (path: string, before: string, after: string) => ({
-  reply: {
-    files: { [path]: [{ before, after }] },
-    corrections: [],
-    findings: [],
-  },
-});
 export const sampleTest = (name: string) =>
-  `import test from "node:test"; test("${name}", () => {});\n`;
+  `import {test,expect} from "bun:test"; test("${name}", () => expect(Bun.file("base.txt").size).toBeGreaterThan(0));\n`;
+
+const verification = (session: string) => ({
+  files: { "result.test.ts": sampleTest("verify 0") },
+  reply: draft(session, "observable outcome"),
+});
 
 export function fakeRounds(f: Fixture, script: Script): void {
-  const plan = {
-    verify: [
-      {
-        files: { "result.test.ts": sampleTest("verify 0") },
-        reply: {
-          session_id: "verifier",
-          result: JSON.stringify({
-            expected: "observable outcome",
-            conditions: [{ clause: "observable outcome", method: "test" }],
-            findings: [],
-          }),
-        },
-      },
-    ],
-    ...script,
-  };
+  const plan = { verify: [verification("verifier")], ...script };
   writeFileSync(join(f.logs, "script.json"), JSON.stringify(plan));
   roundWorker(f, {});
 }
@@ -995,51 +979,11 @@ export function roundWorker(
     beforeChange?: string;
     beforeReply?: string;
     afterReply?: string;
-    mapping?: string;
-    effective?: boolean;
-    reductionVerdict?: "weakened";
-    replacement?: string;
   },
 ) {
   scriptedClaude(
     f,
     `
-if (process.env.TACK_LAUNCH_ROLE === "mapping") {
-  const data = JSON.parse(stdin.split("\\n").at(-1));
-  if (data.omittedInput) Object.assign(data,JSON.parse(fs.readFileSync(data.omittedInput,"utf8")));
-  const cases = data.files.flatMap(([path, rows]) =>
-    rows.map(([id, status, name]) => ({id, status, name, path, required:data.required.includes(path)})));
-  const { independentDir, branchDir } = JSON.parse(fs.readFileSync(".git/original.json","utf8"));
-  const runs = {
-    independent: independentDir + "/.git/runs.json",
-    implementation: branchDir + "/.git/runs.json",
-    joined: process.cwd() + "/.git/runs.json",
-  };
-  fs.writeFileSync(logs+"/mapping-runs",JSON.stringify(runs));
-  ${hooks.mapping ?? ""}
-  fs.writeFileSync(logs+"/mapping-input",JSON.stringify(data));
-  while (fs.existsSync(logs+"/pause-mapping")) Bun.sleepSync(20);
-  if (fs.existsSync(logs+"/interrupt-mapping") && fs.existsSync(logs+"/"+fs.readFileSync(logs+"/interrupt-mapping","utf8")+"-0-stdin") && !fs.existsSync(logs+"/interrupted-once")) {
-    fs.writeFileSync(logs+"/interrupted-once","yes");
-    process.exit(1);
-  }
-  const effective = ${hooks.effective ?? true};
-  const executed=cases.filter(c=>c.required&&!c.status.endsWith("?"));
-  const failures=cases.filter(c=>c.status.endsWith("F")).map(c=>({id:c.id,verdict:c.status==="FFF"&&!c.required?"shared":"implementation",evidence:c.name}));
-  const conditions=data.conditions.map((entry,id)=>({id,caseIds:executed.map(c=>c.id),verdict:!effective?"verification":executed.some(c=>c.status.endsWith("F"))?"implementation":"test",evidence:"fixture"}));
-  const changes=data.changes.map((entry,id)=>({id,verdict:entry.kind?${JSON.stringify(hooks.reductionVerdict ?? "preserved")}:"preserved",evidence:"fixture"}));
-  for(const row of changes) if(data.changes[row.id].kind==="removed") row.caseIds=executed.filter(c=>c.path===${JSON.stringify(hooks.replacement)}).map(c=>c.id);
-  process.stdout.write(JSON.stringify({type:"result",session_id:"mapper",result:JSON.stringify({conditions,changes,failures,evidence:"fixture"})}));
-  process.exit(0);
-}
-if (process.env.TACK_LAUNCH_ROLE === "resolve") {
-  fs.appendFileSync(logs + "/resolve-calls", "resolve\\n");
-  const solution = JSON.parse(fs.readFileSync(logs + "/script.json", "utf8")).resolve;
-  if (!solution) process.exit(1);
-
-  process.stdout.write(JSON.stringify({type:"result", session_id:"resolver", result:JSON.stringify(solution[0].reply)}));
-  process.exit(0);
-}
 function roleOf() {
   const phase = process.env.TACK_LAUNCH_ROLE;
   return phase==="draft"?"verify":phase;
@@ -1091,6 +1035,18 @@ export const IMPLEMENTED: Turn = {
 };
 
 export const CLEAN_RUN = { implement: [IMPLEMENTED], ...CLEAN_REVIEWS };
+
+export const twoReviews = {
+  self: [CLEAN.self, CLEAN.self],
+  independent: [CLEAN.independent, CLEAN.independent],
+};
+
+export const REAGREEMENT = {
+  implement: [IMPLEMENTED],
+  verify: [verification("verifier"), verification("v1")],
+  reread: [{ ...IMPLEMENTED, change: false }],
+  ...twoReviews,
+};
 
 export const REPAIRED: Turn = {
   edit: true,
@@ -1276,6 +1232,7 @@ export const FAKE = "fake-capture";
 export function checkedPackage(script: string, name = "example") {
   const dependencies = { control: "file:./control" };
   return {
+    ".gitignore": "node_modules/\n",
     "package.json": JSON.stringify({
       name,
       dependencies,
@@ -1449,7 +1406,7 @@ export function assertInvalidated(f: Fixture, before: Record<string, unknown>) {
   assert.equal(previous.reason, "agreement");
   assert.deepEqual(previous.verification, before.verification);
   assert.deepEqual(previous.implement, before.implement);
-  assert.equal(after.parallel_runs, undefined);
+  assert.equal(after.attempts, undefined);
   for (const field of [
     "issue_digest",
     "base",

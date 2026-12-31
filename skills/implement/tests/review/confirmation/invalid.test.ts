@@ -5,10 +5,9 @@ import { assess, finding, failed, missing } from "../fixtures/evidence.ts";
 test("confirming the contract does not certify an invalid proof", () => {
   const key = "1-self-1";
   const a = assess({}, failed, failed, {
-    valid: false,
+    judgment: "invalid-proof",
     verification: "The assertion only calls a mock",
     missing: ["implementation measurement"],
-    question: "Does this input belong to the contract?",
   });
   const pending = [
     targetOf(key, "self", finding, missing.self.treatments[0], a),

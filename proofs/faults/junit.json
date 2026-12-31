@@ -1,0 +1,11 @@
+{
+  "module": "skills/implement/scripts/proof.ts",
+  "test": "skills/implement/tests/verification/integration/reachability.test.ts",
+  "faults": [
+    {
+      "from": "failed: outcomes.includes(\"failure\")",
+      "to": "failed: entry.attributes.assertions === \"0\" || outcomes.includes(\"failure\")",
+      "filter": "acceptance: shared helper"
+    }
+  ]
+}

@@ -34,7 +34,10 @@ test("a corrected executable proof cannot retain the absent measurements of the 
     scope: {},
     monitored: [],
     stages: [
-      stage("initial", item, { valid: false, correction: finding.proof }),
+      stage("initial", item, {
+        judgment: "invalid-proof",
+        correction: finding.proof,
+      }),
       stage("verification", { ...item, finding }, optional),
     ],
   };

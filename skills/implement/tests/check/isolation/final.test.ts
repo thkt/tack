@@ -55,7 +55,6 @@ for (const dependency of ["declared", "checkout-only", "home-only"]) {
     commitToBase(f, {
       ...checkedPackage(`bun -e 'require("${name}")'`),
       "control/index.js": "module.exports = 1;",
-      ".gitignore": "node_modules/\n",
     });
     const cwd =
       dependency === "checkout-only"
@@ -338,7 +337,6 @@ test("a broken checkout dependency fails locally even when a clean installation 
     ...files,
     "package.json": JSON.stringify(manifest),
     "control/index.js": "module.exports = 1;",
-    ".gitignore": "node_modules/\n",
   });
   const local = join(f.repo, "node_modules/control");
   mkdirSync(local, { recursive: true });

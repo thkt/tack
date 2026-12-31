@@ -79,13 +79,11 @@ export const invalidateWork = (
     implement: stored.implement,
     verification: prior,
     integration: stored.integration,
-    ...(Array.isArray(stored.parallel_runs)
-      ? { parallel_runs: stored.parallel_runs }
-      : {}),
+    ...(Array.isArray(stored.attempts) ? { attempts: stored.attempts } : {}),
   };
   return {
     verification,
-    parallel_runs: undefined,
+    attempts: undefined,
     invalidated_verification_dirs: invalidatedVerificationDirs(stored),
     invalidated_work: [...listOf(stored, "invalidated_work"), history],
     agreement_generation: Number(stored.agreement_generation ?? 0) + 1,

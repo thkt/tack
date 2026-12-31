@@ -16,23 +16,6 @@ export function launch(script: Script = {}) {
   return { f, root, roles, start };
 }
 
-export function blocking(waiting: string) {
-  const signal = waiting === "implement" ? "verify" : "implement";
-  const hook = `
-if (role === "verify" || role === "implement") {
-  fs.writeFileSync(logs + "/" + role + "-cwd", process.cwd());
-  fs.writeFileSync(logs + "/" + role + "-head", require("node:child_process").execFileSync("git", ["rev-parse","HEAD"]));
-}
-if (role === "${waiting}") {
-  if (waitForValue(() => fs.existsSync(logs + "/${signal}-done"), 5000, 25)) fs.writeFileSync(logs + "/released", role);
-}
-`;
-  return {
-    beforeTurn: hook,
-    afterReply: 'fs.writeFileSync(logs + "/" + role + "-done", role);',
-  };
-}
-
 export const response = (session_id: string, result: object) => ({
   session_id,
   result: JSON.stringify(result),

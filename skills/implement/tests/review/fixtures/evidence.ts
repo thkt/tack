@@ -69,10 +69,7 @@ export function assessment(
   };
   const context = JSON.stringify(lines);
   const token = tokenFor(context, "initial", report);
-  const vote = answer(
-    { ...report, token },
-    { missing: ["observed difference"], ...choice },
-  );
+  const vote = answer({ ...report, token }, choice);
   const stage: Stage = {
     phase: "initial",
     cases: [report],
@@ -83,14 +80,8 @@ export function assessment(
   return result;
 }
 
-export const obligation = {
-  priority: "required",
-  support: "agreement",
-  question: "",
-  missing: [],
-} as const;
-export const required = { ...obligation, missing: [] };
-export const optional = { priority: "optional", question: "" } as const;
+export const required = { judgment: "agreement" } as const;
+export const optional = { judgment: "optional" } as const;
 export const assess = (
   change: Partial<Finding> = {},
   current = failed,

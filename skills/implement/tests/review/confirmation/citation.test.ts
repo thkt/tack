@@ -15,7 +15,6 @@ import {
   decisionTarget,
   sealPanel,
 } from "../../../scripts/review/decisions.ts";
-import { convergenceStop } from "../../../scripts/review/history.ts";
 import { finding, failed, required, optional } from "../fixtures/evidence.ts";
 import { answer } from "../fixtures/panel.ts";
 test("confirmation retains the specification line both reviewers cited", () => {
@@ -61,24 +60,9 @@ test("confirmation retains the specification line both reviewers cited", () => {
       },
     ],
   };
-  const prior = (round: number) => ({
-    round,
-    issue_digest: "d",
-    required: [
-      {
-        ...finding,
-        key: round + "-self-1",
-        basis: "quoted",
-        current: failed,
-        base: failed,
-        reopened: [],
-      },
-    ],
-  });
   const active = effective(third);
   assert.equal(active.repairable.length, 1);
-  const stop = convergenceStop(".", { reviews: [prior(1), prior(2), third] });
-  assert.ok(stop?.kind === "stop" && stop.reason === "not-settling");
+  assert.equal(active.repairable[0].quote, finding.quote);
 });
 
 test("after two repairs the shared citation survives saving, confirmation and resume", () => {
@@ -154,7 +138,7 @@ test("after two repairs the shared citation survives saving, confirmation and re
   };
   const r = { ...source, panel, ...project(panel, history, source) };
   const record = { ...r, panel_seal: sealPanel(".", {}, r) };
-  assert.equal(convergenceStop(".", { reviews: [...history, record] }), null);
+
   const target = decisionTarget(".", {}, record),
     judgment = "require",
     reason = "same obligation";
@@ -172,12 +156,5 @@ test("after two repairs the shared citation survives saving, confirmation and re
   };
   const stored = JSON.parse(JSON.stringify({ reviews: [...history, saved] }));
   assert.equal(replayProblem(stored), null);
-  const stop = convergenceStop(".", stored);
-  assert.ok(stop?.kind === "stop" && stop.reason === "not-settling");
-  assert.ok(stop.detail.includes(finding.quote));
-  assert.ok(
-    stop.detail.includes(
-      "round 1 (1-self-1), round 2 (2-self-1), round 3 (3-self-1)",
-    ),
-  );
+  assert.equal(effective(saved).repairable[0].quote, finding.quote);
 });

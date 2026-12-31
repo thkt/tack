@@ -1,16 +1,11 @@
 {
-  "module": "skills/implement/scripts/verification/audit.ts",
-  "test": "skills/implement/tests/verification/state.test.ts",
+  "module": "skills/implement/scripts/verification/acceptance.ts",
+  "test": "skills/implement/tests/verification/integration/reachability.test.ts",
   "faults": [
     {
-      "from": "!remaining.delete(row.id)",
-      "to": "!ids.includes(row.id)",
-      "filter": "incomplete, duplicate"
-    },
-    {
-      "from": "conditions[check.id]?.method !== \"code\"",
-      "to": "false",
-      "filter": "incomplete, duplicate"
+      "from": "if (mismatch)",
+      "to": "if (false)",
+      "filter": "acceptance: missing case"
     }
   ]
 }

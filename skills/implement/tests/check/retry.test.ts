@@ -14,7 +14,6 @@ import {
   assertStopped,
   assertSucceeded,
   fakeGh,
-  IMPLEMENTED,
   ISSUE_REPLY,
   git,
   launchRecord,
@@ -25,28 +24,13 @@ import {
   roundWorker,
 } from "../fixtures/launcher.ts";
 import { planCapture } from "../fixtures/capture.ts";
-import {
-  auditRequired,
-  setup,
-  stubBun,
-} from "../verification/fixtures/setup.ts";
+import { setup, stubBun } from "../verification/fixtures/setup.ts";
 useLaunchFixture();
 
 const buildTimeout = (output = "", seed = false) => {
   const rein = join(import.meta.dirname, "../../../../rein/bin/rein");
   const { f, start, worktree, roles, resume } = setup(
     {
-      ...(output === "overflow" && {
-        ...auditRequired,
-        implement: [
-          {
-            ...IMPLEMENTED,
-            files: {
-              "large.ts": "export const text = '" + "x".repeat(50000) + "';",
-            },
-          },
-        ],
-      }),
       continue: [{ reply: { session_id: "s-1", result: "unchanged" } }],
     },
     true,
@@ -54,12 +38,12 @@ const buildTimeout = (output = "", seed = false) => {
     {
       ".gitignore": "node_modules\n/tsconfig.bun-check.tsbuildinfo\n",
       ...(output.startsWith("rein") && {
-        ".gitignore": "node_modules\n.rein/records/\n",
         ".rein/config.json": JSON.stringify({
           runner: "bun",
           testGlobs: ["*.test.ts"],
         }),
         ...checkedPackage(`"${rein}" affected --base HEAD`),
+        ".gitignore": "node_modules\n.rein/records/\n",
         "implementation.test.ts":
           'import {test,expect} from "bun:test"; test("below",()=>{if(process.env.SLOW==="1"){require("node:fs").writeFileSync(process.env.LOGS+"/final-ready","ready"); Bun.sleepSync(20000);} expect(9).toBeLessThan(10)});',
       }),
@@ -69,11 +53,6 @@ const buildTimeout = (output = "", seed = false) => {
       }),
     },
   );
-  if (output === "overflow")
-    roundWorker(f, {
-      mapping:
-        'if (stdin.length > 52000 || stdin.includes("x".repeat(50000))) process.exit(1);',
-    });
   if (seed)
     roundWorker(f, {
       beforeTurn: `
@@ -204,23 +183,6 @@ test("untracked edits after timeout remain untouched at the same HEAD", () => {
   assertStopped(retry(), "tree-changed");
   assert.equal(readFileSync(path, "utf8"), "mine");
   assert.equal(git(worktree, "rev-parse", "HEAD"), head);
-  assert.ok(!roles().includes("continue"));
-});
-
-test("regenerate a missing case index from submitted work without copying a large product patch into the prompt", () => {
-  const { worktree, retry, outcome, roles } = timeout("overflow");
-  const index = () =>
-    join(
-      (launchRecord(worktree).integration as { dir: string }).dir,
-      ".git",
-      "case-index.json",
-    );
-  const original = index();
-  unlinkSync(original);
-  outcome("pass");
-  assertSucceeded(retry());
-  assert.notEqual(index(), original);
-  assert.ok(JSON.parse(readFileSync(index(), "utf8")).length);
   assert.ok(!roles().includes("continue"));
 });
 

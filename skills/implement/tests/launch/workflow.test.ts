@@ -19,6 +19,8 @@ import {
   headOf,
   CLEAN_REVIEWS,
   CLEAN_RUN,
+  REAGREEMENT,
+  twoReviews,
   IMPLEMENTED,
   ISSUE_REPLY,
   REPO_REPLY,
@@ -56,12 +58,7 @@ import {
   PNG,
   WRITE_PNG,
 } from "../fixtures/capture.ts";
-import {
-  stubBun,
-  passing,
-  twoReviews,
-} from "../verification/fixtures/setup.ts";
-import { draft } from "../verification/fixtures/replies.ts";
+import { stubBun } from "../verification/fixtures/setup.ts";
 
 useLaunchFixture();
 
@@ -235,9 +232,8 @@ test("resume requests Markdown, publishes once and leaves CI to a separate verif
     "reviews",
     "usage_history",
     "stage_timing",
-    "parallel_runs",
+    "attempts",
     "recorded_runs",
-    "parallel_timing",
   ]) {
     assert.ok(!(key in summary), key);
   }
@@ -616,14 +612,7 @@ test("reagreement reads once under lock and reuses capture setup only for the sa
     body: ISSUE_REPLY.body + "\n## 検証\n- 撮影必須",
   };
   fakeGh(f, issue);
-  fakeRounds(f, {
-    implement: [IMPLEMENTED],
-    verify: [0, 1].map((n) => ({
-      files: { "known.test.ts": passing },
-      reply: draft("v" + n, "known"),
-    })),
-    reread: [{ ...IMPLEMENTED, change: false }],
-  });
+  fakeRounds(f, CLEAN_RUN);
   const first = resume(f, start(f, "--no-publish"));
   assert.ok(first.capture_script);
   assert.ok(launchRecord(worktreeOf(f)).integration);
@@ -642,13 +631,13 @@ fi
   assert.deepEqual(logLines(f, "reads"), ["read"]);
   planCapture(f);
   fakeGh(f, { ...issue, body: issue.body + "\n幅は360px" });
+  fakeRounds(f, REAGREEMENT);
   const changed = resume(f, start(f));
   assert.ok(typeof changed.capture_script === "string");
   assert.notEqual(changed.capture_script, first.capture_script);
   writeFileSync(changed.capture_script, "export default () => '360px'");
   writeFileSync(join(f.logs, "shot.png"), PNG);
   fakeCapture(f, WRITE_PNG);
-  fakeRounds(f, CLEAN_RUN);
   const result = resume(f, start(f));
   assert.equal(result.capture_script, undefined);
   assert.ok((result.summary as Record<string, unknown>).last_capture);
@@ -844,7 +833,6 @@ function submission(failure?: string, rejectOnce = false) {
       `echo ${name} >> "${f.logs}/submission"; echo "$REIN_FULL $PWD" >> "${f.logs}/copies"; if [ "$CHECK_OFFLINE" = yes ]; then exit 5; fi; exit ${name === failure ? 5 : 0}`;
   commitToBase(f, {
     ...pkg,
-    ".gitignore": "node_modules/\n",
     "package.json": JSON.stringify(manifest),
   });
   fakeRounds(f, {

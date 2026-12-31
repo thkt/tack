@@ -48,7 +48,7 @@ test("an independent repair cannot erase a disputed duplicate relationship", () 
       answer(
         { ...c, token: tokenFor("d", phase, c) },
         c.finding.action === "lock" && c.origin === "required"
-          ? { priority: "optional", question: "" }
+          ? { judgment: "optional" }
           : {
               ...required,
               expected: c.finding.action,

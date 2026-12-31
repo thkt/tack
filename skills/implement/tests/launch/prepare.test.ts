@@ -16,6 +16,10 @@ import {
   type Fixture,
   fixture,
   fakeGh,
+  fakeRounds,
+  CLEAN_RUN,
+  roundCalls,
+  startIssue,
   refusing,
   ghReplyPath,
   fakeGit,
@@ -474,6 +478,19 @@ for (const [manager, lockfile] of [
   ["bun", "bun.lock"],
   ["npm", "package-lock.json"],
 ] as const) {
+  test(`prepare stops before workers when ${manager} leaves unignored dependencies`, () => {
+    const f = fixtureWithLockfile(manager);
+    commitToBase(f, { ".gitignore": "" });
+    fakeRounds(f, CLEAN_RUN);
+    const out = assertStopped(startIssue(f), "install-failed", "ask");
+    assert.ok(String(out.detail).includes(worktreeOf(f)));
+    assert.ok(
+      existsSync(join(worktreeOf(f), "node_modules", "dep", "package.json")),
+    );
+    assert.deepEqual(roundCalls(f), []);
+    assert.ok(!existsSync(launchPathOf(f)));
+  });
+
   test(`prepare installs the dependencies from ${lockfile} into the worktree, leaves its status clean, and records launch.json`, () => {
     const f = fixtureWithLockfile(manager);
     assertSucceeded(prepare(f));

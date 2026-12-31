@@ -14,6 +14,7 @@ import { basename, isAbsolute, join } from "node:path";
 import {
   type GateLocation,
   gateLocation,
+  treeMatches,
   git,
   LAUNCH_FILE,
 } from "../../_lib/gate.ts";
@@ -32,6 +33,7 @@ import {
   fetchBase,
   checkDetailsOf,
   remoteRepository,
+  runnerOf,
 } from "../../_lib/repository.ts";
 import { digestOf, repositoryTargetOf, openIssueOf } from "./launch/issue.ts";
 import {
@@ -200,12 +202,13 @@ export const prepareWorktree = (
       next: keepWorktree,
       detail: `${submoduleFailure}. ${kept}`,
     });
-  const installFailure = installDependencies(worktree);
-  if (installFailure !== null)
+  const runner = runnerOf(worktree);
+  const installFailure = installDependencies(worktree, runner);
+  if (installFailure !== null || (runner && !treeMatches(worktree, base)))
     return prepareStop(issue, {
       reason: "install-failed",
       next: keepWorktree,
-      detail: `${installFailure}. ${kept}`,
+      detail: `${installFailure ?? "Cannot confirm a clean worktree after installation. Check git status and fix generated-file exclusions on the default branch if needed"}. ${kept} Confirm cleanup before removing either and restarting with start.`,
     });
   const gate = gateLocation(worktree);
   if (gate === null)
@@ -674,7 +677,7 @@ const resume = async ([
     }
     const {
       report: _,
-      parallel_runs: _runs,
+      attempts: _runs,
       target,
       summarize,
       ...result

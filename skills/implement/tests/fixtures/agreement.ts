@@ -5,6 +5,7 @@ export function verifiedAgreement(base: string, issue_digest: string) {
   const history = {
     phase: "frozen",
     original: {
+      baseline: [{ path: "file.test.ts", cases: [] }],
       expected: "test",
       session_id: "verifier",
       conditions: [{ clause: "test", method: "test" }],

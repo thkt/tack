@@ -51,8 +51,8 @@ test("a final verification cannot accept an unexecuted fault request", () => {
     phaseOf(
       "initial",
       report,
-      { valid: false, correction: a },
-      { valid: false, correction: a },
+      { judgment: "invalid-proof", correction: a },
+      { judgment: "invalid-proof", correction: a },
     ),
     phaseOf("verification", revised, agreed, agreed),
   ];
@@ -76,5 +76,8 @@ test("a final verification cannot accept an unexecuted fault request", () => {
       missing,
     );
   assert.equal(finish(optional).verdict, "accepted");
-  assert.equal(finish({ valid: false, correction: b }).verdict, "rejected");
+  assert.equal(
+    finish({ judgment: "invalid-proof", correction: b }).verdict,
+    "rejected",
+  );
 });

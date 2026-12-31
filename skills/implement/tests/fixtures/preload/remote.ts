@@ -128,7 +128,7 @@ function expireAtMarker(
 }
 
 if (process.env.TEST_CHILD_LIMITS) {
-  const markers = ["implement", "verify"].map(
+  const markers = ["implement", "plan", "verify"].map(
     (role) => logs + "/timeout-" + role,
   );
   expireAtMarker(3_600_000, () => markers.shift(), 15000, 100);

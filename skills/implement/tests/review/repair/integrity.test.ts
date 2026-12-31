@@ -50,7 +50,7 @@ test("a repair claiming only an unknown target cannot erase a delivered attempt"
     changed: true,
   }));
 
-  const result = convergenceStop(".", { reviews, repairs });
+  const result = convergenceStop({ reviews, repairs });
   assert.ok(result?.kind === "stop" && result.reason === "not-converging");
   const { history, add, fresh } = dependencyHistory();
   add([fresh(key)], [required]);

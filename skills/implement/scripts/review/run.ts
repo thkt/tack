@@ -73,7 +73,10 @@ import { reviewProofs } from "../proof.ts";
 import {
   faultWithoutProof,
   checkAssessment,
+  competing,
+  requestOf,
   revisionOf,
+  verificationKeys,
   tokenFor,
   type Report,
   type Stage,
@@ -522,6 +525,7 @@ export const review = async (
     const context = panelContext(gate.root, stored, source);
     const changed = cases.length ? await scope() : null;
     const panel = {
+      version: 2 as const,
       context,
       lines,
       stages,
@@ -540,9 +544,13 @@ export const review = async (
       cases.some((report) => report.key === ref.key),
     );
     const assess = async (
-      phase: "initial" | "verification",
       reports: Report[],
+      initial?: Stage,
     ): Promise<Stage> => {
+      const phase: Stage["phase"] = initial ? "verification" : "initial";
+      const keys = initial && verificationKeys(initial);
+      const selected = (item: Report) => !keys || keys.has(item.key);
+      const batch = reports.filter(selected);
       const input = {
         phase,
         tree,
@@ -552,16 +560,16 @@ export const review = async (
         scope: panel.scope,
         waivers,
         verified: [mine.verified, other.verified],
-        original: phase === "initial" ? undefined : cases,
+        original: initial?.cases.filter(selected),
         confirmations,
-        cases: reports.map((report) => ({
+        cases: batch.map((report) => ({
           ...report,
           token: tokenFor(context, phase, report),
         })),
       };
       const { schema, defaults } = evaluationContract(input);
       const votes: Pair = { self: [], independent: [] };
-      const stage = { phase, cases: reports, votes };
+      const stage: Stage = { phase, cases: reports, votes };
       const evaluators = SIDES.map((side) => {
         const dir = directories.getOrInsertComputed(side, () =>
           createTempDir("launch-evaluation-"),
@@ -579,13 +587,19 @@ export const review = async (
           checkAssessment(
             side,
             answers,
-            stage,
+            { phase, cases: batch },
             context,
             lines,
             waivers,
             confirmations,
           );
           votes[side] = answers;
+          if (initial && batch.length !== reports.length) {
+            const fresh = new Map(answers.map((v) => [v.key, v]));
+            votes[side] = reports.map(
+              (item, i) => fresh.get(item.key) ?? initial.votes[side][i],
+            );
+          }
         };
         let session: string | undefined;
         const prompt = evaluationPrompt(side, prepared.reference);
@@ -678,23 +692,45 @@ export const review = async (
       stages.push(stage);
       return stage;
     };
-    const stage = await assess("initial", cases);
+    const stage = await assess(cases);
     const revised = await together(
       cases.map(async (item, i) => {
-        const { correction, fault } = revisionOf(stage, i);
+        const trial = async ({
+          correction,
+          fault,
+        }: ReturnType<typeof requestOf>) => {
+          const finding = {
+            ...item.finding,
+            proof: correction ?? item.finding.proof,
+          };
+          if (proofUnaccepted(finding.proof) || finding.proof.kind === "none")
+            throw Error("Invalid proof revision for " + item.key);
+          const [check, tested] = await Promise.all([
+            isDeepStrictEqual(finding.proof, item.finding.proof)
+              ? item.check
+              : measure(finding),
+            fault ? run(tree, proofOf(finding.proof), fault) : null,
+          ]);
+          return { check, tested };
+        };
+        if (competing(stage.votes, i)) {
+          const results = await Promise.all([
+            trial(requestOf(stage, i, "self")),
+            trial(requestOf(stage, i, "independent")),
+          ]);
+          (stage.trials ??= {})[item.key] = results;
+        }
+        const revision = revisionOf(stage, i);
+        const { correction, fault } = revision;
         if (!correction && !fault) return item;
         const finding = {
           ...item.finding,
           proof: correction ?? item.finding.proof,
         };
-        if (proofUnaccepted(finding.proof) || finding.proof.kind === "none")
-          throw Error("Invalid proof revision for " + item.key);
+        const { check, tested } =
+          stage.trials?.[item.key]?.[0] ?? (await trial(revision));
         const revisedProof =
           correction && !isDeepStrictEqual(correction, item.finding.proof);
-        const [check, tested] = await Promise.all([
-          revisedProof ? measure(finding) : item.check,
-          fault ? run(tree, proofOf(finding.proof), fault) : null,
-        ]);
         const recheck =
           item.recheck && revisedProof && check.current
             ? await recheckOf(
@@ -721,7 +757,7 @@ export const review = async (
       }),
     );
     if (revised.some((item, i) => item !== cases[i]))
-      await assess("verification", revised);
+      await assess(revised, stage);
     return panel;
   };
   try {

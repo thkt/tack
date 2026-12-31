@@ -1,11 +1,11 @@
 {
   "module": "skills/implement/scripts/verification/measurement.ts",
-  "test": "skills/implement/tests/verification/parallel/run.test.ts",
+  "test": "skills/implement/tests/verification/integration/reachability.test.ts",
   "faults": [
     {
       "from": "if (paths.length && !treeMatches(dir, tree))",
       "to": "if (stage !== \"independent\" && paths.length && !treeMatches(dir, tree))",
-      "filter": "independent comparison edited during"
+      "filter": "mutates the baseline"
     }
   ]
 }

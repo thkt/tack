@@ -76,9 +76,10 @@ function answered(choice: Partial<Vote> = {}) {
 }
 test("an unchanged contract question already answered by a person is not asked again", () => {
   const { a, next } = answered();
-  const question = "Was the actual implementation measured?";
-  for (const valid of [true, false]) {
-    const changed = next({ question, question_answered: false, valid });
+  for (const judgment of ["human-decision", "invalid-proof"] as const) {
+    const question =
+      judgment === "human-decision" ? "Which order applies to ties?" : "";
+    const changed = next({ question, question_answered: false, judgment });
     assert.equal(replayProblem({ reviews: [a, changed] }), null);
     assert.deepEqual(
       effective(changed).pending.map((x) => x.question),

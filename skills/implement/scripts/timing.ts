@@ -27,24 +27,11 @@ export function timeWorkflow<T extends { ok: boolean }>(
   );
 }
 
-const variants = [
-  "base",
-  "independent",
-  "implementation",
-  "joined",
-  "remeasure",
-] as const;
+const variants = ["independent", "acceptance"] as const;
 export type Variant = (typeof variants)[number];
-const integrationStages = [
-  "integration",
-  "copy",
-  "install",
-  ...variants,
-  "mapping",
-  "final-check",
-] as const;
+const checkStages = ["install", ...variants, "final-check"] as const;
 const STAGES = [
-  ...integrationStages,
+  ...checkStages,
   "development-check",
   "isolated-prepare",
   "isolated-check",
@@ -239,10 +226,7 @@ export const stageTimingOf = (directory: string) => {
   const absent = incomplete ? "unknown" : "not-run";
   const byStage = Map.groupBy(history, (row) => row.stage);
   const stages = [
-    ...new Set<Stage>([
-      ...(rows.length ? integrationStages : []),
-      ...byStage.keys(),
-    ]),
+    ...new Set<Stage>([...(rows.length ? checkStages : []), ...byStage.keys()]),
   ].map((stage): StageSummary => {
     const rows = byStage.get(stage) ?? [];
     const counts = { passed: 0, failed: 0, unfinished: 0 };

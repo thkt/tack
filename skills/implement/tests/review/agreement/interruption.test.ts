@@ -15,7 +15,7 @@ test("an agreement change without an intervening review ends the old period", ()
     required: [
       {
         ...f,
-        key: i + 1 + "-self-1",
+        key: "1-self-1",
         basis: "quoted",
         side: "self" as const,
         current: failed,
@@ -33,10 +33,16 @@ test("an agreement change without an intervening review ends the old period", ()
         ]
       : [],
   }));
-  const control = convergenceStop(".", { reviews });
-  assert.ok(control?.kind === "stop" && control.reason === "not-settling");
+  const repairs = [1, 2].map((review_round) => ({
+    review_round,
+    targets: ["1-self-1"],
+    changed: true,
+  }));
+  const control = convergenceStop({ reviews, repairs });
+  assert.ok(control?.kind === "stop" && control.reason === "not-converging");
   assert.equal(
-    convergenceStop(".", {
+    convergenceStop({
+      repairs,
       reviews,
       agreement_changes: [
         { after: 2, rereads: 0, issue_digest: "B" },

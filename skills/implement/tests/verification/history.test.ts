@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { preparedAt } from "../../scripts/launch/state.ts";
@@ -7,6 +7,7 @@ import {
   assertStopped,
   assertSucceeded,
   CLEAN_REVIEWS,
+  REAGREEMENT,
   fakeGh,
   IMPLEMENTED,
   ISSUE_REPLY,
@@ -20,12 +21,7 @@ import {
   worktreeOf,
 } from "../fixtures/launcher.ts";
 import { finding, draft } from "./fixtures/replies.ts";
-import {
-  twoReviews,
-  completedVerification,
-  setup,
-  passing,
-} from "./fixtures/setup.ts";
+import { completedVerification, setup, passing } from "./fixtures/setup.ts";
 
 useLaunchFixture();
 
@@ -36,11 +32,7 @@ for (const point of ["before review", "after review", "completion"]) {
       const issue = { ...ISSUE_REPLY, title: "changed title" };
       const clean = CLEAN_REVIEWS.self[0]!;
       const { f, worktree, start, resume } = setup({
-        verify: [0, 1].map((n) => ({
-          files: { "known.test.ts": passing },
-          reply: draft("v" + n, "known"),
-        })),
-        reread: [{ ...IMPLEMENTED, change: false }],
+        ...REAGREEMENT,
         self: [
           clean,
           { ...clean, ...(point === "after review" ? { issue } : {}) },
@@ -77,20 +69,41 @@ for (const point of ["before review", "after review", "completion"]) {
   );
 }
 
-test("a refused draft retains valid evidence and test bytes for a reasoned recovery", () => {
+test("a refused draft restores the test and its fixture without restoring product changes", () => {
   const pending = finding("question", "ten included or excluded");
-  const { start, resume, f, read, roles } = setup({
-    verify: [
-      {
-        files: { "known.test.ts": passing, "product.ts": "excluded" },
-        reply: draft("bad", "known", [pending, {}]),
-      },
-      { reply: draft("new", "known") },
-    ],
-  });
+  const helper = "pkg/tests/fixtures/value.ts";
+  const source =
+    'import {value} from "./pkg/tests/fixtures/value";import {test,expect} from "bun:test";test("value",()=>expect(value).toBe(7));';
+  const { start, resume, f, read, roles, worktree } = setup(
+    {
+      verify: [
+        {
+          files: {
+            "known.test.ts": source,
+            [helper]: "export const value = 7;",
+            "product.ts": "excluded",
+          },
+          reply: draft("bad", "known", [pending, {}]),
+        },
+        { reply: draft("new", "known") },
+      ],
+    },
+    false,
+    ISSUE_REPLY.body,
+    { "pkg/tests/fixtures/other.ts": "export {};", "product.ts": "original" },
+  );
   assertStopped(start(), "verification-conflict");
   assertSucceeded(resume());
-  assert.equal(read("known.test.ts"), passing);
+  assert.equal(read("known.test.ts"), source);
+  assert.equal(read(helper), "export const value = 7;");
+  assert.equal(read("product.ts"), "original");
+  const { files } = launchRecord(worktree).integration as {
+    files: { path: string }[];
+  };
+  assert.deepEqual(
+    files.map((file) => file.path),
+    ["known.test.ts"],
+  );
   assert.ok(
     readFileSync(join(f.logs, "verify-1-stdin"), "utf8").includes(
       pending.example,
@@ -99,7 +112,7 @@ test("a refused draft retains valid evidence and test bytes for a reasoned recov
   assert.equal(roles().filter((r) => r === "verify").length, 2);
 });
 test("a recovery cannot replace tests from a refused draft", () => {
-  const { start, resume, f } = setup({
+  const { start, resume, roles } = setup({
     verify: [
       {
         files: { "known.test.ts": passing },
@@ -117,7 +130,7 @@ test("a recovery cannot replace tests from a refused draft", () => {
     String(assertStopped(resume(), "verification-failed").detail),
     /restored tests/,
   );
-  assert.ok(!existsSync(join(f.logs, "mapping-input")));
+  assert.deepEqual(roles(), ["verify", "verify"]);
   assertSucceeded(resume());
 });
 
@@ -146,14 +159,7 @@ const assertHistory = (worktree: string, before: HistoricalVerification) => {
   assert.deepEqual(record?.verification, before);
 };
 
-const reviewed = completedVerification({
-  verify: [0, 1].map((n) => ({
-    files: { "known.test.ts": passing },
-    reply: draft("v" + n, "known"),
-  })),
-  reread: [{ ...IMPLEMENTED, change: false }],
-  ...twoReviews,
-});
+const reviewed = completedVerification(REAGREEMENT);
 
 test("return after completed review requires a new comparison and review", () => {
   const f = reviewed();

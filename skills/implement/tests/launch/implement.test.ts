@@ -96,7 +96,7 @@ test("implement starts claude with the Issue prompt in an isolated checkout and 
   assert.deepEqual(recordFilesOf(f), []);
   assert.equal(
     readFileSync(join(f.logs, "cwd"), "utf8").trim(),
-    realpathSync(String(storedLaunch(f).parallel_runs[0].implementation.dir)),
+    realpathSync(String(storedLaunch(f).attempts[0].implementation.dir)),
   );
   assert.notEqual(
     readFileSync(join(f.logs, "cwd"), "utf8").trim(),
@@ -125,10 +125,7 @@ test("implement starts claude with the Issue prompt in an isolated checkout and 
   });
   const record = storedLaunch(f);
   assert.equal(record.implement.base, baseOf(f));
-  assert.equal(
-    record.implement.dir,
-    record.parallel_runs[0].implementation.dir,
-  );
+  assert.equal(record.implement.dir, record.attempts[0].implementation.dir);
   assert.equal(record.pending_implementation, undefined);
   assert.equal(record.implement.reply, "pass reply");
   assert.equal(record.implement.session_id, "s-1");
@@ -416,8 +413,8 @@ test("a resumed implement that commits the change returns resumed true, preserve
   assert.deepEqual(during.implement, started.implement);
   assert.deepEqual(during.verification, started.verification);
   assert.deepEqual(
-    (during.parallel_runs as unknown[]).slice(0, -1),
-    started.parallel_runs,
+    (during.attempts as unknown[]).slice(0, -1),
+    started.attempts,
   );
   const record = implementRecordOf(f);
   assert.equal(record.dir, (started.implement as { dir: string }).dir);
@@ -620,7 +617,7 @@ test("each action called while implement waits stops with busy naming that recor
         assert.ok(key in out, key);
       assert.deepEqual(Object.keys(out).slice(-7), [
         "cost_usd",
-        "parallel_runs",
+        "attempts",
         "launch_file",
         "holder",
         "reason",

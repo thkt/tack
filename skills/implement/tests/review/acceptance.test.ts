@@ -53,7 +53,7 @@ const stop = (reviews: { required: unknown[] }[], dispatched: number[]) => {
     ),
     changed: true,
   }));
-  const result = convergenceStop(".", { reviews, repairs });
+  const result = convergenceStop({ reviews, repairs });
   return result?.kind === "stop" ? result : null;
 };
 
@@ -84,7 +84,7 @@ test("only repairs sent for the same continuously open finding count", () => {
     targets: ["1-self-1"],
     changed: true,
   }));
-  const reason = () => convergenceStop(".", { reviews, repairs })?.reason;
+  const reason = () => convergenceStop({ reviews, repairs })?.reason;
   assert.equal(reason(), "not-converging");
   repairs[0].targets = ["other"];
   assert.equal(reason(), undefined);
@@ -92,42 +92,6 @@ test("only repairs sent for the same continuously open finding count", () => {
   reviews[1].required = [];
   assert.equal(reason(), undefined);
 });
-
-for (const base of ["fails", "unrunnable"]) {
-  for (const [digests, counted] of [
-    ["AAAA", [1, 2, 4]],
-    ["AABA", []],
-    ["ABAA", []],
-    ["ABAAA", [3, 4, 5]],
-  ] as const) {
-    test(`settling uses only the contiguous agreement for ${digests} and ${base}`, () => {
-      const reviews = Array.from(digests, (issue_digest, i) => ({
-        round: i + 1,
-        issue_digest,
-        required: ["self", "independent"].map((side) =>
-          example(
-            `${i + 1}-${side}-1`,
-            digests === "AAAA" && i === 2 ? "passes" : base,
-          ),
-        ),
-      }));
-      const result = stop(
-        reviews,
-        reviews.slice(0, -1).map((row) => row.round),
-      );
-      if (!counted.length) return assert.equal(result, null);
-      assert.equal(result?.reason, "not-settling");
-      assert.ok(result?.detail.includes("preserve locks"));
-      for (const { round } of reviews) {
-        assert.equal(
-          result?.detail.includes(`${round}-self-1`) ||
-            result?.detail.includes(`${round}-independent-1`),
-          counted.some((n) => n === round),
-        );
-      }
-    });
-  }
-}
 
 for (const outcome of ["passes", "fails", "unrunnable"]) {
   test(`a resolved proof is measured again after another repair (${outcome})`, async () => {

@@ -24,11 +24,12 @@ import {
 } from "../../scripts/proof.ts";
 import { boundedNext } from "../../scripts/workflow.ts";
 import {
-  convergenceStop,
   reviewOrderProblem,
   reviewPlan,
 } from "../../scripts/review/history.ts";
-import { priorityOf } from "../../scripts/review/evidence.ts";
+import { answer } from "../review/fixtures/panel.ts";
+import { consensus } from "../../scripts/review/evidence.ts";
+import { finding, missing } from "../review/fixtures/evidence.ts";
 import { effective } from "../../scripts/review/decisions.ts";
 import { recheckOf } from "../../scripts/review/rechecks.ts";
 import { type Found } from "../../scripts/review/scope.ts";
@@ -272,13 +273,29 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
   }
   if (lean) {
     assert.equal(covered.size, 64);
-    let index = 128;
-    const choices = ["required", "pending", "optional"] as const;
-    for (const a of choices)
-      for (const b of choices)
-        for (const conflict of [false, true]) {
-          assert.equal(priorityOf(a, b, conflict), lean[index++]);
-        }
+
+    const report = {
+      key: "1-self-1",
+      origin: "new" as const,
+      side: "self" as const,
+      finding,
+      check: missing.self.treatments[0],
+    };
+    const choices = (["agreement", "human-decision", "optional"] as const).map(
+      (judgment) => [answer({ ...report, token: "test" }, { judgment })],
+    );
+    const pairs = choices.flatMap((self) =>
+      choices.map((independent) => ({ self, independent })),
+    );
+    const priorities = pairs.flatMap((votes) => {
+      const stage = { phase: "initial" as const, cases: [report], votes };
+      return [
+        consensus(stage)[0].priority,
+        consensus(stage, new Set([0]))[0].priority,
+      ];
+    });
+    const index = 128 + priorities.length;
+    assert.deepEqual(priorities, lean.slice(128, index));
     for (let mask = 0; mask < 32; mask++) {
       const bit = (n: number) => (mask & (1 << n)) !== 0;
       if (mask < 8) {
@@ -308,11 +325,11 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
     }
     for (let mask = 0; mask < 32; mask++) {
       const bit = (n: number) => (mask & (1 << n)) !== 0;
+      const sound = bit(4) ? "optional" : "human-decision";
       const vote = {
         quote: "contract",
         expected: "2",
-        valid: bit(1),
-        current: bit(4) ? "passes" : "fails",
+        judgment: bit(1) ? sound : "invalid-proof",
       };
       const evidence = ["a", "b"].map((key, i) => ({
         key,
@@ -320,7 +337,10 @@ test("review / recheckOf judges a required finding from its proof alone, for eve
         confirmed: [vote, vote],
         depends_on: bit(2 + i) ? ["order"] : [],
       }));
-      const pending = [{ key: "a" }, { key: "b" }, { key: "order" }];
+      const pending = ["a", "b", "order"].map((key) => ({
+        key,
+        current: { verdict: bit(4) ? "passes" : "fails" },
+      }));
       const decisions = bit(0) ? [{ key: "a", judgment: "require" }] : [];
       const active = effective({ evidence, pending, decisions });
       assert.equal(
@@ -372,59 +392,6 @@ test("convergence / only an uninterrupted review history starting at round one c
       "review-inconsistent",
       JSON.stringify(reviews),
     );
-  }
-});
-
-test("convergence / only new counterexamples on the same line and base outcome count once per matching round", () => {
-  const rows = process.env.TACK_CONVERGENCE?.split(",");
-  for (let mask = 0; mask < 4096; mask++) {
-    const bit = (n: number) => (mask & (1 << n)) !== 0;
-    const prior = bit(3) ? "unrunnable" : "fails";
-    const base = ["fails", "unrunnable", "passes", null][(mask >> 4) & 3];
-    const entry = {
-      quote: "line",
-      basis: "quoted",
-      proof: { kind: "test" },
-      base: { verdict: prior },
-      current: { verdict: "fails" },
-    };
-    const history = [0, 1, 2].map((i) => ({
-      round: i + 1,
-      issue_digest: bit(i) ? "d" : i ? "old" : undefined,
-      required: [
-        { ...entry, key: String(i) },
-        { ...entry, key: `duplicate-${i}` },
-      ],
-    }));
-    const latest = {
-      round: 4,
-      issue_digest: "d",
-      required: [
-        {
-          key: "latest",
-          base: base && { verdict: base },
-          current: { verdict: bit(6) ? "fails" : "unrunnable" },
-          basis: bit(7) ? "quoted" : "proven",
-          quote: bit(8) ? (bit(11) ? "line" : "other") : " ",
-          proof: { kind: bit(9) ? "test" : "ast-grep" },
-          reopened: bit(10) ? [] : [{}],
-        },
-      ],
-    };
-    const result = convergenceStop(".", { reviews: [...history, latest] });
-    const hits =
-      history.length - 1 - history.findLastIndex((r) => r.issue_digest !== "d");
-    const expected =
-      hits >= 2 && prior === base && bit(6) && [7, 8, 9, 10, 11].every(bit);
-    const label = `mask=${mask}`;
-    if (rows) assert.equal(String(result !== null), rows[mask], label);
-    if (expected) {
-      assert.ok(
-        result?.kind === "stop" && result.reason === "not-settling",
-        label,
-      );
-      assert.ok(result.detail.startsWith(`${hits + 1} review rounds`), label);
-    } else assert.equal(result, null, label);
   }
 });
 

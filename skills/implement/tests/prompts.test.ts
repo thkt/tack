@@ -177,17 +177,6 @@ test("the check prompt names the command and the exit code and puts the output t
     logTail: "",
   });
   assert.ok(timedOut.includes("did not end with an exit code"), timedOut);
-  const joined = checkFailedPrompt({
-    issue: ISSUE,
-    repository: "o/r",
-    base: BASE,
-    joined: true,
-    logTail: "failure in joined tests",
-  });
-  assert.match(joined, /failure in joined tests/);
-  const [notice] = joined.split("CHECK_OUTPUT_BEGIN");
-  assert.match(notice, /joined tests failed/);
-  assert.doesNotMatch(notice, /exit code|check:feedback.*exited/);
 });
 
 test("both reviewers use the Issue's verification methods and keep pending CI distinct from evidence", () => {
@@ -430,7 +419,7 @@ test("review and assessment defer launcher checks without dismissing defects", (
     }
     assert.match(review.prompt, /Do not .*rerun.*writ/);
     assert.doesNotMatch(review.prompt, /run the targeted tests/i);
-    assert.match(assessment, /pending.*human decision/i);
-    assert.match(assessment, /launcher result.*optional.*support none/i);
+    assert.match(assessment, /human-decision.*requirements.*permissions/i);
+    assert.match(assessment, /launcher result.*optional.*no question/i);
   }
 });

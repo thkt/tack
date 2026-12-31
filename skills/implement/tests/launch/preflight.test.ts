@@ -205,7 +205,7 @@ for (const [outside, condition, other] of [
         JSON.stringify([stop, launchRecord(worktree)]),
         /private-value/,
       );
-      const attempts = launchRecord(worktree).parallel_runs as {
+      const attempts = launchRecord(worktree).attempts as {
         implementation: { condition: string };
       }[];
       assert.equal(attempts.at(-1)?.implementation.condition, condition);
@@ -281,7 +281,7 @@ test("draft retries carry declared prerequisites and redact unknown diagnostics"
     JSON.stringify([first, second, prompt]),
     /secret\.run|secret\/value/,
   );
-  assert.equal(roles().filter((role) => role === "implement").length, 1);
+  assert.equal(roles().filter((role) => role === "implement").length, 0);
 });
 
 test("a verification retry counts only new calls and rechecks the blocked role first", () => {
@@ -309,13 +309,13 @@ test("a verification retry counts only new calls and rechecks the blocked role f
     ],
   });
   const first = assertStopped(start(), "check-environment");
-  assert.equal(first.cost_usd, 0.75);
-  const attempts = launchRecord(worktree).parallel_runs as {
+  assert.equal(first.cost_usd, 0.25);
+  const attempts = launchRecord(worktree).attempts as {
     verification: { condition: string };
   }[];
   assert.equal(attempts.at(-1)?.verification.condition, "version");
   const second = assertSucceeded(resume());
-  assert.equal(second.cost_usd, 2.125);
+  assert.equal(second.cost_usd, 2.625);
   const prompt = (name: string) =>
     readFileSync(join(f.logs, name + "-stdin"), "utf8");
   assert.match(prompt("verify-1"), /previously blocked version/);

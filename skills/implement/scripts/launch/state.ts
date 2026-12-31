@@ -176,24 +176,11 @@ export const agreementKey = ({ launch, stored }: Prepared) =>
     listOf(stored, "agreement_changes").length,
   );
 
-export function integrationOutcome(receipt: Record<string, unknown>) {
-  if (receipt.outcome === "repair" && receipt.passed === false) return "repair";
-  if (
-    receipt.outcome === "review" &&
-    receipt.passed === true &&
-    !receipt.staticFailure &&
-    nonEmpty(receipt.evidence)
-  )
-    return "review";
-  return null;
-}
-
 export function matchingIntegration(
   stored: Record<string, unknown>,
   session: unknown,
-  checkpoint?: Record<string, unknown>,
 ) {
-  const saved = checkpoint ?? objectOf(stored.integration);
+  const saved = objectOf(stored.integration);
   if (!saved || !nonEmpty(saved.dir)) return null;
   let text;
   try {
@@ -215,9 +202,7 @@ export function matchingIntegration(
     !nonEmpty(receipt.base)
   )
     return null;
-  const intact = checkpoint
-    ? sha256(text) === checkpoint.digest
-    : JSON.stringify(receipt) === JSON.stringify(saved);
+  const intact = JSON.stringify(receipt) === JSON.stringify(saved);
   return intact ? receipt : null;
 }
 

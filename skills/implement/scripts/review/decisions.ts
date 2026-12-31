@@ -8,10 +8,11 @@ import {
   rerunByProof,
 } from "./rechecks.ts";
 import {
-  differentOutcome,
   type Vote,
   type Assessment,
   checkVotes,
+  verdictChange,
+  requiredJudgment,
   consensus,
   revisionOf,
   type Report,
@@ -125,21 +126,28 @@ function sharesDecision(assessments: Item[], group: Group) {
       items(item, "confirmed") as unknown as Vote[],
     ]),
   );
-  return (key: unknown, other: unknown) => {
+  return (key: unknown, other: unknown, judgment: "require" | "waive") => {
     if (key === other) return true;
     if (group(key) !== group(other)) return false;
     const a = votes.get(key) ?? [];
     const b = votes.get(other) ?? [];
     if (!a.length || !b.length) return true;
-    return (
-      a.length === SIDES.length &&
-      b.length === SIDES.length &&
-      [...a, ...b].every(
-        (vote) =>
-          typeof vote.quote === "string" &&
-          typeof vote.expected === "string" &&
-          !differentOutcome(a[0], vote),
+    if (a.length !== SIDES.length || b.length !== SIDES.length) return false;
+    const pair = [...a, ...b];
+    if (
+      !pair.every(
+        (v) =>
+          typeof v.expected === "string" &&
+          v.expected.trim() === a[0].expected.trim(),
       )
+    )
+      return false;
+    return (
+      pair.every(
+        (v) => typeof v.quote === "string" && v.quote === a[0].quote,
+      ) ||
+      (judgment === "require" &&
+        pair.every((v) => requiredJudgment(v.judgment)))
     );
   };
 }
@@ -174,14 +182,18 @@ function humanDecisions(
   for (const decision of decisions) {
     const { key, judgment } = decision;
     if (judgment === "require") {
-      for (const target of pending)
-        if (shares(key, target.key)) confirmed.push({ target, decision });
+      const targets = pending.filter((target) =>
+        shares(key, target.key, judgment),
+      );
+      confirmed.push(...targets.map((target) => ({ target, decision })));
       continue;
     }
     if (judgment !== "waive") continue;
     waived.set(key, decision);
-    for (const item of assessments)
-      if (shares(key, item.key)) waived.set(item.key, decision);
+    const matches = assessments.filter((item) =>
+      shares(key, item.key, judgment),
+    );
+    for (const item of matches) waived.set(item.key, decision);
   }
   return result;
 }
@@ -201,22 +213,7 @@ export function resolveReview(record: Item) {
   const waiting = pending.filter(
     (item) => !waived.has(item.key) && !required.includes(item),
   );
-  const passed = new Set(
-    assessments
-      .filter((entry) => {
-        const votes = items(entry, "confirmed");
-        return (
-          !entry.unverified &&
-          votes.length === SIDES.length &&
-          votes.every(
-            (vote) => vote.valid === true && vote.current === "passes",
-          )
-        );
-      })
-      .map((entry) => entry.key),
-  );
-  for (const item of required)
-    if (objectOf(item.current)?.verdict === "passes") passed.add(item.key);
+  const passed = (item: Item) => objectOf(item.current)?.verdict === "passes";
   const selected = new Set(
     decisions
       .values()
@@ -225,8 +222,7 @@ export function resolveReview(record: Item) {
   );
   const open = required.filter(
     (item) =>
-      !waived.has(item.key) &&
-      (!passed.has(item.key) || selected.has(item.key)),
+      !waived.has(item.key) && (!passed(item) || selected.has(item.key)),
   );
   const remaining = assessments.filter((entry) => !waived.has(entry.key));
   const invalid = new Set(
@@ -234,12 +230,12 @@ export function resolveReview(record: Item) {
       .filter(
         (entry) =>
           entry.unverified ||
-          items(entry, "confirmed").some((v) => v.valid === false),
+          items(entry, "confirmed").some((v) => v.judgment === "invalid-proof"),
       )
       .map((entry) => group(entry.key)),
   );
   const unverified = open.filter(
-    (item) => passed.has(item.key) || invalid.has(group(item.key)),
+    (item) => passed(item) || invalid.has(group(item.key)),
   );
   const blocked = new Set(
     [...waiting, ...unverified].map((item) => group(item.key)),
@@ -327,7 +323,7 @@ export function targetOf(
     assessment.specification || (check.quote_valid ? finding.quote : "");
   const observed =
     assessment.priority === "required" &&
-    items(assessment, "confirmed").some((v) => v.support === "regression");
+    items(assessment, "confirmed").some((v) => v.judgment === "regression");
   const basis =
     treatment === "in-scope"
       ? treatment
@@ -554,12 +550,21 @@ function validDecision(record: Item, { judgment, key, reason }: Item) {
 export function pendingProblem(pending: Item[]): Problem | null {
   if (!pending.length) return null;
   const detail = pending
-    .map((item) => item.key + " " + item.problem + " " + item.question)
+    .map(
+      (item) =>
+        item.key +
+        " " +
+        item.problem +
+        " " +
+        (nonEmpty(item.question) ? item.question : "Proof needs correction."),
+    )
     .join("\n");
   return {
     reason: "review-pending",
     detail,
-    next: guide("ask", "finding-decision"),
+    next: pending.some((item) => item.question === "")
+      ? guide("report", "verification-incomplete")
+      : guide("ask", "finding-decision"),
   };
 }
 
@@ -630,6 +635,7 @@ export function decide(
 }
 
 export interface Panel {
+  version?: 2;
   context: string;
   lines: string[];
   scope: unknown;
@@ -810,7 +816,9 @@ export function trackedFrom(
       evidence &&
       (evidence.needs_correction ||
         (finding.proof.kind !== "none" &&
-          items(evidence, "confirmed").some((vote) => vote.valid === false)));
+          items(evidence, "confirmed").some(
+            (vote) => vote.judgment === "invalid-proof",
+          )));
     return {
       key: String(item.key),
       side: item.side as Side,
@@ -997,7 +1005,14 @@ function checkedEvidence(
   if (requested !== (verified !== first))
     throw Error("Incorrect verification phase");
   const unexecuted = stages.flatMap((stage) =>
-    checkVotes(stage, context, lines, waivers, confirmations),
+    checkVotes(
+      stage,
+      context,
+      lines,
+      waivers,
+      confirmations,
+      stage === first ? undefined : first,
+    ),
   );
   for (const i of unresolved)
     for (const side of SIDES) unexecuted.push([i, first.votes[side][i]]);
@@ -1007,6 +1022,7 @@ function checkedEvidence(
     invalid,
     unexecuted,
     answeredKeys(last, history, confirmations),
+    panel.version !== 2,
   );
 }
 
@@ -1016,7 +1032,7 @@ function answeredKeys(
   confirmations: Confirmation[],
 ) {
   const answered = new Set<string>();
-  for (const { round, key } of confirmations) {
+  for (const { round, key, target } of confirmations) {
     const index = last.cases.findIndex((item) => item.key === key);
     if (index < 0) continue;
     const original = history
@@ -1026,19 +1042,18 @@ function answeredKeys(
     const prior =
       original && assessmentsOf(original).find((entry) => entry.key === key);
     if (!prior || prior.unverified || prior.priority !== "pending") continue;
+    if (verdictChange(target, last.cases[index].check)) continue;
     const votes = items(prior, "confirmed");
     if (
       SIDES.every((side, i) => {
         const vote = last.votes[side][index];
         const previous = votes[i];
         return (
-          vote.priority === "pending" &&
-          vote.valid &&
+          vote.judgment === "human-decision" &&
           vote.question_answered === true &&
-          (previous?.valid === true ||
-            last.cases[index].finding.proof.kind === "none") &&
-          previous?.current === vote.current &&
-          previous.base === vote.base
+          previous &&
+          (previous.judgment !== "invalid-proof" ||
+            last.cases[index].finding.proof.kind === "none")
         );
       })
     )

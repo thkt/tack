@@ -1,3 +1,4 @@
+import { judgments } from "../prompts.ts";
 import { isDeepStrictEqual } from "node:util";
 import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
 import { sha256, SIDES, type Side } from "../launch/state.ts";
@@ -42,17 +43,14 @@ interface Waiver extends Reference {
 export interface Vote {
   key: string;
   token: string;
-  current: string;
-  base: string;
   quote: string;
-  priority: Priority;
-  support: "agreement" | "regression" | "none";
+  judgment: (typeof judgments)[number];
   comparison?: {
     method: "none" | "measurement" | "execution-path";
     base: string;
     current: string;
   };
-  valid: boolean;
+
   verification: string;
   occurrence: string;
   expected: string;
@@ -74,7 +72,9 @@ export interface Stage {
   phase: "initial" | "verification";
   cases: Report[];
   votes: Pair;
+  trials?: Record<string, [Trial, Trial]>;
 }
+type Trial = { check: Treated; tested: Judgment | null };
 
 function sealedMeasurementNotes({ finding, check }: Report) {
   if (finding.proof.kind === "none")
@@ -92,7 +92,7 @@ export const tokenFor = (context: string, phase: string, report: Report) =>
 
 type WaiverSource = Reference & { target?: Record<string, unknown> };
 
-export function waiverChange(target: WaiverSource["target"], check: Treated) {
+export function verdictChange(target: WaiverSource["target"], check: Treated) {
   for (const version of ["current", "base"] as const) {
     const prior = target?.[version];
     if (prior === undefined) continue;
@@ -122,8 +122,35 @@ function waiverProblem(
     ({ key, round }) => key === choice.key && round === choice.round,
   );
   if (!source) return invalid;
-  const change = waiverChange(source.target, check);
+  const change = verdictChange(source.target, check);
   if (change) return `waiver ${source.key} ${change}`;
+}
+
+export function verificationKeys({ cases, votes }: Stage) {
+  const keys = new Set<string>();
+  const links = new Map<string, Set<string>>();
+  for (const [i, item] of cases.entries()) {
+    const { key } = item;
+    const pair = SIDES.map((side) => votes[side][i]);
+    if (
+      disagrees(votes, i) ||
+      pair.some((v) => v.correction.kind !== "none" || v.fault.path)
+    )
+      keys.add(key);
+    const related = [
+      item.prior_duplicate?.key,
+      ...(item.prior_candidates ?? []),
+      ...(item.prior_dependencies ?? []),
+      ...pair.flatMap((v) => [v.duplicate, ...v.depends_on]),
+    ];
+    for (const other of related.filter(nonEmpty)) {
+      links.getOrInsertComputed(key, () => new Set()).add(other);
+      links.getOrInsertComputed(other, () => new Set()).add(key);
+    }
+  }
+  for (const key of keys)
+    for (const other of links.get(key) ?? []) keys.add(other);
+  return keys;
 }
 
 export function checkVotes(
@@ -132,7 +159,9 @@ export function checkVotes(
   lines: string[],
   waivers: WaiverSource[],
   confirmations: Reference[] = [],
+  initial?: Stage,
 ) {
+  const prior = initial && { initial, selected: verificationKeys(initial) };
   const requests = SIDES.flatMap((side) =>
     checkAssessment(
       side,
@@ -142,6 +171,7 @@ export function checkVotes(
       lines,
       waivers,
       confirmations,
+      prior,
     ),
   );
   for (const side of SIDES) {
@@ -171,6 +201,7 @@ export function checkAssessment(
   lines: string[],
   waivers: WaiverSource[],
   confirmations: Reference[],
+  prior?: { initial: Stage; selected: Set<string> },
 ): [number, Vote][] {
   const unexecuted: [number, Vote][] = [];
   const keys = new Set(cases.map((item) => item.key));
@@ -184,29 +215,31 @@ export function checkAssessment(
     const reject = (reason: string): never => {
       throw Error(side + " " + key + ": " + reason);
     };
-    if (vote?.key !== key || vote.token !== tokenFor(context, phase, report))
+    const reused =
+      prior &&
+      !prior.selected.has(key) &&
+      isDeepStrictEqual(vote, prior.initial.votes[side][i]) &&
+      isDeepStrictEqual(report, prior.initial.cases[i]);
+    if (
+      vote?.key !== key ||
+      (!reused && vote.token !== tokenFor(context, phase, report))
+    )
       reject("stale evidence: key or token mismatch");
-    const current = check.current?.verdict ?? "none";
-    const base = check.base?.verdict ?? "none";
-    if (vote.current !== current)
-      reject(`current verdict mismatch: expected ${current}`);
-    if (vote.base !== base) reject(`base verdict mismatch: expected ${base}`);
-    if (!["required", "pending", "optional"].includes(vote.priority))
-      reject("invalid priority");
-    if (!["agreement", "regression", "none"].includes(vote.support))
-      reject("invalid support");
+    if (!judgments.includes(vote.judgment)) reject("invalid judgment");
     const missing = (
       ["occurrence", "expected", "observed", "impact", "verification"] as const
     ).find((field) => !nonEmpty(vote[field]));
     if (missing) reject(`${missing} requires nonempty evidence`);
-    if (typeof vote.valid !== "boolean") reject("valid must be a boolean");
+
     if (!Array.isArray(vote.missing) || !vote.missing.every(nonEmpty))
       reject("missing must list nonempty evidence gaps or be []");
     if (
       typeof vote.question !== "string" ||
-      (vote.priority === "pending") !== nonEmpty(vote.question)
+      (vote.judgment === "human-decision") !== nonEmpty(vote.question)
     )
-      reject("question must be specific for pending votes and empty otherwise");
+      reject(
+        "question must be specific for human-decision votes and empty otherwise",
+      );
     if (
       typeof vote.quote !== "string" ||
       (vote.quote && !lines.includes(vote.quote))
@@ -219,12 +252,11 @@ export function checkAssessment(
       reject("question_answered must be a boolean");
     if (
       vote.question_answered &&
-      (vote.priority !== "pending" ||
-        !vote.valid ||
+      (vote.judgment !== "human-decision" ||
         !confirmations.some((ref) => ref.key === key))
     )
       reject(
-        "Set question_answered to false unless a human answer resolves this key's valid pending question.",
+        "Set question_answered to false unless a human answer resolves this key's human decision.",
       );
     const comparison = vote.comparison;
     const observed = comparison && comparison.method !== "none";
@@ -234,7 +266,7 @@ export function checkAssessment(
       reject("invalid version comparison: missing current result");
     if (
       observed &&
-      (vote.support !== "regression" ||
+      (vote.judgment !== "regression" ||
         finding.proof.kind !== "none" ||
         !["measurement", "execution-path"].includes(comparison.method) ||
         comparison.base.trim() === comparison.current.trim() ||
@@ -244,32 +276,29 @@ export function checkAssessment(
       reject(
         "invalid version comparison: regression without proof needs distinct base and current results, otherwise use method none",
       );
-    if (vote.priority === "required") {
-      if (!vote.valid) reject("unsupported obligation: invalid proof");
-      if (vote.missing.length)
-        reject("unsupported obligation: missing evidence remains");
-      if (vote.support === "none") reject("unsupported obligation: no support");
-      if (
-        vote.support === "agreement" &&
-        !vote.quote &&
-        (report.origin === "new" ||
-          !confirmations.some((ref) => ref.key === key))
-      )
-        reject("unsupported obligation: missing agreement quote");
-      if (
-        vote.support === "regression" &&
-        !observed &&
-        !(
-          finding.proof.kind === "test" &&
-          vote.current === "fails" &&
-          vote.base === "passes"
-        )
-      )
-        reject(
-          "unsupported obligation: regression needs base passing and current failing or distinct results for both versions",
-        );
-    } else if (vote.support !== "none") reject("inconsistent priority");
-    if (vote.valid && vote.current === "passes" && vote.priority !== "optional")
+    if (requiredJudgment(vote.judgment) && vote.missing.length)
+      reject("unsupported obligation: missing evidence remains");
+    if (
+      vote.judgment === "agreement" &&
+      !vote.quote &&
+      (report.origin === "new" || !confirmations.some((ref) => ref.key === key))
+    )
+      reject("unsupported obligation: missing agreement quote");
+    if (
+      vote.judgment === "regression" &&
+      !observed &&
+      (finding.proof.kind !== "test" ||
+        check.current?.verdict !== "fails" ||
+        check.base?.verdict !== "passes")
+    )
+      reject(
+        "unsupported obligation: regression needs base passing and current failing or distinct results for both versions",
+      );
+    if (
+      check.current?.verdict === "passes" &&
+      vote.judgment !== "optional" &&
+      vote.judgment !== "invalid-proof"
+    )
       reject("passing proof");
     const problem = waiverProblem(vote.waivers, waivers, check);
     if (problem) reject(problem);
@@ -323,9 +352,7 @@ export function checkAssessment(
 
 const decision = (v: Vote) =>
   JSON.stringify([
-    v.priority,
-    v.valid,
-    v.support,
+    v.judgment,
     !!v.question_answered,
     v.duplicate,
     !!v.separation,
@@ -349,32 +376,69 @@ export function competing(votes: Pair, i: number) {
 export const disagrees = (votes: Pair, i: number) =>
   competing(votes, i) ||
   decision(votes.self[i]) !== decision(votes.independent[i]);
-export const priorityOf = (a: Priority, b: Priority, conflict: boolean) =>
-  conflict || a !== b ? "pending" : a;
-
-export function revisionOf({ votes }: Stage, index: number) {
-  if (competing(votes, index)) return { unresolved: true };
-  const requests = SIDES.map((side) => votes[side][index]);
+export function requestOf({ votes }: Stage, index: number, side: Side) {
+  const requests = [
+    votes[side][index],
+    votes[side === "self" ? "independent" : "self"][index],
+  ];
   return {
-    unresolved: false,
     correction: requests.find((v) => v.correction.kind !== "none")?.correction,
     fault: requests.find((v) => v.fault.path)?.fault,
   };
 }
 
-export const differentOutcome = (a: Vote, b: Vote) =>
-  a.quote !== b.quote || a.expected.trim() !== b.expected.trim();
+function comparable({ check, tested }: Trial) {
+  return (
+    (check.current?.verdict === "passes" ||
+      check.current?.verdict === "fails") &&
+    (check.base?.verdict === "passes" || check.base?.verdict === "fails") &&
+    (!tested ||
+      (check.current.verdict === "passes" && tested.verdict === "fails"))
+  );
+}
 
-const duplicateDecision = (vote: Vote) => ({
+export function revisionOf(stage: Stage, index: number) {
+  if (competing(stage.votes, index)) {
+    const trials = stage.trials?.[stage.cases[index].key];
+    if (!trials || !trials.every(comparable))
+      return { unresolved: true, correction: undefined, fault: undefined };
+    const [a, b] = trials.map((t) => t.check);
+    if (
+      a.current?.verdict !== b.current?.verdict ||
+      a.base?.verdict !== b.base?.verdict ||
+      a.treatment !== b.treatment ||
+      stage.votes.self[index].expected.trim() !==
+        stage.votes.independent[index].expected.trim()
+    )
+      return { unresolved: true, correction: undefined, fault: undefined };
+  }
+  return { unresolved: false, ...requestOf(stage, index, "self") };
+}
+
+export const requiredJudgment = (value: unknown) =>
+  value === "agreement" || value === "regression";
+function priorityOf(
+  judgment: Vote["judgment"],
+  conflict: boolean,
+  answered: boolean,
+): Priority {
+  if (conflict) return "pending";
+  if (answered || requiredJudgment(judgment)) return "required";
+  return judgment === "optional" ? "optional" : "pending";
+}
+
+const duplicateDecision = (vote: Vote, compareCitation: boolean) => ({
   expected:
-    vote.priority === "pending" &&
+    vote.judgment === "human-decision" &&
     !vote.question_answered &&
     !vote.waivers.length
       ? undefined
       : vote.expected.trim(),
-  quote: vote.quote,
-  priority: vote.priority,
-  valid: vote.valid,
+  quote:
+    compareCitation || !requiredJudgment(vote.judgment)
+      ? vote.quote
+      : undefined,
+  judgment: requiredJudgment(vote.judgment) ? "required" : vote.judgment,
   waivers: vote.waivers.map(({ round, key }) => ({ round, key })),
 });
 
@@ -388,6 +452,7 @@ function conflicts(
   { cases, votes }: Stage,
   unresolved = new Set<number>(),
   invalid = new Set<number>(),
+  compareCitation = false,
 ): Conflicts {
   const groups = new Map<string, string>();
   const disputed = new Set<string>();
@@ -411,7 +476,10 @@ function conflicts(
       retained && a.duplicate && groups.get(a.duplicate) !== retained;
     const mismatch =
       original !== a &&
-      !isDeepStrictEqual(duplicateDecision(original), duplicateDecision(a));
+      !isDeepStrictEqual(
+        duplicateDecision(original, compareCitation),
+        duplicateDecision(a, compareCitation),
+      );
     const fresh = changedGroup || disagrees(votes, i);
     if (fresh || mismatch || invalid.has(i) || unresolved.has(i))
       disputed.add(group);
@@ -460,6 +528,7 @@ export function consensus(
   invalid = new Set<number>(),
   requests: [number, Vote][] = [],
   answered = new Set<string>(),
+  compareCitation = false,
 ): Assessment[] {
   const { cases, votes } = stage;
   const corrections = cases.map((report, i) =>
@@ -475,7 +544,7 @@ export function consensus(
     if (
       check.current?.verdict !== "passes" ||
       fault.result.verdict !== "fails" ||
-      !SIDES.every((side) => votes[side][i].valid)
+      SIDES.some((side) => votes[side][i].judgment === "invalid-proof")
     )
       remaining.push(fault.change);
     return remaining;
@@ -500,6 +569,7 @@ export function consensus(
     stage,
     unresolved.union(unexecuted),
     invalid,
+    compareCitation,
   );
   return cases.map(({ key, recheck, fault, prior_dependencies }, i) => {
     const a = votes.self[i];
@@ -507,21 +577,19 @@ export function consensus(
     const identity = groups.get(key)!;
     const conflict = disputed.has(identity);
     const candidates = [...(possible.get(identity) ?? [])];
-    const priority =
-      !conflict && answered.has(key)
-        ? "required"
-        : priorityOf(a.priority, b.priority, conflict);
+    const priority = priorityOf(a.judgment, conflict, answered.has(key));
     const waiver = !conflict && a.waivers[0];
     const inherited = waiver
       ? { round: waiver.round, key: waiver.key }
       : undefined;
-    if (
-      !inherited &&
-      priority === "optional" &&
-      (recheck?.state === "open" || !a.valid)
-    )
+    if (!inherited && priority === "optional" && recheck?.state === "open")
       throw Error("Unresolved open proof " + key);
-    if (fault && fault.result.verdict !== "fails" && a.valid && b.valid)
+    if (
+      fault &&
+      fault.result.verdict !== "fails" &&
+      a.judgment !== "invalid-proof" &&
+      b.judgment !== "invalid-proof"
+    )
       throw Error("Fault did not demonstrate detection " + key);
     const questions = [...new Set([a.question, b.question].filter(nonEmpty))];
     if (
@@ -535,10 +603,6 @@ export function consensus(
       questions.push(
         "The requested verification has not run. Which proof or targeted fault must be verified?",
       );
-    else if (invalid.has(i))
-      questions.push(
-        "The invalid proof still needs correction and verification. What demonstrates the implementation failure?",
-      );
     else if (unresolved.has(i))
       questions.push(
         "The reviewers did not agree on a proof correction or targeted fault. Which check applies?",
@@ -549,7 +613,7 @@ export function consensus(
           candidates.join(", ") +
           "? Which outcome applies?",
       );
-    else if (conflict)
+    else if (conflict && !invalid.has(i))
       questions.push(
         "Reviewers disagree about " +
           cases[i].finding.condition +

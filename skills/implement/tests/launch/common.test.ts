@@ -145,7 +145,6 @@ test("inspect only accepts a check on the reviewed tree", () => {
   const f = fixture();
   commitToBase(f, {
     ...checkedPackage("echo checked"),
-    ".gitignore": "node_modules\n",
   });
   assertSucceeded(prepare(f));
   fakeClaude(f, SESSION_CHANGE + SESSION_REPLY);
@@ -319,7 +318,7 @@ const keepsImplementStart = (f: Fixture, before: string): void => {
   const after = storedLaunch(f);
   const args = readFileSync(join(f.logs, "hanging-args"), "utf8").split("\n");
   assert.equal(typeof after.implement.started_at, "string");
-  assert.equal(after.parallel_runs.length, 1);
+  assert.equal(after.attempts.length, 1);
   assert.ok(
     after.implement.dir.startsWith(
       dirname(launchPathOf(f)) + "/implementation-",
@@ -328,7 +327,7 @@ const keepsImplementStart = (f: Fixture, before: string): void => {
   assert.deepEqual(after, {
     ...earlier,
     provider: "claude",
-    parallel_runs: after.parallel_runs,
+    attempts: after.attempts,
     implement: {
       dir: after.implement.dir,
       base: earlier.base,
@@ -417,10 +416,7 @@ test("agreed repair preserves the key and reason of the only reviewer who reopen
     JSON.stringify({
       initial: {
         self: {
-          priority: "required",
-          support: "agreement",
-          missing: [],
-          question: "",
+          judgment: "agreement",
         },
       },
     }),

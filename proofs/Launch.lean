@@ -632,36 +632,12 @@ theorem consumes_iff (b s : Bool) :
     missingReply b s = "received" ↔ b ∧ s := by
   cases b <;> cases s <;> decide
 
-def joinTests (current testsOnly present applicable : Bool) : String :=
-  if !testsOnly then "reject" else if !current then "stale" else if present then "joined" else if applicable then "apply" else "conflict"
-
-theorem apply_iff (current testsOnly present applicable : Bool) :
-    joinTests current testsOnly present applicable = "apply" ↔ current ∧ testsOnly ∧ ¬present ∧ applicable := by
-  cases current <;> cases testsOnly <;> cases present <;> cases applicable <;> decide
-
-theorem reject_mixed (current present applicable : Bool) :
-    joinTests current false present applicable = "reject" := rfl
-
-theorem stale (present applicable : Bool) :
-    joinTests false true present applicable = "stale" := rfl
-
 def matchingWork (base agreement generation verification : Bool) : Bool :=
   base && agreement && generation && verification
 
 theorem late_work_rejected (base agreement verification : Bool) :
     matchingWork base agreement false verification = false := by
   simp [matchingWork]
-
-def auditOutcome (verification defect unknown shared : Bool) : String :=
-  if verification then "verification" else if defect then "repair" else if unknown then "unknown" else if shared then "shared" else "review"
-
-theorem review_iff (v d u s : Bool) :
-    auditOutcome v d u s = "review" ↔ ¬v ∧ ¬d ∧ ¬u ∧ ¬s := by
-  cases v <;> cases d <;> cases u <;> cases s <;> decide
-
-theorem repair_iff (v d u s : Bool) :
-    auditOutcome v d u s = "repair" ↔ ¬v ∧ d := by
-  cases v <;> cases d <;> cases u <;> cases s <;> decide
 
 def projectCheck (joined passed zero same isolated : Bool) : Bool :=
   !joined && passed && zero && same && isolated
@@ -673,8 +649,7 @@ def resumeJoin (current pending repair failed verified joined fresh submitted sa
   if submitted then "implement"
   else if !current || !verified then "reread"
   else if pending then (if repair then "repair" else "continue")
-  else if failed && fresh && sameSeal then "continue"
-  else if !joined || !fresh || !sameTree || !sameSeal then "integrate"
+  else if failed || !joined || !fresh || !sameTree || !sameSeal then "integrate"
   else "review"
 
 theorem resume_review_iff (c p r f v j g s t a : Bool) :
@@ -690,15 +665,9 @@ def main (models : List String) : IO Unit := do
     IO.println "[matchingWork]"
     for mask in [:16] do
       IO.println (Verification.matchingWork (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
-    IO.println "[verification]"
-    for mask in [:16] do
-      IO.println (Verification.joinTests (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
     IO.println "[projectCheck]"
     for mask in [:32] do
       IO.println (Verification.projectCheck (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3) (mask.testBit 4))
-    IO.println "[audit]"
-    for mask in [:16] do
-      IO.println (Verification.auditOutcome (mask.testBit 0) (mask.testBit 1) (mask.testBit 2) (mask.testBit 3))
     IO.println "[missingReply]"
     for mask in [:4] do
       IO.println (Verification.missingReply (mask.testBit 0) (mask.testBit 1))

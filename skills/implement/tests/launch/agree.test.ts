@@ -68,7 +68,7 @@ test("re-agreement archives old verification and retains completed implementatio
     body: CHANGED_BODY.body,
     base: before.base,
   });
-  assert.equal(after.parallel_runs, undefined);
+  assert.equal(after.attempts, undefined);
   assert.equal(after.issue_digest, AGREED_DIGEST);
   assert.partialDeepStrictEqual(after.invalidated_work, [
     {

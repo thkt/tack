@@ -14,12 +14,7 @@ import {
 } from "../../_lib/repository.ts";
 import { git, readJson, treeMatches } from "../../_lib/gate.ts";
 import { type DevelopmentGate, logTailOf, runInGroup } from "./processes.ts";
-import {
-  integrationOutcome,
-  lastOf,
-  listOf,
-  type Prepared,
-} from "./launch/state.ts";
+import { lastOf, listOf, type Prepared } from "./launch/state.ts";
 import {
   type Problem,
   failedCheckStep,
@@ -36,7 +31,7 @@ type CheckRecord = {
   changed?: true;
   isolated?: boolean;
   development?: CheckRecord;
-  joined?: false;
+
   script?: string;
   scripts?: string[];
   results?: Record<string, number | null>;
@@ -111,40 +106,9 @@ export function checkForTree(
   return null;
 }
 
-type Failure =
-  CheckRecord | { joined: true; action: unknown; evidence: () => string };
-
-function repairEvidence(integration: Record<string, unknown>) {
-  if (nonEmpty(integration.staticFailure)) return integration.staticFailure;
-  return JSON.stringify({ confirmedDefects: integration.defects });
-}
-
 export const failedCheckOf = (
   stored: Record<string, unknown>,
-): Failure | null => {
-  const integration = objectOf(stored.integration);
-  if (
-    stored.verification &&
-    integration &&
-    integrationOutcome(integration) === "repair" &&
-    (nonEmpty(integration.staticFailure) ||
-      (nonEmpty(integration.comparison) &&
-        Array.isArray(integration.defects) &&
-        integration.defects.length > 0 &&
-        integration.defects.every(nonEmpty))) &&
-    integration.generation === stored.agreement_generation &&
-    integration.seal === objectOf(stored.verification)?.seal
-  )
-    return {
-      joined: true,
-      action: integration.action,
-      evidence() {
-        return (
-          "Fix the implementation. Preserve verified expectations. " +
-          repairEvidence(integration)
-        );
-      },
-    };
+): CheckRecord | null => {
   const last = lastOf(stored, "checks");
   if (
     last?.n &&
@@ -153,16 +117,13 @@ export const failedCheckOf = (
     )
   )
     return null;
-  return last?.outcome === "failed" && !last.joined
-    ? (last as CheckRecord)
-    : null;
+  return last?.outcome === "failed" ? (last as CheckRecord) : null;
 };
 
 export function checkRecoveryOf(stored: Record<string, unknown>) {
   const failed = failedCheckOf(stored);
   const recheck =
     failed &&
-    !failed.joined &&
     (failed.timed_out ||
       listOf(stored, "checks").some((entry) =>
         passedCheckFor(objectOf(entry), failed.tree, failed.scripts),
@@ -413,13 +374,10 @@ export async function checkTurn(
   );
 }
 
-export const checkFailure = (worktree: string, failure: Failure): Problem => {
-  if (failure.joined)
-    return failedCheckStep(
-      worktree,
-      `Integration failed in ${worktree} (integration.defects).`,
-      false,
-    );
+export const checkFailure = (
+  worktree: string,
+  failure: CheckRecord,
+): Problem => {
   const { n, exit_code } = failure;
   const how =
     exit_code === null

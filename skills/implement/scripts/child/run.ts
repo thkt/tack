@@ -19,7 +19,7 @@ import {
 import { holding } from "../launch/lock.ts";
 import { type Problem } from "../launch/recovery.ts";
 import { type Provider, providerOf } from "./provider.ts";
-import { checkPlan, preflight } from "../launch/preflight.ts";
+import { preflight } from "../launch/preflight.ts";
 import { reportSchema } from "../prompts.ts";
 import { restoreReviews } from "../review/decisions.ts";
 
@@ -116,13 +116,11 @@ export const verificationTurn =
     call: ChildCall,
     prior?: Record<string, unknown> | null,
   ): Ask =>
-  async (cwd, prompt, role, evidenceDirs) => {
-    if (role === "mapping") prompt = checkPlan(role, prepared.launch) + prompt;
-    else if (role !== "resolve")
-      prompt = preflight(role, prepared.launch, prior) + prompt;
+  async (cwd, prompt, role, evidenceDirs, resume) => {
+    prompt = preflight(role, prepared.launch, prior) + prompt;
     const outcome = await runChild(
       call.provider,
-      { ...implementingRun(call), cwd, prompt, role, evidenceDirs },
+      { ...implementingRun(call), cwd, prompt, role, evidenceDirs, resume },
       prepared.launchPath,
       { action: "verification", round: 1 },
     );

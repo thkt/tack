@@ -50,14 +50,14 @@ const implementationRules = (
 ${SUBMISSION} Do not push or open a pull request. Do not edit files outside this worktree.`;
 
 const IMPLEMENTATION_RULES = implementationRules(
-  "Preserve independent tests and their fixtures.",
+  "Preserve existing tests and supplied fixtures. Put new regression cases in new test files.",
 );
 
 export const TEST_POLICY =
   "When an agreed limit changes, move obsolete examples to the new boundary and test just beyond it. An old boundary now inside the valid range needs no separate case unless it has a distinct contractual or regression risk. Preserve fixed inputs and derived values that anchor a regression or compatibility guarantee. Never let updated expectations silently move those inputs.";
 
 const CORRECTION_RULES = implementationRules(
-  `Correct an independent test only to resolve a required finding against the agreement or a reproduced submission check failure in that test. For required findings: ${TEST_POLICY} For check failures keep inputs and expectations unchanged. Preserve fixtures, case identities and fault detection. Never adapt expectations to a defect. Report the correction and evidence.`,
+  `Add regression cases in new test files. Preserve existing tests except to correct a test changed in this work and directly identified by the required finding’s location or the reproduced submission check diagnostic. For required findings: ${TEST_POLICY} For check failures keep inputs and expectations unchanged. Preserve fixtures, case identities and fault detection. Never adapt expectations to a defect. Report the correction and evidence.`,
 );
 
 const NO_SUPPRESSION =
@@ -314,7 +314,7 @@ const reviewClosing = (
   lines: Record<number, string>,
 ) => `Do not edit any file in this worktree. Do not commit. Do not copy this worktree or write files outside it to try a proof. launch.ts runs every proof itself.
 
-For each finding, give the file:line (empty if inapplicable), trigger, problem and remedy. In verified, describe checks, methods and limits. Keep private decisions and optional findings out of verified and previous reasons. For fixed or withdrawn, explain the original problem, conditions and resolution in the Issue language.
+For each finding, give the repository-relative file:line of the defect itself (empty if inapplicable), trigger, problem and remedy. In verified, describe checks, methods and limits. Keep private decisions and optional findings out of verified and previous reasons. For fixed or withdrawn, explain the original problem, conditions and resolution in the Issue language.
 
 Collect candidates independently. A separate evaluator assesses each candidate after launch.ts measures it.
 

@@ -91,7 +91,13 @@ import {
   startWaiting,
 } from "../fixtures/process.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import test from "node:test";
 
@@ -213,34 +219,74 @@ const ROUND_TRIP_SCRIPT: Script = {
   repair: [REPAIRED],
 };
 
-test("required repair can correct an independent assertion but cannot replace its case", () => {
-  const boundary = (expected: boolean, name = "limit") =>
-    `import {test,expect} from "bun:test"; import {allowed} from "./value"; test("${name}",()=>expect(allowed(11)).toBe(${expected}));`;
-  const limit = (max: number) => ({
-    "value.ts": `export const allowed = (n:number) => n <= ${max};`,
-  });
-  const runRepair = (test: string) =>
-    freshVerification(
-      {
-        ...ROUND_TRIP_SCRIPT,
-        verify: [
-          { reply: verified, files: { "limit.test.ts": boundary(true) } },
-        ],
-        implement: [{ ...IMPLEMENTED, files: limit(11) }],
-        repair: [
-          { ...REPAIRED, files: { ...limit(10), "limit.test.ts": test } },
-        ],
-      },
-      limit(9),
-    );
-  const accepted = runRepair(boundary(false));
-  assert.equal(assertSucceeded(accepted.start()).verdict, "accepted");
-  assert.equal(accepted.read("limit.test.ts"), boundary(false));
-  const removed = runRepair(boundary(false, "another case"));
+const limit = (max: number) => ({
+  "value.ts": `export const allowed = (n:number) => n <= ${max};`,
+});
+const boundary = (n: number, expected: boolean, name = "limit") =>
+  `import {test,expect} from "bun:test"; import {allowed} from "./value"; test("${name}",()=>expect(allowed(${n})).toBe(${expected}));`;
+
+function runRepair(
+  files: Record<string, string>,
+  input = 10,
+  location = "value.ts:1",
+) {
+  return freshVerification(
+    {
+      independent: [
+        { reply: shaped("ind-1", [{ ...FIRST_REQUIRED, location }]) },
+        judged("ind-2", { "1-independent-1": "fixed" }),
+      ],
+      verify: [
+        { reply: verified, files: { "limit.test.ts": boundary(input, true) } },
+      ],
+      implement: [{ ...IMPLEMENTED, files: limit(11) }],
+      repair: [{ ...REPAIRED, files: { ...limit(10), ...files } }],
+    },
+    { ...limit(9), "existing.spec.ts": boundary(9, true) },
+  );
+}
+
+test("required repair can correct only the cited independent test without replacing its case", () => {
+  const corrected = boundary(11, false);
+  const repairTest = (test: string, location = "limit.test.ts:1") =>
+    runRepair({ "limit.test.ts": test }, 11, location);
+  const unrelated = repairTest(corrected, "value.ts:1");
+  assert.match(
+    String(assertStopped(unrelated.start(), "verification-failed").detail),
+    /limit\.test\.ts/,
+  );
+  const removed = repairTest(boundary(11, false, "another case"));
   assert.match(
     String(assertStopped(removed.start(), "verification-failed").detail),
     /Missing or duplicate case/,
   );
+  writeFileSync(join(removed.worktree, "limit.test.ts"), corrected);
+  assert.equal(assertSucceeded(removed.resume()).verdict, "accepted");
+  assert.equal(removed.read("limit.test.ts"), corrected);
+  assert.equal(removed.roles().filter((role) => role === "repair").length, 1);
+});
+
+test("production repairs must pass new regression tests", () => {
+  const add = (expected: boolean) =>
+    runRepair({ "extra.test.ts": boundary(11, expected) }).start();
+  assertSucceeded(add(false));
+  assert.match(
+    String(assertStopped(add(true), "verification-failed").detail),
+    /Acceptance failed: extra\.test\.ts/,
+  );
+});
+
+test("production repairs cannot move an existing boundary or delete its file", () => {
+  const attempt = runRepair({ "existing.spec.ts": boundary(8, true) });
+  const blocked = (result: ReturnType<typeof attempt.start>) =>
+    assert.match(
+      String(assertStopped(result, "verification-failed").detail),
+      /existing\.spec\.ts/,
+    );
+  blocked(attempt.start());
+  unlinkSync(join(attempt.worktree, "existing.spec.ts"));
+  blocked(attempt.resume());
+  assert.equal(attempt.roles().filter((role) => role === "repair").length, 1);
 });
 
 test("run repairs a rejected round and completes when the next review judges every finding fixed, logging each action and the running cost", () => {

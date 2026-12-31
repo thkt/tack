@@ -21,7 +21,7 @@ export async function checkAcceptance(
   session: unknown,
   drift: () => Problem | null,
   action: string,
-  correcting: boolean,
+  corrections: ReadonlySet<string>,
 ): Promise<Problem | null> {
   const {
     gate,
@@ -45,37 +45,39 @@ export async function checkAcceptance(
     return stop("Submitted tree changed.");
   const diff = patchBetween(gate.root, base, tree);
   if (!diff) return stop("Cannot reproduce submitted changes.");
-  const required = new Set(runnableTests(draft));
   const { tree: previousTree, files } = objectOf(stored.integration) ?? {};
   const integrated =
     action !== "implement" &&
     typeof previousTree === "string" &&
     passedIntegration(stored, session, previousTree);
-  const reference = integrated && !correcting ? previousTree : draft.tree;
-  const baseline =
-    integrated && correcting
-      ? (files as TestResult[]).filter((file) => required.has(file.path))
-      : draft.baseline;
-  const edits = git(
-    ["diff", "--name-only", "-z", "--no-renames", reference, tree, "--"],
-    gate.root,
-  );
-  if (
-    edits === null ||
-    edits
-      .split("\0")
-      .some(
-        (path) =>
-          (draft.paths.includes(path) && !(correcting && required.has(path))) ||
-          (action === "implement" && isProofPath(path)),
-      )
-  )
-    return stop("Independent tests changed after submission.");
+  const reference = integrated ? previousTree : draft.tree;
+  const baseline = integrated ? (files as TestResult[]) : draft.baseline;
+  const required = new Set(runnableTests(draft));
+  const measured = new Set(integrated ? baseline.map((file) => file.path) : []);
+  const editable = measured.intersection(corrections);
   for (const change of diff.changes) {
     if (!isProofPath(change.path)) continue;
     if (!change.regular) return stop("Invalid test file: " + change.path);
     if (change.after) required.add(change.path);
+    if (
+      !change.before &&
+      !draft.paths.includes(change.path) &&
+      !measured.has(change.path)
+    )
+      editable.add(change.path);
   }
+  const edits = git(
+    ["diff", "--name-only", "-z", "--no-renames", reference, tree, "--"],
+    gate.root,
+  );
+  if (edits === null) return stop("Cannot compare test edits.");
+  const blocked = edits.split("\0").find((path) => {
+    if (!isProofPath(path)) return draft.paths.includes(path);
+    if (action === "implement" || action === "reread") return true;
+    return !editable.has(path);
+  });
+  if (blocked)
+    return stop("Independent tests changed after submission: " + blocked);
   if (!required.size) return stop("Missing required tests.");
   const copy = acceptanceCopy(gate, base);
   if ("reason" in copy) return copy;

@@ -86,19 +86,16 @@ export async function completeTurn(
   prepared: Prepared,
   action: "implement" | "integrate" | ResumedRound["action"],
   session: unknown,
-  before?: string | null,
+  corrections = new Set<string>(),
+  previous = failedCheckOf(prepared.stored),
 ) {
   const { gate, launch, stored } = prepared;
-  const previous = failedCheckOf(stored);
-  const correcting =
-    action === "repair" ||
-    (action === "continue" && !!previous && before === previous.tree);
   const conflict = await checkAcceptance(
     prepared,
     session,
     () => issueChange(launch, gate.root),
     action,
-    correcting,
+    corrections,
   );
   if (conflict) return conflict;
   const tree = objectOf(stored.integration)?.tree;

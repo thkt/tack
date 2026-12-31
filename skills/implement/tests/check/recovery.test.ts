@@ -108,6 +108,8 @@ function failedTestLint(files: Record<string, string>) {
       verify: [
         {
           files: {
+            "other.test.ts":
+              'import {test,expect} from "bun:test";import {allowed} from "./value";test("below",()=>expect(allowed(8)).toBe(true));',
             [depth]: depthTest("{ ...(deep ? { depth: 9 } : {}) }"),
             [limit]: "export const limit = 10;",
           },
@@ -137,7 +139,7 @@ function failedTestLint(files: Record<string, string>) {
   const { f, start } = fixture;
   stubBun(
     f,
-    `if [ "$1" = run ] && [ "$2" = check:feedback ]; then exec "${process.execPath}" lint --no-script --deny-warnings ${depth}; fi`,
+    `if [ "$1" = run ] && [ "$2" = check:feedback ]; then "${process.execPath}" lint --no-script --deny-warnings ${depth} || { echo "    at other.test.ts:1:1"; exit 1; }; exit 0; fi`,
   );
   const failure = assertStopped(start(), "check-failed");
   const [check] = checksOf(f);
@@ -180,6 +182,15 @@ test("only a diagnosed check failure can correct an independent test before re-r
 });
 
 for (const [name, files, detail] of [
+  [
+    "unrelated test edit",
+    {
+      [depth]: corrected,
+      "other.test.ts":
+        'import {test,expect} from "bun:test";test("below",()=>expect(true).toBe(true));',
+    },
+    /other\.test\.ts/,
+  ],
   [
     "fixture edit",
     { [depth]: corrected, [limit]: "export const limit = 20;" },

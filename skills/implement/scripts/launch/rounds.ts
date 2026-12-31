@@ -134,6 +134,7 @@ const runRound = async (
   prompt: string,
   before: string | null,
   round: ResumedRound,
+  corrections?: Set<string>,
 ): Promise<Result> => {
   const { action } = round;
   const { stored, launch, launchPath, implemented, child: call } = prepared;
@@ -168,7 +169,7 @@ const runRound = async (
   writeLaunch(launchPath, updated);
   Object.assign(stored, updated);
 
-  return finishRound(prepared, turn);
+  return finishRound(prepared, turn, corrections);
 };
 
 type AnsweredRound = {
@@ -177,18 +178,41 @@ type AnsweredRound = {
   reply: Record<string, unknown>;
 };
 
+function reviewPaths(items: Record<string, unknown>[]) {
+  const paths = new Set<string>();
+  for (const { location } of items) {
+    if (typeof location !== "string") continue;
+    const path = /^(?:\.\/)?(.+?):[1-9]\d*(?::\d+)?$/.exec(location)?.[1];
+    if (path) paths.add(path);
+  }
+  return paths;
+}
+
 const finishRound = async (
   prepared: Implemented,
   { round, before, reply }: AnsweredRound,
+  corrections = new Set<string>(),
 ): Promise<Result> => {
   const { action } = round;
   const { stored, launch, launchPath, child: call } = prepared;
   const key = `${action}s`;
   const earlier = listOf(stored, key);
-  const result = await completeTurn(prepared, action, reply.session_id, before);
+  const failed = failedCheckOf(stored);
+  if (action === "continue" && failed?.tree === before) {
+    for (const [, path] of failed.log_tail.matchAll(
+      /^error: .*\n[ \t]+at (?:\.\/)?(.+?):\d+:\d+$/gm,
+    ))
+      corrections.add(path);
+  }
+  const result = await completeTurn(
+    prepared,
+    action,
+    reply.session_id,
+    corrections,
+    failed,
+  );
   if ("reason" in result) return stopped(action, result);
   const { tree } = result;
-  const failed = failedCheckOf(stored);
   const problem =
     result.problem ??
     (action === "continue" && failed && tree === before
@@ -240,9 +264,17 @@ const finishPending = (prepared: Implemented) => {
   const pending = pendingWork(prepared).turn;
   if (!pending) return null;
   const issue = issueChange(prepared.launch, prepared.gate.root);
-  return issue
-    ? stopped(pending.round.action, issue)
-    : finishRound(prepared, pending);
+  if (issue) return stopped(pending.round.action, issue);
+  const { round, before } = pending;
+  if (round.action !== "repair") return finishRound(prepared, pending);
+  const review = currentReviewOf(prepared.stored);
+  const targets =
+    review?.tree === before &&
+    review.issue_digest === prepared.launch.issue_digest &&
+    review.round === round.reviewRound
+      ? review.repairable.filter(({ key }) => round.targets.includes(key))
+      : [];
+  return finishRound(prepared, pending, reviewPaths(targets));
 };
 
 export const repair = async (call: WorktreeCall): Promise<Result> => {
@@ -312,11 +344,17 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
       .map((group) => repairLine(group, last, confirmations))
       .join("\n"),
   );
-  return runRound(prepared, prompt, before, {
-    action: "repair",
-    reviewRound: last.round,
-    targets: required.map((item) => item.key),
-  });
+  return runRound(
+    prepared,
+    prompt,
+    before,
+    {
+      action: "repair",
+      reviewRound: last.round,
+      targets: required.map((item) => item.key),
+    },
+    reviewPaths(required),
+  );
 };
 
 export const needsReread = ({ stored, launch }: SavedWork) => {

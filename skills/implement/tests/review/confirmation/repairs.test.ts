@@ -9,13 +9,15 @@ import {
   tokenFor,
 } from "../../../scripts/review/evidence.ts";
 import {
-  confirmationsOf,
   decisionTarget,
-  effective,
   project,
   sealPanel,
   targetOf,
 } from "../../../scripts/review/decisions.ts";
+import {
+  confirmationsOf,
+  effective,
+} from "../../../scripts/review/findings.ts";
 import { sha256 } from "../../../scripts/launch/state.ts";
 
 test("confirming one disputed expectation cannot authorize both contradictory repairs", () => {

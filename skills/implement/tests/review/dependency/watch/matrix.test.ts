@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { dependencyHistory } from "../fixture.ts";
 import { optional, required } from "../../fixtures/evidence.ts";
-import { effective } from "../../../../scripts/review/decisions.ts";
+import { effective } from "../../../../scripts/review/findings.ts";
 for (let mask = 0; mask < 32; mask++)
   test("direct dependencies survive watch and replay " + mask, () => {
     const { history, bad, good, add, fresh } = dependencyHistory();

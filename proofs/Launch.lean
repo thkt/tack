@@ -1,7 +1,7 @@
 namespace Launch
 
 inductive Step where
-  | implement | reread | resumeWork | inspectTree | repair | stop | finalize | done
+  | implement | reread | inspectTree | repair | stop | finalize | done
   deriving DecidableEq, BEq
 
 open Step
@@ -22,12 +22,11 @@ theorem inconsistent_iff (verdict : Verdict) (n : Nat) :
       verdict = .missing ∨ verdict = .invalid ∨ (verdict = .accepted ∧ 0 < n) ∨ (verdict = .rejected ∧ n = 0) := by
   cases verdict <;> simp [conflicts] <;> omega
 
-def next (conflict finished read failed running retried command current required stalled media agreed checkRequired passed : Bool) : Step :=
+def next (conflict finished read failed running command current required stalled media agreed checkRequired passed : Bool) : Step :=
   if conflict then stop
   else if !finished then implement
   else if !read then reread
-  else if failed then
-    if running && (retried || !command) then stop else resumeWork
+  else if failed then stop
   else if !current then inspectTree
   else if required then
     if stalled then stop else repair
@@ -37,30 +36,25 @@ def next (conflict finished read failed running retried command current required
   else if checkRequired && !passed then stop
   else done
 
-theorem done_iff (bad f r x run retry cmd c req stalled m a need pass : Bool) :
-    next bad f r x run retry cmd c req stalled m a need pass = done ↔
+theorem done_iff (bad f r x run cmd c req stalled m a need pass : Bool) :
+    next bad f r x run cmd c req stalled m a need pass = done ↔
     bad = false ∧ f ∧ r ∧ x = false ∧ c ∧ req = false ∧ m ∧ a ∧ ((need ∨ cmd) → pass) := by
   unfold next
   grind
 
-theorem finalize_iff (bad f r x run retry cmd c req stalled m a need pass : Bool) :
-    next bad f r x run retry cmd c req stalled m a need pass = finalize ↔
+theorem finalize_iff (bad f r x run cmd c req stalled m a need pass : Bool) :
+    next bad f r x run cmd c req stalled m a need pass = finalize ↔
     bad = false ∧ f ∧ r ∧ x = false ∧ run ∧ cmd ∧ c ∧ req = false ∧ m ∧ a ∧ pass = false := by
   unfold next
   grind
 
-theorem conflict_stops (f r x run retry cmd c req stalled m a need pass : Bool) :
-    next true f r x run retry cmd c req stalled m a need pass = stop := by
+theorem conflict_stops (f r x run cmd c req stalled m a need pass : Bool) :
+    next true f r x run cmd c req stalled m a need pass = stop := by
   rfl
 
-theorem failed_retry_iff (run retry cmd c req stalled m a need pass : Bool) :
-    next false true true true run retry cmd c req stalled m a need pass = resumeWork ↔
-    (run = false ∨ (retry = false ∧ cmd = true)) := by
-  cases run <;> cases retry <;> cases cmd <;> simp [next]
-
-theorem timeout_stops (cmd c req stalled m a need pass : Bool) :
-    next false true true true true true cmd c req stalled m a need pass = stop := by
-  simp [next]
+theorem failed_stops (run cmd c req stalled m a need pass : Bool) :
+    next false true true true run cmd c req stalled m a need pass = stop := by
+  rfl
 
 def checkAfter (previous : Bool) (newFailure : Option Bool) := newFailure.getD previous
 
@@ -166,17 +160,17 @@ def unverified (records : List Check) : Bool :=
   records.getLast?.any fun c => c.outcome == .other || (c.outcome == .passed && c.exitCode != some 0)
 
 theorem unknown_stops (history : List Check) (tree : Nat) (code : Option Int)
-    (conflict f r x run retry cmd current req stalled media agreed need pass : Bool) :
+    (conflict f r x run cmd current req stalled media agreed need pass : Bool) :
     let records := history ++ [⟨tree, .other, code, false⟩]
-    Launch.next (conflict || unverified records) f r x run retry cmd current req stalled media
+    Launch.next (conflict || unverified records) f r x run cmd current req stalled media
       agreed need pass = .stop := by
   simp [unverified, Launch.conflict_stops]
 
 theorem inconsistent_pass_stops (history : List Check) (tree : Nat) (code : Option Int)
     (h : code ≠ some 0)
-    (conflict f r x run retry cmd current req stalled media agreed need pass : Bool) :
+    (conflict f r x run cmd current req stalled media agreed need pass : Bool) :
     let records := history ++ [⟨tree, .passed, code, false⟩]
-    Launch.next (conflict || unverified records) f r x run retry cmd current req stalled media
+    Launch.next (conflict || unverified records) f r x run cmd current req stalled media
       agreed need pass = .stop := by
   simp [unverified, show (code != some 0) = true from bne_iff_ne.mpr h, Launch.conflict_stops]
 
@@ -278,8 +272,8 @@ theorem append_round (rounds : List Nat) (n : Nat) :
   simp [ordered, List.range'_concat, Nat.add_comm]
 
 theorem invalid_order_stops (rounds : List Nat) (h : ¬ordered rounds)
-    (conflict f r x run retry cmd current req stalled media agreed need pass : Bool) :
-    Launch.next (conflict || !ordered rounds) f r x run retry cmd current req stalled media
+    (conflict f r x run cmd current req stalled media agreed need pass : Bool) :
+    Launch.next (conflict || !ordered rounds) f r x run cmd current req stalled media
       agreed need pass = .stop := by
   simp [h, Launch.conflict_stops]
 
@@ -731,12 +725,11 @@ def main (models : List String) : IO Unit := do
         if b 14 then (if b 0 then .invalid else .missing)
         else if b 0 then .accepted else .rejected
       let conflict := Launch.conflicts verdict (if b 8 then 1 else 0)
-      let step := Launch.next conflict (b 1) (b 2) (b 3) (b 4) (b 5 || b 15) (b 6)
+      let step := Launch.next conflict (b 1) (b 2) (b 3) (b 4) (b 6)
         (b 7) (b 8) (b 9) (b 10) (b 11) (b 12) (b 13)
       IO.println (match step with
         | .implement => "implement"
         | .reread => "reread"
-        | .resumeWork => "continue"
         | .finalize => "finalize"
         | .inspectTree => if b 10 then "review" else "capture"
         | .repair => "repair"

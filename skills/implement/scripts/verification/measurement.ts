@@ -2,9 +2,8 @@ import { testJobs, runFiles } from "../pool.ts";
 import { readJson, treeMatches } from "../../../_lib/gate.ts";
 import { trackNewDirectory } from "../../../_lib/sweep-temp-dirs.ts";
 import { logTailOf, runInGroup } from "../processes.ts";
-import { objectOf } from "../../../_lib/repository.ts";
+import { objectOf, runnerOf } from "../../../_lib/repository.ts";
 import { proofTimeoutMs } from "../launch/state.ts";
-import { comparisonRunner } from "./independent.ts";
 import type { StageTiming, Variant } from "../timing.ts";
 import { lstatSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,23 +34,22 @@ function testEnvironment(input: NodeJS.ProcessEnv) {
   return env;
 }
 
-export type ComparisonRunner = NonNullable<ReturnType<typeof comparisonRunner>>;
-
-export async function installCopy(
+async function installCopy(
   dependencies: DisposableStack,
   dir: string,
   timing: StageTiming,
   stage: Variant,
-  runner: ComparisonRunner,
+  runner: NonNullable<ReturnType<typeof runnerOf>>,
 ) {
   using finish = timing.start("install", stage);
   const installed = trackNewDirectory(dependencies, join(dir, "node_modules"));
-  const install = await runInGroup(
-    [runner.file, ...runner.install],
-    dir,
-    proofTimeoutMs(),
-    { tail: 6000, env: testEnvironment(process.env) },
-  );
+  const command = [runner.file, ...runner.install, "--prefer-offline"];
+  if (runner.file === "bun" && process.platform !== "darwin")
+    command.push("--backend=copyfile");
+  const install = await runInGroup(command, dir, proofTimeoutMs(), {
+    tail: 6000,
+    env: testEnvironment(process.env),
+  });
   if ("error" in install || install.timedOut || install.code !== 0)
     return JSON.stringify(install);
   installed?.();
@@ -71,18 +69,17 @@ export async function measure(
   timing: StageTiming,
   stage: Variant,
   options: {
-    dependencies: DisposableStack;
+    install?: DisposableStack;
     paths: string[];
-    installed?: ComparisonRunner | null;
     archive?: string;
   },
 ): Promise<Run[] | string> {
-  const runner = options.installed ?? comparisonRunner(dir);
+  const runner = runnerOf(dir);
   const npm = runner?.file === "npm";
   const { paths, archive = join(dir, ".git") } = options;
-  if (paths.length && runner && !options.installed) {
+  if (paths.length && runner && options.install) {
     const problem = await installCopy(
-      options.dependencies,
+      options.install,
       dir,
       timing,
       stage,

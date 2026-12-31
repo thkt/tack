@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { treeHash } from "../../../../../_lib/gate.ts";
+import { treeHash } from "../../../../_lib/gate.ts";
 import {
   assertSucceeded,
   commitToBase,
@@ -26,8 +26,8 @@ import {
   SESSION_REPLY,
   useLaunchFixture,
   worktreeOf,
-} from "../../../fixtures/launcher.ts";
-import { committed, publishable } from "../../../fixtures/publish.ts";
+} from "../../fixtures/launcher.ts";
+import { committed, publishable } from "../../fixtures/publish.ts";
 
 useLaunchFixture();
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { effective } from "../../../../scripts/review/decisions.ts";
+import { effective } from "../../../../scripts/review/findings.ts";
 import { assess } from "../../fixtures/evidence.ts";
 
 test("confirming one verified duplicate resolves only the same pending question", () => {

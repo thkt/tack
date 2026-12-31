@@ -2,14 +2,16 @@ import { replayProblem } from "../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  confirmationsOf,
   decisionHistory,
   decisionTarget,
-  effective,
   project,
   sealPanel,
-  tracked,
 } from "../../../scripts/review/decisions.ts";
+import {
+  confirmationsOf,
+  effective,
+  tracked,
+} from "../../../scripts/review/findings.ts";
 import {
   finding,
   initialPanel,

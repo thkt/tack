@@ -1,3 +1,11 @@
+import {
+  readPatch,
+  snapshot,
+  isVerificationPath,
+  testPatch,
+  preservesRestoredTests,
+  treeChanges,
+} from "./changes.ts";
 import { measure, type TestResult } from "./measurement.ts";
 import { StageTiming } from "../timing.ts";
 import { passedRun } from "./audit.ts";
@@ -5,17 +13,14 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
-import { patchBetween, treeChanges } from "./changes.ts";
 
 import {
   outputOf,
-  runnerOf,
   nonEmpty,
   objectOf,
   parseObject,
 } from "../../../_lib/repository.ts";
 import { isProofPath } from "../proof.ts";
-import { readBlob } from "../../../_lib/git-blobs.ts";
 import { probeCode } from "../launch/preflight.ts";
 import { git, readJson, treeHash } from "../../../_lib/gate.ts";
 import {
@@ -182,84 +187,8 @@ function prepareBase(dir: string, root: string, base: string) {
   return problem ? failed(root, problem) : tree;
 }
 
-export function comparisonRunner(dir: string) {
-  const runner = runnerOf(dir);
-  if (!runner) return null;
-  const install = [...runner.install, "--prefer-offline"];
-  if (runner.file === "bun" && process.platform !== "darwin")
-    install.push("--backend=copyfile");
-  return { file: runner.file, install };
-}
-
-function treeAtBase(dir: string, base: string) {
-  const tree = treeHash(dir);
-  return tree && git(["rev-parse", "HEAD"], dir) === base ? tree : null;
-}
-
-function readPatch(dir: string, base: string, from: string) {
-  const tree = treeAtBase(dir, base);
-  if (!tree) return null;
-  const diff =
-    tree === from ? { changes: [], patch: "" } : patchBetween(dir, from, tree);
-  if (!diff) return null;
-  const { changes, patch } = diff;
-  const paths = changes.map((change) => change.path);
-  const deleted = changes
-    .filter((change) => !change.after)
-    .map((change) => change.path);
-  return {
-    changes,
-    tests: { tree, paths, patch, ...(deleted.length && { deleted }) },
-  };
-}
-
-function snapshot(dir: string, base: string, from: string) {
-  return readPatch(dir, base, from)?.tests ?? null;
-}
-
-function isVerificationPath(path: string) {
-  if (isProofPath(path)) return true;
-  const parts = path.split("/");
-  return (
-    !path.includes("\0") &&
-    parts.every((part) => part && part !== "." && part !== "..") &&
-    parts.some(
-      (part, i) =>
-        (part === "test" || part === "tests") &&
-        parts[i + 1] === "fixtures" &&
-        i + 2 < parts.length,
-    )
-  );
-}
-
 export const runnableTests = ({ paths, deleted }: Draft) =>
   paths.filter((path) => isProofPath(path) && !deleted?.includes(path));
-
-function testPatch(
-  dir: string,
-  base: string,
-  original: Pick<Draft, "paths" | "tree" | "patch">,
-) {
-  const paths = original.paths.filter(isVerificationPath);
-  if (paths.length === original.paths.length) return original.patch;
-  const diff = paths.length
-    ? git(
-        [
-          "--literal-pathspecs",
-          "diff",
-          "--binary",
-          "--no-ext-diff",
-          "--no-renames",
-          base,
-          original.tree,
-          "--",
-          ...paths,
-        ],
-        dir,
-      )
-    : "";
-  return diff ? diff + "\n" : (diff ?? undefined);
-}
 
 const rejectReply = (
   dir: string,
@@ -498,53 +427,6 @@ const draftOf = async (
     ...original,
   };
 };
-export function preservesRestoredTests(
-  dir: string,
-  before: string,
-  after: string,
-  paths: string[],
-) {
-  const stats = git(
-    ["diff", "--no-renames", "--numstat", "-z", before, after],
-    dir,
-  );
-  if (stats === null) return false;
-  const restored = new Set(paths);
-  const rows = stats.split("\0");
-  if (rows.pop() !== "") return false;
-  for (const row of rows) {
-    const entry = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(row);
-    if (!entry) return false;
-    const [, added, deleted, path] = entry;
-    if (!restored.has(path)) continue;
-    if (!isVerificationPath(path) || !(Number(added) > 0)) return false;
-    if (deleted === "0") continue;
-    if (
-      deleted !== "1" ||
-      !appendsAfterMissingNewline(dir, before, after, path)
-    )
-      return false;
-  }
-  return true;
-}
-
-function appendsAfterMissingNewline(
-  dir: string,
-  before: string,
-  after: string,
-  path: string,
-) {
-  const old = readBlob(dir, before, path);
-  if (!old || old.at(-1) === 10) return false;
-  const next = readBlob(dir, after, path);
-  if (!next || !next.subarray(0, old.length).equals(old)) return false;
-  const suffix = next.subarray(old.length);
-  return (
-    (suffix[0] === 10 && suffix.length > 1) ||
-    (suffix[0] === 13 && suffix[1] === 10 && suffix.length > 2)
-  );
-}
-
 const historySeal = (
   base: string,
   digest: string,
@@ -762,7 +644,6 @@ const advanceVerification = async (
   if (!stop) {
     const paths = runnableTests(original);
     if (!paths.length) return failed(dir, "Missing required tests.");
-    using dependencies = new DisposableStack();
     const measured = await measure(
       dir,
       original.tree,
@@ -770,10 +651,7 @@ const advanceVerification = async (
       "independent",
       {
         paths,
-
         archive: mkdtempSync(join(gate.dir, "baseline-")),
-        dependencies,
-        installed: comparisonRunner(dir),
       },
     );
     if (typeof measured === "string") return failed(dir, measured);

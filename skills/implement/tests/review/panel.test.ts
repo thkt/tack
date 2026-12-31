@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { dirname, join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { effective, type Panel } from "../../scripts/review/decisions.ts";
+import { effective, type Panel } from "../../scripts/review/findings.ts";
 import {
   assertStopped,
   assertSucceeded,

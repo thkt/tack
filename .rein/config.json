@@ -45,7 +45,7 @@
         "global/AGENTS.md",
         "README.md"
       ],
-      "tests": ["skills/implement/tests/workflow.test.ts"]
+      "tests": ["skills/implement/tests/contract.test.ts"]
     },
     {
       "inputs": ["skills/sweep/SKILL.md", "skills/sweep/scripts/inspect.ts"],

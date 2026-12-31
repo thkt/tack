@@ -2,12 +2,11 @@ import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  tracked,
   project,
-  effective,
   sealPanel,
   decisionTarget,
 } from "../../../../scripts/review/decisions.ts";
+import { tracked, effective } from "../../../../scripts/review/findings.ts";
 import {
   tokenFor,
   type Report,

@@ -1,31 +1,24 @@
-import { exactRoot, workspaceOf, sourceOf } from "./launch/workspace.ts";
+import {
+  type Plan,
+  prepareWorktree,
+  exactRoot,
+  workspaceOf,
+  sourceOf,
+} from "./launch/workspace.ts";
 import { timeWorkflow } from "./timing.ts";
 import { warningOf } from "./usage.ts";
 import {
   existsSync,
   readFileSync,
-  mkdirSync,
   mkdtempSync,
   statSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
-import {
-  type GateLocation,
-  gateLocation,
-  treeMatches,
-  git,
-  LAUNCH_FILE,
-} from "../../_lib/gate.ts";
+import { type GateLocation, git } from "../../_lib/gate.ts";
 import { endAll } from "./child/session.ts";
 import { type HolderStop, hold, setHolding } from "./launch/lock.ts";
-import {
-  runShown,
-  exitOf,
-  fetchSubmodules,
-  installDependencies,
-} from "./launch/setup.ts";
 import {
   objectOf,
   parseObject,
@@ -33,20 +26,17 @@ import {
   fetchBase,
   checkDetailsOf,
   remoteRepository,
-  runnerOf,
 } from "../../_lib/repository.ts";
 import { digestOf, repositoryTargetOf, openIssueOf } from "./launch/issue.ts";
 import {
   gateAt,
   isDigest,
-  type Launch,
   type Restrictions,
   validScripts,
   msFromEnv,
   preparedAt,
   type WorktreeCall,
   confirmation,
-  writeLaunch,
 } from "./launch/state.ts";
 import { isProvider } from "./child/provider.ts";
 import {
@@ -56,7 +46,6 @@ import {
   resumeWith,
   type Recovery,
   retryRead,
-  type Problem,
   stopped,
   mismatch,
 } from "./launch/recovery.ts";
@@ -65,9 +54,9 @@ import { requirementsOf } from "../../_lib/issue.ts";
 import { decide, restoreReviews } from "./review/decisions.ts";
 import { recordProblem } from "./review/history.ts";
 import { implement } from "./implement.ts";
-import { inspect, runFields } from "./inspect.ts";
+import { inspect, runFields } from "./launch/inspect.ts";
 import { repair } from "./rounds.ts";
-import { agree, type AgreementInput } from "./agreement.ts";
+import { agree, type AgreementInput } from "./launch/agreement.ts";
 import {
   publicationTarget,
   publishable,
@@ -78,7 +67,7 @@ import {
 import { body } from "./publish/body.ts";
 import { publish, published } from "./publish/publish.ts";
 import { verifyPublication } from "./publish/checks.ts";
-import { cleanupOnExit, sweepTempDirs } from "../../_lib/sweep-temp-dirs.ts";
+import { cleanupOnExit } from "../../_lib/sweep-temp-dirs.ts";
 
 type Flags = Record<string, string>;
 
@@ -122,126 +111,9 @@ function restrictionsOf(
   return limits;
 }
 
-interface Plan {
-  repo: string;
-  issue: number;
-  base: string;
-  body: string;
-  repository: string;
-  baseBranch: string;
-  branch: string;
-  worktree: string;
-  issueDigest: string;
-}
-
-const prepareStop = (issue: number, problem: Problem): Result =>
-  stopped("prepare", problem, { issue });
-
 type Agreement = {
   plan: Result & AgreementInput;
   ready: Plan;
-};
-
-const keepWorktree = guide("ask", "preserve-worktree");
-
-const createWorktree = (
-  { repo, issue, repository, branch, worktree, base }: Plan,
-  restrictions: Restrictions,
-): Result | null => {
-  const inspectExisting = guide("start", "existing-worktree", [
-    "start",
-    `https://github.com/${repository}/issues/${issue}`,
-    "--repo",
-    repo,
-    ...(restrictions.no_publish ? ["--no-publish"] : []),
-  ]);
-  if (
-    git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo) !==
-    null
-  ) {
-    return prepareStop(issue, {
-      reason: "branch-exists",
-      next: inspectExisting,
-      detail: `The branch ${branch} already exists in ${repo}.`,
-    });
-  }
-  if (existsSync(worktree))
-    return prepareStop(issue, {
-      reason: "worktree-exists",
-      next: inspectExisting,
-      detail: `${worktree} already exists.`,
-    });
-  const added = runShown(
-    "git",
-    ["-C", repo, "worktree", "add", "-b", branch, worktree, base],
-    repo,
-  );
-  if (added.status === 0 && git(["rev-parse", "HEAD"], worktree) === base)
-    return null;
-  return prepareStop(issue, {
-    reason: "worktree-failed",
-    next: keepWorktree,
-    detail: `git worktree add for ${branch} at ${worktree} ${exitOf(added)}.`,
-  });
-};
-
-export const prepareWorktree = (
-  plan: Plan,
-  restrictions: Restrictions = {},
-): Result => {
-  sweepTempDirs();
-  const failure = createWorktree(plan, restrictions);
-  if (failure) return failure;
-  const { issue, repository, baseBranch, base, branch, worktree, issueDigest } =
-    plan;
-  const kept = `The worktree ${worktree} and the branch ${branch} are left in place.`;
-  const submoduleFailure = fetchSubmodules(worktree);
-  if (submoduleFailure !== null)
-    return prepareStop(issue, {
-      reason: "submodule-failed",
-      next: keepWorktree,
-      detail: `${submoduleFailure}. ${kept}`,
-    });
-  const runner = runnerOf(worktree);
-  const installFailure = installDependencies(worktree, runner);
-  if (installFailure !== null || (runner && !treeMatches(worktree, base)))
-    return prepareStop(issue, {
-      reason: "install-failed",
-      next: keepWorktree,
-      detail: `${installFailure ?? "Cannot confirm a clean worktree after installation. Check git status and fix generated-file exclusions on the default branch if needed"}. ${kept} Confirm cleanup before removing either and restarting with start.`,
-    });
-  const gate = gateLocation(worktree);
-  if (gate === null)
-    return prepareStop(issue, {
-      reason: "worktree-failed",
-      next: keepWorktree,
-      detail: `git could not locate the record directory of ${worktree}. ${kept}`,
-    });
-  mkdirSync(gate.dir, { recursive: true });
-  const launch: Launch = {
-    ...restrictions,
-    issue,
-    repository,
-    branch,
-    base,
-    base_branch: baseBranch,
-    issue_digest: issueDigest,
-  };
-  writeLaunch(join(gate.dir, LAUNCH_FILE), {
-    ...launch,
-    verification: { body: plan.body, base },
-  });
-  return {
-    action: "prepare",
-    ok: true,
-    issue,
-    branch,
-    worktree,
-    base,
-    ...(restrictions.capture_required
-      ? { capture_script: join(gate.dir, "capture.ts") }
-      : {}),
-  };
 };
 
 const recovery: Record<

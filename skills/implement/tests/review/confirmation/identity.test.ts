@@ -5,11 +5,10 @@ import { answer, emptyProof } from "../fixtures/panel.ts";
 import { finding, missing, required } from "../fixtures/evidence.ts";
 import {
   project,
-  effective,
-  tracked,
   sealPanel,
   decisionTarget,
 } from "../../../scripts/review/decisions.ts";
+import { effective, tracked } from "../../../scripts/review/findings.ts";
 import { tokenFor } from "../../../scripts/review/evidence.ts";
 import { sha256 } from "../../../scripts/launch/state.ts";
 test("a disputed duplicate cannot authorize conflicting repairs", () => {

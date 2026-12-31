@@ -51,12 +51,12 @@ import {
   startIsolation,
   type Isolation,
 } from "./check.ts";
-import { type Finalization, finalize } from "./finalize.ts";
-import { runFields } from "./inspect.ts";
+import { type Finalization, finalize } from "./launch/finalize.ts";
+import { runFields } from "./launch/inspect.ts";
 import { implement } from "./implement.ts";
 import { review } from "./review/run.ts";
 import { repair, reread, continueTurn, rejoin, needsReread } from "./rounds.ts";
-import { agreedTextOf } from "./launch/context.ts";
+import { agreedTextOf } from "./launch/issue.ts";
 const stepsByAction = {
   integrate: rejoin,
   implement,

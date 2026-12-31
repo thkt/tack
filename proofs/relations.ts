@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
+import { project } from "../skills/implement/scripts/review/decisions.ts";
 import {
   effective,
   relationsOf,
-  project,
   tracked,
-} from "../skills/implement/scripts/review/decisions.ts";
+} from "../skills/implement/scripts/review/findings.ts";
 import {
   tokenFor,
   type Report,

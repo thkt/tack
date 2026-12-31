@@ -1,10 +1,19 @@
-import { notDone } from "./fixture.ts";
-import { treeHash } from "../../../_lib/gate.ts";
-import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
 import {
+  fakeReviewer,
+  SELF_REQUIRED,
+  SELF_OPTIONAL,
+  NO_PROOF,
+  SCOPE_LINE,
+  rejected,
+  EARLIER_KEYS,
+  judging,
+  allStates,
+  BOTH_OPEN,
+  reviewOut,
+  lastReview,
+  REQUIRED_FIELDS,
   assertInvalidated,
   git,
   fixture,
@@ -19,26 +28,18 @@ import {
   baseOf,
   launchRecord,
   CLEAN,
-  fakeReviewer,
   implemented,
   review,
   assertResumedSession,
   flagValue,
-  SELF_REQUIRED,
-  NO_PROOF,
-  SCOPE_LINE,
   REPAIR_REPLY,
   EDIT_FILE,
   fakeRepairer,
   repair,
-  rejected,
   commitToBase,
   type Stored,
-  judging,
-  BOTH_OPEN,
   rewriteLaunch,
   moveBaseToParent,
-  reviewOut,
   CHANGED_BODY,
   launchFile,
   reread,
@@ -54,6 +55,11 @@ import {
   useLaunchFixture,
   callCount,
 } from "../fixtures/launcher.ts";
+
+import { notDone } from "./fixture.ts";
+import { treeHash } from "../../../_lib/gate.ts";
+import assert from "node:assert/strict";
+import test from "node:test";
 import { agreedAfterChange } from "../fixtures/publish.ts";
 
 useLaunchFixture();
@@ -476,4 +482,141 @@ test("repair rejects changing the comparison base after assessment", () => {
   const before = launchFile(f);
   assertStopped(repair(f), "review-inconsistent");
   assert.equal(launchFile(f), before);
+});
+
+test("agreed repair preserves the key and reason of the only reviewer who reopened it", () => {
+  const f = rejected();
+  fakeReviewer(f, {
+    self: { reply: judging("self-2", allStates("fixed")) },
+    independent: {
+      reply: judging("ind-2", {
+        "1-self-1": "open",
+        "1-independent-1": "fixed",
+      }),
+    },
+  });
+  writeFileSync(
+    join(f.logs, "assessment.json"),
+    JSON.stringify({
+      initial: {
+        self: {
+          judgment: "agreement",
+        },
+      },
+    }),
+  );
+  const out = reviewOut(f);
+  const expected = [
+    {
+      key: "1-self-1",
+      side: "self",
+      location: "a.ts:1",
+      condition: "c1",
+      problem: "p1",
+      action: "a1",
+      reopened: [{ side: "independent", reason: "ind-2 saw 1-self-1 open" }],
+      basis: "quoted",
+      quote: SCOPE_LINE,
+      proof: NO_PROOF,
+      current: null,
+      base: null,
+    },
+  ];
+  assert.deepEqual(out.required, expected);
+  assert.deepEqual(Object.keys(out.required[0]), REQUIRED_FIELDS);
+  assert.equal(out.verdict, "rejected");
+  const record = lastReview(f) as {
+    verdict: string;
+    required: unknown[];
+    self: { previous: unknown[] };
+    independent: { previous: unknown[] };
+  };
+  assert.deepEqual(record.required, expected);
+  assert.equal(record.verdict, "rejected");
+  assert.deepEqual(
+    record.self.previous,
+    (
+      judging("self-2", allStates("fixed")).structured_output as {
+        previous: unknown[];
+      }
+    ).previous,
+  );
+  assert.deepEqual(
+    out.reviews.independent.previous,
+    record.independent.previous,
+  );
+  assert.equal(record.independent.previous.length, 2);
+});
+
+test("an earlier finding that both reviews judge open lists self then independent in reopened", () => {
+  const f = rejected();
+  fakeReviewer(f, BOTH_OPEN);
+  const out = reviewOut(f);
+  assert.deepEqual(
+    out.required.map((entry) => entry.key),
+    EARLIER_KEYS,
+  );
+  assert.deepEqual(out.required[0].reopened, [
+    { side: "self", reason: "self-2 saw 1-self-1 open" },
+    { side: "independent", reason: "ind-2 saw 1-self-1 open" },
+  ]);
+});
+
+test("an earlier finding judged withdrawn does not stay required", () => {
+  const f = rejected();
+  fakeReviewer(f, {
+    self: {
+      reply: judging("self-2", {
+        "1-self-1": "withdrawn",
+        "1-independent-1": "fixed",
+      }),
+    },
+    independent: {
+      reply: judging("ind-2", {
+        "1-self-1": "withdrawn",
+        "1-independent-1": "fixed",
+      }),
+    },
+  });
+  const out = reviewOut(f);
+  assert.deepEqual(out.required, []);
+  assert.equal(out.verdict, "accepted");
+});
+
+test("in round 2 the earlier finding still open comes before the new required finding 2-self-2, keyed by its position after an optional finding", () => {
+  const f = rejected();
+  fakeReviewer(f, {
+    self: {
+      reply: judging(
+        "self-2",
+        { "1-self-1": "fixed", "1-independent-1": "open" },
+        [SELF_OPTIONAL, { ...SELF_REQUIRED, condition: "c9" }],
+      ),
+    },
+    independent: {
+      reply: judging("ind-2", {
+        "1-self-1": "fixed",
+        "1-independent-1": "open",
+      }),
+    },
+  });
+  const out = reviewOut(f);
+  assert.deepEqual(
+    out.required.map((entry) => entry.key),
+    ["1-independent-1", "2-self-2"],
+  );
+  assert.deepEqual(out.required[1], {
+    key: "2-self-2",
+    side: "self",
+    location: "a.ts:1",
+    condition: "c9",
+    problem: "p1",
+    action: "a1",
+    reopened: [],
+    basis: "quoted",
+    quote: SCOPE_LINE,
+    proof: NO_PROOF,
+    current: null,
+    base: null,
+  });
 });

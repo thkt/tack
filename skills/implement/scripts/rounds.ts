@@ -44,18 +44,15 @@ import {
 } from "./prompts.ts";
 import { checkFailure, failedCheckOf } from "./check.ts";
 import { failedCaptureOf } from "./capture/capture.ts";
-import {
-  type Confirmation,
-  confirmationsOf,
-  pendingProblem,
-} from "./review/decisions.ts";
+import { pendingProblem } from "./review/decisions.ts";
+import { type Confirmation, confirmationsOf } from "./review/findings.ts";
 import {
   type Implemented,
   childAt,
   resumeImplementing,
   verificationTurn,
 } from "./child/run.ts";
-import { agreedTextOf, issueChange } from "./launch/context.ts";
+import { agreedTextOf, issueChange } from "./launch/issue.ts";
 import { workReply, shownOf, completeTurn } from "./implement.ts";
 
 const repairLine = (

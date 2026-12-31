@@ -87,7 +87,7 @@ export async function checkAcceptance(
     new StageTiming(gate.dir),
     "acceptance",
     {
-      dependencies,
+      install: dependencies,
       paths: [...required],
     },
   );

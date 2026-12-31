@@ -1,11 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  project,
-  tracked,
-  panelContext,
-} from "../../../../scripts/review/decisions.ts";
+import { project, panelContext } from "../../../../scripts/review/decisions.ts";
+import { tracked } from "../../../../scripts/review/findings.ts";
 import { tokenFor } from "../../../../scripts/review/evidence.ts";
 import { finding, optional } from "../../fixtures/evidence.ts";
 import { answer, emptyProof } from "../../fixtures/panel.ts";

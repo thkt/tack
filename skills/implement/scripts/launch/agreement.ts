@@ -1,13 +1,13 @@
-import { agreementConflict } from "./publish/pulls.ts";
-import { invalidateWork } from "./launch/issue.ts";
+import { agreementConflict } from "../publish/pulls.ts";
+import { invalidateWork } from "./issue.ts";
 import {
   listOf,
   type Prepared,
   type Restrictions,
   writeLaunch,
-} from "./launch/state.ts";
-import { objectOf } from "../../_lib/repository.ts";
-import { type Result, stopped } from "./launch/recovery.ts";
+} from "./state.ts";
+import { objectOf } from "../../../_lib/repository.ts";
+import { type Result, stopped } from "./recovery.ts";
 
 export interface AgreementInput {
   issue_digest: string;

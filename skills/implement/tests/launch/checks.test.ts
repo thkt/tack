@@ -26,7 +26,7 @@ import {
   type Fixture,
 } from "../fixtures/launcher.ts";
 import { submitBody } from "../fixtures/publish.ts";
-import { inspect } from "../../scripts/inspect.ts";
+import { inspect } from "../../scripts/launch/inspect.ts";
 import { setup } from "../verification/fixtures/setup.ts";
 
 useLaunchFixture();

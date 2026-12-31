@@ -1,14 +1,22 @@
-import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
 import {
+  assertSucceeded,
+  ISSUE_REPLY,
+  fakeGh,
+  fixture,
+  refusing,
+  outputOf,
+  run,
+  type Fixture,
   baseOf,
   commitAll,
   commitFile,
-  type Fixture,
   git,
   implemented,
   worktreeOf,
 } from "../fixtures/launcher.ts";
+
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 
 export function twoCommits() {
   const f = implemented();
@@ -50,3 +58,20 @@ export function notDone(f: Fixture) {
     },
   };
 }
+
+export const fresh = () => {
+  const f = fixture();
+  refusing(f, "claude");
+  fakeGh(f, { ...ISSUE_REPLY, comments: [] });
+  return f;
+};
+
+export const start = (f: Fixture, ...flags: string[]) =>
+  outputOf(run(f, ["start", "42", "--repo", f.repo, ...flags]));
+export const args = (result: Record<string, unknown>) =>
+  (result.next as { args: string[] }).args;
+export const resume = (
+  f: Fixture,
+  result: Record<string, unknown>,
+  ...flags: string[]
+) => assertSucceeded(run(f, [...args(result), ...flags]));

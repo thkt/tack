@@ -52,7 +52,7 @@ import {
 import { promptFor, reportOf, resumePrompt } from "./prompts.ts";
 import { checkCommandOf, checkFailure, failedCheckOf } from "./check.ts";
 import { reviewedAt } from "./review/decisions.ts";
-import { agreedTextOf, issueChange } from "./launch/context.ts";
+import { agreedTextOf, issueChange } from "./launch/issue.ts";
 import {
   type ImplementChild,
   providers,

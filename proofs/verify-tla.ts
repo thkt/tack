@@ -86,9 +86,9 @@ await mock.module("../skills/implement/scripts/launch/commit.ts", () => ({
 }));
 await mock.module("../skills/implement/scripts/launch/issue.ts", () => ({
   ...issue,
-  agreedIssueOf: () =>
+  agreedTextOf: () =>
     agreed
-      ? { found: { title: "title", body: "body" } }
+      ? { title: "title", body: "body" }
       : { reason: "requirements-changed" },
 }));
 await mock.module("../skills/_lib/repository.ts", () => ({
@@ -181,7 +181,6 @@ for (let mask = 0; mask < 512; mask++) {
     decision(
       failed,
       running,
-      retried,
       command,
       agreed,
       required,

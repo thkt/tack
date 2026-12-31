@@ -3,11 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { answer, emptyProof } from "../../fixtures/panel.ts";
 import { finding, missing, optional } from "../../fixtures/evidence.ts";
-import {
-  project,
-  tracked,
-  sealPanel,
-} from "../../../../scripts/review/decisions.ts";
+import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
+import { tracked } from "../../../../scripts/review/findings.ts";
 import {
   tokenFor,
   type Stage,

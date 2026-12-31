@@ -1,28 +1,23 @@
-import { readJson, treeHash } from "../../_lib/gate.ts";
+import { readJson, treeHash } from "../../../_lib/gate.ts";
 import {
   commitAll,
   commitOntoOf,
   notDoneOf,
   worktreeStateOf,
   headOf,
-} from "./launch/commit.ts";
-import {
-  launchStorage,
-  listOf,
-  type Prepared,
-  writeLaunch,
-} from "./launch/state.ts";
-import { nonEmpty, objectOf } from "../../_lib/repository.ts";
+} from "./commit.ts";
+import { launchStorage, listOf, type Prepared, writeLaunch } from "./state.ts";
+import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
 import {
   type Result,
   verifyChange,
   resumeWith,
   stopped,
   unverifiedCheck,
-} from "./launch/recovery.ts";
-import { commitMessageOf } from "./prompts.ts";
-import { checkFailure, type Isolation, checkTurn } from "./check.ts";
-import { issueChange } from "./launch/context.ts";
+} from "./recovery.ts";
+import { commitMessageOf } from "../prompts.ts";
+import { checkFailure, type Isolation, checkTurn } from "../check.ts";
+import { issueChange } from "./issue.ts";
 
 export interface Finalization {
   prepared: Prepared;

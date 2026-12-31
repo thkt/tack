@@ -55,7 +55,7 @@ test("disagreement after verification blocks without another exchange", () => {
   );
   reviewOut(f);
   const stages = (
-    lastReview(f).panel as import("../../scripts/review/decisions.ts").Panel
+    lastReview(f).panel as import("../../scripts/review/findings.ts").Panel
   ).stages;
   const verified = stages.findIndex((s) => s.phase === "verification");
   assert.ok(verified >= 0);

@@ -2,11 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { emptyProof } from "../fixtures/panel.ts";
 import { initialPanel, finding, required } from "../fixtures/evidence.ts";
-import {
-  project,
-  effective,
-  tracked,
-} from "../../../scripts/review/decisions.ts";
+import { project } from "../../../scripts/review/decisions.ts";
+import { effective, tracked } from "../../../scripts/review/findings.ts";
 test("an unrelated repair does not silently drop an unresolved dependency", () => {
   const check = {
     current: null,

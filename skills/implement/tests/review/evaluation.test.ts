@@ -20,7 +20,7 @@ import {
   consensus,
 } from "../../scripts/review/evidence.ts";
 import { finding, required, failed } from "./fixtures/evidence.ts";
-import { reviewReferences } from "../../scripts/review/decisions.ts";
+import { reviewReferences } from "../../scripts/review/findings.ts";
 import { answer } from "./fixtures/panel.ts";
 import { readEvaluation } from "./fixtures/evaluation.ts";
 

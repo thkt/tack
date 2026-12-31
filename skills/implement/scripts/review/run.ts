@@ -88,15 +88,17 @@ import {
 } from "./evidence.ts";
 import {
   previousMatches,
-  trackedFrom,
-  reviewReferences,
   panelContext,
   appendReview,
+  pendingProblem,
+} from "./decisions.ts";
+import {
+  trackedFrom,
+  reviewReferences,
   needsReview,
   effective,
   findingKey,
-  pendingProblem,
-} from "./decisions.ts";
+} from "./findings.ts";
 import {
   type Implemented,
   CHILD_TIMEOUT_MS,
@@ -104,7 +106,7 @@ import {
   providers,
   runChild,
 } from "../child/run.ts";
-import { agreedTextOf, issueChange } from "../launch/context.ts";
+import { agreedTextOf, issueChange } from "../launch/issue.ts";
 
 interface Review {
   findings: Finding[];

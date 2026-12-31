@@ -8,11 +8,8 @@ import {
   optional,
   required,
 } from "../../fixtures/evidence.ts";
-import {
-  project,
-  tracked,
-  sealPanel,
-} from "../../../../scripts/review/decisions.ts";
+import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
+import { tracked } from "../../../../scripts/review/findings.ts";
 import { type Report, type Vote } from "../../../../scripts/review/evidence.ts";
 test("a new watch conflict stays unresolved on replay", () => {
   const check = missing.self.treatments[0],

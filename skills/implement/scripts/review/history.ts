@@ -2,15 +2,17 @@ import type { Stage } from "./evidence.ts";
 import { checkRecordProblem } from "../check.ts";
 import {
   decisionTarget,
+  pendingProblem,
+  decisionProblem,
+} from "./decisions.ts";
+import {
   reviewHistory,
   type EffectiveReview,
   needsReview,
-  pendingProblem,
   agreementPeriod,
   resolveReview,
-  decisionProblem,
   effective,
-} from "./decisions.ts";
+} from "./findings.ts";
 import { type Problem, guide } from "../launch/recovery.ts";
 import { finishedSessionOf, listOf, lastOf } from "../launch/state.ts";
 import { nonEmpty, objectOf } from "../../../_lib/repository.ts";

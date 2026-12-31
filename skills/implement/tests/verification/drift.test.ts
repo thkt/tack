@@ -1,4 +1,4 @@
-import { pendingVerification } from "../../scripts/verification/independent.ts";
+import { acceptedDraft } from "../../scripts/verification/independent.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -57,5 +57,5 @@ test("returning to A after interrupted B cannot accept the earlier A review with
     roundCalls(f).filter((call) => call.role === "verify").length,
     3,
   );
-  assert.ok(pendingVerification(launchRecord(worktreeOf(f))));
+  assert.equal(acceptedDraft(launchRecord(worktreeOf(f))), null);
 });

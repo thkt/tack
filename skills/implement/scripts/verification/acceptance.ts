@@ -12,6 +12,7 @@ import {
   acceptanceCopy,
   currentHandoff,
   frozenTests,
+  passedIntegration,
   runnableTests,
 } from "./independent.ts";
 
@@ -43,8 +44,17 @@ export async function checkAcceptance(
     return stop("Submitted tree changed.");
   const diff = patchBetween(gate.root, base, tree);
   if (!diff) return stop("Cannot reproduce submitted changes.");
+  const required = new Set(runnableTests(draft));
+  const previous = objectOf(stored.integration)?.tree;
+  const reference =
+    action !== "implement" &&
+    action !== "repair" &&
+    typeof previous === "string" &&
+    passedIntegration(stored, session, previous)
+      ? previous
+      : draft.tree;
   const edits = git(
-    ["diff", "--name-only", "-z", "--no-renames", draft.tree, tree, "--"],
+    ["diff", "--name-only", "-z", "--no-renames", reference, tree, "--"],
     gate.root,
   );
   if (
@@ -53,12 +63,12 @@ export async function checkAcceptance(
       .split("\0")
       .some(
         (path) =>
-          draft.paths.includes(path) ||
+          (draft.paths.includes(path) &&
+            !(action === "repair" && required.has(path))) ||
           (action === "implement" && isProofPath(path)),
       )
   )
     return stop("Independent tests changed after submission.");
-  const required = new Set(runnableTests(draft));
   for (const change of diff.changes) {
     if (!isProofPath(change.path)) continue;
     if (!change.regular) return stop("Invalid test file: " + change.path);
@@ -77,7 +87,7 @@ export async function checkAcceptance(
     new StageTiming(gate.dir),
     "acceptance",
     {
-      dependencies,
+      install: dependencies,
       paths: [...required],
     },
   );

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   captureFailedPrompt,
-  checkFailedPrompt,
   commitMessageOf,
   continuePrompt,
   evaluationPrompt,
@@ -41,17 +40,6 @@ const changingPrompts: [string, string][] = [
       log_tail: "",
     }),
   ],
-  [
-    "check",
-    checkFailedPrompt({
-      issue: ISSUE,
-      repository: "o/r",
-      base: BASE,
-      command: "npm run check:feedback",
-      exitCode: 1,
-      logTail: "",
-    }),
-  ],
 ];
 
 test("both reviewers require equivalent fault detection for test removal even on re-review", () => {
@@ -83,35 +71,34 @@ test("implementation and both reviews check the agreed outcome and counterexampl
 });
 
 test("implementation reports request capture explicitly and reject incomplete summaries", () => {
-  const report = {
-    outside: "完了",
-    cannot_reach: "該当なし",
-    better_approach: "別案",
-  };
-  assert.deepEqual(
-    reportSchema.required.toSorted(),
-    [...Object.keys(report), "capture_required"].sort(),
-  );
+  const report = { report: "完了", capture_required: false };
+  assert.deepEqual(reportSchema.required.toSorted(), [
+    "capture_required",
+    "report",
+  ]);
   assert.equal(reportSchema.additionalProperties, false);
   for (const capture_required of [true, false]) {
     const current = { ...report, capture_required };
     assert.deepEqual(reportOf(current), current);
+    assert.deepEqual(reportOf(JSON.stringify(current)), current);
   }
-  assert.equal(reportOf(report), null);
-  assert.equal(reportOf(JSON.stringify(report)), null);
   for (const malformed of [
     null,
-    {},
+    { report: "完了" },
+    { capture_required: false },
     { ...report, capture_required: "false" },
-    { ...report, outside: 1 },
+    { ...report, report: 1 },
     { ...report, extra: true },
-    { ...report, better_approach: null },
-  ])
+  ]) {
     assert.equal(reportOf(malformed), null);
+    assert.equal(reportOf(JSON.stringify(malformed)), null);
+  }
+});
+
+test("follow-up prompts carry forward unresolved work and handoffs", () => {
   for (const [name, prompt] of changingPrompts) {
-    assert.ok(!prompt.includes("## What the Issue cannot reach"));
     assert.equal(
-      prompt.includes("Keep earlier decisions"),
+      /unresolved checks.*handoffs/.test(prompt),
       !name.startsWith("implement") && name !== "resume",
       name,
     );
@@ -149,34 +136,6 @@ test("the continue prompt carries the not-done detail that launch.ts judged", ()
   const prompt = continuePrompt(ISSUE, "o/r", BASE, NOT_DONE);
   assert.ok(prompt.includes(NOT_DONE), prompt);
   assert.ok(!prompt.includes("before you committed"), prompt);
-});
-
-test("the check prompt names the command and the exit code and puts the output tail between the markers", () => {
-  const prompt = checkFailedPrompt({
-    issue: ISSUE,
-    repository: "o/r",
-    base: BASE,
-    command: "bun run check:feedback",
-    exitCode: 2,
-    logTail: "lint failed\nat a.ts:3",
-  });
-  assert.ok(prompt.includes("`bun run check:feedback`"), prompt);
-  assert.ok(prompt.includes("exit code 2"), prompt);
-  assert.ok(
-    prompt.includes(
-      "\nCHECK_OUTPUT_BEGIN\nlint failed\nat a.ts:3\nCHECK_OUTPUT_END\n",
-    ),
-    prompt,
-  );
-  const timedOut = checkFailedPrompt({
-    issue: ISSUE,
-    repository: "o/r",
-    base: BASE,
-    command: "npm run check:feedback",
-    exitCode: null,
-    logTail: "",
-  });
-  assert.ok(timedOut.includes("did not end with an exit code"), timedOut);
 });
 
 test("both reviewers use the Issue's verification methods and keep pending CI distinct from evidence", () => {
@@ -304,17 +263,6 @@ test("the repair prompt says launch.ts runs a test or ast-grep proof again, asks
 
 const resumingPrompts: [string, string][] = [
   ["repair", repairPrompt(ISSUE, BASE, "{}")],
-  [
-    "check",
-    checkFailedPrompt({
-      issue: ISSUE,
-      repository: "o/r",
-      base: BASE,
-      command: "bun run check:feedback",
-      exitCode: 1,
-      logTail: "",
-    }),
-  ],
   ["continue", continuePrompt(ISSUE, "o/r", BASE, NOT_DONE)],
   [
     "capture",

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { effective } from "../../../scripts/review/decisions.ts";
+import { effective } from "../../../scripts/review/findings.ts";
 test("a confirmed duplicate cannot bypass a pending dependency", () => {
   const result = effective({
     required: [{ key: "a" }, { key: "b" }],

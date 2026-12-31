@@ -1,4 +1,4 @@
-import { effective } from "../../../../scripts/review/decisions.ts";
+import { effective } from "../../../../scripts/review/findings.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answer } from "../../fixtures/panel.ts";
@@ -62,9 +62,15 @@ test("pending duplicates ask the actual question without inventing disagreement 
   ]);
   stage.votes.independent = structuredClone(votes);
   stage.votes.independent[1].duplicate = "";
-  const disputed = questions();
-  assert.equal(disputed.length, 2);
-  for (const question of disputed) assert.match(question, /same issue/);
+  const disputed = consensus(stage);
+  assert.deepEqual(
+    disputed.map((item) => item.possible_duplicates),
+    [["1-independent-1"], ["1-self-1"]],
+  );
+  assert.deepEqual(questions(), [
+    "Which order applies?",
+    "Which order applies?",
+  ]);
 });
 
 test("confirmed duplicates cannot prescribe incompatible results", () => {

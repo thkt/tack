@@ -17,7 +17,7 @@ import { type DevelopmentGate, logTailOf, runInGroup } from "./processes.ts";
 import { lastOf, listOf, type Prepared } from "./launch/state.ts";
 import {
   type Problem,
-  failedCheckStep,
+  recoverWith,
   unverifiedCheck,
 } from "./launch/recovery.ts";
 
@@ -26,7 +26,6 @@ const CHECK_TIMEOUT_MS = 600_000;
 type CheckRecord = {
   tree: string;
   at: string;
-  action?: string;
   timed_out?: true;
   changed?: true;
   isolated?: boolean;
@@ -119,17 +118,6 @@ export const failedCheckOf = (
     return null;
   return last?.outcome === "failed" ? (last as CheckRecord) : null;
 };
-
-export function checkRecoveryOf(stored: Record<string, unknown>) {
-  const failed = failedCheckOf(stored);
-  const recheck =
-    failed &&
-    (failed.timed_out ||
-      listOf(stored, "checks").some((entry) =>
-        passedCheckFor(objectOf(entry), failed.tree, failed.scripts),
-      ));
-  return { failed, recheck: recheck ? failed : null };
-}
 
 type CheckInput = {
   root: string;
@@ -383,9 +371,9 @@ export const checkFailure = (
     exit_code === null
       ? "did not end with an exit code"
       : `exited ${exit_code}`;
-  return failedCheckStep(
-    worktree,
-    `${failure.script ?? CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit (check ${n}, last_check.log_tail).`,
-    false,
-  );
+  return {
+    reason: "check-failed",
+    detail: `${failure.script ?? CHECK_SCRIPT} ${how} in ${worktree}, so launch.ts did not commit (check ${n}, last_check.log_tail).`,
+    next: recoverWith(worktree, "continue", "check-retry", "verify"),
+  };
 };

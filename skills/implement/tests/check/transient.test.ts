@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  acceptAndFinalize,
   assertStopped,
   callCount,
   failedLockCheck,
@@ -23,8 +22,7 @@ useLaunchFixture();
 test("a transient gate lookup failure cannot release a pending failed continue", () => {
   const { f } = failedLockCheck();
   fakeContinuer(f, SESSION_CHANGE + SESSION_REPLY);
-  assert.equal(continueWork(f).status, 0);
-  const failure = assertStopped(acceptAndFinalize(f), "check-failed");
+  const failure = assertStopped(continueWork(f), "check-failed");
   const before = launchFile(f);
   interceptGit(
     f,
@@ -39,7 +37,7 @@ fi`,
   assert.deepEqual(logLines(f, "lookup-failed"), ["failed"]);
   assert.equal(launchFile(f), before);
   const again = assertStopped(runLaunch(f), "check-failed");
-  assert.equal(callCount(f, "continue"), 1);
+  assert.equal(callCount(f, "continue"), 0);
   assert.deepEqual(again.steps, []);
   assert.equal(again.detail, failure.detail);
   assert.equal(launchFile(f), before);

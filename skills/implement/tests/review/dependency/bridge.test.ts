@@ -2,7 +2,7 @@ import { replayProblem } from "../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { dependencyHistory } from "./fixture.ts";
-import { effective } from "../../../scripts/review/decisions.ts";
+import { effective } from "../../../scripts/review/findings.ts";
 import { emptyProof } from "../fixtures/panel.ts";
 import { finding, optional, required } from "../fixtures/evidence.ts";
 test("omitting a proofless optional case must not erase a transitive dependency", () => {

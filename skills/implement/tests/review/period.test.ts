@@ -4,7 +4,7 @@ import {
   confirmationsOf,
   tracked,
   reviewReferences,
-} from "../../scripts/review/decisions.ts";
+} from "../../scripts/review/findings.ts";
 import { convergenceStop } from "../../scripts/review/history.ts";
 import { finding, failed } from "./fixtures/evidence.ts";
 

@@ -1,9 +1,9 @@
-import { replayProblem } from "../../fixtures/replay.ts";
+import { replayProblem } from "../fixtures/replay.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sealPanel } from "../../../../scripts/review/decisions.ts";
-import { dependencyHistory } from "../../dependency/fixture.ts";
-import { required } from "../../fixtures/evidence.ts";
+import { sealPanel } from "../../../scripts/review/decisions.ts";
+import { dependencyHistory } from "../dependency/fixture.ts";
+import { required } from "../fixtures/evidence.ts";
 
 for (const priority of ["pending", "required"]) {
   test(`a ${priority} assessment cannot be relabeled optional`, () => {

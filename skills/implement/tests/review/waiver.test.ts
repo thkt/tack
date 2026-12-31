@@ -1,7 +1,7 @@
 import { replayProblem } from "./fixtures/replay.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { effective, reviewReferences } from "../../scripts/review/decisions.ts";
+import { effective, reviewReferences } from "../../scripts/review/findings.ts";
 import { assess, failed } from "./fixtures/evidence.ts";
 
 test("a waiver for a changed or unknown recheck cannot exclude the original result", () => {

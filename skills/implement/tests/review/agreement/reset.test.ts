@@ -1,14 +1,15 @@
 import { replayProblem } from "../fixtures/replay.ts";
-import { cleanReview, pendingReview } from "../dependency/fixture.ts";
+import {
+  cleanReview,
+  dependencyHistory,
+  pendingReview,
+} from "../dependency/fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { missing } from "../fixtures/evidence.ts";
+import { missing, required } from "../fixtures/evidence.ts";
 
-import {
-  tracked,
-  panelContext,
-  sealPanel,
-} from "../../../scripts/review/decisions.ts";
+import { panelContext, sealPanel } from "../../../scripts/review/decisions.ts";
+import { tracked } from "../../../scripts/review/findings.ts";
 import {
   currentReviewOf,
   unresolvedOf,
@@ -37,6 +38,17 @@ test("a clean review after re-agreement can supersede an old pending question", 
   });
   assert.deepEqual(tracked(first, "new"), []);
   assert.equal(replayProblem({ reviews: [first, clean] }), null);
+});
+
+test("re-agreement cannot erase a required finding with an empty review", () => {
+  const { add, fresh, history } = dependencyHistory();
+  add([fresh("1-self-1")], [required]);
+  const agreement_changes = [{ after: 1, rereads: 0, issue_digest: "new" }];
+  assert.equal(replayProblem({ reviews: history, agreement_changes }), null);
+  assert.equal(
+    replayProblem({ reviews: [...history, clean], agreement_changes })?.reason,
+    "review-inconsistent",
+  );
 });
 
 test("a clean round after re-agreement still needs both complete reviews", () => {

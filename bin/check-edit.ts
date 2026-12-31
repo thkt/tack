@@ -23,7 +23,13 @@ const bun = process.execPath;
 const checks = [
   check(
     bun,
-    ["lint", "--no-script", "--type-aware", "--max-warnings=0"],
+    [
+      "--config=bunfig.lint.toml",
+      "lint",
+      "--no-script",
+      "--type-aware",
+      "--max-warnings=0",
+    ],
     files,
   ),
   check(

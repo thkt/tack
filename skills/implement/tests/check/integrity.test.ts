@@ -106,8 +106,13 @@ fi`,
       assert.equal(statSync(join(root, "safe.txt")).mtimeMs, mtime);
       assert.equal((stored.reviews as unknown[]).length, 1);
       const next = stepPlan(f, true);
-      assert.equal(next.kind, "call");
-      assert.equal("action" in next && next.action, "continue");
+      if (when === "during-check") {
+        assert.equal(next.kind, "stop");
+        assert.equal("reason" in next && next.reason, "check-failed");
+      } else {
+        assert.equal(next.kind, "call");
+        assert.equal("action" in next && next.action, "continue");
+      }
       if (when === "during-check") {
         const checks = stored.checks as {
           outcome: string;

@@ -26,7 +26,7 @@ import {
   type Fixture,
 } from "../fixtures/launcher.ts";
 import { submitBody } from "../fixtures/publish.ts";
-import { inspect } from "../../scripts/inspect.ts";
+import { inspect } from "../../scripts/launch/inspect.ts";
 import { setup } from "../verification/fixtures/setup.ts";
 
 useLaunchFixture();
@@ -80,7 +80,6 @@ test("a missing isolation result requires checking again without recreating the 
   }[];
   assert.deepEqual(checks[0], prior);
   assert.equal(checks[1]?.isolated, true);
-  assert.equal(checks[1].tree, prior.tree);
   fakePublishGh(f);
   assertSucceeded(submitBody(f, again));
   const saved = launchRecord(worktree);
@@ -132,10 +131,7 @@ test("failed isolation after acceptance remains recoverable without authorizing 
       'if test -f "$LOGS/recheck"; then bun -e \'require("hidden-only")\'; fi\n',
   });
   verifiedWork(f);
-  fakeRounds(f, {
-    ...CLEAN_REVIEWS,
-    continue: [{ reply: { session_id: "s-1", result: "ready" } }],
-  });
+  fakeRounds(f, CLEAN_REVIEWS);
   const prior = unconfirmed(f);
   mkdirSync(join(f.root, "node_modules/hidden-only"), { recursive: true });
   writeFileSync(
@@ -154,12 +150,12 @@ test("failed isolation after acceptance remains recoverable without authorizing 
   assert.equal(checks[1].outcome, "failed");
   assert.equal((stored.reviews as unknown[]).length, 1);
   assert.equal(git(worktreeOf(f), "rev-parse", "HEAD"), stored.base);
-  assert.equal(checks[1].action, "implement");
   unlinkSync(join(f.logs, "recheck"));
   const worktree = worktreeOf(f);
   assertSucceeded(run(f, ["resume", worktree, "--recover", "continue"]));
-  assertSucceeded(finalize(f));
   const recovered = launchRecord(worktree).checks as Record<string, unknown>[];
+  assert.equal(recovered.at(-1)?.tree, checks[1].tree);
+  assert.equal(git(worktree, "rev-parse", "HEAD^{tree}"), checks[1].tree);
   assert.equal(recovered.at(-1)?.isolated, true);
   assert.equal(recovered.at(-1)?.outcome, "passed");
 });

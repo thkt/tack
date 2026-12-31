@@ -237,7 +237,7 @@ if (properties.length) {
       "--timeout",
       "60000",
       ...filter,
-      "./skills/implement/tests/launch/invariants.test.ts",
+      "./skills/implement/tests/invariants.test.ts",
     ],
     {
       stdio: "inherit",
@@ -496,9 +496,9 @@ if (enabled("resume") || enabled("capture")) {
   }));
   await mock.module("../skills/implement/scripts/launch/issue.ts", () => ({
     ...issue,
-    agreedIssueOf: () =>
+    agreedTextOf: () =>
       mediaCase() || bit(11)
-        ? { found: { title: "title", body: "body" } }
+        ? { title: "title", body: "body" }
         : { reason: "requirements-changed" },
   }));
   await mock.module("../skills/_lib/repository.ts", () => ({
@@ -641,7 +641,9 @@ if (enabled("resume") || enabled("capture")) {
       { stdio: "inherit" },
     );
   }
-  const { appendReview, tracked, restoreReviews } =
+  const { tracked } =
+    await import("../skills/implement/scripts/review/findings.ts");
+  const { appendReview, restoreReviews } =
     await import("../skills/implement/scripts/review/decisions.ts");
   const { savedReviews } =
     await import("../skills/implement/tests/review/fixtures/replay.ts");

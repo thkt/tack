@@ -3,7 +3,7 @@ import { mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export function referenceTree(root: string, seed?: string) {
+export function referenceTree(root: string) {
   const ignored = execFileSync(
     "git",
     ["ls-files", "-z", "-ci", "--exclude-standard"],
@@ -15,7 +15,6 @@ export function referenceTree(root: string, seed?: string) {
   const env = { ...process.env, GIT_INDEX_FILE: join(directory.path, "index") };
   const run = (args: string[], input?: Buffer) =>
     execFileSync("git", args, { cwd: root, env, input, encoding: "utf8" });
-  if (seed) run(["read-tree", seed]);
   run(["add", "-A"]);
   if (ignored.length)
     run(["update-index", "--add", "--remove", "-z", "--stdin"], ignored);

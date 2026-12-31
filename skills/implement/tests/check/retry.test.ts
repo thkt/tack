@@ -161,7 +161,7 @@ test("a timeout retry cannot commit after capture becomes required", () => {
   );
 });
 
-test("a new test failure stops before commit and needs a repair", () => {
+test("a failed retry can be checked again without a repair worker", () => {
   const { worktree, retry, outcome, roles, resume } = timeout();
   const head = git(worktree, "rev-parse", "HEAD");
   outcome("fail");
@@ -171,7 +171,7 @@ test("a new test failure stops before commit and needs a repair", () => {
   assert.ok(!roles().includes("continue"));
   outcome("pass");
   assertSucceeded(retry());
-  assert.ok(roles().includes("continue"));
+  assert.ok(!roles().includes("continue"));
 });
 
 test("untracked edits after timeout remain untouched at the same HEAD", () => {

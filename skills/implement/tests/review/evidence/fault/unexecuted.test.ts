@@ -63,7 +63,8 @@ test("a final verification cannot accept an unexecuted fault request", () => {
   );
   assert.equal(result.verdict, "rejected");
   assert.ok("pending" in result);
-  assert.match(String(result.pending[0].question), /has not run/);
+  assert.deepEqual(result.evidence[0].pending_faults, [agreed.fault]);
+  assert.equal(result.pending[0].question, "");
   const finish = (vote: Partial<Vote>) =>
     project(
       {

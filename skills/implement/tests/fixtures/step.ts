@@ -3,11 +3,11 @@ import { reviewedAt } from "../../scripts/review/decisions.ts";
 import {
   execute,
   existingGate,
-  prepareWorktree,
   start,
   runLogged,
   withLock,
 } from "../../scripts/launch.ts";
+import { prepareWorktree } from "../../scripts/launch/workspace.ts";
 import { continueWork, nextOf } from "../../scripts/workflow.ts";
 import {
   notPrepared,
@@ -19,9 +19,9 @@ import { stopped, type Result } from "../../scripts/launch/recovery.ts";
 import { implement } from "../../scripts/implement.ts";
 import { rejoin, repair, reread } from "../../scripts/rounds.ts";
 import { review } from "../../scripts/review/run.ts";
-import { finalize } from "../../scripts/finalize.ts";
-import { inspect } from "../../scripts/inspect.ts";
-import { agree } from "../../scripts/agreement.ts";
+import { finalize } from "../../scripts/launch/finalize.ts";
+import { inspect } from "../../scripts/launch/inspect.ts";
+import { agree } from "../../scripts/launch/agreement.ts";
 import { reviewedChangeOf, publishable } from "../../scripts/publish/pulls.ts";
 import {
   body,

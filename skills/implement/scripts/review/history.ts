@@ -2,15 +2,17 @@ import type { Stage } from "./evidence.ts";
 import { checkRecordProblem } from "../check.ts";
 import {
   decisionTarget,
+  pendingProblem,
+  decisionProblem,
+} from "./decisions.ts";
+import {
   reviewHistory,
   type EffectiveReview,
   needsReview,
-  pendingProblem,
   agreementPeriod,
   resolveReview,
-  decisionProblem,
   effective,
-} from "./decisions.ts";
+} from "./findings.ts";
 import { type Problem, guide } from "../launch/recovery.ts";
 import { finishedSessionOf, listOf, lastOf } from "../launch/state.ts";
 import { nonEmpty, objectOf } from "../../../_lib/repository.ts";
@@ -78,7 +80,7 @@ export function reviewPlan(
     if (refresh || !repairable)
       return {
         kind: refresh ? "refresh" : "stop",
-        pending: pendingProblem(pending)!,
+        pending: pendingProblem(pending, current)!,
         repairing,
       } as const;
   }
@@ -109,11 +111,12 @@ const reopenedAgain = (entry: unknown): boolean => {
   return listOf(objectOf(entry) ?? {}, "reopened").length > 0;
 };
 
-type Period = ReturnType<typeof resolveReview>[];
-
 const clarify = guide("ask", "requirements-clarification");
 
-function repairProgress(stored: Record<string, unknown>, prior: Period) {
+function repairProgress(
+  stored: Record<string, unknown>,
+  prior: Record<string, unknown>[],
+) {
   const attempts = new Map<unknown, { count: number; latest: boolean }>();
   const repairs = listOf(stored, "repairs");
   if (!prior.length || !repairs.length) return attempts;
@@ -121,10 +124,11 @@ function repairProgress(stored: Record<string, unknown>, prior: Period) {
     repairs.map(objectOf),
     (repair) => repair?.review_round,
   );
-  const last = prior.at(-1)?.record;
-  for (const { record, active } of prior) {
+  const last = prior.at(-1);
+  for (const record of prior) {
     const sent = repairsByRound.get(record.round);
     if (!sent && !attempts.size) continue;
+    const active = effective(record);
     const unresolved = new Set(
       [...active.required, ...active.pending].map((item) => item.key),
     );
@@ -151,11 +155,10 @@ export const convergenceStop = (
   stored: Record<string, unknown>,
   { history, latest } = reviewSnapshot(stored),
 ): Stop | null => {
-  if (!latest) return null;
-  const period = agreementPeriod(history, latest.record.issue_digest).map(
-    (record) => (record === latest.record ? latest : resolveReview(record)),
-  );
-  const before = period.at(-2)?.record;
+  if (!latest?.active.repairable.length || !listOf(stored, "repairs").length)
+    return null;
+  const period = agreementPeriod(history, latest.record.issue_digest);
+  const before = period.at(-2);
   const attempts = repairProgress(stored, period.slice(0, -1));
   const candidates = latest.active.repairable;
   const unchanged =

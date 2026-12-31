@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { effective } from "../../scripts/review/decisions.ts";
+import { effective } from "../../scripts/review/findings.ts";
 
 import {
   commitChange,

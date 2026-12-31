@@ -335,7 +335,7 @@ const assertImplementPrompt = (stdin: string): void => {
 
 const assertResumePrompt = (stdin: string, base: string): void => {
   assertIncludesAll(stdin, [
-    "was interrupted",
+    "git status --short",
     "#42",
     "owner/repo",
     `git diff ${base}`,
@@ -791,17 +791,15 @@ test("implement keeps earlier answers in order when the final text is blank", ()
 
 test("implement reads a final JSON report separately from earlier answers", () => {
   const report = {
-    outside: "done",
-    cannot_reach: "",
-    better_approach: "",
+    report: "done",
     capture_required: true,
   };
   const { result, f } = implementPrinting({
     ...TWO_TURNS,
     result: JSON.stringify(report),
   });
-  assert.deepEqual(assertSucceeded(result).report, report);
-  assert.equal(implementReplyOf(f), report.outside);
+  assert.equal(assertSucceeded(result).result, report.report);
+  assert.equal(implementReplyOf(f), report.report);
 });
 
 const assertCommittedOn = (f: Fixture, onto: string): void => {

@@ -63,7 +63,7 @@ import test from "node:test";
 import { panelContext } from "../../scripts/review/decisions.ts";
 import { captureStateOf } from "../../scripts/capture/capture.ts";
 import { preparedAt } from "../../scripts/launch/state.ts";
-import { inspect } from "../../scripts/inspect.ts";
+import { inspect } from "../../scripts/launch/inspect.ts";
 
 useLaunchFixture();
 
@@ -89,11 +89,9 @@ const reported = (capture_required: boolean) => ({
   session_id: "s-1",
   result: "done",
   structured_output: {
-    outside: capture_required
+    report: capture_required
       ? "Changed the checkout interaction"
       : "Internal refactor",
-    cannot_reach: "none",
-    better_approach: "none",
     capture_required,
   },
 });

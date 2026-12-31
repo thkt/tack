@@ -1,18 +1,6 @@
 import { nonEmpty } from "../../../_lib/repository.ts";
 import type { TestResult } from "./measurement.ts";
 
-type Condition = { clause: string; method: "test" | "code" };
-export function conditionsOf(value: unknown): value is Condition[] {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every(
-      (item) =>
-        nonEmpty(item?.clause) && ["test", "code"].includes(item.method),
-    )
-  );
-}
-
 export const passedRun = (file: TestResult) =>
   nonEmpty(file?.path) &&
   file.code === 0 &&

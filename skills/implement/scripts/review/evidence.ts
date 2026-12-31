@@ -427,11 +427,14 @@ function priorityOf(
   return judgment === "optional" ? "optional" : "pending";
 }
 
+export const openQuestion = (vote: {
+  judgment?: unknown;
+  question_answered?: unknown;
+}) => vote.judgment === "human-decision" && !vote.question_answered;
+
 const duplicateDecision = (vote: Vote, compareCitation: boolean) => ({
   expected:
-    vote.judgment === "human-decision" &&
-    !vote.question_answered &&
-    !vote.waivers.length
+    openQuestion(vote) && !vote.waivers.length
       ? undefined
       : vote.expected.trim(),
   quote:
@@ -591,35 +594,7 @@ export function consensus(
       b.judgment !== "invalid-proof"
     )
       throw Error("Fault did not demonstrate detection " + key);
-    const questions = [...new Set([a.question, b.question].filter(nonEmpty))];
-    if (
-      fault &&
-      faults[i].some((change) => isDeepStrictEqual(change, fault.change))
-    )
-      questions.push(
-        "Can the proof pass normally and detect the requested fault?",
-      );
-    else if (unexecuted.has(i))
-      questions.push(
-        "The requested verification has not run. Which proof or targeted fault must be verified?",
-      );
-    else if (unresolved.has(i))
-      questions.push(
-        "The reviewers did not agree on a proof correction or targeted fault. Which check applies?",
-      );
-    else if (candidates.length)
-      questions.push(
-        "Is this the same issue as " +
-          candidates.join(", ") +
-          "? Which outcome applies?",
-      );
-    else if (conflict && !invalid.has(i))
-      questions.push(
-        "Reviewers disagree about " +
-          cases[i].finding.condition +
-          ". Which interpretation applies?",
-      );
-    const question = questions.join(" / ");
+    const questions = [a, b].filter(openQuestion).map((vote) => vote.question);
     return {
       key,
       priority,
@@ -627,7 +602,8 @@ export function consensus(
       specification: a.quote === b.quote ? a.quote : "",
       confirmed: [a, b],
       missing: [...new Set([...a.missing, ...b.missing])],
-      question: priority === "pending" ? question : "",
+      question:
+        priority === "pending" ? [...new Set(questions)].join(" / ") : "",
       identity,
       ...(unexecuted.has(i) || unresolved.has(i) || invalid.has(i)
         ? { unverified: true }

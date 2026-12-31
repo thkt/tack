@@ -2,7 +2,7 @@ import { replayProblem } from "../../fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { dependencyHistory } from "../../dependency/fixture.ts";
-import { effective } from "../../../../scripts/review/decisions.ts";
+import { effective } from "../../../../scripts/review/findings.ts";
 import { optional, required } from "../../fixtures/evidence.ts";
 test("a relapsing duplicate stays blocked through its silently monitored leader", () => {
   const { history, add, bad, good, fresh } = dependencyHistory();

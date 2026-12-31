@@ -2,12 +2,12 @@ import {
   unresolvedOf,
   decisionFields,
   currentReviewOf,
-} from "./review/history.ts";
-import { stageTimingOf } from "./timing.ts";
-import { usageOf, runProgress, runsOf } from "./usage.ts";
+} from "../review/history.ts";
+import { stageTimingOf } from "../timing.ts";
+import { usageOf, runProgress, runsOf } from "../usage.ts";
 import { join } from "node:path";
-import { git, LAUNCH_FILE } from "../../_lib/gate.ts";
-import { chosenProviderOf, recordedProviderOf } from "./child/provider.ts";
+import { git, LAUNCH_FILE } from "../../../_lib/gate.ts";
+import { chosenProviderOf, recordedProviderOf } from "../child/provider.ts";
 import {
   gateAt,
   lastOf,
@@ -15,57 +15,50 @@ import {
   notPrepared,
   type WorktreeCall,
   type Prepared,
-} from "./launch/state.ts";
-import { objectOf } from "../../_lib/repository.ts";
-import { type Result, stopped } from "./launch/recovery.ts";
-import { type Report as WorkReport, reportOf } from "./prompts.ts";
-import { passedCheckFor } from "./check.ts";
-import { captureScriptOf } from "./capture/capture.ts";
-import { effective, reviewedAt } from "./review/decisions.ts";
+} from "./state.ts";
+import { objectOf } from "../../../_lib/repository.ts";
+import { type Result, stopped } from "./recovery.ts";
+import { passedCheckFor } from "../check.ts";
+import { captureScriptOf } from "../capture/capture.ts";
+import { reviewedAt } from "../review/decisions.ts";
+import { effective } from "../review/findings.ts";
 
 const launchFileOf = (worktree: string): string | null => {
   const gate = gateAt(worktree);
   return gate === null ? null : join(gate.dir, LAUNCH_FILE);
 };
 
-interface SavedReply {
-  reply: string;
-  at: string;
-  report: WorkReport | null;
-}
-
-function lastReplyOf(stored: Record<string, unknown>): SavedReply | null {
-  let latest: SavedReply | null = null;
-  for (const record of [
+function reportsOf(stored: Record<string, unknown>) {
+  return [
     stored.implement,
     ...listOf(stored, "repairs"),
     ...listOf(stored, "rereads"),
     ...listOf(stored, "continues"),
-  ]) {
-    const { reply, at, report } = objectOf(record) ?? {};
-    const time = typeof at === "string" ? at : "";
-    if (typeof reply !== "string" || (latest && time < latest.at)) continue;
-    const structured = reportOf(report);
-    if (reply || structured) latest = { reply, at: time, report: structured };
-  }
-  return latest;
+  ]
+    .flatMap((record) => {
+      const { reply, at } = objectOf(record) ?? {};
+      return typeof reply === "string" && reply
+        ? [{ reply, at: typeof at === "string" ? at : "" }]
+        : [];
+    })
+    .sort((a, b) => a.at.localeCompare(b.at));
 }
 
 function viewOf(worktree: string, prepared: Prepared | null) {
   const stored = prepared?.stored ?? {};
   const current = currentReviewOf(stored);
-  const reply = lastReplyOf(stored);
+  const reports = reportsOf(stored);
   const fields = {
     ...decisionFields(worktree, stored, current),
-    report: reportFieldOf(reply),
+    report: reports.at(-1)?.reply ?? null,
   };
-  return { prepared, stored, current, fields, latest: reply?.reply ?? null };
+  return { prepared, stored, current, fields, reports };
 }
 
 export const inspect = (
   { worktree, runId }: WorktreeCall,
   detailed = true,
-  { prepared, stored, current, fields, latest } = viewOf(
+  { prepared, stored, current, fields, reports } = viewOf(
     worktree,
     reviewedAt(worktree),
   ),
@@ -99,11 +92,10 @@ export const inspect = (
       : {}),
     ...summary,
     ...fields,
-    implement_reply: objectOf(stored.implement)?.reply ?? null,
-    latest_reply: latest,
     review_output_tokens: usage.review_output_tokens,
     ...(detailed
       ? {
+          report_history: reports,
           reviews: stored.reviews ?? null,
           attempts: stored.attempts ?? null,
           ...runsOf(prepared.gate.dir, runId),
@@ -124,19 +116,6 @@ export const inspect = (
     capture_script: captureScriptOf(prepared),
     verdicts: reviews.map((review) => objectOf(review)?.verdict ?? null),
   };
-};
-
-const reportFieldOf = (
-  entry: SavedReply | null,
-): Record<string, string> | null => {
-  if (entry === null) return null;
-  const { reply, report } = entry;
-  return report === null
-    ? { reply }
-    : {
-        cannot_reach: report.cannot_reach,
-        better_approach: report.better_approach,
-      };
 };
 
 export const runFields = (

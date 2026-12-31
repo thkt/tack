@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { dependencyHistory } from "./fixture.ts";
 import { optional, required } from "../fixtures/evidence.ts";
-import { effective } from "../../../scripts/review/decisions.ts";
+import { effective } from "../../../scripts/review/findings.ts";
 test("a relapsing watch remains blocked through another relapsing watch", () => {
   const { history, bad, good, add, fresh } = dependencyHistory();
   const a = add(

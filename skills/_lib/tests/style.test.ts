@@ -70,20 +70,45 @@ test("style lint warns on JS and TS without blocking sequential or cleanup code"
   );
 });
 
+test("a nested project can import bun:test without inheriting tack lint rules", () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "tack-parent-"));
+  copyFileSync(join(root, "bunfig.toml"), join(dir.path, "bunfig.toml"));
+  const cwd = join(dir.path, "repos", "example");
+  mkdirSync(cwd, { recursive: true });
+  writeFileSync(join(cwd, "bunfig.toml"), "[install]\n");
+  writeFileSync(join(cwd, "sample.ts"), 'export { test } from "bun:test";');
+  const result = spawnSync(
+    process.execPath,
+    ["lint", "--no-script", "sample.ts"],
+    {
+      cwd,
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
 test("mandatory lint rejects rethrows, duplicate conditions and redundant async wrapping", () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), "tack-rules-"));
   writeFileSync(
     join(dir.path, "sample.ts"),
     `
+    export { test } from "bun:test";
     export function read() { try { return load() } catch(e) { throw e } }
     export function check(x) { if(x) return 1; else if(x) return 2 }
     export async function value() { return Promise.resolve(1) }
   `,
   );
-  copyFileSync(join(root, "bunfig.toml"), join(dir.path, "bunfig.toml"));
   const result = spawnSync(
     process.execPath,
-    ["lint", "--no-script", "-f", "json", "."],
+    [
+      `--config=${join(root, "bunfig.lint.toml")}`,
+      "lint",
+      "--no-script",
+      "-f",
+      "json",
+      ".",
+    ],
     { cwd: dir.path, encoding: "utf8" },
   );
   assert.equal(result.status, 1, result.stderr);
@@ -93,6 +118,7 @@ test("mandatory lint rejects rethrows, duplicate conditions and redundant async 
       .sort(),
     [
       "eslint(no-dupe-else-if)",
+      "eslint(no-restricted-imports)",
       "eslint(no-useless-catch)",
       "unicorn(no-useless-promise-resolve-reject)",
     ],
@@ -108,7 +134,7 @@ test("style advice follows staged or working lines and includes new files", () =
     for (const name of [
       "package.json",
       "bunfig.style.toml",
-      "bunfig.toml",
+      "bunfig.lint.toml",
       "bin/lint-lines.ts",
     ])
       copyFileSync(join(root, name), join(cwd, name));
@@ -143,7 +169,7 @@ test("style advice follows staged or working lines and includes new files", () =
 test("check:edit checks only named files, reports independent failures together and keeps style advisory", () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), "tack-edit-"));
   const cwd = dir.path;
-  for (const name of ["bunfig.toml", "bunfig.style.toml"])
+  for (const name of ["bunfig.lint.toml", "bunfig.style.toml"])
     copyFileSync(join(root, name), join(cwd, name));
   writeFileSync(join(cwd, "tsconfig.json"), '{"include":["*.ts"]}');
   writeFileSync(

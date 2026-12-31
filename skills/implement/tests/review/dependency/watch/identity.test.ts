@@ -8,12 +8,8 @@ import {
   optional,
   required,
 } from "../../fixtures/evidence.ts";
-import {
-  project,
-  tracked,
-  effective,
-  sealPanel,
-} from "../../../../scripts/review/decisions.ts";
+import { project, sealPanel } from "../../../../scripts/review/decisions.ts";
+import { tracked, effective } from "../../../../scripts/review/findings.ts";
 import {
   tokenFor,
   type Stage,

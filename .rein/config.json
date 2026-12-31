@@ -11,7 +11,7 @@
   ],
   "dependencies": [
     {
-      "inputs": ["bunfig.style.toml", "bunfig.toml", "bin/lint-lines.ts", "bin/check-edit.ts"],
+      "inputs": ["bunfig.lint.toml", "bunfig.style.toml", "bunfig.toml", "bin/lint-lines.ts", "bin/check-edit.ts"],
       "tests": ["skills/_lib/tests/style.test.ts"]
     },
     {
@@ -45,7 +45,7 @@
         "global/AGENTS.md",
         "README.md"
       ],
-      "tests": ["skills/implement/tests/workflow.test.ts"]
+      "tests": ["skills/implement/tests/contract.test.ts"]
     },
     {
       "inputs": ["skills/sweep/SKILL.md", "skills/sweep/scripts/inspect.ts"],

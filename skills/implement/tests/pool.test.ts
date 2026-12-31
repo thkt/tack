@@ -80,22 +80,14 @@ test("only a matching worker blocked by a recognized condition rechecks it", () 
     reason: "check-environment",
     condition: "cache",
   };
-  const launch = {
-    issue: 42,
-    repository: "owner/repo",
-    base: "base",
-    branch: "feature",
-    base_branch: "main",
-    issue_digest: "digest",
-  };
-  assert.match(preflight("draft", launch, prior), /previously blocked cache/);
+  assert.match(preflight("draft", "base", prior), /previously blocked cache/);
   for (const change of [
     { stage: "implement" },
     { reason: "exit" },
     { condition: "private" },
   ])
     assert.doesNotMatch(
-      preflight("draft", launch, { ...prior, ...change }),
+      preflight("draft", "base", { ...prior, ...change }),
       /previously blocked/,
     );
 });

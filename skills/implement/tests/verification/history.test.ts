@@ -70,7 +70,7 @@ for (const point of ["before review", "after review", "completion"]) {
 }
 
 test("a refused draft restores the test and its fixture without restoring product changes", () => {
-  const pending = finding("question", "ten included or excluded");
+  const pending = finding("ten included or excluded");
   const helper = "pkg/tests/fixtures/value.ts";
   const source =
     'import {value} from "./pkg/tests/fixtures/value";import {test,expect} from "bun:test";test("value",()=>expect(value).toBe(7));';
@@ -243,7 +243,7 @@ for (const action of ["publish", "published"] as const) {
 }
 
 test("drift preserves the frozen conflict through implementation and a second invalidation", () => {
-  const question = finding("question", "accept or reject input 7");
+  const question = finding("accept or reject input 7");
   const { f, start, resume, worktree } = setup({
     implement: [IMPLEMENTED, IMPLEMENTED],
     verify: [
@@ -307,7 +307,7 @@ test("drift reports the directory of a rejected draft", () => {
 });
 
 test("direct agreement after scoping preserves the original verification directory", () => {
-  const change = finding("change", "change the limit");
+  const change = finding("change the limit");
   const { f, start, worktree } = setup({
     implement: [IMPLEMENTED, IMPLEMENTED],
     verify: [
@@ -316,7 +316,7 @@ test("direct agreement after scoping preserves the original verification directo
       { files: { "known.test.ts": passing }, reply: draft("new", "known") },
     ],
   });
-  assertStopped(start(), "verification-conflict", "scoping");
+  assertStopped(start(), "verification-conflict", "report");
   const before = launchRecord(worktree).verification as HistoricalVerification;
   fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " revised" });
   assertSucceeded(startIssue(f));

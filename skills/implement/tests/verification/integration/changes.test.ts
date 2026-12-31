@@ -8,7 +8,7 @@ import {
   patchBetween,
   treeChanges,
 } from "../../../scripts/verification/changes.ts";
-import { preservesRestoredTests } from "../../../scripts/verification/independent.ts";
+import { preservesRestoredTests } from "../../../scripts/verification/changes.ts";
 
 function save(root: string) {
   execFileSync("git", ["add", "-A"], { cwd: root });

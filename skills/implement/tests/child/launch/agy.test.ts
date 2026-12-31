@@ -150,7 +150,7 @@ const agyImplemented = reused((): Fixture => {
   return f;
 });
 
-test("agy saves report fields separately and shows the work summary", () => {
+test("agy saves and displays the implementation report", () => {
   const f = prepared();
   fakeAgy(f, { implement: [{ ...IMPLEMENTED, response: report }] });
   checkReport(f, "agy");

@@ -3,11 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   appendReview,
+  decisionTarget,
+} from "../../../../scripts/review/decisions.ts";
+import {
   tracked,
   effective,
-  decisionTarget,
   confirmationsOf,
-} from "../../../../scripts/review/decisions.ts";
+} from "../../../../scripts/review/findings.ts";
 import { finding, missing, initialPanel } from "../../fixtures/evidence.ts";
 import { emptyProof } from "../../fixtures/panel.ts";
 import { type Report, type Vote } from "../../../../scripts/review/evidence.ts";

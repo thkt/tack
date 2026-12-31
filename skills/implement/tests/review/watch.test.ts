@@ -1,7 +1,8 @@
 import { replayProblem } from "./fixtures/replay.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { project, tracked, sealPanel } from "../../scripts/review/decisions.ts";
+import { project, sealPanel } from "../../scripts/review/decisions.ts";
+import { tracked } from "../../scripts/review/findings.ts";
 import { tokenFor } from "../../scripts/review/evidence.ts";
 import { finding, missing, required, optional } from "./fixtures/evidence.ts";
 import { answer } from "./fixtures/panel.ts";

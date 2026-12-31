@@ -9,12 +9,12 @@ import {
 } from "../../../scripts/review/evidence.ts";
 import { sha256 } from "../../../scripts/launch/state.ts";
 import {
-  effective,
   targetOf,
   project,
   decisionTarget,
   sealPanel,
 } from "../../../scripts/review/decisions.ts";
+import { effective } from "../../../scripts/review/findings.ts";
 import { finding, failed, required, optional } from "../fixtures/evidence.ts";
 import { answer } from "../fixtures/panel.ts";
 test("confirmation retains the specification line both reviewers cited", () => {

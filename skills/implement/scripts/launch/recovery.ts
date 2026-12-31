@@ -1,5 +1,4 @@
-type Action =
-  "start" | "resume" | "ask" | "retry" | "scoping" | "report" | "verify";
+type Action = "start" | "resume" | "ask" | "retry" | "report" | "verify";
 export const guide = (action: Action, condition: string, args?: string[]) => ({
   action,
   condition,
@@ -29,18 +28,6 @@ export const recoverWith = (
   ...flags: string[]
 ) =>
   guide(action, condition, ["resume", worktree, "--recover", step, ...flags]);
-export const failedCheckStep = (
-  worktree: string,
-  detail: string,
-  canResume: boolean,
-): Problem => ({
-  reason: "check-failed",
-  detail,
-  next: canResume
-    ? resumeWith(worktree)
-    : recoverWith(worktree, "continue", "check-retry"),
-});
-
 export const unverifiedCheck = (
   detail: string,
   next?: Problem["next"],

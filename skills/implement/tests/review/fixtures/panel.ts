@@ -4,7 +4,7 @@ import {
   type Report,
   type Vote,
 } from "../../../scripts/review/evidence.ts";
-import type { reviewReferences } from "../../../scripts/review/decisions.ts";
+import type { reviewReferences } from "../../../scripts/review/findings.ts";
 
 interface TokenizedReport extends Report {
   token: string;

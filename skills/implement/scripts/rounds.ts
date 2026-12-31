@@ -1,5 +1,4 @@
 import { apply } from "./verification/changes.ts";
-import { acceptedDraft } from "./verification/independent.ts";
 import {
   convergenceStop,
   reviewProblem,
@@ -9,7 +8,7 @@ import {
 } from "./review/history.ts";
 import {
   currentHandoff,
-  pendingVerification,
+  acceptedDraft,
   verify,
 } from "./verification/independent.ts";
 import {
@@ -40,24 +39,20 @@ import { worktreeStateOf, unfinishedWork } from "./launch/commit.ts";
 import {
   captureFailedPrompt,
   continuePrompt,
-  checkFailedPrompt,
   repairPrompt,
   rereadPrompt,
 } from "./prompts.ts";
-import { checkCommandOf, checkFailure, checkRecoveryOf } from "./check.ts";
+import { checkFailure, failedCheckOf } from "./check.ts";
 import { failedCaptureOf } from "./capture/capture.ts";
-import {
-  type Confirmation,
-  confirmationsOf,
-  pendingProblem,
-} from "./review/decisions.ts";
+import { pendingProblem } from "./review/decisions.ts";
+import { type Confirmation, confirmationsOf } from "./review/findings.ts";
 import {
   type Implemented,
   childAt,
   resumeImplementing,
   verificationTurn,
 } from "./child/run.ts";
-import { agreedTextOf, issueChange } from "./launch/context.ts";
+import { agreedTextOf, issueChange } from "./launch/issue.ts";
 import { workReply, shownOf, completeTurn } from "./implement.ts";
 
 const repairLine = (
@@ -197,7 +192,13 @@ const finishRound = async (
   const earlier = listOf(stored, key);
   const result = await completeTurn(prepared, action, reply.session_id);
   if ("reason" in result) return stopped(action, result);
-  const { problem, tree } = result;
+  const { tree } = result;
+  const failed = failedCheckOf(stored);
+  const problem =
+    result.problem ??
+    (action === "continue" && failed && tree === before
+      ? checkFailure(prepared.gate.root, failed)
+      : null);
   const record = {
     round: earlier.length + 1,
     ...(round.action === "repair" ? { review_round: round.reviewRound } : {}),
@@ -211,10 +212,9 @@ const finishRound = async (
         }
       : {}),
   };
-  const last = lastOf(stored, "checks");
   const entry = {
     ...record,
-    ...(last?.outcome === "failed" && !problem && { retry_check: last.n }),
+    ...(failed && !problem && { retry_check: failed.n }),
     ...(round.action === "repair" ? { targets: round.targets } : {}),
     ...(action === "continue" ? { done: problem === null } : {}),
     ...workReply(reply),
@@ -233,7 +233,7 @@ const finishRound = async (
       pending_reread: heldReread(prepared, action),
     }),
     ...threadUsageOf(readJson(launchPath)),
-    ...(entry.report?.capture_required && { capture_required: true }),
+    ...(entry.capture_required && { capture_required: true }),
   });
   const shown = { ...record, ...shownOf(call.provider, reply, entry) };
   return problem
@@ -275,7 +275,7 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
     });
   const blocked =
     reviewProblem(gate.root, stored) ??
-    (last.repairable.length ? null : pendingProblem(last.pending));
+    (last.repairable.length ? null : pendingProblem(last.pending, last));
   if (blocked) return stop(blocked);
   const required = last.repairable;
   if (!required.length) {
@@ -327,7 +327,7 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
 export const needsReread = ({ stored, launch }: SavedWork) => {
   const read = lastOf(stored, "rereads") ?? objectOf(stored.implement);
   return (
-    pendingVerification(stored) ||
+    !acceptedDraft(stored) ||
     lastOf(stored, "agreement_changes")?.rereads ===
       listOf(stored, "rereads").length ||
     read?.agreement_generation !== stored.agreement_generation ||
@@ -387,7 +387,7 @@ export const reread = async (call: WorktreeCall): Promise<Result> => {
 
 export const continueTurn = async (
   call: WorktreeCall,
-  source: "direct" | "run" | { reason: string } = "direct",
+  source: "direct" | "run" | { reason: string; tree?: string } = "direct",
 ): Promise<Result | { retryTree: string }> => {
   const { worktree } = call;
   const stop = stopped.bind(null, "continue");
@@ -397,32 +397,34 @@ export const continueTurn = async (
   const pending = finishPending(prepared);
   if (pending) return pending;
   const { gate, stored, launch } = prepared;
-  const { failed: failedCheck, recheck } = checkRecoveryOf(stored);
-  if (recheck) {
-    if (source === "run") return stop(checkFailure(worktree, recheck));
-    const tree = treeHash(gate.root);
-    if (!tree || tree !== recheck.tree)
-      return stop({
-        reason: "tree-changed",
-        detail: "Tree changed since the failed check.",
-        next: resumeWith(worktree),
-      });
+  const failed = failedCheckOf(stored);
+  const before = treeHash(gate.root);
+  const repairTree = typeof source === "object" ? source.tree : undefined;
+  if (failed && source === "run") return stop(checkFailure(worktree, failed));
+  if (
+    (failed && (!before || before !== failed.tree)) ||
+    (repairTree !== undefined && repairTree !== failed?.tree)
+  )
+    return stop({
+      reason: "tree-changed",
+      detail: "The repair or retry must match the failed check.",
+      next: resumeWith(worktree),
+    });
+  if (failed && !repairTree) {
     const joined = await rejoinPrepared(prepared, "continue");
-    return joined.ok ? { retryTree: tree } : joined;
+    return joined.ok ? { retryTree: failed.tree } : joined;
   }
   const state = worktreeStateOf(worktree, stored, launch);
   if (!state.done && state.unreadable)
     return stop({ reason: "worktree-unreadable", detail: state.detail });
-  const before = treeHash(gate.root);
   const unfinished = unfinishedWork(state, stored, before);
   const detail = unfinished
     ? `launch.ts judged it not done: ${unfinished.detail}`
     : null;
   const reason = typeof source === "object" ? source.reason : detail;
   let prompt =
-    failedCheck ??
-    (reason &&
-      continuePrompt(launch.issue, launch.repository, launch.base, reason));
+    reason &&
+    continuePrompt(launch.issue, launch.repository, launch.base, reason);
   if (source === "direct" && !prompt && before) {
     const failed = failedCaptureOf(prepared, before);
     if (failed) prompt = captureFailedPrompt({ ...failed, ...launch });
@@ -437,19 +439,6 @@ export const continueTurn = async (
   const drift = issueChange(launch, worktree);
   if (drift) return stop(drift);
 
-  if (typeof prompt !== "string") {
-    const command = checkCommandOf(worktree, launch.required_scripts);
-    if (source === "run" && !command)
-      return stop(checkFailure(worktree, prompt));
-    prompt = checkFailedPrompt({
-      ...launch,
-      command: command
-        ? [command[0], "run", prompt.script ?? command[2]].join(" ")
-        : "unavailable",
-      exitCode: prompt.exit_code,
-      logTail: prompt.log_tail,
-    });
-  }
   const active = currentReviewOf(stored);
   if (active?.pending.length && repairAnswering(stored, active.round)) {
     prompt +=

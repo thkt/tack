@@ -3,10 +3,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   project,
-  effective,
   sealPanel,
   decisionTarget,
 } from "../../../../scripts/review/decisions.ts";
+import { effective } from "../../../../scripts/review/findings.ts";
 import { tokenFor } from "../../../../scripts/review/evidence.ts";
 import { sha256 } from "../../../../scripts/launch/state.ts";
 import { answer } from "../../fixtures/panel.ts";

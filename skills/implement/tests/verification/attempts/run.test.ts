@@ -73,7 +73,6 @@ for (const drift of ["A to B to A", "base only"]) {
               session_id: "current",
               result: JSON.stringify({
                 expected: "current",
-                conditions: [{ clause: "current", method: "test" }],
                 findings: [],
               }),
             };
@@ -88,7 +87,6 @@ for (const drift of ["A to B to A", "base only"]) {
           session_id: "obsolete",
           result: JSON.stringify({
             expected: "obsolete",
-            conditions: [{ clause: "obsolete", method: "test" }],
             findings: [],
           }),
         };

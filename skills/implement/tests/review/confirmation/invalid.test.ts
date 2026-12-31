@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { effective, targetOf } from "../../../scripts/review/decisions.ts";
+import { targetOf } from "../../../scripts/review/decisions.ts";
+import { effective } from "../../../scripts/review/findings.ts";
 import { assess, finding, failed, missing } from "../fixtures/evidence.ts";
 test("confirming the contract does not certify an invalid proof", () => {
   const key = "1-self-1";

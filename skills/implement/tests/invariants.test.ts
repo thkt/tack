@@ -2,37 +2,29 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { execFileSync } from "node:child_process";
-import { canAccept, stepStop } from "../../../../proofs/tla/rules.ts";
+import { canAccept, stepStop } from "../../../proofs/tla/rules.ts";
 import * as fc from "fast-check";
-import { nextCaptureNumber } from "../../scripts/capture/capture.ts";
-import {
-  addUsage,
-  maxUsage,
-  NO_USAGE,
-  usageSince,
-} from "../../scripts/usage.ts";
-import { failedCheckOf, passedCheckFor } from "../../scripts/check.ts";
+import { nextCaptureNumber } from "../scripts/capture/capture.ts";
+import { addUsage, maxUsage, NO_USAGE, usageSince } from "../scripts/usage.ts";
+import { failedCheckOf, passedCheckFor } from "../scripts/check.ts";
 import {
   finishedSessionOf,
   implementStateOf,
   lastOf,
-} from "../../scripts/launch/state.ts";
+} from "../scripts/launch/state.ts";
 import {
   introducedMatches,
   type Judgment,
   type Match,
-} from "../../scripts/proof.ts";
-import { boundedNext } from "../../scripts/workflow.ts";
-import {
-  reviewOrderProblem,
-  reviewPlan,
-} from "../../scripts/review/history.ts";
-import { answer } from "../review/fixtures/panel.ts";
-import { consensus } from "../../scripts/review/evidence.ts";
-import { finding, missing } from "../review/fixtures/evidence.ts";
-import { effective } from "../../scripts/review/decisions.ts";
-import { recheckOf } from "../../scripts/review/rechecks.ts";
-import { type Found } from "../../scripts/review/scope.ts";
+} from "../scripts/proof.ts";
+import { boundedNext } from "../scripts/workflow.ts";
+import { reviewOrderProblem, reviewPlan } from "../scripts/review/history.ts";
+import { answer } from "./review/fixtures/panel.ts";
+import { consensus } from "../scripts/review/evidence.ts";
+import { finding, missing } from "./review/fixtures/evidence.ts";
+import { effective } from "../scripts/review/findings.ts";
+import { recheckOf } from "../scripts/review/rechecks.ts";
+import { type Found } from "../scripts/review/scope.ts";
 
 const SAME_TEXT_FIRST: Match = {
   file: "a.ts",

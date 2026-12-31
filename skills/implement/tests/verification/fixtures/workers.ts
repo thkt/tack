@@ -23,7 +23,6 @@ export const response = (session_id: string, result: object) => ({
 export const accepted = (id: string) =>
   response(id, {
     expected: "10 is accepted",
-    conditions: [{ clause: "10 is accepted", method: "test" }],
     findings: [],
   });
 export const readLog = (f: ReturnType<typeof fixture>, name: string) =>

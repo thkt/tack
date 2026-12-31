@@ -20,7 +20,7 @@ import { holding } from "../launch/lock.ts";
 import { type Problem } from "../launch/recovery.ts";
 import { type Provider, providerOf } from "./provider.ts";
 import { preflight } from "../launch/preflight.ts";
-import { reportSchema } from "../prompts.ts";
+import { implementationSchema, reportSchema } from "../prompts.ts";
 import { restoreReviews } from "../review/decisions.ts";
 
 export const CHILD_TIMEOUT_MS = 3_600_000;
@@ -90,9 +90,9 @@ const implementingRun = ({ worktree, model, effort }: WorktreeCall) => ({
   timeoutMs: CHILD_TIMEOUT_MS,
 });
 
-export const reportingRun = (call: WorktreeCall) => ({
+export const reportingRun = (call: WorktreeCall, action: Phase["action"]) => ({
   ...implementingRun(call),
-  schema: reportSchema,
+  schema: action === "implement" ? implementationSchema : reportSchema,
   writeReport: true,
 });
 
@@ -105,7 +105,7 @@ export const resumeImplementing = (
 ): Promise<Outcome> =>
   runChild(
     call.provider,
-    { ...reportingRun(call), prompt, resume },
+    { ...reportingRun(call, phase.action), prompt, resume },
     launchPath,
     phase,
   );
@@ -117,7 +117,7 @@ export const verificationTurn =
     prior?: Record<string, unknown> | null,
   ): Ask =>
   async (cwd, prompt, role, evidenceDirs, resume) => {
-    prompt = preflight(role, prepared.launch, prior) + prompt;
+    prompt = preflight(role, prepared.launch.base, prior) + prompt;
     const outcome = await runChild(
       call.provider,
       { ...implementingRun(call), cwd, prompt, role, evidenceDirs, resume },

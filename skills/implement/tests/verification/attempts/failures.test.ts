@@ -19,12 +19,14 @@ import {
   run,
   sampleTest,
   useLaunchFixture,
+  useIsolatedHome,
   roundWorker,
 } from "../../fixtures/launcher.ts";
 import { draft } from "../fixtures/replies.ts";
 import { setup } from "../fixtures/setup.ts";
 
 useLaunchFixture();
+useIsolatedHome();
 
 test("an empty answer leaves partial work unsubmitted and protects later edits", () => {
   const { start, worktree, resume, roles } = setup({

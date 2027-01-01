@@ -1,7 +1,8 @@
 import { sha256 } from "../../scripts/launch/state.ts";
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -22,14 +23,17 @@ import {
   review,
   run,
   useLaunchFixture,
+  useIsolatedHome,
   startIssue,
   plannedFixture,
+  planFor,
   worktreeOf,
 } from "../fixtures/launcher.ts";
 import { draft, finding, verified } from "./fixtures/replies.ts";
 import { setup, freshVerification } from "./fixtures/setup.ts";
 
 useLaunchFixture();
+useIsolatedHome();
 function assertSequence(roles: string[], ...expected: string[]) {
   assert.deepEqual(
     roles.filter((role) => role !== "implement"),
@@ -59,6 +63,34 @@ test("the test author works without hypotheses and is not repeated on implementa
   assert.equal(calls[0], "verify");
   assertSequence(calls, "verify");
   assert.deepEqual(roles().slice(3).sort(), ["independent"]);
+});
+
+test("verification cannot borrow dependencies from the project or its ancestors", () => {
+  const { f, start, worktree } = setup({});
+  const env = { HOME: process.env.HOME!, XDG_DATA_HOME: join(f.repo, ".data") };
+  assertSucceeded(start(env));
+  const initial = launchRecord(worktree);
+  fakeRounds(f, REAGREEMENT);
+  fakeGh(f, { ...ISSUE_REPLY, body: ISSUE_REPLY.body + " updated" });
+  assertSucceeded(run(f, planFor(f), env));
+  const copies = [initial, launchRecord(worktree)].flatMap((record) => [
+    originalDir(record),
+    (record.integration as { dir: string }).dir,
+  ]);
+  const resolve = (dir: string) =>
+    createRequire(join(dir, "index.js")).resolve("only-in-parent");
+  const assertIsolated = () => {
+    for (const dir of copies)
+      assert.throws(() => resolve(dir), { code: "MODULE_NOT_FOUND" });
+  };
+  assertIsolated();
+  for (const parent of [f.repo, f.root]) {
+    const dep = join(parent, "node_modules", "only-in-parent");
+    mkdirSync(dep, { recursive: true });
+    writeFileSync(join(dep, "index.js"), "module.exports=1");
+    assert.equal(resolve(parent), join(dep, "index.js"));
+  }
+  assertIsolated();
 });
 
 test("a fixture cannot replace an executable test", () => {

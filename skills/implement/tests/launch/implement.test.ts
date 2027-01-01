@@ -22,7 +22,7 @@ import {
   FEATURE_TITLE,
   ISSUE_REPLY,
   digestOf,
-  isolatedEnv,
+  launchEnv,
   type Fixture,
   git,
   fixture,
@@ -158,11 +158,7 @@ test("implement prints its JSON line whole through a pipe when the child's resul
     {
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
-      env: isolatedEnv({
-        PATH: `${f.bin}:${process.env.PATH}`,
-        LOGS: f.logs,
-        NODE: process.execPath,
-      }),
+      env: launchEnv(f),
     },
   );
   assert.equal(assertSucceeded(piped).result, long);

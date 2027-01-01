@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import {
   existsSync,
-  readdirSync,
   readFileSync,
   readlinkSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 
 import { acceptanceCopy } from "../../scripts/verification/independent.ts";
@@ -16,7 +14,7 @@ import {
   assertSucceeded,
   checkedPackage,
   interceptGit,
-  launchPathOf,
+  launchRecord,
   IMPLEMENTED,
   prepareVerification,
   commitToBase,
@@ -27,11 +25,13 @@ import {
   ISSUE_REPLY,
   implementAt,
   useLaunchFixture,
+  useIsolatedHome,
   worktreeOf,
 } from "../fixtures/launcher.ts";
 import { logLines } from "../fixtures/command.ts";
 
 useLaunchFixture();
+useIsolatedHome();
 
 test("verification isolates each checkout and its Git metadata", () => {
   const f = fixture();
@@ -99,38 +99,23 @@ test("implementation fetches one base for verification and integration but insta
     { mode: 0o755 },
   );
   assertSucceeded(implementAt(f));
-  const gate = dirname(launchPathOf(f));
-  const copies = readdirSync(gate, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map(({ name }) => join(gate, name))
-    .filter((dir) =>
-      statSync(join(dir, ".git"), { throwIfNoEntry: false })?.isDirectory(),
-    );
-  const seeds = logLines(f, "seeds").filter((dir) => dir !== f.repo);
-  assert.equal(seeds.length, 1);
+  const { dir } = launchRecord(worktreeOf(f)).integration as { dir: string };
+  const seeds = logLines(f, "seeds").filter((path) => path !== f.repo);
+  assert.deepEqual(seeds, [dir]);
   assert.deepEqual(logLines(f, "checkouts"), seeds);
-  assert.deepEqual(seeds, copies);
   const installs = logLines(f, "installs");
-  assert.equal(copies.length, 1);
-  assert.equal(installs.length, copies.length);
-  const inodes = new Set<number>();
-  for (const dir of copies) {
-    const install = installs.find((line) => line.startsWith(dir + " "));
-    assert.ok(
-      install?.includes("--prefer-offline") &&
-        install.includes("--frozen-lockfile") &&
-        install.includes("--ignore-scripts"),
-    );
-    const dep = join(f.logs, basename(dir) + "-dep");
-    assert.equal(readFileSync(dep, "utf8"), "module.exports=42;");
-    inodes.add(statSync(dep).ino);
-    assert.ok(!existsSync(join(dir, "node_modules")));
-    assert.equal(
-      readFileSync(join(dir, "control", "index.js"), "utf8"),
-      "module.exports=42;",
-    );
-  }
-  assert.equal(inodes.size, copies.length);
+  assert.equal(installs.length, 1);
+  assert.ok(installs[0].startsWith(dir + " "));
+  assert.match(installs[0], /--prefer-offline/);
+  assert.match(installs[0], /--frozen-lockfile/);
+  assert.match(installs[0], /--ignore-scripts/);
+  const dep = join(f.logs, basename(dir) + "-dep");
+  assert.equal(readFileSync(dep, "utf8"), "module.exports=42;");
+  assert.ok(!existsSync(join(dir, "node_modules")));
+  assert.equal(
+    readFileSync(join(dir, "control", "index.js"), "utf8"),
+    "module.exports=42;",
+  );
   assert.ok(
     existsSync(join(worktreeOf(f), "node_modules", "control", "index.js")),
   );

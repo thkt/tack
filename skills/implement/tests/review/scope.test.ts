@@ -352,7 +352,7 @@ test("changing the last line of a nested function does not create a deletion gap
 const findingOf = (rule: string): Finding => ({
   quote: "",
   proof: { kind: "ast-grep", path: "", content: "", rule },
-  location: "",
+  locations: [],
   condition: "c",
   problem: "p",
   action: "a",

@@ -40,7 +40,7 @@ export interface Finding {
   };
   quote: string;
   proof: ProofField;
-  location: string;
+  locations: string[];
   condition: string;
   problem: string;
   action: string;
@@ -57,7 +57,7 @@ export interface Treated {
 }
 
 const FINDINGS_UNACCEPTED =
-  "`findings` must be an array whose every element is an object with an integer `quote_id`, string fields `location`, `condition`, `problem`, and `action`, and a `proof` object with a string `kind`, `path`, `content`, and `rule`.";
+  "`findings` must be an array whose every element is an object with an integer `quote_id`, a string array `locations`, string fields `condition`, `problem`, and `action`, and a `proof` object with a string `kind`, `path`, `content`, and `rule`.";
 
 const isText = (value: unknown): value is string => typeof value === "string";
 
@@ -81,8 +81,9 @@ const shapedFinding = (value: unknown, lines: Record<number, string>) => {
     )
       return null;
   }
+  if (!Array.isArray(finding.locations) || !finding.locations.every(isText))
+    return null;
   const texts = [
-    finding.location,
     finding.condition,
     finding.problem,
     finding.action,

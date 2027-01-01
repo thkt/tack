@@ -119,7 +119,7 @@ test("body omits optional findings", () => {
         OPTIONAL_FINDING,
         {
           ...UNQUOTED,
-          location: "b.ts:3",
+          locations: ["b.ts:3"],
           condition: "c5",
           problem: "p5",
           action: "a5",
@@ -130,7 +130,7 @@ test("body omits optional findings", () => {
   assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
 });
 
-const CONCERN = { location: "", condition: "c7", problem: "p7", action: "a7" };
+const CONCERN = { locations: [], condition: "c7", problem: "p7", action: "a7" };
 
 test("body rejects inconsistent optional treatments", () => {
   const f = committed();
@@ -335,7 +335,7 @@ test("body leaves out an optional finding that only an earlier round reported", 
         SECOND_REQUIRED,
         {
           ...UNQUOTED,
-          location: "",
+          locations: [],
           condition: "c6",
           problem: "p6",
           action: "a6",

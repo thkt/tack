@@ -41,7 +41,7 @@ type Item = Record<string, unknown>;
 interface ReviewTarget extends Item {
   key: string;
   side: Side;
-  location: string;
+  locations: string[];
   condition: string;
   problem: string;
   action: string;
@@ -63,7 +63,7 @@ export function targetOf(
   check: Treated,
   assessment: Item,
 ): ReviewTarget {
-  const { location, condition, problem, action, proof } = finding;
+  const { locations, condition, problem, action, proof } = finding;
   const { current, base, treatment, in_scope, out_of_scope } = check;
   const quote =
     assessment.specification || (check.quote_valid ? finding.quote : "");
@@ -76,7 +76,7 @@ export function targetOf(
   return {
     key,
     side,
-    location,
+    locations,
     condition,
     problem,
     action,

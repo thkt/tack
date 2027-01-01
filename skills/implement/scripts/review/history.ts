@@ -232,7 +232,7 @@ export const unresolvedOf = (
     {
       key: string;
       kind: string;
-      location: unknown;
+      locations: unknown;
       problem: unknown;
       observations: unknown[];
     }

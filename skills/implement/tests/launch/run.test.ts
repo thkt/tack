@@ -228,16 +228,20 @@ const boundary = (n: number, expected: boolean, name = "limit") =>
 function runRepair(
   files: Record<string, string>,
   input = 10,
-  location = "value.ts:1",
+  locations = ["value.ts:1"],
+  extra: Record<string, string> = {},
 ) {
   return freshVerification(
     {
       independent: [
-        { reply: shaped("ind-1", [{ ...FIRST_REQUIRED, location }]) },
+        { reply: shaped("ind-1", [{ ...FIRST_REQUIRED, locations }]) },
         judged("ind-2", { "1-independent-1": "fixed" }),
       ],
       verify: [
-        { reply: verified, files: { "limit.test.ts": boundary(input, true) } },
+        {
+          reply: verified,
+          files: { "limit.test.ts": boundary(input, true), ...extra },
+        },
       ],
       implement: [{ ...IMPLEMENTED, files: limit(11) }],
       repair: [{ ...REPAIRED, files: { ...limit(10), ...files } }],
@@ -249,7 +253,7 @@ function runRepair(
 test("required repair can correct only the cited independent test without replacing its case", () => {
   const corrected = boundary(11, false);
   const repairTest = (test: string, location = "limit.test.ts:1") =>
-    runRepair({ "limit.test.ts": test }, 11, location);
+    runRepair({ "limit.test.ts": test }, 11, [location]);
   const unrelated = repairTest(corrected, "value.ts:1");
   assert.match(
     String(assertStopped(unrelated.start(), "verification-failed").detail),
@@ -266,6 +270,39 @@ test("required repair can correct only the cited independent test without replac
   assert.equal(removed.roles().filter((role) => role === "repair").length, 1);
 });
 
+test("one finding authorizes both cited tests but no third test, including on resume", () => {
+  const corrected = boundary(11, false);
+  const files = { "limit.test.ts": corrected, "other.test.ts": corrected };
+  const targets = [
+    "limit.test.ts:1",
+    "./other.test.ts:1:2",
+    "existing.spec.ts:1",
+  ];
+  const extra = {
+    "other.test.ts": boundary(11, true),
+    "third.test.ts": boundary(10, true),
+  };
+  const attempt = runRepair(
+    { ...files, "third.test.ts": boundary(9, true) },
+    11,
+    targets,
+    extra,
+  );
+  assert.match(
+    String(assertStopped(attempt.start(), "verification-failed").detail),
+    /third\.test\.ts/,
+  );
+  const prompt = readFileSync(join(attempt.f.logs, "repair-0-stdin"), "utf8");
+  const editable = prompt.split("Editable tests: ")[1].split("\n")[0];
+  assert.deepEqual(JSON.parse(editable).sort(), Object.keys(files).sort());
+  writeFileSync(
+    join(attempt.worktree, "third.test.ts"),
+    extra["third.test.ts"],
+  );
+  assert.equal(assertSucceeded(attempt.resume()).verdict, "accepted");
+  assert.equal(attempt.roles().filter((role) => role === "repair").length, 1);
+});
+
 test("production repairs must pass new regression tests", () => {
   const add = (expected: boolean) =>
     runRepair({ "extra.test.ts": boundary(11, expected) }).start();
@@ -277,7 +314,9 @@ test("production repairs must pass new regression tests", () => {
 });
 
 test("production repairs cannot move an existing boundary or delete its file", () => {
-  const attempt = runRepair({ "existing.spec.ts": boundary(8, true) });
+  const attempt = runRepair({ "existing.spec.ts": boundary(8, true) }, 10, [
+    "existing.spec.ts:1",
+  ]);
   const blocked = (result: ReturnType<typeof attempt.start>) =>
     assert.match(
       String(assertStopped(result, "verification-failed").detail),

@@ -762,7 +762,7 @@ export const UNQUOTED = { quote: "", proof: NO_PROOF };
 
 export const FIRST_REQUIRED = {
   ...QUOTED,
-  location: "a.ts:1",
+  locations: ["a.ts:1"],
   condition: "c1",
   problem: "p1",
   action: "a1",
@@ -770,7 +770,7 @@ export const FIRST_REQUIRED = {
 
 export const OPTIONAL_FINDING = {
   ...UNQUOTED,
-  location: "a.ts:2",
+  locations: ["a.ts:2"],
   condition: "c2",
   problem: "p2",
   action: "a2",
@@ -778,7 +778,7 @@ export const OPTIONAL_FINDING = {
 
 export const SECOND_REQUIRED = {
   ...QUOTED,
-  location: "",
+  locations: [],
   condition: "c3",
   problem: "p3",
   action: "a3",
@@ -879,7 +879,7 @@ export const lastReview = (f: Fixture): ReviewRecord => {
 export const REQUIRED_FIELDS = [
   "key",
   "side",
-  "location",
+  "locations",
   "condition",
   "problem",
   "action",
@@ -1287,7 +1287,7 @@ export function assertIncludesAll(
 }
 
 export const FINDING = {
-  location: "calc.ts:1",
+  locations: ["calc.ts:1"],
   condition: "c",
   problem: "p",
   action: "a",

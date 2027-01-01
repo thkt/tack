@@ -69,7 +69,7 @@ const FIRST_ROUND_LINES = [
   JSON.stringify({
     key: "1-independent-1",
     side: "independent",
-    location: "a.ts:1",
+    locations: ["a.ts:1"],
     condition: "c1",
     problem: "p1",
     action: "a1",
@@ -79,7 +79,7 @@ const FIRST_ROUND_LINES = [
   JSON.stringify({
     key: "1-independent-3",
     side: "independent",
-    location: "",
+    locations: [],
     condition: "c3",
     problem: "p3",
     action: "a3",
@@ -342,7 +342,7 @@ test("repair passes a reopened finding carried from an earlier round with its ke
       JSON.stringify({
         key: "1-independent-3",
         side: "independent",
-        location: "",
+        locations: [],
         condition: "c3",
         problem: "p3",
         action: "a3",
@@ -354,7 +354,7 @@ test("repair passes a reopened finding carried from an earlier round with its ke
       JSON.stringify({
         key: "2-independent-1",
         side: "independent",
-        location: "a.ts:1",
+        locations: ["a.ts:1"],
         condition: "c9",
         problem: "p1",
         action: "a1",
@@ -501,7 +501,7 @@ test("agreed repair preserves the key and reason of the only reviewer who reopen
     {
       key: "1-independent-1",
       side: "independent",
-      location: "a.ts:1",
+      locations: ["a.ts:1"],
       condition: "c1",
       problem: "p1",
       action: "a1",
@@ -579,7 +579,7 @@ test("in round 2 the earlier finding still open comes before the new required fi
   assert.deepEqual(out.required[1], {
     key: "2-independent-2",
     side: "independent",
-    location: "a.ts:1",
+    locations: ["a.ts:1"],
     condition: "c9",
     problem: "p1",
     action: "a1",

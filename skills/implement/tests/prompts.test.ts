@@ -28,7 +28,7 @@ const CAPTURE_TOKENS = ["capture.spec", "CAPTURE_OUTPUT", "capture-media"];
 const changingPrompts: [string, string][] = [
   ["implement", promptFor(ISSUE, "o/r", TEXT)],
   ["resume", resumePrompt(ISSUE, "o/r", TEXT, BASE)],
-  ["repair", repairPrompt(ISSUE, BASE, "{}")],
+  ["repair", repairPrompt(ISSUE, BASE, "{}", new Set())],
   ["reread", rereadPrompt(ISSUE, "o/r", TEXT, BASE)],
   ["continue", continuePrompt(ISSUE, "o/r", BASE, NOT_DONE)],
   [
@@ -160,7 +160,7 @@ test("capture setup belongs to the coordinating agent", () => {
 });
 
 test("the repair prompt and the earlier-findings paragraph explain basis, quote, proof and scope", () => {
-  for (const prompt of [repairPrompt(ISSUE, BASE, "{}"), followup]) {
+  for (const prompt of [repairPrompt(ISSUE, BASE, "{}", new Set()), followup]) {
     for (const word of [
       "`basis`",
       "`quote`",
@@ -178,7 +178,7 @@ test("the repair prompt and the earlier-findings paragraph explain basis, quote,
 });
 
 test("the repair prompt says an in-scope finding is judged by the scope found again, whatever remains out of scope", () => {
-  const prompt = repairPrompt(ISSUE, BASE, "{}");
+  const prompt = repairPrompt(ISSUE, BASE, "{}", new Set());
   for (const phrase of [
     "For a finding whose `basis` is `in-scope`, launch.ts finds again the lines the change added or changed",
     "Matches outside them (`out_of_scope`) do not change the judgment",
@@ -216,12 +216,7 @@ test("the independent review prompt carries the Issue between the markers", () =
 test("the review prompt requests a citation ID and proof and names each treatment", () => {
   const prompt = independent.prompt;
   assert.ok(!prompt.includes("`required`"), prompt);
-  const words = [
-    "quote_id",
-    "`proof`",
-    "`bun test ./<path>`",
-    "`ast-grep scan --rule`",
-  ];
+  const words = ["quote_id", "`proof`", "`ast-grep scan --rule`"];
   for (const word of words) assert.ok(prompt.includes(word), word);
   assert.ok(!prompt.includes("$TMPDIR"), prompt);
   assert.ok(prompt.includes("launch.ts runs every proof itself."), prompt);
@@ -240,14 +235,14 @@ test("the review prompt requests a citation ID and proof and names each treatmen
     assert.ok(prompt.includes(`\`${treatment}\``), treatment);
 });
 
-test("the review prompt gives the --timeout of a test proof and says a proof past that limit is unrunnable for timeout", () => {
+test("the review prompt gives the time limit of a test proof and says a proof past that limit is unrunnable for timeout", () => {
   const prompt = independent.prompt;
-  assert.match(prompt, /`bun test \.\/<path>` with `--timeout=\d+`/);
+  assert.match(prompt, /limit of \d+ ms/);
   assert.match(prompt, /unrunnable.*`timeout`/);
 });
 
 test("the repair prompt says launch.ts runs a test or ast-grep proof again, asks to keep the test proof at its path, and explains a launch reopening", () => {
-  const prompt = repairPrompt(ISSUE, BASE, "{}");
+  const prompt = repairPrompt(ISSUE, BASE, "{}", new Set());
   for (const word of [
     "runs the recorded `proof` again",
     "at the same `path`",
@@ -278,7 +273,7 @@ test("the independent reviewer revisits pending inputs without inheriting a conc
     {
       key: "1-independent-2",
       condition: "end precedes start",
-      location: "ranges.ts:5",
+      locations: ["ranges.ts:5"],
       action: "reverse everything",
       question: "private question",
     },

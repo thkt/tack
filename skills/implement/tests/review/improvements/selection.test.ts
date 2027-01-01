@@ -46,7 +46,7 @@ for (const findings of [
   [
     {
       ...improvement,
-      location: "other.ts:3",
+      locations: ["other.ts:3"],
       condition: "duplicate guard in untouched other.ts",
     },
   ],
@@ -122,7 +122,7 @@ test("a mandatory change removing the duplicate leaves no stale improvement afte
     action: "Drop the second guard alone to preserve all current results.",
   };
   const f = start(
-    [{ ...regression, location: "calc.ts:2" }, pending, duplicate],
+    [{ ...regression, locations: ["calc.ts:2"] }, pending, duplicate],
     [signature, negative, negative, "  return n * 2;", "}"].join("\n"),
   );
   const prompt = dispatch(f, [signature, "  return n * 2;", "}"].join("\n"));

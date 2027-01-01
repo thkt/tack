@@ -304,7 +304,7 @@ export const review = async (
   }
   let found: Promise<Found> | null = null;
   const scope = () => (found ??= scopeOf(gate.root, launch.base, tree));
-  const run = reviewProofs(gate.root);
+  const run = reviewProofs(gate.root, launch.required_scripts);
   const rerun = await recheckAll(
     run,
     tree,

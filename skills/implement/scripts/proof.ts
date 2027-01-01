@@ -1,3 +1,4 @@
+import { junitCommand, vitestPlan } from "./runner.ts";
 import { recordingVariables } from "./rein.ts";
 import { XML, resolveSync } from "bun";
 import { runnerOf } from "../../_lib/repository.ts";
@@ -124,23 +125,6 @@ const expandTree = (
   );
 };
 
-export function junitCommand(
-  runner: "bun" | "npm",
-  path: string,
-  xml: string,
-  options: string[] = [],
-) {
-  return [
-    runner,
-    "test",
-    ...(runner === "npm" ? ["--"] : []),
-    "./" + path,
-    ...options,
-    "--reporter=junit",
-    "--reporter-outfile=" + xml,
-  ];
-}
-
 export const isTestName = (name: string): boolean =>
   name.includes(".test.") || name.includes(".spec.");
 
@@ -194,14 +178,40 @@ function testcases(node: XML.Node): XML.Node[] {
     : [];
 }
 
-function junitEntries(xml: string) {
+function junitEntries(xml: string, vitestPath?: string): XML.Node[] {
   if (!xml) return [];
   try {
-    return testcases(XML.parse(xml, { compact: false }));
+    const root = XML.parse(xml, { compact: false });
+    return vitestPath ? vitestCases(root, vitestPath) : testcases(root);
   } catch (error) {
     if (error instanceof SyntaxError) return [];
     throw error;
   }
+}
+
+function vitestCases(root: XML.Node, path: string) {
+  const suites = elements(root);
+  const suite = suites[0];
+  if (
+    root.name !== "testsuites" ||
+    suites.length !== 1 ||
+    suite.name !== "testsuite" ||
+    suite.attributes.name !== path
+  )
+    return [];
+  const entries = elements(suite).filter((node) => node.name === "testcase");
+  if (Number(root.attributes.tests) !== entries.length) return [];
+  for (const entry of entries) {
+    const { classname, file, name } = entry.attributes;
+    if (
+      classname !== path ||
+      (file !== undefined && file !== path) ||
+      (name === path && failureOf(entry))
+    )
+      return [];
+    entry.attributes.file = path;
+  }
+  return entries;
 }
 
 const failureOf = (entry: XML.Node) =>
@@ -215,16 +225,14 @@ export interface JUnitCase {
   error?: boolean;
   skipped: boolean;
   failed: boolean;
-  diagnostic?: string;
 }
 
-export const junitReport = (xml: string, path?: string) =>
-  parseCases(junitEntries(xml), path);
+export const junitReport = (xml: string, path?: string, vitest = false) =>
+  parseCases(junitEntries(xml, vitest ? path : undefined), path);
 
 function parseCases(entries: XML.Node[], path?: string) {
   const outside = ({ attributes }: XML.Node) =>
     attributes.name === "(unhandled error)" && attributes.line === undefined;
-  const errors = entries.filter(outside);
   const cases: JUnitCase[] = entries
     .filter(
       (entry) => !outside(entry) && (!path || entry.attributes.file === path),
@@ -232,39 +240,15 @@ function parseCases(entries: XML.Node[], path?: string) {
     .map((entry) => {
       const { name, classname } = entry.attributes;
       const outcomes = elements(entry).map((child) => child.name);
-      const diagnostic =
-        path &&
-        outcomes.includes("failure") &&
-        failureOf(entry)?.attributes.message?.trim().slice(0, 512);
       return {
         ...(path && { suite: classname ?? "" }),
         name: name ?? "",
         ...(outcomes.includes("error") && { error: true }),
         skipped: outcomes.includes("skipped"),
         failed: outcomes.includes("failure"),
-        ...(diagnostic && { diagnostic }),
       };
     });
-  const possibleMissingApi =
-    !!path &&
-    errors.length > 0 &&
-    errors.every((entry) => {
-      const failure = failureOf(entry)?.attributes;
-      return (
-        entry.attributes.file === path &&
-        failure?.type === "TypeError" &&
-        /\bundefined\b/.test(failure.message ?? "")
-      );
-    });
-  const outsideErrors = errors.map((entry) => ({
-    file: entry.attributes.file ?? "",
-    trace: traceOf(failureOf(entry) ?? entry),
-  }));
-  return {
-    cases,
-    unhandled: errors.length > 0,
-    ...(path && { possibleMissingApi, outsideErrors }),
-  };
+  return { cases, unhandled: entries.some(outside) };
 }
 
 const unrunnable = (reason: UnrunnableReason, output: string): Judgment => ({
@@ -285,7 +269,7 @@ const assertionFailures = (
     )
       return [];
     const message = failure.attributes.message.trim();
-    const frame = /^\s*at (.+):(\d+):(\d+)$/m.exec(traceOf(failure));
+    const frame = /^\s*(?:at |❯ )(.+):(\d+):(\d+)$/m.exec(traceOf(failure));
     const file = path.replace(/^\.\//, "");
     if (frame)
       return frame[1] === file
@@ -307,6 +291,7 @@ const judgeTest = async (
   root: string,
   path: string,
   content: string,
+  checks?: string[],
 ): Promise<Judgment> => {
   const runner = runnerOf(root);
   if (!runner && !declaresBun(root)) return unrunnable("not-bun", "");
@@ -331,17 +316,18 @@ const judgeTest = async (
   } catch (error) {
     return unrunnable("path", tailOf(errorMessage(error)));
   }
+  const plan = await vitestPlan(root, [path], checks, proofEnv());
+  if (typeof plan === "string") return unrunnable("error", plan);
   const xml = join(work, "junit.xml");
   const timeoutMs = proofTimeoutMs();
-  const ran = await runGroup(
-    junitCommand("bun", path, xml, [`--timeout=${timeoutMs}`]),
-    root,
-    timeoutMs,
-  );
+  const { args, vitest } = junitCommand(plan, "bun", path, xml, timeoutMs);
+  const ran = await runGroup(args, root, timeoutMs);
   if ("error" in ran) return unrunnable("no-testcase", tailOf(ran.error));
   if (ran.timedOut) return unrunnable("timeout", ran.output);
   const report = existsSync(xml) ? readFileSync(xml, "utf8") : "";
-  const entries = junitEntries(report);
+  const entries = junitEntries(report, vitest ? path : undefined);
+  if (plan && entries.some((e) => e.attributes.file !== path))
+    return unrunnable("error", ran.output);
   const { cases, unhandled } = parseCases(entries);
   if (unhandled)
     return unrunnable(cases.length ? "error" : "no-testcase", ran.output);
@@ -509,6 +495,7 @@ export const runProof = async (
   tree: string,
   proof: Proof,
   fault?: Fault,
+  checks?: string[],
 ): Promise<Judgment> => {
   if (proof.kind === "test" && !isProofPath(proof.path))
     return unrunnable("path", "");
@@ -535,12 +522,12 @@ export const runProof = async (
       );
     }
     return proof.kind === "test"
-      ? judgeTest(work, root, proof.path, proof.content)
+      ? judgeTest(work, root, proof.path, proof.content, checks)
       : judgeAstGrep(work, root, proof.rule);
   });
 };
 
-export function reviewProofs(repo: string) {
+export function reviewProofs(repo: string, checks?: string[]) {
   const results = new Map<string, Promise<Judgment>>();
   const waiting: (() => void)[] = [];
   let available = testJobs();
@@ -554,7 +541,7 @@ export function reviewProofs(repo: string) {
       if (available) available--;
       else await new Promise<void>((resolve) => waiting.push(resolve));
       try {
-        return await runProof(repo, tree, proof, fault);
+        return await runProof(repo, tree, proof, fault, checks);
       } finally {
         const next = waiting.shift();
         if (next) next();

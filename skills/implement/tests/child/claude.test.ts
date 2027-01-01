@@ -430,7 +430,7 @@ exit 0
         [
           "test",
           "--test-name-pattern",
-          "^a claude timeout ends its detached grandchild$",
+          "^endAll ends a detached grandchild of claude$",
           import.meta.filename,
         ],
         {

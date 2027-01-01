@@ -1,5 +1,9 @@
 import { verified } from "../verification/fixtures/replies.ts";
-import { setup, stubBun } from "../verification/fixtures/setup.ts";
+import {
+  setup,
+  stubBun,
+  verificationRun,
+} from "../verification/fixtures/setup.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +28,7 @@ import {
   fakeReviewer,
   fakeRounds,
   roundWorker,
+  replayFixture,
   checkedPackage,
   type Fixture,
   fixture,
@@ -101,10 +106,9 @@ const depth = "depth.test.ts";
 const limit = "test/fixtures/limit.ts";
 const corrected = depthTest("deep ? { depth: 9 } : {}");
 
-function failedTestLint(files: Record<string, string>, github = false) {
-  const fixture = setup(
+const lintFailure = replayFixture((github: boolean) => {
+  const { f, start } = setup(
     {
-      ...twoReviews,
       verify: [
         {
           files: {
@@ -125,7 +129,6 @@ function failedTestLint(files: Record<string, string>, github = false) {
           },
         },
       ],
-      continue: [{ files, reply: IMPLEMENTED.reply }],
     },
     true,
     undefined,
@@ -136,7 +139,6 @@ function failedTestLint(files: Record<string, string>, github = false) {
       }),
     },
   );
-  const { f, start } = fixture;
   stubBun(
     f,
     `if [ "$1" = run ] && [ "$2" = check:feedback ]; then
@@ -149,11 +151,18 @@ fi`,
   const [check] = checksOf(f);
   assert.match(String(check.log_tail), /no-useless-spread/);
   const args = (failure.next as { args: string[] }).args;
-  const correct = (input: object) => run(f, args, {}, JSON.stringify(input));
+  return { ...f, args, tree: check.tree };
+});
+
+function failedTestLint(files: Record<string, string>, github = false) {
+  const f = lintFailure(github);
   return {
-    ...fixture,
-    correct,
-    tree: check.tree,
+    ...verificationRun(f, {
+      ...twoReviews,
+      continue: [{ files, reply: IMPLEMENTED.reply }],
+    }),
+    tree: f.tree,
+    correct: (input: object) => run(f, f.args, {}, JSON.stringify(input)),
     reason: "depth.test.ts: no-useless-spread",
   };
 }

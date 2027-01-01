@@ -100,12 +100,12 @@ test("body on an accepted and committed worktree preserves the recovery record a
 });
 
 test("body names no local check or CI check name, whatever check and ciChecks the base .dotagents.json sets", () => {
-  const f = committed({ check: ["true"], ciChecks: 1 });
+  const f = acceptedWithChanges({ check: ["true"], ciChecks: 1 });
   assert.equal(bodyText(f), expectedBody({ commit: headOf(f) }));
 });
 
 test("body preserves source links and handoff in the submitted Markdown", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   const commit = headOf(f);
   const code = `[Design](https://github.com/owner/repo/blob/${commit}/docs/a%20b.md)\n\n## Next steps\n\n- first step\n- second step`;
   publicationReply(f, () => ({ body: code }));
@@ -113,7 +113,7 @@ test("body preserves source links and handoff in the submitted Markdown", () => 
 });
 
 test("body omits optional findings", () => {
-  const f = committed(null, {
+  const f = acceptedWithChanges(null, {
     independent: {
       reply: shaped("ind-1", [
         OPTIONAL_FINDING,
@@ -370,7 +370,7 @@ function assertPublicCode(
 
 const omitted = "(internal path omitted)";
 test("body rejects local paths at boundaries and preserves URLs and similar prefixes", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   const repo = f.repo;
   const tree = worktreeOf(f);
   const home = homeOf(f);
@@ -401,30 +401,47 @@ test("body rejects local paths at boundaries and preserves URLs and similar pref
 });
 
 test("body keeps absolute paths when HOME is root", () => {
-  assertPublicCode(committed(), "/", "see /etc/hosts", "see /etc/hosts");
+  assertPublicCode(
+    acceptedWithChanges(),
+    "/",
+    "see /etc/hosts",
+    "see /etc/hosts",
+  );
 });
 
 test("body rejects HOME with a trailing slash", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   const home = homeOf(f);
   assertPublicCode(f, `${home}/`, `${home}/.claude/skills/x.md`, omitted);
 });
 
 test("publication rejects unquoted references in Markdown and source notes and preserves intentional code, URLs and email", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
+  const worktree = worktreeOf(f);
+  const request = assertSucceeded(run(f, { action: "body", worktree }));
+  const id = (request.next as { args: string[] }).args[3];
   const safe =
     "Notify `@someone` about `#7` and `thkt/tack#83`, see https://www.npmjs.com/package/@types/node and user@example.com.";
-  const submit = (body: string, reason: string) => {
-    publicationReply(f, () => ({ body: body + "\n\n- Source: " + reason }));
-    return writeBody(f);
-  };
+  const submit = (text: string, reason: string) =>
+    run(f, {
+      action: "body",
+      worktree,
+      submission: {
+        id,
+        input: JSON.stringify({ body: text + "\n\n- Source: " + reason }),
+      },
+    });
   for (const token of ["@someone", "#7", "thkt/tack#83", "GH-1", "bad\0text"]) {
-    for (const result of [submit(token, safe), submit(safe, token)]) {
-      assert.match(
-        String(assertStopped(result, "publication-body-required").detail),
-        /code spans/,
+    for (const [text, reason] of [
+      [token, safe],
+      [safe, token],
+    ]) {
+      const out = assertStopped(
+        submit(text, reason),
+        "publication-body-required",
       );
-      assert.equal(launchRecord(worktreeOf(f)).publication_digest, undefined);
+      assert.match(String(out.detail), /code spans/);
+      assert.equal(launchRecord(worktree).publication_digest, undefined);
     }
   }
   const { body } = assertSucceeded(submit(safe, safe));
@@ -438,7 +455,7 @@ test("publication rejects unquoted references in Markdown and source notes and p
 });
 
 test("body writes the NUL escape of a review text as the caret notation GitHub stores, and leaves no NUL escape", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   publicationReply(f, (independent) => ({
     ...independent,
     body: "keeps \\u0000list as is",

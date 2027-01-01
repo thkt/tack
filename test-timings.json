@@ -3,7 +3,7 @@
   "files": {
     "skills/implement/tests/verification/independent.test.ts": 44075,
     "skills/implement/tests/check/retry.test.ts": 42309,
-    "skills/implement/tests/launch/run.test.ts": 35472,
+    "skills/implement/tests/launch/run.test.ts": 33338,
     "skills/implement/tests/verification/attempts/recovery.test.ts": 32585,
     "skills/implement/tests/review/decisions/workflow.test.ts": 32100,
     "skills/implement/tests/launch/workflow.test.ts": 31816,
@@ -166,6 +166,8 @@
     "skills/implement/tests/review/decisions/required.test.ts": 2,
     "skills/implement/tests/review/evaluation/links.test.ts": 1,
     "skills/implement/tests/review/capture.test.ts": 1,
-    "skills/implement/tests/review/evidence/ast/scope.test.ts": 1
+    "skills/implement/tests/review/evidence/ast/scope.test.ts": 1,
+    "skills/implement/tests/launch/permissions.test.ts": 8210,
+    "skills/implement/tests/launch/signals.test.ts": 5754
   }
 }

@@ -196,7 +196,6 @@ test("development failure after readiness ends preparation once and never starts
 interface SignalRow {
   action: WorktreeStep["action"];
   arrange: () => Fixture;
-  claudes: number;
   signals: NodeJS.Signals[];
   keeps: (f: Fixture, before: string) => void;
 }
@@ -228,49 +227,37 @@ const SIGNAL_ROWS: SignalRow[] = [
   {
     action: "implement",
     arrange: prepared,
-    claudes: 1,
     signals: ["SIGTERM", "SIGINT", "SIGHUP"],
     keeps: keepsImplementStart,
   },
   {
     action: "reread",
     arrange: () => agreedAfterChange(),
-    claudes: 1,
     signals: ["SIGTERM"],
     keeps: keepsLaunchFile,
   },
   {
     action: "review",
     arrange: () => implemented(),
-    claudes: 1,
     signals: ["SIGTERM"],
     keeps: keepsLaunchFile,
   },
   {
     action: "repair",
     arrange: rejected,
-    claudes: 1,
     signals: ["SIGTERM"],
     keeps: keepsLaunchFile,
   },
   {
     action: "continue",
     arrange: unfinished,
-    claudes: 1,
     signals: ["SIGTERM"],
     keeps: keepsLaunchFile,
-  },
-  {
-    action: "run",
-    arrange: prepared,
-    claudes: 1,
-    signals: ["SIGTERM"],
-    keeps: (f) => assert.equal(pidsIn(f, "hanging-claude-pids").length, 1),
   },
 ];
 
 test("an action ended by a signal while its claude waits ends every claude and its child, exits 143, prints nothing, and keeps its record", async (t) => {
-  for (const { action, arrange, claudes, signals, keeps } of SIGNAL_ROWS)
+  for (const { action, arrange, signals, keeps } of SIGNAL_ROWS)
     for (const signal of signals)
       await t.test(`${action} on ${signal}`, async () => {
         const f = arrange();
@@ -279,9 +266,8 @@ test("an action ended by a signal while its claude waits ends every claude and i
           f,
           { action, worktree: worktreeOf(f) },
           signal,
-          claudes,
         );
-        assertEndedBySignal(result, claudes);
+        assertEndedBySignal(result);
         keeps(f, before);
       });
 });

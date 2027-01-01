@@ -38,16 +38,19 @@ export const commitMessageOf = (issue: number, title: string): string =>
   `${title} (#${issue})`;
 
 const SUBMISSION =
-  "Before submitting, try to refute your change against the Issue. Trace a boundary or failure through the public entry point, including effects on preserved behavior. Fix in-scope defects and report gaps in supplied tests with a concrete counterexample. Simplify your edits. Remove your temporary probes, unused helpers and redundant branches. Preserve behavior and fault detection. Rerun affected tests after cleanup. Run focused checks only. After each cohesive edit, run the file-level checks documented by this repository on the files just edited, including new tests. If the repository uses bun check and those checks did not cover the changed TypeScript files, run bun check --no-script --no-follow-imports on the remaining files before submitting. Fix errors you introduced without suppressing diagnostics. Leave repository checks and their prerequisites to the launcher. Do not commit. After your turn ends, launch.ts runs acceptance tests and review. The launcher commits only after acceptance and all required checks pass.";
+  "Trace a boundary or failure through the public entry point, including effects on preserved behavior. Fix in-scope defects and report gaps in supplied tests with a concrete counterexample. Remove temporary probes, unused helpers and redundant branches. Preserve fault detection. Run affected tests after cleanup and this repository’s required file checks after each edit batch, including new tests. Fix introduced errors without suppression. Leave repository checks and commit to the launcher. Do not commit. Do not push or open a pull request. Do not edit files outside this worktree.";
 
-const TEST_FIRST = `Independent acceptance tests are already in this checkout. Use the launcher’s base results as evidence about the original tree only. Reproduce selectively if unclear or required by the agreement. Run affected tests after implementation. Keep all .test. and .spec. files and the supplied test fixtures unchanged. If a test conflicts with the agreement, report the evidence instead of tailoring the product to the fixture. For a tests-only Issue an empty implementation diff is valid.
-${SUBMISSION} Do not push or open a pull request. Do not edit files outside this worktree.`;
+const TEST_FIRST = `Independent acceptance tests are already in this checkout. Use measured baseline results unless the agreement or an unresolved discrepancy requires a rerun. Preserve existing tests and supplied fixtures. If a test conflicts with the agreement, report the evidence instead of tailoring the product to the fixture. For a tests-only Issue an empty implementation diff is valid.
+${SUBMISSION}`;
+
+const INITIAL_TESTS = `${TEST_FIRST}
+Compare test inputs and assertions with changed paths and known regressions. Beyond required controls, inject a fault only for a concrete risk they may miss. Always restore it. For a confirmed gap, prove failure and recovery through public behavior in a new .test. or .spec. file without importing suites. Report unverified risks.`;
 
 const implementationRules = (
   protection: string,
 ) => `Stay within the agreed scope. Independent verification supplies the permanent acceptance tests for the combined change. Use existing tests or temporary probes to confirm failure before a fix and success afterward. Run assigned checks. Report the results. Add a lasting test only for a specific regression beyond those acceptance criteria or when explicitly assigned to write one. ${protection}
 
-${SUBMISSION} Do not push or open a pull request. Do not edit files outside this worktree.`;
+${SUBMISSION}`;
 
 const IMPLEMENTATION_RULES = implementationRules(
   "Preserve existing tests and supplied fixtures. Put new regression cases in new test files.",
@@ -61,7 +64,7 @@ const CORRECTION_RULES = implementationRules(
 );
 
 const NO_SUPPRESSION =
-  "Do not silence a proof of a review finding. Do not add an `ast-grep-ignore` comment (on the line before a match or at the end of its line) to a file whose name contains neither `.test.` nor `.spec.` and that is not a `.md` file, do not add, change, or remove a line with `preload` in a `bunfig.toml`, and do not add, change, or delete a file named `.ignore`, `sgconfig.yml`, `sgconfig.yaml`, or `.gitattributes`. When launch.ts finds such a change in what changed after the last review round, it stops the run and hands it to a person. Do not add `.skip`, `.todo`, `.skipIf`, or `.todoIf` to a test to silence the test of a proof either.";
+  "Never silence a proof by skipping tests, suppressing matches or changing scanner rules, exclusions, Git attributes or preloads.";
 
 const OUTCOME =
   "Check the user-visible outcome and any agreed counterexample against the Issue. Report the evidence even when checks pass. If the counterexample occurs, report the unmet condition. Mark missing evidence as unverified.";
@@ -69,7 +72,7 @@ const OUTCOME =
 const visualChange =
   "Visual evidence is needed only for visible changes to a graphical interface (including feedback after an action) or when explicitly requested.";
 
-const firstReply = `${visualChange} Set capture_required accordingly. In report, summarize changed files, what \`git status --short\` and \`git rev-parse HEAD\` printed, and decisions not specified by the Issue. Separate missing checks due now and their obstacles from later checks with their owners and timing. ${OUTCOME}`;
+const firstReply = `Report decisions beyond the Issue. Separate missing checks due now and their obstacles from later checks with their owners and timing. ${OUTCOME}`;
 
 const laterReply = (opening: string): string =>
   `${firstReply} Also include ${opening}. Keep earlier decisions, unresolved checks and handoffs that still apply.`;
@@ -99,7 +102,7 @@ ${implementationBlock(issueText)}
 2. Make the change the Issue asks for, following the repository's rules that apply to the files you touch.
 3. The coordinating agent handles screen capture outside this checkout. Do not add capture-only dependencies, scripts or media here. Report how to start the app and reach any changed screen.
 
-${TEST_FIRST}
+${INITIAL_TESTS}
 
 ${firstReply}
 `;
@@ -117,7 +120,7 @@ ${implementationBlock(issueText)}
 1. Find where the work stopped. Read \`git status --short\` and \`git diff ${base}\`, and recall what you had done and what was left. Keep the changes that are in the worktree. If you had not read the Issue yet, read it between the markers. ${AGREED_SCOPE}
 2. Finish the change the Issue asks for, following the repository's rules that apply to the files you touch.
 
-${TEST_FIRST}
+${INITIAL_TESTS}
 
 ${firstReply}
 `;
@@ -162,7 +165,7 @@ ${implementationBlock(issueText)}
 
 ${NO_SUPPRESSION}
 
-${TEST_FIRST}
+${TEST_FIRST} Do not add tests during reread.
 
 ${laterReply("what changed in the Issue; for each change, what you changed or why you changed nothing")}
 `;
@@ -303,7 +306,7 @@ const FINAL_CHECK =
 const REVIEW_POINTS = `Assess four separate things:
 1. Code: correctness at the input boundaries, state written to disk, behavior when something fails, and leftover workarounds, unused state or repeated decisions in the final diff.
 2. Requirements and scope: every item the Issue scopes is present and behaves as the Issue's tables say, and nothing the Issue lists as out of scope changed. Check each sentence the Issue says to insert verbatim against the Issue mechanically.
-3. Verification: ${FINAL_CHECK} ${OUTCOME} For each done condition, check every method the Issue specifies. Trace changed tests, mocks and fixtures to their consumers, including subprocesses and dynamic loads. Check which tests would fail if each required behavior broke. Compare their assertions by the faults they detect. Flag missing behavior, redundant checks and oversized fixtures or snapshots when a smaller setup preserves the same guarantees. Check partial results and protected resources where the change affects them. For persisted compatibility, verify tests use independent base evidence. Shared inputs alone do not prove duplication. Do not request or attempt reruns that require writes. Use proofs for reproducible counterexamples. For capture, compare the media with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified in handoff. Report evidence gaps due at review time. Pending post-publication checks alone are not findings. Do not require a separate test solely because the Issue uses capture or CI.
+3. Verification: ${FINAL_CHECK} ${OUTCOME} For each done condition, check every method the Issue specifies. Trace changed tests, mocks and fixtures to their consumers, including subprocesses and dynamic loads. Check which test assertions would fail if an agreed invariant or preserved behavior broke. For a gap, show a concrete violation, its impact and why the checks miss it. Flag missing behavior, redundant checks and oversized fixtures or snapshots when a smaller setup preserves the same guarantees. Check partial results and protected resources where the change affects them. For persisted compatibility, verify tests use independent base evidence. Shared inputs alone do not prove duplication. Do not request or attempt reruns that require writes. Use proofs for reproducible counterexamples. For capture, compare the media with the requested screens and actions. For CI, check that the workflow covers the condition and mark pending results as unverified in handoff. Report evidence gaps due at review time. Pending post-publication checks alone are not findings. Do not require a separate test solely because the Issue uses capture or CI.
 4. Documentation and repository rules that apply to the changed files. Read the repository's instruction files, such as CLAUDE.md and AGENTS.md and the rules they point to, to find them.
 
 Compare the current tree with the base commit. Distinguish introduced problems from pre-existing ones. Apply the in-scope rule below to changed functions. Leave unrelated code alone. Give the trigger, impact and evidence for each finding. For cleanup, cite a concrete removable part and why behavior and fault detection survive. Omit speculative or stylistic changes.

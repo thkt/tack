@@ -55,13 +55,19 @@ test("independent reviews distinguish changed limits from preserved regression i
   }
 });
 
-test("implementation traces a counterexample and reports gaps before submission", () => {
-  const prompt = promptFor(ISSUE, "o/r", TEXT);
-  assert.match(
-    prompt,
-    /boundary or failure.*public entry point.*preserved behavior/,
-  );
-  assert.match(prompt, /report gaps in supplied tests.*counterexample/);
+test("only initial implementation and its resume proactively probe gaps in supplied tests", () => {
+  for (const [action, prompt] of changingPrompts) {
+    assert.equal(
+      /test inputs and assertions.*inject.*fault/i.test(prompt),
+      action === "implement" || action === "resume",
+      action,
+    );
+    assert.match(
+      prompt,
+      /boundary or failure.*public entry point.*preserved behavior/,
+    );
+    assert.match(prompt, /report gaps in supplied tests.*counterexample/);
+  }
 });
 
 test("implementation and independent review check the agreed outcome and counterexample even after checks pass", () => {
@@ -119,23 +125,10 @@ test("the commit message is the Issue title followed by the Issue number", () =>
 for (const [name, prompt] of changingPrompts) {
   test(`the ${name} prompt assigns focused checks to the worker and reserves submission and commit for the launcher`, () => {
     assert.doesNotMatch(prompt, /git commit|git add|Commit the change/);
-    assert.match(prompt, /bun check --no-script --no-follow-imports/);
+    assert.match(prompt, /affected tests.*required file checks/);
     assert.ok(prompt.includes("Do not commit."), prompt);
     assert.match(prompt, /Leave repository checks.*to the launcher/);
-    assert.match(
-      prompt,
-      /launcher commits.*after acceptance.*required checks pass/,
-    );
     assert.ok(prompt.includes("Do not push or open a pull request."), prompt);
-  });
-
-  test(`the ${name} prompt asks the reply for what git status --short and git rev-parse HEAD printed`, () => {
-    assert.ok(
-      prompt.includes(
-        "what `git status --short` and `git rev-parse HEAD` printed",
-      ),
-      prompt,
-    );
   });
 }
 
@@ -264,39 +257,6 @@ test("the repair prompt says launch.ts runs a test or ast-grep proof again, asks
     assert.ok(prompt.includes(word), `${word} in ${prompt}`);
   }
 });
-
-const resumingPrompts: [string, string][] = [
-  ["repair", repairPrompt(ISSUE, BASE, "{}")],
-  ["continue", continuePrompt(ISSUE, "o/r", BASE, NOT_DONE)],
-  [
-    "capture",
-    captureFailedPrompt({
-      issue: ISSUE,
-      repository: "o/r",
-      base: BASE,
-      exit_code: 1,
-      log_tail: "",
-    }),
-  ],
-  ["reread", rereadPrompt(ISSUE, "o/r", TEXT, BASE)],
-];
-
-for (const [name, prompt] of resumingPrompts) {
-  test(`the ${name} prompt forbids the changes that silence a proof and says launch.ts stops the run on them`, () => {
-    for (const word of [
-      "`ast-grep-ignore`",
-      "`preload`",
-      "`sgconfig.yml`",
-      "`.gitattributes`",
-      "`.ignore`",
-      "`.skipIf`",
-      "`.todoIf`",
-      "stops the run",
-    ]) {
-      assert.ok(prompt.includes(word), `${word} in ${prompt}`);
-    }
-  });
-}
 
 test("the explanation of basis separates a proven test proof from a proven ast-grep proof", () => {
   assert.ok(

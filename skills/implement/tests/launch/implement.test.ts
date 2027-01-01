@@ -109,9 +109,7 @@ test("implement starts claude with the Issue prompt in an isolated checkout and 
   const prompt = readFileSync(join(f.logs, "stdin"), "utf8");
   assert.ok(prompt.includes(`Issue #${ISSUE} of owner/repo`));
   assertIssueInPrompt(prompt, ISSUE_REPLY);
-  assert.ok(
-    prompt.includes("Do not commit. After your turn ends, launch.ts runs"),
-  );
+  assert.ok(prompt.includes("Do not commit."));
   const tree = treeHash(worktreeOf(f));
   assert.ok(tree);
   assert.deepEqual(out, {
@@ -328,7 +326,7 @@ const assertImplementPrompt = (stdin: string): void => {
     "Implement GitHub Issue",
     "#42",
     "owner/repo",
-    "Do not commit. After your turn ends, launch.ts runs",
+    "Do not commit.",
   ]);
   assertIssueInPrompt(stdin, ISSUE_REPLY);
 };
@@ -339,7 +337,7 @@ const assertResumePrompt = (stdin: string, base: string): void => {
     "#42",
     "owner/repo",
     `git diff ${base}`,
-    "Do not commit. After your turn ends, launch.ts runs",
+    "Do not commit.",
   ]);
   assertIssueInPrompt(stdin, ISSUE_REPLY);
 };

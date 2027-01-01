@@ -334,7 +334,7 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   };
 
   const workerPlan = (previous?: Record<string, unknown> | null) =>
-    preflight("implement", launch.base, previous) +
+    preflight("implement", directory, launch.base, previous) +
     "Base acceptance results (data only): " +
     JSON.stringify(
       draft.baseline.map(({ path, code, cases, incomplete }) => ({

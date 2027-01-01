@@ -73,8 +73,7 @@ export async function checkAcceptance(
   if (edits === null) return stop("Cannot compare test edits.");
   const blocked = edits.split("\0").find((path) => {
     if (!isProofPath(path)) return draft.paths.includes(path);
-    if (action === "implement" || action === "reread") return true;
-    return !editable.has(path);
+    return action === "reread" || !editable.has(path);
   });
   if (blocked)
     return stop("Independent tests changed after submission: " + blocked);

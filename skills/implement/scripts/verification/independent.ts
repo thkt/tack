@@ -31,6 +31,7 @@ import {
   type Prepared,
   writeLaunch,
 } from "../launch/state.ts";
+import { copyRoot } from "../launch/workspace.ts";
 import { fetchSubmodules, installDependencies } from "../launch/setup.ts";
 import {
   guide,
@@ -131,10 +132,10 @@ const failed = (dir: string, detail: string): Problem => ({
 });
 
 export function acceptanceCopy(
-  { root, dir: parent }: Prepared["gate"],
+  { root, dir: gateDir }: Prepared["gate"],
   base: string,
 ) {
-  const dir = mkdtempSync(join(parent, "verification-"));
+  const dir = mkdtempSync(join(copyRoot(gateDir), "verification-"));
   const tree = prepareBase(dir, root, base);
   return typeof tree === "string" ? { dir, tree } : tree;
 }
@@ -607,7 +608,8 @@ const advanceVerification = async (
       next: guide("report", "verification-incomplete"),
     };
   }
-  const dir = directory ?? join(gate.dir, "reread-" + crypto.randomUUID());
+  const dir =
+    directory ?? join(copyRoot(gate.dir), "reread-" + crypto.randomUUID());
   if (!directory) {
     if (git(["worktree", "add", "--detach", dir, "HEAD"], gate.root) === null)
       return failed(dir, "Cannot prepare reread.");

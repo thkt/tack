@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { runnerOf, nonEmpty, objectOf } from "../../_lib/repository.ts";
 import { checkAcceptance } from "./verification/acceptance.ts";
 import { beginAttempt, resumeTree } from "./verification/attempts.ts";
@@ -30,6 +29,7 @@ import {
   type WorktreeCall,
   writeLaunch,
 } from "./launch/state.ts";
+import { copyRoot } from "./launch/workspace.ts";
 import { fetchSubmodules, installDependencies } from "./launch/setup.ts";
 import {
   chosenProviderOf,
@@ -258,20 +258,20 @@ export const implement = async (given: WorktreeCall): Promise<Result> => {
   const prior = lastOf(stored, "attempts");
   const earlierWork = objectOf(stored.implement);
   const savedDir = earlierWork?.dir ?? acceptedDraft(stored)?.dir;
+  const parent = copyRoot(gate.dir);
   const directory = nonEmpty(savedDir)
     ? savedDir
-    : join(gate.dir, "implementation-" + crypto.randomUUID());
+    : join(parent, "implementation-" + crypto.randomUUID());
   if (
     savedDir &&
-    (dirname(directory) !== gate.dir ||
-      !existsSync(directory) ||
+    (dirname(directory) !== parent ||
       git(["rev-parse", "--show-toplevel"], directory) !== directory)
   )
     return stop({
       reason: "verification-failed",
       detail: "Cannot resume the saved implementation directory.",
     });
-  if (!existsSync(directory)) {
+  if (!savedDir) {
     if (
       git(["worktree", "add", "--detach", directory, launch.base], worktree) ===
       null

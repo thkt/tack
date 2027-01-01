@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import * as fc from "fast-check";
 import { hold } from "../../scripts/launch/lock.ts";
 import { writeLaunch } from "../../scripts/launch/state.ts";
@@ -210,17 +210,12 @@ const keepsImplementStart = (f: Fixture, before: string): void => {
   const args = readFileSync(join(f.logs, "hanging-args"), "utf8").split("\n");
   assert.equal(typeof after.implement.started_at, "string");
   assert.equal(after.attempts.length, 1);
-  assert.ok(
-    after.implement.dir.startsWith(
-      dirname(launchPathOf(f)) + "/implementation-",
-    ),
-  );
   assert.deepEqual(after, {
     ...earlier,
     provider: "claude",
     attempts: after.attempts,
     implement: {
-      dir: after.implement.dir,
+      dir: readFileSync(join(f.logs, "hanging-cwd"), "utf8").trimEnd(),
       base: earlier.base,
       session_id: args[args.indexOf("--session-id") + 1],
       issue_digest: earlier.issue_digest,

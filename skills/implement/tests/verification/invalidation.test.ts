@@ -17,10 +17,12 @@ import {
   rewriteLaunch,
   sampleTest,
   useLaunchFixture,
+  useIsolatedHome,
   worktreeOf,
 } from "../fixtures/launcher.ts";
 
 useLaunchFixture();
+useIsolatedHome();
 
 for (const change of ["agreement", "base"]) {
   test(

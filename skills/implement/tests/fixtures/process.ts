@@ -29,7 +29,7 @@ export function fakeHangingClaude(f: Fixture): void {
   executable(
     f,
     "claude",
-    `#!/bin/sh\nprintf '%s\\n' "$@" > "$LOGS/hanging-args"\necho $$ >> "$LOGS/hanging-claude-pids"\nsleep 60 &\necho $! >> "$LOGS/hanging-sleep-pids"\nwait\n`,
+    `#!/bin/sh\nprintf '%s\\n' "$@" > "$LOGS/hanging-args"\npwd -P > "$LOGS/hanging-cwd"\necho $$ >> "$LOGS/hanging-claude-pids"\nsleep 60 &\necho $! >> "$LOGS/hanging-sleep-pids"\nwait\n`,
   );
 }
 

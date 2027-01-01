@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { existsSync, mkdirSync, lstatSync, realpathSync } from "node:fs";
 import {
   gateLocation,
@@ -13,10 +14,26 @@ import {
   installDependencies,
 } from "./setup.ts";
 import { runnerOf } from "../../../_lib/repository.ts";
-import { type Launch, type Restrictions, writeLaunch } from "./state.ts";
+import {
+  type Launch,
+  type Restrictions,
+  sha256,
+  writeLaunch,
+} from "./state.ts";
 import { type Result, guide, type Problem, stopped } from "./recovery.ts";
 import { sweepTempDirs } from "../../../_lib/sweep-temp-dirs.ts";
 import { basename, dirname, join, resolve } from "node:path";
+
+export function copyRoot(gateDir: string) {
+  const home = process.env.HOME;
+  const root = join(
+    home?.startsWith("/") ? home : homedir(),
+    ".local/share/tack/workspaces",
+    sha256(gateDir),
+  );
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  return realpathSync(root);
+}
 
 function location(directory: string) {
   try {

@@ -20,12 +20,14 @@ import {
   run,
   sampleTest,
   useLaunchFixture,
+  useIsolatedHome,
   startIssue,
   worktreeOf,
 } from "../../fixtures/launcher.ts";
 
 import { launch, accepted } from "../fixtures/workers.ts";
 useLaunchFixture();
+useIsolatedHome();
 for (const drift of ["A to B to A", "base only"]) {
   test(
     `late verification after ${drift} cannot replace current state`,

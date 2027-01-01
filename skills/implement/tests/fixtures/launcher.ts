@@ -26,7 +26,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 // oxlint-disable-next-line no-restricted-imports
-import { afterAll, setDefaultTimeout } from "bun:test";
+import { beforeAll, afterAll, setDefaultTimeout } from "bun:test";
 
 const HERE = import.meta.dirname;
 
@@ -161,6 +161,17 @@ function fixtureCache<A extends unknown[], T extends object>(
     cache.set(key, fresh);
     return fresh;
   };
+}
+
+export function useIsolatedHome(): void {
+  const home = process.env.HOME;
+  beforeAll(() => {
+    process.env.HOME = newRoot();
+  });
+  afterAll(() => {
+    if (home === undefined) delete process.env.HOME;
+    else process.env.HOME = home;
+  });
 }
 
 export function useLaunchFixture(): void {
@@ -413,6 +424,7 @@ export const launchEnv = (
   isolatedEnv({
     PATH: `${f.bin}/commands:${f.bin}:${remote ? f.bin + "/remote:" : ""}${process.env.PATH}`,
     LOGS: f.logs,
+    HOME: f.root,
     LAUNCH_TEST_REPLACEMENT: "",
     NODE: process.execPath,
     BUN_JSC_useJIT: process.env.BUN_JSC_useJIT ?? "false",
@@ -1177,7 +1189,7 @@ export const implementRecordOf = (f: Fixture): Record<string, unknown> =>
   (launchRecord(worktreeOf(f)) as { implement: Record<string, unknown> })
     .implement;
 
-export const interrupted = reused((): Fixture => {
+export const interrupted = replayFixture((): Fixture => {
   const f = prepared();
   fakeImplementer(f, [{ exit: 3 }]);
   assertStopped(implementAt(f), "child-failed");

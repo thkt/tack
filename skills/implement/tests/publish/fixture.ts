@@ -136,8 +136,9 @@ if (call === "issue") {
   process.stdout.write(JSON.stringify(plan.repo || s.repo));
 } else if (call === "pulls") {
   const reply = (plan.pulls || [])[index - 1] || "live";
-  const live = state.pr === null ? [] : [livePull()];
-  const pulls = Array.isArray(reply) ? reply : reply === "live" ? live : live.map((pull) => ({ ...pull, ...reply.live }));
+  const pulls = Array.isArray(reply) ? reply
+    : state.pr === null ? []
+    : [{ ...livePull(), ...reply.live }];
   process.stdout.write(JSON.stringify(args[1].endsWith("/pulls") ? pulls : pulls[0] ?? null));
 } else if (call === "view" || call === "checks") {
   record(null);

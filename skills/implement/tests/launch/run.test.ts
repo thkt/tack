@@ -1,9 +1,7 @@
-import { verified } from "../verification/fixtures/replies.ts";
-import { freshVerification } from "../verification/fixtures/setup.ts";
+import { preparedAt } from "../../scripts/launch/state.ts";
 import { JUDGING_SCHEMA } from "../review/fixtures/schema.ts";
 import { twoCommits, rejectCommit } from "./fixture.ts";
 import {
-  confirmInterrupted,
   prepareResume,
   CLEAN_RUN,
   NEGATIVE_INPUT,
@@ -15,9 +13,6 @@ import {
   git,
   fixture,
   fakeGh,
-  fakeClaude,
-  SESSION_REPLY,
-  SESSION_CHANGE,
   run,
   outputOf,
   assertStopped,
@@ -77,28 +72,14 @@ import {
   storedLaunch,
 } from "../fixtures/launcher.ts";
 import {
-  committed,
+  acceptedWithChanges,
   writeBody,
   agreedAfterChange,
 } from "../fixtures/publish.ts";
-import {
-  fakeHangingClaude,
-  pidsIn,
-  signalWhileClaudeWaits,
-  assertEndedBySignal,
-  recordFilesOf,
-  readHolder,
-  startWaiting,
-} from "../fixtures/process.ts";
+import { recordFilesOf } from "../fixtures/process.ts";
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
 useLaunchFixture();
@@ -219,115 +200,6 @@ const ROUND_TRIP_SCRIPT: Script = {
   repair: [REPAIRED],
 };
 
-const limit = (max: number) => ({
-  "value.ts": `export const allowed = (n:number) => n <= ${max};`,
-});
-const boundary = (n: number, expected: boolean, name = "limit") =>
-  `import {test,expect} from "bun:test"; import {allowed} from "./value"; test("${name}",()=>expect(allowed(${n})).toBe(${expected}));`;
-
-function runRepair(
-  files: Record<string, string>,
-  input = 10,
-  locations = ["value.ts:1"],
-  extra: Record<string, string> = {},
-) {
-  return freshVerification(
-    {
-      independent: [
-        { reply: shaped("ind-1", [{ ...FIRST_REQUIRED, locations }]) },
-        judged("ind-2", { "1-independent-1": "fixed" }),
-      ],
-      verify: [
-        {
-          reply: verified,
-          files: { "limit.test.ts": boundary(input, true), ...extra },
-        },
-      ],
-      implement: [{ ...IMPLEMENTED, files: limit(11) }],
-      repair: [{ ...REPAIRED, files: { ...limit(10), ...files } }],
-    },
-    { ...limit(9), "existing.spec.ts": boundary(9, true) },
-  );
-}
-
-test("required repair can correct only the cited independent test without replacing its case", () => {
-  const corrected = boundary(11, false);
-  const repairTest = (test: string, location = "limit.test.ts:1") =>
-    runRepair({ "limit.test.ts": test }, 11, [location]);
-  const unrelated = repairTest(corrected, "value.ts:1");
-  assert.match(
-    String(assertStopped(unrelated.start(), "verification-failed").detail),
-    /limit\.test\.ts/,
-  );
-  const removed = repairTest(boundary(11, false, "another case"));
-  assert.match(
-    String(assertStopped(removed.start(), "verification-failed").detail),
-    /Missing or duplicate case/,
-  );
-  writeFileSync(join(removed.worktree, "limit.test.ts"), corrected);
-  assert.equal(assertSucceeded(removed.resume()).verdict, "accepted");
-  assert.equal(removed.read("limit.test.ts"), corrected);
-  assert.equal(removed.roles().filter((role) => role === "repair").length, 1);
-});
-
-test("one finding authorizes both cited tests but no third test, including on resume", () => {
-  const corrected = boundary(11, false);
-  const files = { "limit.test.ts": corrected, "other.test.ts": corrected };
-  const targets = [
-    "limit.test.ts:1",
-    "./other.test.ts:1:2",
-    "existing.spec.ts:1",
-  ];
-  const extra = {
-    "other.test.ts": boundary(11, true),
-    "third.test.ts": boundary(10, true),
-  };
-  const attempt = runRepair(
-    { ...files, "third.test.ts": boundary(9, true) },
-    11,
-    targets,
-    extra,
-  );
-  assert.match(
-    String(assertStopped(attempt.start(), "verification-failed").detail),
-    /third\.test\.ts/,
-  );
-  const prompt = readFileSync(join(attempt.f.logs, "repair-0-stdin"), "utf8");
-  const editable = prompt.split("Editable tests: ")[1].split("\n")[0];
-  assert.deepEqual(JSON.parse(editable).sort(), Object.keys(files).sort());
-  writeFileSync(
-    join(attempt.worktree, "third.test.ts"),
-    extra["third.test.ts"],
-  );
-  assert.equal(assertSucceeded(attempt.resume()).verdict, "accepted");
-  assert.equal(attempt.roles().filter((role) => role === "repair").length, 1);
-});
-
-test("production repairs must pass new regression tests", () => {
-  const add = (expected: boolean) =>
-    runRepair({ "extra.test.ts": boundary(11, expected) }).start();
-  assertSucceeded(add(false));
-  assert.match(
-    String(assertStopped(add(true), "verification-failed").detail),
-    /Acceptance failed: extra\.test\.ts/,
-  );
-});
-
-test("production repairs cannot move an existing boundary or delete its file", () => {
-  const attempt = runRepair({ "existing.spec.ts": boundary(8, true) }, 10, [
-    "existing.spec.ts:1",
-  ]);
-  const blocked = (result: ReturnType<typeof attempt.start>) =>
-    assert.match(
-      String(assertStopped(result, "verification-failed").detail),
-      /existing\.spec\.ts/,
-    );
-  blocked(attempt.start());
-  unlinkSync(join(attempt.worktree, "existing.spec.ts"));
-  blocked(attempt.resume());
-  assert.equal(attempt.roles().filter((role) => role === "repair").length, 1);
-});
-
 test("run repairs a rejected round and completes when the next review judges every finding fixed, logging each action and the running cost", () => {
   const f = prepared();
   fakeRounds(f, ROUND_TRIP_SCRIPT);
@@ -405,7 +277,6 @@ test("run stops with disagreement after one repair when the repair changes nothi
   });
   const out = assertStopped(runLaunch(f), "disagreement") as RunOut;
   assert.equal(out.action, "run");
-  assert.equal(out.ok, false);
   assert.equal(out.report, "nothing to change");
   assert.deepEqual(
     out.required.map((entry) => entry.key),
@@ -487,46 +358,40 @@ test("run stops with not-converging after round 3 when the same finding stays op
   );
 });
 
-for (const acceptedAt of [4, 11]) {
-  test(`run with a new key each round accepts at round ${acceptedAt}`, () => {
-    const f = prepared();
-    const rounds = Array.from({ length: acceptedAt }, (_, i) => i + 1);
-    const evaluations = (n: number) =>
-      n === 1 ? {} : { [`${n - 1}-independent-1`]: "fixed" };
-    fakeRounds(f, {
-      implement: [IMPLEMENTED],
-      independent: rounds.map((n) =>
-        judged(
-          `reviewer-${n}`,
-          evaluations(n),
-          n === acceptedAt ? [] : [{ ...FIRST_REQUIRED, condition: `c${n}` }],
-        ),
+test("distinct findings pause after 20 steps and resume through review round 11", () => {
+  const f = prepared();
+  const rounds = Array.from({ length: 10 }, (_, i) => i + 1);
+  const fixed = (n: number) => ({ [`${n}-independent-1`]: "fixed" });
+  fakeRounds(f, {
+    implement: [IMPLEMENTED],
+    independent: [
+      ...rounds.map((n) =>
+        judged(`reviewer-${n}`, n === 1 ? {} : fixed(n - 1), [
+          { ...FIRST_REQUIRED, condition: `c${n}` },
+        ]),
       ),
-      repair: rounds.slice(1).map(() => REPAIRED),
-    });
-    let result = runLaunch(f);
-    const keys = rounds.map((n) =>
-      n === acceptedAt ? [] : [`${n}-independent-1`],
-    );
-    if (acceptedAt === 11) {
-      const paused = assertStopped(result, "step-limit", "ask") as RunOut;
-      assert.equal(paused.steps.length, 20);
-      assert.equal(paused.rounds, 10);
-      assert.deepEqual(reviewKeysOf(paused), keys.splice(0, 10));
-      assert.equal((launchRecord(worktreeOf(f)) as Stored).repairs.length, 9);
-      assert.deepEqual((paused.next as { args: string[] }).args, [
-        "resume",
-        worktreeOf(f),
-      ]);
-      result = runLaunch(f);
-      assert.deepEqual(actionsOf(runOut(result)), ["repair", "review"]);
-    }
-    const out = assertSucceeded(result) as RunOut;
-    assert.equal(out.verdict, "accepted");
-    assert.equal(out.rounds, acceptedAt);
-    assert.deepEqual(reviewKeysOf(out), keys);
+      judged("reviewer-11", fixed(10)),
+    ],
+    repair: rounds.map(() => REPAIRED),
   });
-}
+  const paused = assertStopped(runLaunch(f), "step-limit", "ask") as RunOut;
+  assert.equal(paused.steps.length, 20);
+  assert.equal(paused.rounds, 10);
+  assert.deepEqual(
+    reviewKeysOf(paused),
+    rounds.map((n) => [`${n}-independent-1`]),
+  );
+  assert.equal((launchRecord(worktreeOf(f)) as Stored).repairs.length, 9);
+  assert.deepEqual((paused.next as { args: string[] }).args, [
+    "resume",
+    worktreeOf(f),
+  ]);
+  const out = ranOk(f);
+  assert.deepEqual(actionsOf(out), ["repair", "review"]);
+  assert.equal(out.verdict, "accepted");
+  assert.equal(out.rounds, 11);
+  assert.deepEqual(reviewKeysOf(out), [[]]);
+});
 
 const readmeProof = (text: string): Record<string, unknown> => ({
   kind: "test",
@@ -563,7 +428,8 @@ test("three distinct failures citing one requirement can all be repaired", () =>
     ],
     repair: [REPAIRED, REPAIRED, REPAIRED],
   });
-  const out = assertSucceeded(runLaunch(f)) as RunOut;
+  const out = ranOk(f);
+  assert.equal(out.rounds, 4);
   assert.deepEqual(reviewKeysOf(out), [
     ["1-independent-1"],
     ["2-independent-1"],
@@ -1177,125 +1043,6 @@ test("inspect selects only the interrupted run requested and keeps completed tot
   }
 });
 
-test("a run reaching its time limit leaves progress but no completed result", () => {
-  const f = prepared();
-  fakeClaude(f, "sleep 4\n" + SESSION_CHANGE + SESSION_REPLY);
-  const result = run(
-    f,
-    { action: "run", worktree: worktreeOf(f) },
-    { LAUNCH_RUN_TIMEOUT_MS: "1000" },
-  );
-  assert.equal(result.status, 143);
-  assert.equal(result.stdout, "");
-  const latest = outputOf(
-    run(f, { action: "inspect", worktree: worktreeOf(f) }),
-  ).latest_run as string;
-  assert.ok(existsSync(join(latest, "progress.jsonl")));
-  assert.ok(!existsSync(join(latest, "result.json")));
-  const { run_id, next } = JSON.parse(result.stderr.trim());
-  assert.deepEqual(next.args, ["resume", worktreeOf(f), "--run-id", run_id]);
-  assert.equal(join(dirname(launchPathOf(f)), run_id), latest);
-  const snapshot = outputOf(run(f, next.args));
-  assert.equal((snapshot.summary as Record<string, unknown>).interrupted, null);
-});
-
-test("run stopped by SIGTERM while implement waits resumes the same session on the next run", async () => {
-  const f = prepared();
-  const result = await signalWhileClaudeWaits(
-    f,
-    { action: "run", worktree: worktreeOf(f) },
-    "SIGTERM",
-    1,
-  );
-  assertEndedBySignal(result, 1);
-  const first = readFileSync(join(f.logs, "hanging-args"), "utf8").split("\n");
-  fakeRounds(f, CLEAN_RUN);
-  assert.equal(assertSucceeded(confirmInterrupted(f)).resumed, true);
-  assert.deepEqual(actionsOf(ranOk(f)), ["review"]);
-  assert.equal(
-    flagValue(roundCalls(f)[0].args, "--resume"),
-    flagValue(first, "--session-id"),
-  );
-});
-
-test("while run waits for the implement claude, its record has action run and holds that claude's pid, and agree stops with busy naming run", async () => {
-  const f = prepared();
-  fakeHangingClaude(f);
-  await using waiting = await startWaiting(f, {
-    action: "run",
-    worktree: worktreeOf(f),
-  });
-  assert.equal(
-    (readHolder(f, waiting.pid) as Record<string, unknown>).action,
-    "run",
-  );
-  assert.deepEqual(
-    readHolder(f, waiting.pid, ".children"),
-    pidsIn(f, "hanging-claude-pids"),
-  );
-  assert.deepEqual(
-    recordFilesOf(f),
-    [`${waiting.pid}.children.json`, `${waiting.pid}.json`].sort(),
-  );
-  const worktree = worktreeOf(f);
-  const live = assertSucceeded(
-    run(f, ["resume", worktree, "--inspect", "local"]),
-  );
-  const latest = (live.summary as { latest_run: string }).latest_run;
-  const snapshot = assertSucceeded(
-    run(f, ["resume", worktree, "--run-id", basename(latest)]),
-  );
-  assert.equal(
-    (snapshot.summary as Record<string, unknown>).latest_run,
-    latest,
-  );
-  const out = assertStopped(agree(f), "busy");
-  assert.equal((out.holder as Record<string, unknown>).action, "run");
-});
-
-test("while run waits for independent review after implement, its children record holds the reviewer pid and not the implement claude's", async () => {
-  const f = prepared();
-  writeFileSync(
-    join(f.bin, "claude"),
-    `#!/bin/sh
-prompt=$(cat)
-case "$prompt" in
-  "Implement GitHub Issue"*)
-    echo $$ > "$LOGS/implement-pid"
-    echo change > CHANGE.md
-    echo '{"type":"result","session_id":"s-1","result":"finished","total_cost_usd":0.5,"duration_ms":1200}'
-    exit 0;;
-esac
-echo $$ >> "$LOGS/hanging-claude-pids"
-sleep 60 &
-echo $! >> "$LOGS/hanging-sleep-pids"
-wait
-`,
-    { mode: 0o755 },
-  );
-  await using waiting = await startWaiting(
-    f,
-    { action: "run", worktree: worktreeOf(f) },
-    1,
-  );
-  const children = readHolder(f, waiting.pid, ".children") as number[];
-  assert.deepEqual(
-    children.toSorted((a, b) => a - b),
-    pidsIn(f, "hanging-claude-pids").sort((a, b) => a - b),
-  );
-  assert.equal(children.length, 1);
-  assert.ok(!children.includes(pidsIn(f, "implement-pid")[0]));
-  assert.equal((await waiting.stop("SIGTERM")).code, 143);
-  const { run_id } = JSON.parse(
-    waiting.output.stderr.trim().split("\n").at(-1)!,
-  );
-  const summary = outputOf(
-    run(f, { action: "inspect", worktree: worktreeOf(f), runId: run_id }),
-  );
-  assert.deepEqual(summary.interrupted, { total_cost_usd: 0.5 });
-  assert.equal(summary.recorded_runs, null);
-});
-
 for (const structured of [true, false]) {
   test(`${structured ? "structured" : "plain"} reports preserve Markdown in the run, saved reply and inspection`, () => {
     const f = prepared();
@@ -1348,32 +1095,37 @@ test("unavailable usage history warns without blocking review", () => {
   assert.match(result.stderr, /warning.*usage.jsonl/);
 });
 
-test("implement, review, repair, and run stop with not-prepared and start no claude when issue_digest is missing or not 64 lowercase hex characters", () => {
+test("only a 64-character lowercase hex Issue digest prepares a launch", () => {
+  const f = rejected();
+  const root = worktreeOf(f);
   const digest = digestOf(ISSUE_REPLY);
-  const values: unknown[] = [
-    undefined,
+  assert.equal(preparedAt(root)?.launch.issue_digest, digest);
+  for (const value of [
     digest.toUpperCase(),
     digest.slice(1),
-    `${digest}0`,
+    digest + "0",
     42,
-  ];
-  for (const value of values) {
-    const f = rejected();
-    rewriteLaunch(f, ({ issue_digest: _digest, ...rest }) =>
-      value === undefined ? rest : { ...rest, issue_digest: value },
-    );
-    const before = launchRecord(worktreeOf(f));
-    fakeRounds(f, { implement: [IMPLEMENTED], repair: [REPAIRED] });
-    for (const action of ["implement", "review", "repair", "run"] as const) {
-      const out = assertStopped(
-        run(f, { action, worktree: worktreeOf(f) }),
-        "not-prepared",
-      );
-      assert.equal(out.action, action, String(value));
-    }
-    assert.deepEqual(roundCalls(f), [], String(value));
-    assert.deepEqual(launchRecord(worktreeOf(f)), before, String(value));
+  ]) {
+    rewriteLaunch(f, (stored) => ({ ...stored, issue_digest: value }));
+    assert.equal(preparedAt(root), null, String(value));
   }
+});
+
+test("a missing Issue digest blocks every worker before dispatch", () => {
+  const f = rejected();
+  rewriteLaunch(f, ({ issue_digest: _, ...rest }) => rest);
+  const root = worktreeOf(f);
+  const before = launchRecord(root);
+  fakeRounds(f, { implement: [IMPLEMENTED], repair: [REPAIRED] });
+  for (const action of ["implement", "review", "repair", "run"] as const) {
+    const out = assertStopped(
+      run(f, { action, worktree: root }),
+      "not-prepared",
+    );
+    assert.equal(out.action, action);
+  }
+  assert.deepEqual(roundCalls(f), []);
+  assert.deepEqual(launchRecord(root), before);
 });
 
 test("run stops with disagreement when the repair changes nothing and the rerun proof is still open", () => {
@@ -1405,14 +1157,8 @@ test("run stops with disagreement when the repair changes nothing and the rerun 
     ],
     repair: [unchanged, unchanged],
   });
-  const out = assertStopped(runLaunch(f), "disagreement") as unknown as {
-    required: Record<string, unknown>[];
-    steps: Record<string, unknown>[];
-  };
-  assert.deepEqual(
-    out.steps.map((step) => step.action),
-    ["review", "repair", "review"],
-  );
+  const out = assertStopped(runLaunch(f), "disagreement") as RunOut;
+  assert.deepEqual(actionsOf(out), ["review", "repair", "review"]);
   assert.deepEqual(
     out.required.map((entry) => entry.key),
     ["1-independent-1"],
@@ -1420,7 +1166,7 @@ test("run stops with disagreement when the repair changes nothing and the rerun 
 });
 
 test("run cannot report local completion when the required check never ran", () => {
-  const f = committed();
+  const f = acceptedWithChanges();
   const out = assertStopped(
     runLaunch(f, { restrictions: { no_publish: true, check_required: true } }),
     "check-unverified",

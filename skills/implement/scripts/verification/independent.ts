@@ -1,4 +1,5 @@
 import {
+  patchAtTree,
   readPatch,
   snapshot,
   isVerificationPath,
@@ -381,7 +382,7 @@ const draftOf = async (
   let original = formattedSnapshot(dir, base, from, restored?.tree);
   if (typeof original === "string") return failed(dir, original);
   if (original && !original.patch && agreementBase !== from) {
-    const all = snapshot(dir, base, agreementBase);
+    const all = patchAtTree(dir, agreementBase, original.tree)?.tests;
     const patch = all && testPatch(dir, agreementBase, all);
     if (all && patch) {
       original = {

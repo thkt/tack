@@ -25,11 +25,17 @@ import {
   gateDir,
 } from "./launcher.ts";
 
+export const WAIT_FOR_SIGNAL = `echo $$ >> "$LOGS/hanging-claude-pids"
+sleep 60 &
+echo $! >> "$LOGS/hanging-sleep-pids"
+wait
+`;
+
 export function fakeHangingClaude(f: Fixture): void {
   executable(
     f,
     "claude",
-    `#!/bin/sh\nprintf '%s\\n' "$@" > "$LOGS/hanging-args"\npwd -P > "$LOGS/hanging-cwd"\necho $$ >> "$LOGS/hanging-claude-pids"\nsleep 60 &\necho $! >> "$LOGS/hanging-sleep-pids"\nwait\n`,
+    `#!/bin/sh\nprintf '%s\\n' "$@" > "$LOGS/hanging-args"\npwd -P > "$LOGS/hanging-cwd"\n${WAIT_FOR_SIGNAL}`,
   );
 }
 
@@ -178,7 +184,6 @@ export function signalWhileClaudeWaits(
   f: Fixture,
   args: WorktreeStep,
   signal: NodeJS.Signals,
-  claudes: number,
 ) {
   fakeHangingClaude(f);
   return signalWhileWaiting(
@@ -186,7 +191,7 @@ export function signalWhileClaudeWaits(
     args,
     signal,
     "hanging-sleep-pids",
-    claudes,
+    1,
     {},
     "hanging-claude-pids",
   );
@@ -204,7 +209,6 @@ export function signalWhileCommandWaits(
 
 export function assertEndedBySignal(
   result: Awaited<ReturnType<typeof signalWhileWaiting>>,
-  claudes: number,
 ): void {
   assert.equal(
     result.code,
@@ -212,7 +216,7 @@ export function assertEndedBySignal(
     `exit ${result.code} signal ${result.signal}: ${result.stderr}`,
   );
   assert.equal(result.stdout, "");
-  assert.equal(result.pids.length, claudes * 2);
+  assert.equal(result.pids.length, 2);
 }
 
 export const holdersOf = (f: Fixture): string =>
@@ -236,7 +240,6 @@ export const groupRunning = (pid: number): boolean => isRunning(-pid);
 export async function startWaiting(
   f: Fixture,
   args: WorktreeStep,
-  claudes = 1,
 ): Promise<Waiting> {
   const waiting = spawnLaunch(f, args, {
     cleanup() {
@@ -246,18 +249,18 @@ export async function startWaiting(
   });
   try {
     const started = await waitFor(() => {
-      if (pidsIn(f, "hanging-sleep-pids").length < claudes) return false;
+      if (!pidsIn(f, "hanging-sleep-pids").length) return false;
       const children = readHolder(f, waiting.pid, ".children");
       const agents = pidsIn(f, "hanging-claude-pids");
       return (
         Array.isArray(children) &&
-        agents.length >= claudes &&
+        agents.length > 0 &&
         agents.every((pid) => children.includes(pid))
       );
     }, 20_000);
     assert.ok(
       started,
-      `${claudes} claude started and recorded: ${waiting.output.stderr}`,
+      `Expected Claude to start and be recorded: ${waiting.output.stderr}`,
     );
     return waiting;
   } catch (error) {

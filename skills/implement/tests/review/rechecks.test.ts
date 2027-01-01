@@ -1,3 +1,4 @@
+import { suppressionOf } from "../../scripts/review/rechecks.ts";
 import { REVIEW_SCHEMA, JUDGING_SCHEMA } from "./fixtures/schema.ts";
 import { historyRows } from "./fixtures/history.ts";
 import assert from "node:assert/strict";
@@ -26,6 +27,7 @@ import {
   outputOf,
   NEGATIVE_INPUT,
   proofImplemented,
+  fixture,
   rejected,
   useLaunchFixture,
   repair,
@@ -402,54 +404,37 @@ test("after the Issue changes and agree is called, the reviewer judges a quoted 
   );
 });
 
-const SUPPRESSING: [string, string][] = [
-  [
-    "a .ts file gains an ast-grep-ignore comment line",
-    "printf '// ast-grep-ignore\\nconsole.log(5);\\n' > c.ts\n",
-  ],
-  [
-    "a .ts file gains an ast-grep-ignore comment at the end of a line",
-    "printf 'console.log(5); // ast-grep-ignore\\n' > c.ts\n",
-  ],
-  [
-    "bunfig.toml gains a preload line",
-    "printf '[test]\\npreload = [\"./pre.ts\"]\\n' > bunfig.toml\n",
-  ],
-  [".ignore is added", "printf 'src/\\n' > .ignore\n"],
-  ["sgconfig.yml is added", "printf 'ruleDirs: []\\n' > sgconfig.yml\n"],
-  [".gitattributes is added", "printf '*.ts text\\n' > .gitattributes\n"],
-];
-
-for (const [what, edit] of SUPPRESSING) {
-  test(`review stops with proof-suppressed, starts no review, and adds no round when after the last round ${what}`, () => {
-    const f = rejected();
-    repaired(f, edit);
-    const before = (launchRecord(worktreeOf(f)) as Stored).reviews.length;
-    const calls = callCount(f);
-    fakeReviewer(f, CLEAN);
-    const out = assertStopped(review(f), "proof-suppressed");
-    assert.equal(callCount(f), calls);
-    assert.equal(
-      (launchRecord(worktreeOf(f)) as Stored).reviews.length,
-      before,
-    );
-    const file = edit.slice(edit.lastIndexOf("> ") + 2).trim();
-    assert.ok(String(out.detail).includes(file), String(out.detail));
+for (const [file, contents] of [
+  ["c.ts", "// ast-grep-ignore\nconsole.log(5);\n"],
+  ["bunfig.toml", '[test]\npreload = ["./pre.ts"]\n'],
+  [".ignore", "src/\n"],
+  ["sgconfig.yml", "ruleDirs: []\n"],
+  [".gitattributes", "*.ts text\n"],
+]) {
+  test(`proof suppression identifies the change to ${file}`, () => {
+    const { repo } = fixture();
+    const before = git(repo, "rev-parse", "HEAD");
+    writeFileSync(join(repo, file), contents);
+    git(repo, "add", "--", file);
+    const problem = suppressionOf(repo, before, git(repo, "write-tree"));
+    assert.equal(problem?.reason, "proof-suppressed");
+    assert.ok(problem.detail.includes(file), problem.detail);
   });
 }
 
-test("the proof-suppressed detail names the file and line of the added ast-grep-ignore comment", () => {
+test("proof suppression reports the comment location without starting or recording a review", () => {
   const f = rejected();
   repaired(
     f,
     "printf 'const a = 1;\\nconsole.log(a); // ast-grep-ignore\\n' > c.ts\n",
   );
+  const before = launchRecord(worktreeOf(f)).reviews;
+  const calls = callCount(f);
   fakeReviewer(f, CLEAN);
-  assert.ok(
-    String(assertStopped(review(f), "proof-suppressed").detail).includes(
-      "c.ts:2",
-    ),
-  );
+  const out = assertStopped(review(f), "proof-suppressed");
+  assert.ok(String(out.detail).includes("c.ts:2"), String(out.detail));
+  assert.equal(callCount(f), calls);
+  assert.deepEqual(launchRecord(worktreeOf(f)).reviews, before);
 });
 
 test("the proof-suppressed detail names the file with its leading directory when the repository sets diff.noprefix to true", () => {

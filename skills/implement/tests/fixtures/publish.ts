@@ -159,37 +159,29 @@ export function assertPublication(
   );
 }
 
-function builtBody(f: Fixture): string {
-  const text = bodyText(f);
-  f.builtBodies = new Map(f.builtBodies).set(headOf(f), text);
-  return text;
-}
-
 export const builtBodyAt = (f: Fixture, sha: string): string | undefined =>
   f.builtBodies?.get(sha);
 
 export const matchingPull = (
   f: Fixture,
   extra: Record<string, unknown> = {},
-): Record<string, unknown> => ({
-  number: 9,
-  html_url: PR_URL,
-  state: "open",
-  draft: false,
-  user: { login: "launch-test" },
-  ...("head" in extra
-    ? {}
-    : {
-        head: {
-          ref: BRANCH,
-          sha: headOf(f),
-          repo: { full_name: "owner/repo" },
-        },
-      }),
-  base: { ref: "main", repo: { full_name: "owner/repo" } },
-  ...("body" in extra ? {} : { body: builtBody(f) }),
-  ...extra,
-});
+): Record<string, unknown> => {
+  const sha = headOf(f);
+  const pull = {
+    number: 9,
+    html_url: PR_URL,
+    state: "open",
+    draft: false,
+    user: { login: "launch-test" },
+    head: { ref: BRANCH, sha, repo: { full_name: "owner/repo" } },
+    base: { ref: "main", repo: { full_name: "owner/repo" } },
+    ...extra,
+  };
+  if ("body" in extra) return pull;
+  const body = bodyText(f);
+  f.builtBodies = new Map(f.builtBodies).set(sha, body);
+  return { ...pull, body };
+};
 
 export const withPulls = (f: Fixture, pulls: unknown): void =>
   fakeGh(
@@ -208,7 +200,7 @@ export const withPulls = (f: Fixture, pulls: unknown): void =>
   );
 
 export const unrecordedPull = reused((): Fixture => {
-  const f = committed();
+  const f = acceptedWithChanges();
   withPulls(f, [matchingPull(f)]);
   return f;
 });

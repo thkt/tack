@@ -489,9 +489,10 @@ test("publish on a media commit already pushed edits nothing when the pull reque
 
 test("an update with unresolved media stops without resending attachments", () => {
   const f = mediaStackedAndPushed();
-  onOrigin(f, headOf(f), {
+  const commit = headOf(f);
+  onOrigin(f, commit, {
     number: 9,
-    body: expectedBody({ commit: headOf(f), media: [LIST] }),
+    body: expectedBody({ commit, media: [LIST] }),
   });
   const before = publicationOf(f);
   assertStopped(publish(f), "media-unattached", "ask");
@@ -504,10 +505,11 @@ test("a partially uploaded update reports the missing attachment without re-send
   fakePublishGh(f);
   assertSucceeded(publish(f));
   addNotes(f);
-  onOrigin(f, headOf(f), {
+  const commit = headOf(f);
+  onOrigin(f, commit, {
     number: 9,
     body: imageAttached(
-      expectedBody({ commit: headOf(f), media: [CLIP, LIST] }),
+      expectedBody({ commit, media: [CLIP, LIST] }),
       LIST,
       ASSET_A,
     ),

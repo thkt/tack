@@ -655,9 +655,8 @@ test("implement ended by SIGTERM leaves its two records, and agree after claude 
     f,
     { action: "implement", worktree: worktreeOf(f) },
     "SIGTERM",
-    1,
   );
-  assertEndedBySignal(result, 1);
+  assertEndedBySignal(result);
   assert.equal(recordFilesOf(f).length, 2);
   assertSucceeded(agree(f));
   assert.deepEqual(recordFilesOf(f), []);

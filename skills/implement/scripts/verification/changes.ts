@@ -86,14 +86,14 @@ export const apply = (dir: string, patch: string, ...flags: string[]) =>
     patch,
   ) !== null;
 
-function treeAtBase(dir: string, base: string) {
+export function readPatch(dir: string, base: string, from: string) {
   const tree = treeHash(dir);
-  return tree && git(["rev-parse", "HEAD"], dir) === base ? tree : null;
+  return tree && git(["rev-parse", "HEAD"], dir) === base
+    ? patchAtTree(dir, from, tree)
+    : null;
 }
 
-export function readPatch(dir: string, base: string, from: string) {
-  const tree = treeAtBase(dir, base);
-  if (!tree) return null;
+export function patchAtTree(dir: string, from: string, tree: string) {
   const diff =
     tree === from ? { changes: [], patch: "" } : patchBetween(dir, from, tree);
   if (!diff) return null;

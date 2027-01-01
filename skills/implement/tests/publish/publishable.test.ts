@@ -661,7 +661,7 @@ for (const [setup, verdict] of [
 }
 for (const check_required of [false, true]) {
   test(`no check history with check_required=${check_required}`, () => {
-    const f = acceptedWithChanges();
+    const f = check_required ? committed() : acceptedWithChanges();
     rewriteLaunch(f, (stored) => ({
       ...stored,
       check_required,

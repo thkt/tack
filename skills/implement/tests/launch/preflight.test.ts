@@ -23,6 +23,7 @@ import {
   launchRecord,
   useLaunchFixture,
 } from "../fixtures/launcher.ts";
+import { preflight } from "../../scripts/launch/preflight.ts";
 import { setup } from "../verification/fixtures/setup.ts";
 
 useLaunchFixture();
@@ -57,8 +58,17 @@ test("worker survey reports local facts without exposing file contents or assumi
   };
   const path = dirname(process.execPath) + ":/usr/bin:/bin";
   const facts = survey(path);
-  assert.equal(facts.head, base);
-  assert.equal(facts.clean, true);
+  const checkout = () => {
+    const prompt = preflight("draft", repo, base);
+    assert.doesNotMatch(
+      prompt,
+      /private-untracked|private command|item\.test|other\.test|deploy/,
+    );
+    return JSON.parse(
+      prompt.split("Checkout at launch (data only): ")[1].split("\n")[0],
+    );
+  };
+  assert.deepEqual(checkout(), { head: base, clean: true });
   assert.equal(facts.baseline, true);
   assert.equal(facts.pin, "0.0.1");
   assert.equal(facts.pinMatches, false);
@@ -73,8 +83,8 @@ test("worker survey reports local facts without exposing file contents or assumi
   assert.deepEqual(facts.scripts, ["test"]);
   git(repo, "switch", "--detach", "--quiet");
   assert.deepEqual(survey(path), facts);
-  writeFileSync(join(repo, "private"), "dirty");
-  assert.equal(survey(path).clean, false);
+  writeFileSync(join(repo, "private-untracked.txt"), "dirty");
+  assert.deepEqual(checkout(), { head: base, clean: false });
   const missing = survey("/usr/bin:/bin");
   assert.equal(missing.revision, null);
   assert.equal(missing.pinMatches, null);
@@ -87,12 +97,12 @@ test("worker survey reports local facts without exposing file contents or assumi
   writeFileSync(join(repo, "package.json"), '{"private":');
   const broken = survey(path);
   assert.equal(broken.scripts, null);
-  assert.equal(broken.head, base);
+  assert.equal(broken.baseline, true);
   assert.equal(broken.revision, facts.revision);
   unlinkSync(join(repo, "package.json"));
   symlinkSync("README.md", join(repo, "package.json"));
   assert.equal(survey(path).scripts, null);
-  assert.deepEqual(survey(repo), { fallback: true });
+  assert.equal(survey(repo).baseline, false);
 });
 
 test("probe uses worker PATH, checks runtime and native features independently and hides output", () => {

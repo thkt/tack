@@ -103,6 +103,25 @@ test("changing a submitted fixture blocks acceptance even when its test still pa
   assert.deepEqual(roles(), ["verify", "implement"]);
 });
 
+test("implementation cannot replace a base test outside the independent patch", () => {
+  const { start } = setup(
+    {
+      implement: [
+        {
+          ...IMPLEMENTED,
+          files: { "implementation.test.ts": sampleTest("replacement") },
+        },
+      ],
+    },
+    true,
+  );
+  const stop = assertStopped(start(), "verification-failed");
+  assert.match(
+    String(stop.detail),
+    /Independent tests changed after submission: implementation\.test\.ts/,
+  );
+});
+
 test("verification conflict preserves both edits without partial application", () => {
   const { start, resume, worktree, read, roles } = setup({
     implement: [
@@ -150,30 +169,46 @@ test("verification rejects Issue drift after implementation without committing e
   );
 });
 
-test("verification catches a missed boundary before review, then checks the integrated fix", () => {
-  const { start, worktree, roles } = setup(
+const above =
+  'import {test,expect} from "bun:test"; import {allowed} from "./value"; test("above",()=>expect(allowed(11)).toBe(false));';
+
+function boundary(limit: number) {
+  const files = {
+    "value.ts": `export const allowed=(n:number)=>n<=${limit};`,
+    "above.test.ts": above,
+  };
+  return setup(
     {
       verify: [{ acceptance: true, reply: verified }],
+      implement: [{ ...IMPLEMENTED, files }],
     },
     true,
   );
-  const failure = assertStopped(start(), "verification-failed");
-  assert.match(String(failure.detail), /Acceptance failed: acceptance.test.ts/);
-  assert.deepEqual(roles(), ["verify", "implement"]);
-  assert.equal(git(worktree, "rev-parse", "HEAD"), launchRecord(worktree).base);
-  const fixed = setup(
-    {
-      verify: [{ acceptance: true, reply: verified }],
-      implement: [
-        {
-          ...IMPLEMENTED,
-          files: { "value.ts": "export const allowed=(n:number)=>n<=10;" },
-        },
-      ],
-    },
-    true,
-  );
+}
+
+for (const [limit, file] of [
+  [9, "acceptance.test.ts"],
+  [11, "above.test.ts"],
+] as const) {
+  test(`${file} blocks review and commit for limit ${limit}`, () => {
+    const { start, worktree, roles } = boundary(limit);
+    const failure = assertStopped(start(), "verification-failed");
+    assert.equal(
+      String(failure.detail).split("\n")[0],
+      `Acceptance failed: ${file}`,
+    );
+    assert.deepEqual(roles(), ["verify", "implement"]);
+    assert.equal(
+      git(worktree, "rev-parse", "HEAD"),
+      launchRecord(worktree).base,
+    );
+  });
+}
+
+test("review requires a checked change including the new regression test", () => {
+  const fixed = boundary(10);
   assertSucceeded(fixed.start());
+  assert.equal(git(fixed.worktree, "show", "HEAD:above.test.ts"), above);
   assert.deepEqual(fixed.roles().slice(-1), ["independent"]);
   writeFileSync(join(fixed.worktree, "package.json"), "{}");
   git(fixed.worktree, "commit", "-am", "remove check", "--amend");

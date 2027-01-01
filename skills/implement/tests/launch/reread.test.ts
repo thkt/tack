@@ -43,7 +43,7 @@ const assertRereadPrompt = (stdin: string, base: string): void => {
     "#42",
     "owner/repo",
     `git diff ${base}`,
-    "Do not commit. After your turn ends, launch.ts runs",
+    "Do not commit.",
   ]);
   assertIssueInPrompt(stdin, CHANGED_BODY);
 };

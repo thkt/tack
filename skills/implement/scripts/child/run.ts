@@ -116,7 +116,7 @@ export const verificationTurn =
     prior?: Record<string, unknown> | null,
   ): Ask =>
   async (cwd, prompt, role, evidenceDirs, resume) => {
-    prompt = preflight(role, prepared.launch.base, prior) + prompt;
+    prompt = preflight(role, cwd, prepared.launch.base, prior) + prompt;
     const outcome = await runChild(
       call.provider,
       { ...implementingRun(call), cwd, prompt, role, evidenceDirs, resume },

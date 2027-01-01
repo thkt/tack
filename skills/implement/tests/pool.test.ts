@@ -80,14 +80,17 @@ test("only a matching worker blocked by a recognized condition rechecks it", () 
     reason: "check-environment",
     condition: "cache",
   };
-  assert.match(preflight("draft", "base", prior), /previously blocked cache/);
+  assert.match(
+    preflight("draft", import.meta.dir, "base", prior),
+    /previously blocked cache/,
+  );
   for (const change of [
     { stage: "implement" },
     { reason: "exit" },
     { condition: "private" },
   ])
     assert.doesNotMatch(
-      preflight("draft", "base", { ...prior, ...change }),
+      preflight("draft", import.meta.dir, "base", { ...prior, ...change }),
       /previously blocked/,
     );
 });

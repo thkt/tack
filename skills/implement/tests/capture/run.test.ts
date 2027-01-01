@@ -80,7 +80,7 @@ const assertCapturePrompt = (
     `CAPTURE_OUTPUT_BEGIN\n${logTail}\nCAPTURE_OUTPUT_END`,
     "coordinating agent",
     `git diff ${base}`,
-    "Do not commit. After your turn ends, launch.ts runs",
+    "Do not commit.",
   ]);
   assert.ok(!stdin.includes(".dotagents.json"), stdin);
 };

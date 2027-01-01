@@ -97,7 +97,7 @@ const assertRepairPrompt = (
     "reported findings",
     "#42",
     `commit ${base}`,
-    "Do not commit. After your turn ends, launch.ts runs",
+    "Do not commit.",
   ]);
   const actual = stdin
     .split("\n")

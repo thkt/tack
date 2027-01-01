@@ -47,7 +47,7 @@ const assertContinuePrompt = (stdin: string, base: string): void =>
     "#42",
     "owner/repo",
     `git diff ${base}`,
-    "Do not commit. After your turn ends, launch.ts runs",
+    "Do not commit.",
   ]);
 
 test("continue on a worktree whose implement stopped with not-done resumes the implement session without a fork and passes the full prompt on stdin", () => {

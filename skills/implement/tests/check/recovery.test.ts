@@ -101,7 +101,7 @@ const depth = "depth.test.ts";
 const limit = "test/fixtures/limit.ts";
 const corrected = depthTest("deep ? { depth: 9 } : {}");
 
-function failedTestLint(files: Record<string, string>) {
+function failedTestLint(files: Record<string, string>, github = false) {
   const fixture = setup(
     {
       ...twoReviews,
@@ -139,7 +139,11 @@ function failedTestLint(files: Record<string, string>) {
   const { f, start } = fixture;
   stubBun(
     f,
-    `if [ "$1" = run ] && [ "$2" = check:feedback ]; then "${process.execPath}" lint --no-script --deny-warnings ${depth} || { echo "    at other.test.ts:1:1"; exit 1; }; exit 0; fi`,
+    `if [ "$1" = run ] && [ "$2" = check:feedback ]; then
+  ${github ? "export GITHUB_ACTIONS=true" : "unset GITHUB_ACTIONS"}
+  "${process.execPath}" lint --no-script --deny-warnings ${depth} || { echo "    at other.test.ts:1:1"; exit 1; }
+  exit 0
+fi`,
   );
   const failure = assertStopped(start(), "check-failed");
   const [check] = checksOf(f);
@@ -153,6 +157,14 @@ function failedTestLint(files: Record<string, string>) {
     reason: "depth.test.ts: no-useless-spread",
   };
 }
+
+test("GitHub Actions lint annotations allow the diagnosed test correction", () => {
+  const { tree, reason, correct } = failedTestLint(
+    { [depth]: corrected },
+    true,
+  );
+  assertSucceeded(correct({ tree, reason }));
+});
 
 test("only a diagnosed check failure can correct an independent test before re-review", () => {
   const { f, roles, resume, worktree, tree, reason, correct } = failedTestLint({

@@ -203,6 +203,10 @@ const finishRound = async (
       /^error: .*\n[ \t]+at (?:\.\/)?(.+?):\d+:\d+$/gm,
     ))
       corrections.add(path);
+    for (const [, path] of failed.log_tail.matchAll(
+      /^::error file=(?:\.\/)?([^,\r\n]+),line=\d+,/gm,
+    ))
+      corrections.add(path);
   }
   const result = await completeTurn(
     prepared,

@@ -58,7 +58,7 @@ const repairLine = (
   const {
     key,
     side,
-    location,
+    locations,
     condition,
     problem,
     action,
@@ -104,7 +104,7 @@ const repairLine = (
   return JSON.stringify({
     key,
     side,
-    location,
+    locations,
     condition,
     problem,
     action,
@@ -116,12 +116,14 @@ const repairLine = (
     confirmed,
     human_require,
     ...(group.length > 1 && {
-      duplicates: group.slice(1).map(({ key, condition, quote, location }) => ({
-        key,
-        condition,
-        quote,
-        location,
-      })),
+      duplicates: group
+        .slice(1)
+        .map(({ key, condition, quote, locations }) => ({
+          key,
+          condition,
+          quote,
+          locations,
+        })),
     }),
   });
 };
@@ -178,12 +180,20 @@ type AnsweredRound = {
   reply: Record<string, unknown>;
 };
 
-function reviewPaths(items: Record<string, unknown>[]) {
+function reviewPaths(
+  stored: SavedWork["stored"],
+  items: Record<string, unknown>[],
+) {
+  const measured = new Set(
+    listOf(objectOf(stored.integration) ?? {}, "files").map(
+      (file) => objectOf(file)?.path,
+    ),
+  );
   const paths = new Set<string>();
-  for (const { location } of items) {
+  for (const location of items.flatMap((item) => listOf(item, "locations"))) {
     if (typeof location !== "string") continue;
     const path = /^(?:\.\/)?(.+?):[1-9]\d*(?::\d+)?$/.exec(location)?.[1];
-    if (path) paths.add(path);
+    if (path && measured.has(path)) paths.add(path);
   }
   return paths;
 }
@@ -278,7 +288,7 @@ const finishPending = (prepared: Implemented) => {
     review.round === round.reviewRound
       ? review.repairable.filter(({ key }) => round.targets.includes(key))
       : [];
-  return finishRound(prepared, pending, reviewPaths(targets));
+  return finishRound(prepared, pending, reviewPaths(prepared.stored, targets));
 };
 
 export const repair = async (call: WorktreeCall): Promise<Result> => {
@@ -341,12 +351,14 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
   const groups = Map.groupBy(required, (item) =>
     status.latest!.group(item.key),
   );
+  const editable = reviewPaths(stored, required);
   const prompt = repairPrompt(
     launch.issue,
     launch.base,
     [...groups.values()]
       .map((group) => repairLine(group, last, confirmations))
       .join("\n"),
+    editable,
   );
   return runRound(
     prepared,
@@ -357,7 +369,7 @@ export const repair = async (call: WorktreeCall): Promise<Result> => {
       reviewRound: last.round,
       targets: required.map((item) => item.key),
     },
-    reviewPaths(required),
+    editable,
   );
 };
 

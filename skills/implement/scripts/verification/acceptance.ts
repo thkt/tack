@@ -90,6 +90,7 @@ export async function checkAcceptance(
     new StageTiming(gate.dir),
     "acceptance",
     {
+      checks: prepared.launch.required_scripts,
       install: dependencies,
       paths: [...required],
     },

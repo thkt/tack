@@ -25,7 +25,7 @@ const findings = {
       observed: text,
       impact: text,
     }),
-    location: text,
+    locations: { type: "array", items: text },
     condition: text,
     problem: text,
     action: text,

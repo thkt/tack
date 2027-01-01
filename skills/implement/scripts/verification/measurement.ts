@@ -1,3 +1,4 @@
+import { junitCommand, vitestPlan } from "../runner.ts";
 import { testJobs, runFiles } from "../pool.ts";
 import { readJson, treeMatches } from "../../../_lib/gate.ts";
 import { trackNewDirectory } from "../../../_lib/sweep-temp-dirs.ts";
@@ -7,12 +8,7 @@ import { proofTimeoutMs } from "../launch/state.ts";
 import type { StageTiming, Variant } from "../timing.ts";
 import { lstatSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  proofEnv,
-  junitCommand,
-  junitReport,
-  type JUnitCase,
-} from "../proof.ts";
+import { proofEnv, junitReport, type JUnitCase } from "../proof.ts";
 
 export type TestResult = {
   path: string;
@@ -72,10 +68,11 @@ export async function measure(
     install?: DisposableStack;
     paths: string[];
     archive?: string;
+    checks?: string[];
   },
 ): Promise<Run[] | string> {
   const runner = runnerOf(dir);
-  const npm = runner?.file === "npm";
+  const fallback = runner?.file === "npm" ? "npm" : "bun";
   const { paths, archive = join(dir, ".git") } = options;
   if (paths.length && runner && options.install) {
     const problem = await installCopy(
@@ -88,17 +85,16 @@ export async function measure(
     if (problem) return problem;
     if (!treeMatches(dir, tree)) return "Installation changed the copy.";
   }
+  const env = testEnvironment(proofEnv());
+  const plan = await vitestPlan(dir, paths, options.checks, env);
+  if (typeof plan === "string") return plan;
   const runFile = async (
     path: string,
     index: number,
   ): Promise<Run | string> => {
     const xml = join(archive, "cases-" + index + ".xml");
-    const ran = await runInGroup(
-      junitCommand(npm ? "npm" : "bun", path, xml),
-      dir,
-      proofTimeoutMs(),
-      { env: testEnvironment(proofEnv()) },
-    );
+    const { args, vitest } = junitCommand(plan, fallback, path, xml);
+    const ran = await runInGroup(args, dir, proofTimeoutMs(), { env });
     if ("error" in ran)
       return JSON.stringify({ stage, path, error: logTailOf(ran.error) });
     if (ran.timedOut || ran.code === null) {
@@ -117,7 +113,10 @@ export async function measure(
     const { cases, unhandled } = junitReport(
       existsSync(xml) ? readFileSync(xml, "utf8") : "",
       path,
+      vitest,
     );
+    if (plan && (!cases.length || unhandled))
+      return "No matching test results: " + path + "\n" + logTailOf(ran.output);
     if (unhandled && cases.length && stage !== "independent")
       return "Unhandled error outside a testcase in " + path;
     return {
@@ -129,14 +128,14 @@ export async function measure(
     };
   };
   const execute = async (): Promise<Run[] | string> => {
-    const jobs = npm ? 1 : testJobs(stage);
+    const jobs = fallback === "npm" ? 1 : testJobs(stage);
     const completed: Run[] = [];
     const files = await runFiles(
       paths,
       jobs,
       runFile,
       completed,
-      paths.length > 1 && !npm ? testTimings(dir) : undefined,
+      paths.length > 1 && fallback !== "npm" ? testTimings(dir) : undefined,
     );
     if (paths.length && !treeMatches(dir, tree))
       return "Tests changed the copy.";

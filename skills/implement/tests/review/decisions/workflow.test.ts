@@ -50,7 +50,7 @@ useLaunchFixture();
 const quote = "Keep locks intact while processing the queue.";
 const example = (condition: string, expected: string, observed: string) => ({
   ...FINDING,
-  location: "queue.ts:1",
+  locations: ["queue.ts:1"],
   condition,
   quote_id: 1,
   problem: condition + " returned " + observed,
@@ -508,7 +508,7 @@ test("a moved finding with a renamed test still inherits a waiver after a blank 
   commitChange(f);
   const renamed = {
     ...reverse,
-    location: "queue.ts:2",
+    locations: ["queue.ts:2"],
     evidence: { ...reverse.evidence, impact: "the same order is reversed" },
     proof: {
       ...reverse.proof,
@@ -564,7 +564,7 @@ test("a later key refers directly to the original waiver after two empty rounds"
   for (let i = 0; i < 2; i++) assert.equal(reviewOut(f).verdict, "accepted");
   const moved = {
     ...reverse,
-    location: "moved.ts:8",
+    locations: ["moved.ts:8"],
     proof: { ...reverse.proof, path: "another.test.ts" },
   };
   fakeReviewer(f, { independent: { reply: shaped("new", [moved]) } });

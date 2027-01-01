@@ -371,7 +371,7 @@ test("codex gets a review schema whose findings carry quote_id and proof and no 
       "action",
       "condition",
       "evidence",
-      "location",
+      "locations",
       "problem",
       "proof",
       "quote_id",

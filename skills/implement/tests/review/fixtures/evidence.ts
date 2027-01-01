@@ -37,7 +37,7 @@ export function initialPanel(
 }
 export const finding = {
   quote: "Keep locks intact.",
-  location: "queue.ts:1",
+  locations: ["queue.ts:1"],
   condition: "read(null)",
   problem: "order differs",
   action: "fix read",

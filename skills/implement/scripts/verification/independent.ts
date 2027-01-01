@@ -653,6 +653,7 @@ const advanceVerification = async (
       "independent",
       {
         paths,
+        checks: launch.required_scripts,
         archive: mkdtempSync(join(gate.dir, "baseline-")),
       },
     );

@@ -43,7 +43,7 @@ export const broken = fixed.replace("return n * 2", "return Math.abs(n) * 2");
 export const edit = (source: string) =>
   "cat > calc.ts <<'SRC'\n" + source + "\nSRC\n";
 export const improvement = {
-  location: "calc.ts:3",
+  locations: ["calc.ts:3"],
   condition: "double reaches the second identical zero guard",
   problem:
     "The first zero guard already returns 0. No intervening write can change n.",
@@ -53,7 +53,7 @@ export const improvement = {
   proof: NO_PROOF,
 };
 export const regression = {
-  location: "calc.ts:4",
+  locations: ["calc.ts:4"],
   condition: "double(-1)",
   problem: "negative sign lost",
   action: "restore signed multiplication",
@@ -70,7 +70,7 @@ export const regression = {
   ),
 };
 export const pending = {
-  location: "calc.ts:4",
+  locations: ["calc.ts:4"],
   condition: "double(Infinity)",
   problem: "possibly requires saturation",
   action: "clarify saturation",

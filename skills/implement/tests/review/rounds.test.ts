@@ -83,7 +83,7 @@ const earlier = [
   {
     key: "1-independent-1",
     side: "independent",
-    location: "a.ts:1",
+    locations: ["a.ts:1"],
     condition: "c1",
     problem: "p1",
     action: "a1",
@@ -92,7 +92,7 @@ const earlier = [
   {
     key: "1-independent-3",
     side: "independent",
-    location: "",
+    locations: [],
     condition: "c3",
     problem: "p3",
     action: "a3",
@@ -125,7 +125,7 @@ function checkPrompts(
 }
 
 const FINDING = {
-  location: "a.ts:1",
+  locations: ["a.ts:1"],
   condition: "c",
   problem: "p",
   action: "a",

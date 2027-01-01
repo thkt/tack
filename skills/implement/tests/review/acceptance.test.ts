@@ -210,7 +210,7 @@ export const interval = (start: number, end: number) => [1, 2, 3].filter(n => st
     assertion: string,
     quote_id = 0,
   ) => ({
-    location: "entries.ts:1",
+    locations: ["entries.ts:1"],
     condition,
     problem,
     action,
@@ -242,7 +242,7 @@ test("${name}", () => ${assertion});`,
       "expect(interval(3, 1)).toEqual([3, 2, 1])",
       1,
     ),
-    location: "entries.ts:2",
+    locations: ["entries.ts:2"],
   };
   fakeReviewer(f, {
     independent: { reply: shaped("ind-1", [...locks, reverse]) },
